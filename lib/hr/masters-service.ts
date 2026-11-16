@@ -98,6 +98,15 @@ export async function listWorkerCodes(): Promise<string[]> {
   );
 }
 
+/** Every unit's staff ID Nos — the duplicate check reads them (RLS shows one unit). */
+export async function listStaffCodes(): Promise<string[]> {
+  const { data, error } = await createAdminClient().from("staff").select("code");
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as { code: string | null }[]).flatMap((r) =>
+    r.code ? [r.code] : [],
+  );
+}
+
 export async function getWorker(id: string): Promise<Worker | null> {
   const supabase = await createClient();
   const { data } = await supabase

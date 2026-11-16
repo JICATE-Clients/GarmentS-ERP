@@ -823,6 +823,9 @@ export function MasterFullScreen({
    */
   const nextSectionKey =
     sections[sections.findIndex((s) => s.key === section) + 1]?.key ?? null;
+  /* The section BEFORE this one, for the step footer's Prev (user 2026-11-16:
+     "there is only skip and next, add prev also"). */
+  const prevSectionKey = sections[sections.findIndex((s) => s.key === section) - 1]?.key ?? null;
   /* READ, NOT EDITED: the Eye, or a lock with nothing open (see `locked`).
      Both get the one-Close footer and no step guards. */
   const reading = viewOnly || (!!locked && !(locked.open && locked.open.length > 0));
@@ -2181,6 +2184,15 @@ export function MasterFullScreen({
           ) : (
           <>
           {!stepping && footer.extra}
+          {/* PREV — a step BACK, on a `skip` footer (HR person editor), on every
+              section but the first, the last one included. A MOVE like Next:
+              never guarded, nothing saved, the cursor lands in that section's
+              first field as a rail click would. */}
+          {!reading && footer.stepper && footer.skip && prevSectionKey && (
+            <Button variant="outline" onClick={() => goToSection(prevSectionKey, "first")}>
+              Prev
+            </Button>
+          )}
           {stepping && footer.skip ? (
             /* SKIP — see `footer.skip`. Outline, so Next stays the primary
                action that Enter and `submitTargetOf` resolve to. Never

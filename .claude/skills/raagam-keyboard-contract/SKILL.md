@@ -156,7 +156,9 @@ untouched while a global listener handles everything else.
 It matters most for Escape. The page-level Escape is a second listener bound to
 `window`, which the browser reaches only after every `document` handler has run —
 that is what makes "close the innermost layer first" work without an ordering
-hack. The price is that a layer which closes silently ALSO leaves the page.
+hack. Leaving the page means going UP ONE LEVEL in the menu — leaf → its
+sub-module, sub-module → its module, a module root stays put — never the
+browser's Back (`components/shell/escape-target.ts`, user 2026-11-16). The price is that a layer which closes silently ALSO leaves the page.
 `Sheet`, `MasterFullScreen`, `Combobox` and `pickerKeyDown` all preventDefault for
 exactly this reason.
 

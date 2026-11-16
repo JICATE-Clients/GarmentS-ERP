@@ -715,9 +715,10 @@ export default function PersonClient({
    */
   const [editCode, setEditCode] = useState<string | null>(null);
   const [savedCode, setSavedCode] = useState<string | null>(null);
-  const codeEditable = isWorker && !selfRow;
+  // Staff too since 2026-11-16 (user: "id automatically generating … i want that editable").
+  const codeEditable = !selfRow;
   const codeDup = useDuplicateName({
-    table: "workers",
+    table: isWorker ? "workers" : "staff",
     name: editCode ?? "",
     nameColumn: "code",
     excludeId: editId ?? undefined,
@@ -820,10 +821,10 @@ export default function PersonClient({
     setTechnical([]);
     setLanguages([]);
     setEditId(null);
-    // Not `null`: the box shows the number this record is about to be given.
-    const preview = nextCodePreview(
-      isWorker ? takenCodes : rows.map((r) => r.code),
-    );
+    /* A new STAFF member's ID No starts EMPTY — the operator types it (user
+       2026-11-16: "instead of leaving this field empty, fix it"). A worker's
+       still opens on the suggested next number (user 2026-11-11). */
+    const preview = isWorker ? nextCodePreview(takenCodes) : "";
     setEditCode(preview);
     setSavedCode(preview);
     setShowForm(true);
@@ -1002,6 +1003,7 @@ export default function PersonClient({
     }
     const children = childPayload;
     const workerPayload = { ...(form as WorkerInput), code: editCode };
+    const staffPayload = { ...form, code: editCode };
     startTransition(async () => {
       /**
        * THE ONE PLACE THE TWO TABLES PART. `personInput` is the shared shape;
@@ -1015,8 +1017,8 @@ export default function PersonClient({
           ? await updateWorker(editId, workerPayload, children)
           : await createWorker(workerPayload, children)
         : editId
-          ? await updateStaff(editId, form, children)
-          : await createStaff(form, children);
+          ? await updateStaff(editId, staffPayload, children)
+          : await createStaff(staffPayload, children);
       if (result.ok) {
         success(selfRow ? "Profile updated." : `${copy.entity} ${editId ? "updated" : "created"}.`);
         cancel();
@@ -2096,12 +2098,10 @@ export default function PersonClient({
                   required={codeEditable}
                 >
                   {/*
-                    ON A NEW RECORD THIS STARTS FROM THE NEXT NUMBER — see
-                    `nextCodePreview` (client 2026-09-11). A WORKER'S IS EDITABLE
-                    and what is typed is saved (user 2026-11-11). A staff
-                    member's stays `readOnly`, which also takes it off the Tab
-                    path: the trigger assigns the real one, so an editable box
-                    there would invite a value the save throws away.
+                    A NEW WORKER STARTS FROM THE NEXT NUMBER (`nextCodePreview`);
+                    A NEW STAFF MEMBER STARTS EMPTY (2026-11-16). EDITABLE, and what is
+                    typed is saved — workers since 2026-11-11, staff since
+                    2026-11-16. Only My Profile keeps it `readOnly`.
                   */}
                   <>
                     <Input
@@ -2259,14 +2259,20 @@ export default function PersonClient({
                   />
                 </Field>
 
-                <Field label="Division" size="sm" htmlFor="st-division">
-                  <MasterSelect
-                    id="st-division"
-                    options={divisions}
-                    value={form.division_id}
-                    onChange={(v) => set({ division_id: v })}
-                  />
-                </Field>
+                {/* Division, Card No and Classification are WORKER fields only
+                    (user 2026-11-16: "while adding the new staff, remove
+                    division, card num, classification"). Hidden, not cleared:
+                    a staff row that already holds one keeps it on save. */}
+                {isWorker && (
+                  <Field label="Division" size="sm" htmlFor="st-division">
+                    <MasterSelect
+                      id="st-division"
+                      options={divisions}
+                      value={form.division_id}
+                      onChange={(v) => set({ division_id: v })}
+                    />
+                  </Field>
+                )}
                 <Field label="Category" size="sm" htmlFor="st-category">
                   <MasterSelect
                     id="st-category"
@@ -2413,14 +2419,16 @@ export default function PersonClient({
                   </Select>
                 </Field>
 
-                <Field label="Card No" size="sm" htmlFor="st-card">
-                  <Input
-                    id="st-card"
-                    uppercase
-                    value={form.card_no ?? ""}
-                    onChange={(e) => set({ card_no: e.target.value || null })}
-                  />
-                </Field>
+                {isWorker && (
+                  <Field label="Card No" size="sm" htmlFor="st-card">
+                    <Input
+                      id="st-card"
+                      uppercase
+                      value={form.card_no ?? ""}
+                      onChange={(e) => set({ card_no: e.target.value || null })}
+                    />
+                  </Field>
+                )}
 
                 {/*
                   THE USER ID ENROLLED ON THE BIOMETRIC READER — read it OFF
@@ -2448,13 +2456,15 @@ export default function PersonClient({
                   onChange={(v) => set({ grade: v })}
                   id="od-grade"
                 />
-                <TextField
-                  label="Classification"
-                  value={form.employee_classification}
-                  onChange={(v) => set({ employee_classification: v })}
-                  id="od-class"
-                  size="md"
-                />
+                {isWorker && (
+                  <TextField
+                    label="Classification"
+                    value={form.employee_classification}
+                    onChange={(v) => set({ employee_classification: v })}
+                    id="od-class"
+                    size="md"
+                  />
+                )}
               </FieldGrid>
             </div>
           ),

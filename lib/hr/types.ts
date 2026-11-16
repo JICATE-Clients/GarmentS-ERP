@@ -917,8 +917,14 @@ export type StaffLanguageInput = z.infer<typeof staffLanguageInput>;
 export type PersonInput = z.infer<typeof personInput>;
 
 /** Staff add nothing of their own — `monthly_salary` is derived (0551). */
-export const staffInput = personInput;
-export type StaffInput = PersonInput;
+/**
+ * The ID No, typed by the operator (user 2026-11-16, as workers since
+ * 2026-11-11). Optional HERE because `lib/data-io` parses a spreadsheet with
+ * this schema and `hr_assign_person_code` fills a row that brings none; the
+ * screen's door requires it (`personCodeProblem` in masters-actions.ts).
+ */
+export const staffInput = personInput.extend({ code: capsTextNullable() });
+export type StaffInput = z.infer<typeof staffInput>;
 
 // `workerInput` MUST FOLLOW `personInput`: it extends it, and a `const` is
 // not hoisted — declared above, it read as used-before-assigned.
