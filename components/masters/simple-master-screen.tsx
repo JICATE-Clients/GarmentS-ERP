@@ -88,8 +88,8 @@ export type SimpleField = {
   /** Auto-generated / derived value — omit from Tab order (tabIndex=-1) so Tab
    *  skips it. Field stays clickable/editable. Global rule for auto fields. */
   skipTab?: boolean;
-  /** Value a NEW row opens with (default "" / false). */
-  initial?: string;
+  /** Value a NEW row opens with (default "" / false). A checkbox may open ticked. */
+  initial?: string | boolean;
 };
 
 export type SimpleValues = Record<string, string | boolean>;

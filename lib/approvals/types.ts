@@ -62,6 +62,14 @@ export interface ApprovalStep {
 
   /** Additionally demand a permission key from whoever acts. */
   required_permission?: string | null;
+  /**
+   * 0854: role holders and named users must hold Approve on this screen to get
+   * the step (Users & Access decides who approves). Stamped on save by
+   * `withApproveScreen` (approve-screen.ts) — never set by hand. NULL = no
+   * screen known, the pre-0854 answer. Resolver results are never narrowed.
+   */
+  approve_module?: string | null;
+  approve_screen_key?: string | null;
   /** Default false. Blocking self-approval in the DB is the point. */
   allow_self_approve?: boolean;
 

@@ -38,6 +38,34 @@ export interface HubCardSpec {
   icon?: LucideIcon;
   /** Tint behind that mark. Omitted, the card keeps the house `primary`. */
   tone?: HubIconTone;
+  /**
+   * A card that opens ANOTHER hub (Master Data ▸ Geo) names the screens under
+   * it; the card shows only when the user may open at least one of them. A
+   * screen card needs nothing — its own `href` is asked. See `HubPage`.
+   */
+  screens?: string[];
+}
+
+/**
+ * THE CARDS THE USER MAY OPEN — nothing else is drawn (client 2026-11-16:
+ * "unaccessed menu items should not be visible at all"). A card used to show
+ * for every screen in the registry and, clicked, bounced to the dashboard's
+ * "You don't have permission … Ask an administrator" banner. Same question
+ * the sidebar asks (`canViewHref` = the screen's View, 0658), so a hub and the
+ * sidebar can never disagree. A card with no href (`todo`) stays: it is not a
+ * door, and its dashed tile says so.
+ */
+async function openableCards(cards: HubCardSpec[]): Promise<HubCardSpec[]> {
+  const keep = await Promise.all(
+    cards.map(async (c) => {
+      if (c.screens) {
+        for (const h of c.screens) if (await canViewHref(h)) return true;
+        return false;
+      }
+      return c.href ? canViewHref(c.href) : true;
+    }),
+  );
+  return cards.filter((_, i) => keep[i]);
 }
 
 /**
@@ -55,11 +83,11 @@ export interface HubCardSpec {
  * `/masters/[submodule]/page.tsx` came to render the same grid twice, with
  * `/masters/materials` drifting into a third copy that no longer matched either.
  *
- * It carries NO permission gate: a caller supplying its own cards is by
- * definition not reading `module` from the registry, so it owns that check.
- * `GroupHub` below still gates, from the same entry as its cards.
+ * The PAGE gate stays the caller's (it knows the module). The CARD gate is
+ * here: every card is filtered to what the user may open (`openableCards`),
+ * so no caller can forget it — before 2026-11-16 none of the seven did.
  */
-export function HubPage({
+export async function HubPage({
   breadcrumb,
   title,
   description,
@@ -101,6 +129,7 @@ export function HubPage({
   /** See the prop's own note. `GroupHub`/`ModuleHub` only. */
   hideCards?: boolean;
 }) {
+  const shown = hideCards ? [] : await openableCards(cards);
   return (
     <div className="space-y-4">
       {breadcrumb && (
@@ -129,7 +158,7 @@ export function HubPage({
           is the only route their children have. */}
       {!hideCards && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {cards.map((c) => (
+          {shown.map((c) => (
             <HubCard
               key={c.key}
               href={c.href}

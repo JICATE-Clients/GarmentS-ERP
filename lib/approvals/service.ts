@@ -26,6 +26,7 @@
 // below gained an `await`.
 import "server-only";
 import { createClient } from '@/lib/supabase/server';
+import { withApproveScreen } from './approve-screen';
 
 import type {
   ApprovalFlow,
@@ -311,7 +312,8 @@ export async function saveFlow(draft: ApprovalFlowDraft): Promise<ApprovalFlow> 
     // here would fail every flow save rather than being harmlessly ignored.
     location_id: draft.location_id,
     criteria: draft.criteria,
-    steps: draft.steps,
+    // 0854: each step names the screen whose Approve decides who gets it.
+    steps: withApproveScreen(draft.workflow_key, draft.steps),
     priority: draft.priority,
     is_active: draft.is_active,
   };

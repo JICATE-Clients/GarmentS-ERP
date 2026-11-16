@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Combobox } from "@/components/ui/combobox";
+import { buttonClasses } from "@/components/ui/button";
+import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
 
 /** The "every unit, including ones added later" choice in a units list. */
 export const ALL_UNITS = "__all_units__";
@@ -18,26 +18,36 @@ export const ALL_UNITS = "__all_units__";
 
 /** Role chips: ✕ takes one off, "+ Add role" picks one on. */
 export function RoleChips({
-  id,
   roles,
   value,
   onChange,
   readOnly = false,
 }: {
-  /** The picker's id — unique per surface, so focus lands in the right one. */
-  id: string;
+  /** Kept for callers; the menu below needs no id of its own. */
+  id?: string;
   roles: { id: string; name: string; description: string | null }[];
   value: string[];
   onChange: (next: string[]) => void;
   readOnly?: boolean;
 }) {
-  /* "+ Add role" is a BUTTON that opens the picker: placeholders are off app-wide
-     (`SHOW_PLACEHOLDERS`), so an empty picker could never say what it was for —
-     it drew as a blank box (screenshot 4140). */
-  const [adding, setAdding] = useState(false);
-  const [pick, setPick] = useState("");
   const nameOf = (rid: string) => roles.find((r) => r.id === rid)?.name ?? "Unknown role";
-  const offered = roles.filter((r) => !value.includes(r.id));
+
+  /* "+ ADD ROLE" STAYS A BUTTON AND OPENS A MENU (user 2026-11-16: "if click
+     that add roles its updates as dropdown — better UI concept for adding
+     roles"). It used to TURN INTO a picker box, which then sat there blank —
+     one job drawn as two controls. Now the button never changes; the roles
+     open in a menu beside it, each with its description, a tick on the ones
+     held, and a click adds or takes one off. The chips stay the only list of
+     what they hold (spec 11-16: assigned roles only). */
+  const items: DropdownItem[] = roles.map((r) => {
+    const held = value.includes(r.id);
+    return {
+      label: r.name,
+      hint: r.description ?? undefined,
+      checked: held,
+      onClick: () => onChange(held ? value.filter((x) => x !== r.id) : [...value, r.id]),
+    };
+  });
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -57,36 +67,21 @@ export function RoleChips({
           )}
         </span>
       ))}
-      {!readOnly && offered.length > 0 &&
-        (adding ? (
-          <div className="w-56">
-            {/* Picking IS adding — no second "Assign" button (screenshot 4139). */}
-            <Combobox
-              id={id}
-              options={offered.map((r) => ({ value: r.id, label: r.name, sublabel: r.description ?? undefined }))}
-              value={pick}
-              onChange={(v) => {
-                if (v && !value.includes(v)) onChange([...value, v]);
-                setPick("");
-                setAdding(false);
-              }}
-            />
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setAdding(true);
-              // The picker mounts on this click; put the cursor in it.
-              requestAnimationFrame(() => document.getElementById(id)?.focus());
-            }}
-          >
-            <Plus className="h-4 w-4" aria-hidden />
-            Add role
-          </Button>
-        ))}
+      {!readOnly && roles.length > 0 && (
+        <DropdownMenu
+          label="Add role"
+          align="left"
+          menuWidth={256}
+          items={items}
+          triggerClassName={buttonClasses({ variant: "outline", size: "sm", className: "gap-1" })}
+          trigger={
+            <>
+              <Plus className="h-4 w-4" aria-hidden />
+              Add role
+            </>
+          }
+        />
+      )}
     </div>
   );
 }
@@ -141,9 +136,9 @@ export function UnitChips({
             </span>
           ))}
       </div>
-      <p className={`text-xs ${none ? "text-danger" : "text-muted-foreground"}`}>
-        {none ? "Tick at least one — with no unit they see no data." : "The units they may switch to in the top bar."}
-      </p>
+      {/* Only the warning — the "units they may switch to in the top bar" hint
+          was removed (user 2026-11-16: "this message no need"). */}
+      {none && <p className="text-xs text-danger">Tick at least one — with no unit they see no data.</p>}
     </div>
   );
 }

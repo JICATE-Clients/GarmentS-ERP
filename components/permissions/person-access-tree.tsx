@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { PermissionTree } from "@/components/permissions/permission-tree";
 import type { CatalogModule } from "@/lib/permissions/screen-catalog";
 import type { PermissionTree as Tree } from "@/lib/permissions/effective";
@@ -24,10 +25,23 @@ import {
  * BLOCK (0840), anything else ticked is an EXTRA. So the stored shape, and the
  * "Changes for this person" words, are exactly what they were.
  *
- * `scope = "role"` shows only the screens the role(s) give (plus anything the
- * person already holds, so it can be taken away) and refuses to switch on a
- * cell beyond the role; `"all"` offers every module, for access the client
- * asks for on top of the role.
+ * THREE VIEWS, IN THIS ORDER (user 2026-11-16, screenshot 4210: "roles as
+ * first, then has value, then … second tab"):
+ *
+ * `scope = "role"` (the default) shows only the screens the role(s) give (plus
+ * anything the person already holds, so it can be taken away) and refuses to
+ * switch on a cell beyond the role.
+ *
+ * `scope = "mine"` lists only the MODULES the person can open
+ * today (user 2026-11-16, screenshot 4205: "instead of all modules … the
+ * modules that user has only there"). A broad job role (ALL) with most of it
+ * taken away used to open on every module; now it opens on what they hold.
+ * The list is PINNED when the view opens, so unticking a module's last screen
+ * does not make the module vanish under the cursor.
+ *
+ * NO "ALL MODULES" VIEW (user 2026-11-16: "all modules no need, remove it").
+ * It was the way to give a module the role does not; access beyond a role now
+ * means picking a role that gives it.
  */
 export function PersonAccessTree({
   catalog,
@@ -47,19 +61,26 @@ export function PersonAccessTree({
   tree: Tree;
   /** Role cells removed for them — only those a picked role gives. */
   blocks: ScreenBlock[];
-  scope: "role" | "all";
+  scope: "role" | "mine";
   readOnly?: boolean;
   onChange: (next: { extras: Tree; blocks: ScreenBlock[] }) => void;
 }) {
   const model = personModel(roleTrees, tree, blocks);
   const effective = effectiveTree(model.has, offered);
+  // Pinned at mount — the caller keys this component by scope, so each switch
+  // into "Their modules" re-reads what they hold.
+  const [held] = useState(
+    () => new Set(catalogWithin(catalog, offered, model.has).map((cm) => cm.key)),
+  );
   const shown =
-    scope === "role" ? catalogWithin(catalog, offered, (sc, a) => model.roleHas(sc, a) || model.has(sc, a)) : catalog;
+    scope === "mine"
+      ? catalog.filter((cm) => held.has(cm.key))
+      : catalogWithin(catalog, offered, (sc, a) => model.roleHas(sc, a) || model.has(sc, a));
 
   if (shown.length === 0)
     return (
       <p className="rounded-lg border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">
-        This role opens no module yet — switch to All modules to give access on request.
+        {scope === "mine" ? "They can open no module yet." : "This role opens no module yet — pick another job role."}
       </p>
     );
 
@@ -71,8 +92,9 @@ export function PersonAccessTree({
       value={effective}
       readOnly={readOnly}
       onChange={(next) => {
+        // "Role's modules" never switches on a cell the role does not give.
         const changes = treeDiff(effective, next, offered).filter(
-          (c) => scope === "all" || !c.on || model.roleHas(c.sc, c.a),
+          (c) => scope !== "role" || !c.on || model.roleHas(c.sc, c.a),
         );
         if (changes.length === 0) return;
         const res = applyPersonCells(roleTrees, tree, blocks, changes);

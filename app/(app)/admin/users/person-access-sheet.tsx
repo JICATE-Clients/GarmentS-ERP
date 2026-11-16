@@ -3,7 +3,6 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -14,14 +13,12 @@ import { useUnsavedGuard } from "@/lib/reload-guard";
 import { menuCatalog } from "@/lib/permissions/screen-catalog";
 import { treeHas, type PermissionTree as Tree } from "@/lib/permissions/effective";
 import {
-  EXCEPTION_LIMIT,
-  changesInWords,
-  effectiveTree,
   personChanges,
   personModel,
 } from "@/lib/permissions/levels";
-import { saveRoleAccess, saveUserAccess } from "@/lib/permissions/actions";
-import { setLoginActive } from "@/lib/users/actions";
+import { approveScreenOf } from "@/lib/approvals/approve-screen";
+import { WORKFLOWS, type WorkflowKey } from "@/lib/approvals/workflows";
+import { saveUserAccess } from "@/lib/permissions/actions";
 import type { AccessLocation, AccessUser, ScreenBlock } from "@/lib/permissions/service";
 import type { Action, Module } from "@/lib/auth/types";
 import { assignRole, removeRole } from "@/app/(app)/admin/actions";
@@ -32,7 +29,7 @@ import type { RoleOption, UserRoleEntry, ProfileRow } from "./page";
  * https://claude.ai/artifact/JopxLF22KNdjwGEjYzMQFt).
  *
  * LEFT: who they are and their login — email, roles, units, resend the
- * sign-in mail, switch the login off. RIGHT: what they can open, one row per
+ * sign-in mail. RIGHT: what they can open, one row per
  * sidebar module, the module rail + screen grid (`PersonAccessTree`); only
  * Custom opens the screen boxes.
  *
@@ -41,13 +38,11 @@ import type { RoleOption, UserRoleEntry, ProfileRow } from "./page";
  * grants). The control turns a module level into exactly those, so a role
  * keeps routing approvals and alerts to them.
  *
- * EXCEPTIONS STAY RARE (D3). Past `EXCEPTION_LIMIT` modules differing from the
- * role, the page says the role is wrong for them and offers "Save as a new
- * role": their access as it stands becomes a role, they get it instead, and
- * their exceptions are cleared. That is the "ALL minus 13 modules = Pulse only"
- * case that produced 1,306 blocks for one person.
+ * The D3 "N modules differ — Save as a new role" box was removed (user
+ * 2026-11-16: "this section no need"); the editor opens on Their modules
+ * instead, so a broad role with most of it taken away reads plainly.
  *
- * Nothing is stored until Save (or Save as a new role); Cancel drops it all.
+ * Nothing is stored until Save; Cancel drops it all.
  * Mount with a `key` per person: state seeds from props once.
  */
 export function PersonAccessSheet({
@@ -63,6 +58,7 @@ export function PersonAccessSheet({
   roleTrees,
   locations,
   offered,
+  approvalWorkflows,
   canEdit,
   meId,
   onInvite,
@@ -80,6 +76,8 @@ export function PersonAccessSheet({
   roleTrees: Record<string, Tree>;
   locations: AccessLocation[];
   offered: Partial<Record<Module, Action[]>>;
+  /** 0854: approval types the Approve tick decides (page.tsx). */
+  approvalWorkflows: string[];
   canEdit: boolean;
   meId: string;
   /** Opens the invite sheet for this person (send / resend the sign-in mail). */
@@ -102,9 +100,8 @@ export function PersonAccessSheet({
   const [active, setActive] = useState(access?.access?.is_active ?? true);
   const [tree, setTree] = useState<Tree>(access?.tree ?? {});
   const [blocks, setBlocks] = useState<ScreenBlock[]>(access?.blocks ?? []);
-  const [newRoleName, setNewRoleName] = useState("");
-  const [keepExceptions, setKeepExceptions] = useState(false);
-  /* Role's modules by default; All modules adds what the client asks for beyond it. */
+  /* Role's modules first (user 2026-11-16, screenshot 4210), then Their
+     modules. No All modules (user 2026-11-16). */
   const [scope, setScope] = useState<ModuleScope>("role");
 
   const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -117,15 +114,25 @@ export function PersonAccessSheet({
   const dirty = rolesDirty || unitsDirty || extrasDirty;
   useUnsavedGuard(isPending || (open && dirty));
 
-  const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? "Unknown role";
   const noUnit = !units.includes(ALL_UNITS) && units.length === 0;
 
   const pickedTrees = roleIds.map((id) => roleTrees[id] ?? {});
   /* Blocks only mean something on a cell a role they hold gives. */
   const liveBlocks = blocks.filter((b) => pickedTrees.some((t) => treeHas(t, { key: b.screen, module: b.module as Module }, b.action)));
-  const model = personModel(pickedTrees, tree, liveBlocks);
   const changes = personChanges(pickedTrees, tree, liveBlocks, offered);
-  const tooMany = changes.total > EXCEPTION_LIMIT && roleIds.length > 0;
+  /* WHAT LANDS IN THEIR MY APPROVALS (0854, user 2026-11-16: one screen decides
+     who approves). An approval type is theirs when they hold Approve on its
+     screen — read live from the draft, so ticking Approve shows it here before
+     Save. Only types routed by role / named people: a reporting-manager step
+     ignores ticks, so naming it would mislead. */
+  const model = personModel(pickedTrees, tree, liveBlocks);
+  const approvalsTheyGet = approvalWorkflows
+    .filter((k) => {
+      const sc = approveScreenOf(k);
+      return !!sc && model.has({ key: sc.key, module: sc.module }, "approve");
+    })
+    .map((k) => WORKFLOWS[k as WorkflowKey]?.label ?? k)
+    .sort();
 
   function save() {
     if (access && !superAdmin && active && noUnit) {
@@ -156,56 +163,6 @@ export function PersonAccessSheet({
       }
       success(`Access saved for ${name}`);
       onClose();
-      router.refresh();
-    });
-  }
-
-  /** D3: their access as it stands becomes a role; they hold it instead; exceptions cleared. */
-  function saveAsRole() {
-    const roleTitle = newRoleName.trim();
-    if (!roleTitle) {
-      document.getElementById("pa-new-role")?.focus();
-      return;
-    }
-    if (!profile || !access) return;
-    if (noUnit) {
-      toastError("Unit is required — tick at least one unit.");
-      return;
-    }
-    start(async () => {
-      const made = await saveRoleAccess({
-        name: roleTitle,
-        description: `Made from ${name}'s access`,
-        tree: effectiveTree(model.has, offered),
-      });
-      if (!made.ok) return toastError(made.error);
-      const given = await assignRole(profile.id, made.roleId, null);
-      if (!given.ok) return toastError(given.error);
-      for (const ur of userRoles) {
-        const r = await removeRole(ur.id);
-        if (!r.ok) return toastError(r.error);
-      }
-      const res = await saveUserAccess({
-        email: access.email,
-        active: true,
-        note: access.access?.note ?? null,
-        tree: {},
-        locations: unitsPayload(units),
-        blocks: [],
-      });
-      if (!res.ok) return toastError(res.error);
-      success(`${roleTitle} created and given to ${name}. Their exceptions are cleared.`);
-      onClose();
-      router.refresh();
-    });
-  }
-
-  function switchLogin(on: boolean) {
-    if (!profile) return;
-    start(async () => {
-      const res = await setLoginActive(profile.id, on);
-      if (!res.ok) return toastError(res.error);
-      success(on ? "Login switched on." : "Login switched off — they can no longer sign in.");
       router.refresh();
     });
   }
@@ -282,16 +239,9 @@ export function PersonAccessSheet({
                   {profile ? "Resend sign-in mail" : "Invite — send sign-in mail"}
                 </button>
               )}
-              {profile && (
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => switchLogin(!profile.is_active)}
-                  className={`underline-offset-2 hover:underline ${profile.is_active ? "text-danger" : "text-primary"}`}
-                >
-                  {profile.is_active ? "Switch login off" : "Switch login on"}
-                </button>
-              )}
+              {/* NO "Switch login off / on" HERE (user 2026-11-16: "already we
+                  have active inactive, why this duplicated, remove it"). The
+                  listing's Login switch is the one place, Invited rows included. */}
             </div>
           )}
         </aside>
@@ -305,67 +255,43 @@ export function PersonAccessSheet({
               <p className="text-sm text-muted-foreground">Changes for one person need an email in HR &amp; Payroll ▸ People ▸ Staff. Their role still applies.</p>
             )}
 
-            {tooMany && !keepExceptions && profile && access && !locked ? (
-              <div className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm">
-                <p>
-                  <span className="font-medium text-danger">
-                    {changes.total} modules differ from {roleIds.map(roleName).join(", ")}.
-                  </span>{" "}
-                  <span className="text-muted-foreground">That usually means the role is wrong for them. Save what they have as a role of its own:</span>
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="w-56">
-                    <Input id="pa-new-role" aria-label="New role name" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} />
-                  </div>
-                  <Button type="button" variant="outline" size="md" disabled={isPending} onClick={saveAsRole}>
-                    Save as a new role
-                  </Button>
-                  <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => setKeepExceptions(true)}>
-                    Keep as exceptions
-                  </button>
-                </div>
-              </div>
-            ) : changes.total > 0 ? (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                <span className="text-muted-foreground">Changed for this person:</span>
-                <span className="font-medium text-foreground">{changesInWords(changes).join(" · ")}</span>
-                {!locked && access && (
-                  <button
-                    type="button"
-                    className="text-primary underline-offset-2 hover:underline"
-                    onClick={() => {
-                      setTree({});
-                      setBlocks([]);
-                    }}
-                  >
-                    Back to the role only
-                  </button>
+            {/* NO SUMMARY LINE HERE (user 2026-11-16): neither the "N modules
+                differ — Save as a new role" box nor "Changed for this person: …
+                · Back to the role only". The tree below is the whole answer. */}
+            {access && (
+              <p className="text-sm">
+                <span className="text-muted-foreground">My Approvals: </span>
+                {approvalsTheyGet.length ? (
+                  <span className="text-foreground">{approvalsTheyGet.join(" · ")}</span>
+                ) : (
+                  <span className="text-muted-foreground">none — tick Approve on a screen to send its approvals here</span>
                 )}
-              </div>
-            ) : null}
+              </p>
+            )}
 
-            {/* ROLE'S MODULES FIRST, ANY MODULE ON REQUEST (user 2026-11-14). The
-                list opens on what the chosen job role(s) give ("role access only");
-                "All modules" offers every module, because access is also given
-                on the client's request ("we need to give access based on client
-                request"). An added module reads "Added for this person". */}
+            {/* ROLE'S MODULES · THEIR MODULES (user 2026-11-16, screenshot 4210:
+                "roles as first, then has value … second tab"). Opens on what the
+                job role gives; Their modules is only what this person can open
+                today. "All modules" was removed the same day ("no need"). */}
             {!locked && access && (roleIds.length > 0 || changes.total > 0) && <ToggleGroup<ModuleScope>
                 label="Modules shown"
                 value={scope}
                 onChange={setScope}
                 options={[
                   { value: "role", label: "Role's modules" },
-                  { value: "all", label: "All modules" },
+                  { value: "mine", label: "Their modules" },
                 ]}
               />}
-            {scope === "role" && roleIds.length === 0 && changes.total === 0 ? (
+            {roleIds.length === 0 && changes.total === 0 ? (
               <p className="rounded-lg border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">
                 {profile
-                  ? "Pick a job role on the left, or switch to All modules to give access on request."
+                  ? "Pick a job role on the left."
                   : "No job role yet — it is given with the invite."}
               </p>
             ) : (
             <PersonAccessTree
+              // Re-pins "Their modules" when the view or the picked role changes.
+              key={`${scope}|${roleIds.join(",")}`}
               catalog={catalog}
               offered={offered}
               roleTrees={pickedTrees}
@@ -387,4 +313,4 @@ export function PersonAccessSheet({
   );
 }
 
-type ModuleScope = "role" | "all";
+type ModuleScope = "role" | "mine";
