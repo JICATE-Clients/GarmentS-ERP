@@ -1,5 +1,5 @@
 import { requirePermission, can } from "@/lib/auth/server";
-import { listStaff, getLocations } from "@/lib/hr/masters-service";
+import { listStaff, listStaffCodes, getLocations } from "@/lib/hr/masters-service";
 import { listDepartments } from "@/lib/masters/department-service";
 import { listDivisions } from "@/lib/masters/division-service";
 import { listEmployeeCategories } from "@/lib/masters/employee-category-service";
@@ -29,6 +29,7 @@ export default async function StaffPage() {
 
   const [
     staff,
+    takenCodes,
     locations,
     departments,
     divisions,
@@ -43,6 +44,7 @@ export default async function StaffPage() {
     heads,
   ] = await Promise.all([
     listStaff(),
+    listStaffCodes(),
     getLocations(),
     listDepartments(),
     listDivisions(),
@@ -91,6 +93,7 @@ export default async function StaffPage() {
     <PersonClient
       kind="staff"
       rows={staff}
+      takenCodes={takenCodes}
       locations={locations}
       departments={opt(departments, (d) => d.name ?? d.short_name)}
       divisions={opt(divisions, (d) => d.division_name)}

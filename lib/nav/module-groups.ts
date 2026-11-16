@@ -1410,6 +1410,9 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // Client 2026-11-02 — the legacy register of the same name: every
           // punch of the day as Time 1, Time 2, … Read-only, from `punches`.
           { href: "/hr/movement-register", label: "Daily Movement Register", description: "Every punch of the day, in order, per person" },
+          // User 2026-11-16: the month's FINAL attendance per person — working
+          // days, present, OD, leave, LOP — with HR's day-by-day corrections (0848).
+          { href: "/hr/attendance-correction", label: "Attendance Correction", description: "The month's final attendance per person, with corrections" },
           { href: "/hr/piece-records", label: "Piece Records", description: "Piece-rate output per worker" },
           // Leave & Encashment REMOVED (user 2026-11-03: "remove leave &
           // encashment from time and attendance"). Time Off below does the

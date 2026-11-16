@@ -74,16 +74,18 @@ function missingPhoto(data: { photo_url?: string | null }): Result | null {
 
 /**
  * THE ID NO IS UNIQUE ACROSS EVERY UNIT, AND RLS ONLY SHOWS ONE. `workers.code`
- * is a table-wide unique key while `workers_read` is scoped to the current
- * location, so the operator's own client cannot see a clash with another unit.
- * The privileged client asks the question and returns only yes or no.
+ * and `staff.code` are table-wide unique keys while the read policies are
+ * scoped to the current location, so the operator's own client cannot see a
+ * clash with another unit. The privileged client asks the question and returns
+ * only yes or no.
  */
-async function workerCodeProblem(
+async function personCodeProblem(
+  table: "workers" | "staff",
   code: string | null | undefined,
   excludeId?: string,
 ): Promise<Result | null> {
   if (!code?.trim()) return { ok: false, error: "ID No is required." };
-  const dup = await checkDuplicateName(createAdminClient(), "workers", code, {
+  const dup = await checkDuplicateName(createAdminClient(), table, code, {
     nameColumn: "code",
     excludeId,
     label: "ID No",
@@ -92,11 +94,11 @@ async function workerCodeProblem(
 }
 
 /** Two operators saving one ID at once: the guard passed, the unique key did not. */
-function workerSaveError(
+function personSaveError(
   error: { code?: string; message: string },
   code: string | null | undefined,
 ): Result {
-  return error.code === "23505" && error.message.includes("workers_code_key")
+  return error.code === "23505" && /(workers|staff)_code_key/.test(error.message)
     ? { ok: false, error: `"${code}" already exists. Use a different ID No.` }
     : { ok: false, error: error.message };
 }
@@ -112,7 +114,7 @@ export async function createWorker(
   }
   const noPhoto = missingPhoto(parsed.data);
   if (noPhoto) return noPhoto;
-  const badCode = await workerCodeProblem(parsed.data.code);
+  const badCode = await personCodeProblem("workers", parsed.data.code);
   if (badCode) return badCode;
   const supabase = await createClient();
   const { data: row, error } = await supabase
@@ -120,7 +122,7 @@ export async function createWorker(
     .insert(withoutBlankLocation(parsed.data))
     .select("id")
     .single();
-  if (error) return workerSaveError(error, parsed.data.code);
+  if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "worker", row.id, children);
     if (childErr) return { ok: false, error: childErr };
@@ -141,14 +143,14 @@ export async function updateWorker(
   }
   const noPhoto = missingPhoto(parsed.data);
   if (noPhoto) return noPhoto;
-  const badCode = await workerCodeProblem(parsed.data.code, id);
+  const badCode = await personCodeProblem("workers", parsed.data.code, id);
   if (badCode) return badCode;
   const supabase = await createClient();
   const { error } = await supabase
     .from("workers")
     .update(withoutBlankLocation(parsed.data))
     .eq("id", id);
-  if (error) return workerSaveError(error, parsed.data.code);
+  if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "worker", id, children);
     if (childErr) return { ok: false, error: childErr };
@@ -276,13 +278,15 @@ export async function createStaff(
   }
   const noPhoto = missingPhoto(parsed.data);
   if (noPhoto) return noPhoto;
+  const badCode = await personCodeProblem("staff", parsed.data.code);
+  if (badCode) return badCode;
   const supabase = await createClient();
   const { data: row, error } = await supabase
     .from("staff")
     .insert(withoutBlankLocation(parsed.data))
     .select("id")
     .single();
-  if (error) return { ok: false, error: error.message };
+  if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "staff", row.id, children);
     if (childErr) return { ok: false, error: childErr };
@@ -305,12 +309,14 @@ export async function updateStaff(
   }
   const noPhoto = missingPhoto(parsed.data);
   if (noPhoto) return noPhoto;
+  const badCode = await personCodeProblem("staff", parsed.data.code, id);
+  if (badCode) return badCode;
   const supabase = await createClient();
   const { error } = await supabase
     .from("staff")
     .update(withoutBlankLocation(parsed.data))
     .eq("id", id);
-  if (error) return { ok: false, error: error.message };
+  if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "staff", id, children);
     if (childErr) return { ok: false, error: childErr };
