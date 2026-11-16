@@ -1115,14 +1115,22 @@ export function ConversationList({
                       const shut = !searching && !!folded[s.key];
                       const long = !searching && !shut && items.length > SECTION_PEEK;
                       const open = !!expanded[s.key];
-                      let visible = shut ? [] : long && !open ? items.slice(0, SECTION_PEEK) : items;
-                      const current = items.find((c) => c.id === activeId);
-                      if (current && !visible.includes(current)) visible = [...visible, current];
+                      // The open chat joins the peek IN ITS OWN PLACE (user 2026-11-16,
+                      // screenshot: General was tacked on under "developers", out of
+                      // order). And "Show all" is drawn only while it would show
+                      // something more — with 4 rows and the 4th open, all 4 were
+                      // already on screen and the button opened nothing.
+                      const visible = shut
+                        ? items.filter((c) => c.id === activeId)
+                        : long && !open
+                          ? items.filter((c, i) => i < SECTION_PEEK || c.id === activeId)
+                          : items;
                       if (visible.length === 0) return null;
+                      const hidden = items.length - visible.length;
                       return (
                         <>
                           <ul>{visible.map((c) => row(c, true))}</ul>
-                          {long && (
+                          {long && (open || hidden > 0) && (
                             // button-shape: exempt -- a list row ("Show all"), drawn like the chat rows above it
                             <button
                               type="button"
@@ -1135,7 +1143,7 @@ export function ConversationList({
                               ) : (
                                 <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                               )}
-                              {open ? "Show fewer" : "Show all"}
+                              {open ? "Show fewer" : `Show all (${hidden} more)`}
                             </button>
                           )}
                         </>
