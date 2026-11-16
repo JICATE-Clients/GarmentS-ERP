@@ -16,6 +16,7 @@
  *
  * `npx --yes tsx scripts/check-sample-fabric-fill.mts`
  */
+import { declaredFabricItem, seedFabricItemOk } from "@/lib/orders/fabric-bom/component-map";
 import { sampleFabricBomFill, stepStages, type FillContext, type FillEntry, type StyleSampleFabrics } from "@/lib/orders/sample-link/fabric-bom-fill";
 
 let failed = 0;
@@ -110,7 +111,7 @@ eq("2b an entry with figures keeps its Size Wise", p2.entries[0]?.size_wise, und
 
 // ── 3c. Unknown size name ──
 const p3 = sampleFabricBomFill([entry({ key: "e1" })], sample([fabric({ weights: [{ ...body, size_name: "3XL" }] })]), ctx());
-eq("3c a size the order does not sell is reported", p3.notes.some((n) => n.includes("3XL not on this style's order")), true);
+eq("3c a size the order does not sell is reported", p3.notes.some((n) => n.includes("3XL on the sample is not on this order")), true);
 
 // ── 4. No double allocation ──
 const p4 = sampleFabricBomFill(
@@ -123,7 +124,7 @@ eq("4a a panel on another entry is left there", p4.entries[0]?.panels, [{ coordi
 // ── 5. No entry for the structure ──
 const p5 = sampleFabricBomFill([entry({ key: "e1" })], sample([fabric({ structure_id: RIB, structure_name: "RIB", weights: [ribW] })]), ctx());
 eq("5a nothing invented", [p5.entries.length, p5.routes.length], [0, 0]);
-eq("5b the reason is said", p5.notes[0], "SMP/1: RIB — no RIB fabric on this style's Manual yet; name the fabric on Components first");
+eq("5b the reason is said, short, without the sample's name", p5.notes[0], "RIB: pick its fabric on the Components tab, then fill again");
 
 // ── 6. The route ──
 const proc = (process_id: string) => ({ process_id, name: process_id });
@@ -138,7 +139,7 @@ eq("6a knitting priced as a rate becomes Step 1; stages pinned where the master 
   { process_id: "compact", stage_id: "dyed" },
   { process_id: "wash", stage_id: "dyed" },
 ]);
-eq("6b the process loss is said, never split into steps", p6.notes.some((n) => n.includes("Process loss 8%")), true);
+eq("6b the process loss is said, never split into steps", p6.notes.some((n) => n.startsWith("Loss % (SINGLE JERSEY): the sample has 8% for the whole route")), true);
 const p6b = sampleFabricBomFill(
   [entry({ key: "e1" })],
   sample([fabric({ processes: [proc("dye")] })]),
@@ -147,6 +148,25 @@ const p6b = sampleFabricBomFill(
 eq("6c an operator's route stands, silently", [p6b.routes.length, p6b.notes.length], [0, 0]);
 eq("6d an unclassified first step has no Stage to inherit", stepStages(["wash", "dye"], ctx().stagesOf), [null, "dyed"]);
 eq("6e a bought roll gets no knitting step", sampleFabricBomFill([entry({ key: "e1" })], sample([fabric({ is_direct: true, knitting_rated: true, processes: [proc("dye")] })]), ctx()).routes[0]?.steps.map((s) => s.process_id), ["dye"]);
+
+eq("6f a yarn mix needs nothing doing, so it is not said", sampleFabricBomFill([entry({ key: "e1" })], sample([fabric({ yarns: [{ item_id: "y", name: "30S", mix_pct: 100 }] })]), ctx()).notes, []);
+eq("6g the sample is named once, for the heading", p5.sampleLabels, ["SMP/1"]);
+
+// ── 7. The cloth the order names, onto a seeded line (2026-11-16) ──
+const decls = [
+  { style_ref_no: "ST1", coordinate_id: TOP, component_id: "body", fabric_category_id: SJ, item_id: "fab-sj" },
+  { style_ref_no: "ST1", coordinate_id: TOP, component_id: "neck", fabric_category_id: RIB, item_id: "fab-rib" },
+  { style_ref_no: "ST1", coordinate_id: null, component_id: "cuff", fabric_category_id: RIB, item_id: "fab-rib2" },
+];
+eq("7a the panel's own declaration names the cloth", declaredFabricItem(decls, "st1", SJ, TOP, "body"), "fab-sj");
+eq("7b another structure's item is never taken", declaredFabricItem(decls, "ST1", SJ, TOP, "neck"), null);
+eq("7c a part-less structure with two cloths is no answer", declaredFabricItem(decls, "ST1", RIB, null, null), null);
+const fabs = [
+  { id: "fab-sj", category_id: SJ },
+  { id: "fab-rib", category_id: RIB, inactive: true },
+];
+eq("7d an active fabric of the line's structure is taken", seedFabricItemOk("fab-sj", SJ, fabs), true);
+eq("7e an inactive one, or one of another structure, is ignored", [seedFabricItemOk("fab-rib", RIB, fabs), seedFabricItemOk("fab-sj", RIB, fabs)], [false, false]);
 
 if (failed) {
   console.error(`\ncheck:sample-fabric-fill — ${failed} failed`);

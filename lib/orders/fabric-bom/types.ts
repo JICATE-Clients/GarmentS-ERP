@@ -1101,6 +1101,11 @@ export type OrderFabricSeedRow = {
   item_sub_type: string | null;
   gsm: number | null;
   gsm_tolerance: number | null;
+  /** The FABRIC ITEM the Style declares for this panel, when exactly one
+   *  (`declaredFabricItem`, 2026-11-16). The seed uses it only on a line with no
+   *  fabric yet, and only an active fabric of the line's structure
+   *  (`seedFabricItemOk`). Optional so older callers compile. */
+  item_id?: string | null;
 };
 
 /**

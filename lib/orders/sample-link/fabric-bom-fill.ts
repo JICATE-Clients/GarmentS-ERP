@@ -29,7 +29,7 @@
  *                    fabric whose route is EMPTY; each step's Stage only where
  *                    the Process master pins it (`stepStages`)
  *
- * ## WHAT DOES NOT, AND WHY (each one is said in the screen's message)
+ * ## WHAT DOES NOT, AND WHY (said in the screen's "Check these" note where the operator has something to do)
  *
  *   - A NEW ENTRY. A Manual entry is a FABRIC (an item), and the costing names
  *     only a structure (0698: a costing is priced before the cloth exists).
@@ -42,7 +42,8 @@
  *   - The fabric's Process Loss %. It is ONE figure for the whole route; the
  *     route holds a loss per step, and splitting it would be inventing them.
  *   - Yarn composition. The Fabric BOM derives its yarns from the FABRIC
- *     master's composition; it has no composition of its own to fill.
+ *     master's composition; it has no composition of its own to fill, and
+ *     nothing needs doing — so it is not said either.
  *   - Rates. The Order Budget takes the sample's rates itself (`rates.ts`).
  *   - Requirements and yarn purchase quantities — derived; the BOM's own
  *     recalculation makes them from what is filled here.
@@ -143,8 +144,14 @@ export type FabricFillPlan = {
   unstaged: number;
   /** Entries that already held every figure the costing has. */
   kept: number;
-  /** "Not filled: …" — each with its reason. */
+  /**
+   * "Check these" — one short line per thing left for the operator, each naming
+   * its fabric and what to do. NOT an error: the fill worked; these are the
+   * parts a sample cannot answer. The sample is named once, in `sampleLabels`.
+   */
   notes: string[];
+  /** The samples the fill read ("SMP/26-27/0042 · CST/26-27/0007 r2"), for the heading. */
+  sampleLabels: string[];
 };
 
 // ---------------------------------------------------------------------------
@@ -201,7 +208,7 @@ export function sampleFabricBomFill(
   samples: readonly StyleSampleFabrics[],
   ctx: FillContext,
 ): FabricFillPlan {
-  const plan: FabricFillPlan = { entries: [], routes: [], unstaged: 0, kept: 0, notes: [] };
+  const plan: FabricFillPlan = { entries: [], routes: [], unstaged: 0, kept: 0, notes: [], sampleLabels: [] };
   const used = new Set<string>();
   const routed = new Set<string>();
   const said = new Set<string>();
@@ -213,15 +220,16 @@ export function sampleFabricBomFill(
   };
 
   for (const s of samples) {
+    if (!plan.sampleLabels.includes(s.label)) plan.sampleLabels.push(s.label);
     for (const f of s.fabrics) {
-      const what = `${s.label}: ${f.structure_name ?? "a fabric"}${f.quality.trim() ? ` (${f.quality.trim()})` : ""}`;
+      const what = f.structure_name ?? "A fabric";
       if (!f.structure_id) {
-        note(`${s.label}: a fabric with no structure on the costing`);
+        note("A fabric with no structure on the sample: name its structure on the sample costing");
         continue;
       }
       const mine = entries.filter((e) => ctx.sameStyle(e.style_ref_no, s.style_ref_no) && e.structure_id === f.structure_id);
       if (mine.length === 0) {
-        note(`${what} — no ${f.structure_name ?? "such"} fabric on this style's Manual yet; name the fabric on Components first`);
+        note(`${what}: pick its fabric on the Components tab, then fill again`);
         continue;
       }
 
@@ -242,7 +250,7 @@ export function sampleFabricBomFill(
           }
         }
         if (!best) {
-          note(`${what} — every entry of this structure already covers other panels; add one for these and fill again`);
+          note(`${what}: add an entry for the other panels, then fill again`);
           continue;
         }
         used.add(best.key);
@@ -255,11 +263,11 @@ export function sampleFabricBomFill(
       const items = [...new Set(mine.map((e) => e.item_id).filter((v): v is string => !!v))];
       const ids = f.processes.map((p) => p.process_id).filter((v): v is string => !!v);
       const unnamed = f.processes.filter((p) => !p.process_id && p.name.trim());
-      if (unnamed.length) note(`${what} — ${unnamed.map((p) => p.name.trim()).join(", ")}: not on the Process master, not added to the route`);
+      if (unnamed.length) note(`${what}: add ${unnamed.map((p) => p.name.trim()).join(", ")} to the route by hand (not on the Process master)`);
       if (!f.is_direct && f.knitting_rated && !ids.some((id) => ctx.isKnitting(id)) && ctx.knittingProcessId) {
         ids.unshift(ctx.knittingProcessId);
       }
-      if (f.is_direct) note(`${what} — bought as a finished roll on the costing; state its purchase step on Fabric Process`);
+      if (f.is_direct) note(`${what}: bought as a finished roll; add its purchase step on Fabric Process`);
       if (ids.length) {
         const stages = stepStages(ids, ctx.stagesOf);
         for (const item of items) {
@@ -268,7 +276,7 @@ export function sampleFabricBomFill(
           const why = ctx.routeBlocked(item);
           if (why === "has_steps") continue; // the operator's route stands
           if (why) {
-            note(`${what} — route not filled: ${why}`);
+            note(`${what}: route not filled, ${why}`);
             continue;
           }
           plan.routes.push({ item_id: item, steps: ids.map((process_id, i) => ({ process_id, stage_id: stages[i] })) });
@@ -276,11 +284,10 @@ export function sampleFabricBomFill(
         }
       }
       if (f.process_loss_pct != null && f.process_loss_pct > 0) {
-        note(`${what} — Process loss ${f.process_loss_pct}% is one figure for the whole route; enter each step's Loss % on Fabric Process`);
+        note(`Loss % (${what}): the sample has ${f.process_loss_pct}% for the whole route; enter each step's loss on Fabric Process`);
       }
-      if (f.yarns.some((y) => y.item_id || y.name.trim())) {
-        note(`${what} — yarn mix (${f.yarns.map((y) => `${y.name.trim() || "yarn"}${y.mix_pct != null ? ` ${y.mix_pct}%` : ""}`).join(", ")}): the BOM reads yarns from the fabric master's composition`);
-      }
+      /* The yarn mix needs nothing doing: the BOM reads its yarns from the fabric
+         item's own composition (user 2026-11-16: not a line to show). */
     }
   }
   return plan;
@@ -299,7 +306,10 @@ function entryPatch(
 
   if (e.panels.length === 0 && g.panels.length > 0) {
     const free = g.panels.filter((p) => !ctx.panelTakenElsewhere(e.key, styleRef, p));
-    if (free.length < g.panels.length) note(`${what} — ${g.panels.length - free.length} component(s) already on another entry, left there`);
+    if (free.length < g.panels.length) {
+      const n = g.panels.length - free.length;
+      note(`${what}: ${n} component${n === 1 ? " is" : "s are"} already on another entry, left there`);
+    }
     if (free.length) patch.panels = free;
   }
 
@@ -308,7 +318,7 @@ function entryPatch(
   const every = g.weights.filter((w) => !w.size_name);
   const named = g.weights.filter((w) => w.size_name);
   const unknown = [...new Set(named.map((w) => up(w.size_name)).filter((n) => !byLabel.has(n)))];
-  if (unknown.length) note(`${what} — size${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")} not on this style's order`);
+  if (unknown.length) note(`${what}: size${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")} on the sample ${unknown.length === 1 ? "is" : "are"} not on this order, left out`);
 
   // The figure for each order size: its own line, else the every-size line.
   const figure = new Map<string, SampleFabricWeight>();
