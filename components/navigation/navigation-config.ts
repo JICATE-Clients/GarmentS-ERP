@@ -129,7 +129,16 @@ export function navLabel(user: NavUser, pathname: string, label: string): string
  *  is not a screen and answers true; its children decide whether it shows. */
 export function screenVisible(user: NavUser, href: string): boolean {
   const screen = screenOfPath(href);
-  if (!screen) return true;
+  if (!screen) {
+    // A Master Data sub-module row (/masters/geo) is a hub, not a screen, and
+    // the sidebar stops at it — so it shows only when something inside is the
+    // user's to open, the same rule its hub card follows (HubPage, 2026-11-16).
+    const sub = /^\/masters\/([^/]+)$/.exec(href)?.[1];
+    if (sub && SUBMODULES.some((s) => s.slug === sub)) {
+      return mastersEntityLinks(sub).some((e) => screenVisible(user, e.href));
+    }
+    return true;
+  }
   return hasPermission(user, screen.module, "view", screen);
 }
 

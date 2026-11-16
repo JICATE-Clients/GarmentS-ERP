@@ -72,6 +72,10 @@ function DeliveryNote({ result, onClose }: { result: Delivery; onClose: () => vo
 }
 
 type UserTab = "all" | "not_invited" | "invited" | "active" | "attention";
+
+/** Where this person's HR record (and so their email) is kept. */
+const hrPlace = (r: UserRow) =>
+  r.kind === "worker" ? "HR & Payroll ▸ People ▸ Workers" : "HR & Payroll ▸ People ▸ Staff";
 const USER_TABS: { value: UserTab; label: string }[] = [
   { value: "all", label: "All" },
   { value: "not_invited", label: "Not invited" },
@@ -104,6 +108,9 @@ export default function UsersClient({
     offered: Partial<Record<Module, Action[]>>;
     /** Each role's tree by role id — the editor's "Can open" summary. */
     roleTrees: Record<string, PermissionTreeT>;
+    /** 0854: approval types whose active flow routes by role or named people —
+     *  the ones the Approve tick decides. */
+    approvalWorkflows: string[];
   };
   canEdit: boolean;
   /** `?user=<email>` — an old User Permissions link opens that person's editor. */
@@ -241,9 +248,15 @@ export default function UsersClient({
   const facets = useFacetFilter(rows, facetGroups);
   const [search, setSearch] = useState("");
   const q = search.trim().toLowerCase();
+  /* STAFF | WORKERS FIRST (user 2026-11-16, screenshot 4216: "set the tabs
+     staff and worker at top … and filter the user clearly"). One kind of
+     person at a time; the status tabs, their counts, search and Filters all
+     answer inside it. Logins with no HR record (admin accounts) sit under Staff. */
+  const [kind, setKind] = useState<UserRow["kind"]>("staff");
+  const ofKind = rows.filter((r) => r.kind === kind);
   /* The list with search + Filters applied and the box's own word left off —
      what the box counts over, so each figure is what clicking it would show. */
-  const base = rows.filter((r) => facets.matches(r) && (!q || userSearchText(r, userRoles).includes(q)));
+  const base = ofKind.filter((r) => facets.matches(r) && (!q || userSearchText(r, userRoles).includes(q)));
   /* STATUS TABS (plan approved 2026-11-14, screen A) replace the Pending ·
      Updated box: where each person is in getting access, and who needs a look.
      A switched-off login shows under All (the Filters drawer's Status finds it). */
@@ -281,8 +294,8 @@ export default function UsersClient({
      made quietly where they have none (a role hangs off one). */
   const giveWhy = (r: UserRow): string | null => {
     if (r.profile?.is_super_admin) return "super admin, already has every screen and unit";
-    if (!r.email) return "no email in HR & Payroll \u25b8 People \u25b8 Staff, so no login can be made";
-    if (!r.profile && !r.staffId) return "not in HR & Payroll \u25b8 People \u25b8 Staff";
+    if (!r.email) return `no email in ${hrPlace(r)}, so no login can be made`;
+    if (!r.profile && !r.staffId && !r.workerId) return `not in ${hrPlace(r)}`;
     return null;
   };
   const bulkGive = () => {
@@ -301,9 +314,9 @@ export default function UsersClient({
   /** Why the mail icon cannot run on this row, or null when it can. */
   function mailBlocked(r: UserRow): string | null {
     const p = r.profile;
-    if (!r.email) return "Add an email for this person in HR & Payroll ▸ People ▸ Staff first.";
+    if (!r.email) return `Add an email for this person in ${hrPlace(r)} first.`;
     // A login is made from a staff row; an email-only access row has none.
-    if (!p && !r.staffId) return "Not in HR & Payroll ▸ People ▸ Staff — add them there to invite them.";
+    if (!p && !r.staffId && !r.workerId) return "Not in HR & Payroll ▸ People ▸ Staff — add them there to invite them.";
     if (p?.is_super_admin) return "Super admin — no welcome mail to send.";
     if (p && !p.is_active) return "Login is switched off — switch it on first.";
     return null;
@@ -388,15 +401,17 @@ export default function UsersClient({
          in the cell IS the on/off switch (the listing's StatusToggle, AGENTS.md
          "Active leads the form" ▸ Not the listing). Before, an "Active" pill
          sat beside an "Active" switch. A switched-off login shows the switch
-         off, whatever stage it reached. Switching off an Invited login is on
-         the person's editor ("Switch login off"). */
+         off, whatever stage it reached. AN INVITED LOGIN HAS THE SWITCH TOO,
+         beside its "Invited" word (user 2026-11-16): the editor's "Switch login
+         off" link duplicated this cell and was removed, and it had been the only
+         way to stop an invite nobody had used yet. */
       header: "Login",
-      className: "w-[8.5rem]",
+      // Room for the switch AND the "Invited" word beside it.
+      className: "w-[10rem]",
       cell: (r) => {
         const p = r.profile;
         if (!p) return <StatusPill tone="neutral" className="whitespace-nowrap">Not invited</StatusPill>;
-        if (p.is_active && p.must_change_password)
-          return <StatusPill tone="warning" className="whitespace-nowrap">Invited</StatusPill>;
+        const invited = p.is_active && p.must_change_password;
         const why = statusBlocked(p);
         const toggle = (
           <StatusToggle
@@ -406,12 +421,20 @@ export default function UsersClient({
             onChange={(active) => setStatus(p, active)}
           />
         );
-        return why ? (
+        const held = why ? (
           <Tooltip label={why} touch>
             {toggle}
           </Tooltip>
         ) : (
           toggle
+        );
+        return invited ? (
+          <span className="inline-flex items-center gap-2">
+            {held}
+            <StatusPill tone="warning" className="whitespace-nowrap">Invited</StatusPill>
+          </span>
+        ) : (
+          held
         );
       },
     },
@@ -446,7 +469,7 @@ export default function UsersClient({
               name={r.name}
               icon={Pencil}
               disabledReason={
-                !p && !r.email ? "Add an email for this person in HR & Payroll ▸ People ▸ Staff first." : null
+                !p && !r.email ? `Add an email for this person in ${hrPlace(r)} first.` : null
               }
               onClick={() => openEditor(r)}
             />
@@ -479,6 +502,20 @@ export default function UsersClient({
     <div className="space-y-4">
       {delivery && <DeliveryNote result={delivery} onClose={() => setDelivery(null)} />}
 
+      <ToggleGroup<UserRow["kind"]>
+        label="People"
+        role="tablist"
+        value={kind}
+        onChange={(k) => {
+          setKind(k);
+          sel.clear();
+        }}
+        options={[
+          { value: "staff", label: "Staff", count: rows.filter((r) => r.kind === "staff").length },
+          { value: "worker", label: "Workers", count: rows.filter((r) => r.kind === "worker").length },
+        ]}
+      />
+
       <FilterBar
         search={search}
         onSearch={setSearch}
@@ -495,7 +532,7 @@ export default function UsersClient({
             options={USER_TABS.map((t) => ({ value: t.value, label: t.label, count: base.filter(tabOf[t.value]).length }))}
           />
         }
-        right={`${filtered.length} of ${rows.length}`}
+        right={`${filtered.length} of ${ofKind.length}`}
       />
 
       {/* NO SUMMARY STRIP (user 2026-11-13: "remove it i think no need this").
@@ -528,7 +565,13 @@ export default function UsersClient({
         selectedKeys={sel.selectedKeys}
         onToggle={sel.toggle}
         onToggleAll={() => sel.toggleAll(filtered.map((r) => r.key))}
-        empty={rows.length ? "No one matches these filters." : "No active staff in HR & Payroll ▸ People ▸ Staff."}
+        empty={
+          ofKind.length
+            ? "No one matches these filters."
+            : kind === "worker"
+              ? "No active workers in HR & Payroll ▸ People ▸ Workers."
+              : "No active staff in HR & Payroll ▸ People ▸ Staff."
+        }
       />
 
       {invite && (
@@ -569,6 +612,7 @@ export default function UsersClient({
           roleTrees={access.roleTrees}
           locations={access.locations}
           offered={access.offered}
+          approvalWorkflows={access.approvalWorkflows}
           canEdit={canEdit}
           meId={meId}
           onInvite={

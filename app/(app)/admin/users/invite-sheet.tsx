@@ -51,8 +51,8 @@ const STEPS: { n: Step; word: string }[] = [
  * screenshot 4178: "this area needs to allow edit the user give module access").
  * D4 had made it a read-only "Can open" line; that is reversed for a single
  * invite. It is the person editor's list, SCOPED TO THE CHOSEN ROLE(S) — so it
- * opens on the role's modules, and "All modules" adds any other on the client's
- * request — it still starts from the role, never from ALL with 1,306 boxes to
+ * opens on the role's modules, then Their modules ("All modules" removed
+ * 2026-11-16) — it still starts from the role, never from ALL with 1,306 boxes to
  * untick (D4's real point). A bulk invite keeps
  * the read-only summary: one person's exceptions are not a batch decision.
  *
@@ -113,7 +113,7 @@ export function InviteSheet({
   const singleAccess = single ? accessOf(single) : null;
   const [tree, setTree] = useState<Tree>(() => singleAccess?.tree ?? {});
   const [blocks, setBlocks] = useState<ScreenBlock[]>(() => singleAccess?.blocks ?? []);
-  /* Role's modules by default; All modules adds what the client asks for beyond it. */
+  /* Role's modules by default, then Their modules (user 2026-11-16). */
   const [scope, setScope] = useState<ModuleScope>("role");
   useUnsavedGuard(isPending);
 
@@ -168,7 +168,7 @@ export function InviteSheet({
         };
         const a = accessOf(r);
         if (!a) {
-          fail("no email in HR & Payroll ▸ People ▸ Staff");
+          fail(`no email in HR & Payroll ▸ People ▸ ${r.kind === "worker" ? "Workers" : "Staff"}`);
           continue;
         }
 
@@ -201,11 +201,11 @@ export function InviteSheet({
         let userId = r.profile?.id ?? null;
         const isNew = !userId;
         if (!userId) {
-          if (!r.staffId) {
+          if (!r.staffId && !r.workerId) {
             fail("not in HR & Payroll ▸ People ▸ Staff, so no login can be made");
             continue;
           }
-          const made = await createUserFromStaff({ staffId: r.staffId });
+          const made = await createUserFromStaff({ staffId: r.staffId, workerId: r.workerId });
           if (!made.ok || !made.userId) {
             fail(made.ok ? "the login was made but its id did not come back — reload and try again" : made.error);
             continue;
@@ -460,11 +460,13 @@ export function InviteSheet({
                 onChange={setScope}
                 options={[
                   { value: "role", label: "Role's modules" },
-                  { value: "all", label: "All modules" },
+                  { value: "mine", label: "Their modules" },
                 ]}
               />
                   </div>
                   <PersonAccessTree
+                    // Re-pins "Their modules" when the view or the picked role changes.
+                    key={`${scope}|${roleIds.join(",")}`}
                     catalog={catalog}
                     offered={offered}
                     roleTrees={picked}
@@ -491,4 +493,4 @@ export function InviteSheet({
   );
 }
 
-type ModuleScope = "role" | "all";
+type ModuleScope = "role" | "mine";

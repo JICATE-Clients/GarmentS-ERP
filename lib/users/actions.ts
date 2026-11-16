@@ -117,7 +117,9 @@ async function inviteMissing(
 }
 
 export async function createUserFromStaff(input: {
-  staffId: string;
+  /** One of the two: the HR Staff row, or (2026-11-16) the HR Workers row. */
+  staffId?: string | null;
+  workerId?: string | null;
   locationId?: string | null;
   /**
    * REFUSED since 2026-11-13: a brand-new login holds no role, so mailing it
@@ -134,18 +136,23 @@ export async function createUserFromStaff(input: {
   // Service role, after the permission check above: `staff_read` would also
   // demand hr_payroll:view and the current unit (see app/(app)/admin/users/page.tsx).
   const admin = createAdminClient();
+  const isWorker = !input.staffId && !!input.workerId;
+  const place = isWorker ? "HR & Payroll ▸ People ▸ Workers" : "HR & Payroll ▸ People ▸ Staff";
+  const who = isWorker ? "This worker" : "This staff member";
+  const personId = input.staffId || input.workerId;
+  if (!personId) return { ok: false, error: "No HR record to make a login from." };
   const { data: row, error: rowErr } = await admin
-    .from("staff")
+    .from(isWorker ? "workers" : "staff")
     .select("id, code, name, email, is_active, blocked, location_id")
-    .eq("id", input.staffId)
+    .eq("id", personId)
     .maybeSingle();
   if (rowErr) return { ok: false, error: rowErr.message };
   const e = row as { id: string; code: string | null; name: string | null; email: string | null; is_active: boolean | null; blocked: boolean | null; location_id: string | null } | null;
-  if (!e) return { ok: false, error: "That staff member no longer exists." };
-  if (e.is_active === false || e.blocked) return { ok: false, error: `${e.name ?? "This staff member"} is inactive in HR & Payroll ▸ People ▸ Staff.` };
+  if (!e) return { ok: false, error: `${who} no longer exists.` };
+  if (e.is_active === false || e.blocked) return { ok: false, error: `${e.name ?? who} is inactive in ${place}.` };
   const email = (e.email ?? "").trim().toLowerCase();
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { ok: false, error: `${e.name ?? "This staff member"} has no valid email in HR & Payroll ▸ People ▸ Staff — add it there first.` };
+    return { ok: false, error: `${e.name ?? who} has no valid email in ${place} — add it there first.` };
   }
 
   const { data: existing } = await admin
@@ -186,7 +193,7 @@ export async function createUserFromStaff(input: {
     action: "user.created",
     entityType: "profile",
     entityId: authData.user.id,
-    metadata: { email, staff_id: e.id, emailed: delivery.emailed },
+    metadata: { email, [isWorker ? "worker_id" : "staff_id"]: e.id, emailed: delivery.emailed },
   });
   revalidatePath("/admin/users");
   revalidatePath("/admin/access-control");
