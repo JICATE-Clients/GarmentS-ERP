@@ -32,12 +32,13 @@ import {
  * anything the person already holds, so it can be taken away) and refuses to
  * switch on a cell beyond the role.
  *
- * `scope = "mine"` lists only the MODULES the person can open
- * today (user 2026-11-16, screenshot 4205: "instead of all modules … the
- * modules that user has only there"). A broad job role (ALL) with most of it
- * taken away used to open on every module; now it opens on what they hold.
- * The list is PINNED when the view opens, so unticking a module's last screen
- * does not make the module vanish under the cursor.
+ * `scope = "mine"` lists only what the person can open today — the modules,
+ * and inside each only the PAGES they hold (user 2026-11-16: "only selected
+ * modules … it shows unticked pages; show the ticked pages and access only").
+ * A broad job role (ALL) with most of it taken away used to open on every
+ * module and every page; now it opens on what they hold. The list is PINNED
+ * when the view opens, so unticking a page does not make it vanish under the
+ * cursor — it stays, unticked, until the view is opened again.
  *
  * NO "ALL MODULES" VIEW (user 2026-11-16: "all modules no need, remove it").
  * It was the way to give a module the role does not; access beyond a role now
@@ -67,14 +68,19 @@ export function PersonAccessTree({
 }) {
   const model = personModel(roleTrees, tree, blocks);
   const effective = effectiveTree(model.has, offered);
-  // Pinned at mount — the caller keys this component by scope, so each switch
-  // into "Their modules" re-reads what they hold.
+  // The PAGES they hold, pinned at mount — the caller keys this component by
+  // scope and role, so each switch into "Their modules" re-reads them.
   const [held] = useState(
-    () => new Set(catalogWithin(catalog, offered, model.has).map((cm) => cm.key)),
+    () =>
+      new Set(
+        catalogWithin(catalog, offered, model.has).flatMap((cm) =>
+          cm.submodules.flatMap((s) => s.screens.map((sc) => sc.key)),
+        ),
+      ),
   );
   const shown =
     scope === "mine"
-      ? catalog.filter((cm) => held.has(cm.key))
+      ? catalogWithin(catalog, offered, (sc) => held.has(sc.key))
       : catalogWithin(catalog, offered, (sc, a) => model.roleHas(sc, a) || model.has(sc, a));
 
   if (shown.length === 0)
