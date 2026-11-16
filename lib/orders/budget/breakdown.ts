@@ -64,6 +64,13 @@ const BUCKET_OF_CATEGORY: Record<GeneralCategoryKey, BreakdownBucketKey> = {
   other: "cmt_overheads",
 };
 
+/** The chart bucket a cost source rolls into — the same map the budget's own
+ *  breakdown uses, so a sample split by source sums into the SAME buckets. */
+export function bucketOfSource(source: CostSource): BreakdownBucketKey {
+  return BUCKET_OF_SOURCE[source];
+}
+export type { CostSource };
+
 export const BREAKDOWN_BUCKETS: readonly { key: BreakdownBucketKey; label: string }[] = [
   { key: "fabric", label: "Fabric" },
   { key: "process", label: "Process" },
@@ -211,14 +218,15 @@ export function perPiece(amount: Fig, qty: Fig | null | undefined): Fig {
 }
 
 export type VarianceRow = {
-  key: BreakdownBucketKey | "total" | "margin";
+  key: BreakdownBucketKey | "total" | "selling" | "margin";
   label: string;
   /** ₹ per piece (margin: % of sales). */
   v0: Fig;
   now: Fig;
   /** now − v0, or why there is none. */
   delta: Fig;
-  kind: "cost" | "total" | "margin";
+  /** "price" and "margin" read the other way round from a cost: up is good. */
+  kind: "cost" | "total" | "price" | "margin";
 };
 
 /**
@@ -254,6 +262,11 @@ export function varianceRows(
   const tWas = perPiece(sum(v0), v0Qty);
   const tNow = perPiece(sum(now), nowQty);
   rows.push({ key: "total", label: "Total unit cost", v0: tWas, now: tNow, delta: diff(tWas, tNow), kind: "total" });
+  // The selling price per piece sold (spec 2026-11-16, Sample Quote vs Order
+  // Budget) — gross sales over the same quantity as the costs above it.
+  const sWas = perPiece(v0.sales, v0Qty);
+  const sNow = perPiece(now.sales, nowQty);
+  rows.push({ key: "selling", label: "Selling price", v0: sWas, now: sNow, delta: diff(sWas, sNow), kind: "price" });
   rows.push({
     key: "margin",
     label: "Net profit margin",
@@ -263,4 +276,39 @@ export function varianceRows(
     kind: "margin",
   });
   return rows;
+}
+
+// ---------------------------------------------------------------------------
+// The SAMPLE QUOTE as a baseline (spec 2026-11-16, "Sample Quote vs Order
+// Budget") — the same matrix, with the approved sample costing on the left.
+// ---------------------------------------------------------------------------
+
+/**
+ * A sample's figures, already ₹ PER PIECE, as a breakdown — so the MD's matrix
+ * is `varianceRows(toSampleBreakdown(s), current, 1, orderQty)`: quantity 1
+ * because the sample side is per piece already, the budget side divided by its
+ * order quantity exactly as against V0.
+ *
+ * Sales is the selling price per piece, so every bucket's % reads as the
+ * budget's own "% of Gross Sales". Profit is what the selling price leaves over
+ * the four buckets; the margin is the one the caller worked out
+ * (`blendSampleBaselines`) — never a second computation here that could
+ * disagree with it.
+ */
+export function toSampleBreakdown(s: {
+  perPiece: Record<BreakdownBucketKey, number>;
+  selling: Fig;
+  marginPct: Fig;
+}): BudgetBreakdown {
+  const parts = BREAKDOWN_BUCKETS.map((b) => ({ bucket: b.key, amount: s.perPiece[b.key] as Fig }));
+  const buckets = bucketsOf(parts, s.selling);
+  let cost = 0;
+  for (const b of buckets) cost = money(cost + (b.amount as number));
+  return {
+    sales: s.selling,
+    buckets,
+    income: 0,
+    profit: isRefusal(s.selling) ? s.selling : money(s.selling - cost),
+    profitPct: s.marginPct,
+  };
 }

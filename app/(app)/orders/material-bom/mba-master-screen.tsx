@@ -18,6 +18,7 @@ import {
   ChevronDown,
   Layers,
   CalendarClock,
+  Sparkles,
 } from "lucide-react";
 import { TrimTaSection } from "@/components/orders/trim-ta/trim-ta-section";
 import { Button } from "@/components/ui/button";
@@ -169,6 +170,9 @@ import {
 } from "@/lib/uom/convert";
 import { resolveLinePack } from "@/lib/orders/material-bom/pack-resolve";
 import { uomPatchForMaterial } from "@/lib/orders/material-bom/uom-prefill";
+import { sampleBomFill } from "@/lib/orders/sample-link/bom-fill";
+import { isInactive } from "@/lib/masters/inactive";
+import { loadOrderSampleTrims } from "@/lib/orders/sample-link/trims-actions";
 
 type Perms = { canCreate: boolean; canEdit: boolean; canDelete: boolean };
 
@@ -1505,6 +1509,8 @@ export function MbaMasterScreen({
 
   const shellRef = useRef<MasterFullScreenHandle>(null);
   const keySeq = useRef(0);
+  /** Which "Fill from Approved Sample" answer is current (late ones dropped). */
+  const sampleFillSeq = useRef(0);
   const newKey = () => `k${keySeq.current++}`;
 
   /**
@@ -3030,6 +3036,8 @@ export function MbaMasterScreen({
   const pickOrder = (id: string | null) => {
     set({ garment_order_id: id });
     pullOrder(id);
+    // A new BOM with nothing on it yet fills from the order's approved sample.
+    if (!editId) autoFillFromSample(id, items);
   };
 
   // ---------------- OPENING ----------------
@@ -3038,13 +3046,16 @@ export function MbaMasterScreen({
     setEditId(null);
     setAmendmentNo(null);
     setForm({ ...BLANK, amend_date: today(), garment_order_id: orderId ?? null });
-    setItems([blankItem(newKey())]);
+    const seed = [blankItem(newKey())];
+    setItems(seed);
     setProcs([blankProc(newKey())]);
     // A new document has sent nothing anywhere.
     setPendingCopy(null);
     setDirty(false);
     setMode("edit");
     pullOrder(orderId ?? null);
+    sampleFillSeq.current++;
+    autoFillFromSample(orderId, seed);
   }
 
   function openEdit(r: MaterialBomAmendment) {
@@ -3055,8 +3066,7 @@ export function MbaMasterScreen({
       amend_date: r.amend_date ?? today(),
       remarks: r.remarks ?? "",
     });
-    setItems(
-      r.items.map((c) => ({
+    const loaded: ItemRow[] = r.items.map((c) => ({
         key: newKey(),
         category_id: c.category_id,
         type: c.type ?? "",
@@ -3124,8 +3134,8 @@ export function MbaMasterScreen({
         // does not select them must read as "no overrides", never crash the
         // editor open.
         slices: c.slices ?? [],
-      })),
-    );
+      }));
+    setItems(loaded);
     setProcs(
       r.processes.map((p) => ({
         key: newKey(),
@@ -3152,6 +3162,8 @@ export function MbaMasterScreen({
     setDirty(false);
     setMode("edit");
     pullOrder(r.garment_order_id);
+    sampleFillSeq.current++;
+    autoFillFromSample(r.garment_order_id, loaded);
   }
 
   /** Open the BOM this order already has, or start one for it. The dashboard row
@@ -3289,6 +3301,134 @@ export function MbaMasterScreen({
       else applyCopy(next);
     });
   }
+
+  // ---------------- FILL FROM APPROVED SAMPLE (spec 2026-11-16) ----------------
+
+  /**
+   * The order's style lines name the approved sample costing they were quoted
+   * from (0850); its trims become lines here — blank cells only, nothing saved
+   * until Save. `sampleBomFill` is the rule; this applies it with the same
+   * per-material defaults a hand pick gets (category, units, excess).
+   */
+  function fillFromSample(opts?: { orderId?: string | null; base?: readonly ItemRow[]; auto?: boolean }) {
+    const orderId = opts?.orderId ?? form.garment_order_id;
+    if (!orderId) return;
+    const auto = !!opts?.auto;
+    const base = opts?.base ?? items;
+    /* A late answer for a BOM the operator has since left is dropped. */
+    const seq = ++sampleFillSeq.current;
+    start(async () => {
+      const res = await loadOrderSampleTrims(orderId);
+      if (seq !== sampleFillSeq.current) return;
+      if (!res.ok) {
+        // On open this is a convenience: a failure (0850 not applied, no
+        // permission) is logged, never a toast on every BOM opened.
+        if (auto) console.warn(res.error);
+        else toastError(res.error);
+        return;
+      }
+      if (res.samples.length === 0) {
+        if (!auto) {
+          toastError("No style on this order is linked to an approved sample costing — link one on Order Entry ▸ Style");
+        }
+        return;
+      }
+      const material = (id: string) => data.items.find((m) => m.id === id);
+      const plan = sampleBomFill(
+        base.map((r) => ({
+          key: r.key,
+          item_id: r.item_id,
+          style_ref_no: r.style_ref_no,
+          no_of_items: r.no_of_items,
+          per_pieces: r.per_pieces,
+          specification: r.specification,
+        })),
+        res.samples,
+        res.orderStyles,
+        (id) => !!material(id) && !isInactive(material(id)!),
+        (id) =>
+          material(id)?.name ??
+          res.samples.flatMap((x) => x.trims).find((t) => t.item_id === id && t.description)?.description ??
+          "A costing trim",
+      );
+      /* WHAT THE ITEM MASTER GIVES, exactly as a hand pick of the material:
+         category, units (`uomPatchForMaterial`), Excess % from the category.
+         Type and Supply Type keep `blankItem`'s defaults. */
+      const added: ItemRow[] = plan.add.map((a) => {
+        const m = material(a.item_id);
+        const row = blankItem(newKey());
+        const category_id = m?.category_id ?? null;
+        const excess = categoryExcess(category_id);
+        return {
+          ...row,
+          category_id,
+          item_id: a.item_id,
+          style_ref_no: a.style_ref_no,
+          specification: a.specification,
+          // A Direct trim: both blank, held mandatory, typed by the operator.
+          no_of_items: a.no_of_items,
+          per_pieces: a.no_of_items ? "1" : "",
+          ...(excess != null ? { excess_pct: String(excess) } : {}),
+          ...uomPatchForMaterial(row, a.item_id, uomOptionsFor(a.item_id, null).map((u) => u.id), data.conversions),
+        };
+      });
+      const patches = new Map(plan.patch.map((p) => [p.key, p] as const));
+      if (added.length || patches.size) {
+        mutItems((xs) => {
+          const kept = xs
+            .map((x) => {
+              const p = patches.get(x.key);
+              if (!p) return x;
+              return {
+                ...x,
+                ...(p.no_of_items ? { no_of_items: p.no_of_items, per_pieces: "1" } : {}),
+                ...(p.specification ? { specification: p.specification } : {}),
+              };
+            })
+            // The seeded blank line makes way for the filled ones.
+            .filter((x) => !(added.length && !x.item_id && !x.category_id));
+          return [...kept, ...added];
+        });
+      }
+      const parts: string[] = [];
+      if (added.length) parts.push(`${added.length} line${added.length === 1 ? "" : "s"} added`);
+      if (patches.size) parts.push(`${patches.size} line${patches.size === 1 ? "" : "s"} filled in`);
+      if (plan.blankConsumption) {
+        parts.push(
+          `${plan.blankConsumption} Direct trim${plan.blankConsumption === 1 ? "" : "s"} added; enter ${plan.blankConsumption === 1 ? "its" : "their"} consumption`,
+        );
+      }
+      if (parts.length === 0 && plan.skipped.length === 0) {
+        if (!auto) success("Every trim on the approved sample is already on this BOM");
+        return;
+      }
+      if (parts.length) {
+        success(
+          `From the approved sample: ${parts.join(" · ")}. Left for you: Attribute, Supply Type / Vendor, Colour, Size, Brand` +
+            (plan.pieces.length ? ` (trims from ${plan.pieces.join(", ")} are combined per material)` : "") +
+            " — check and Save",
+        );
+      }
+      if (plan.skipped.length) {
+        toastError(
+          `Not filled: ${plan.skipped.slice(0, 4).join("; ")}${plan.skipped.length > 4 ? ` and ${plan.skipped.length - 4} more` : ""}`,
+        );
+      }
+    });
+  }
+
+  /**
+   * AUTO-FILL ON OPEN (user 2026-11-16): a BOM that holds no real line yet, for
+   * an order the operator may write, fills from its approved sample as if the
+   * button were pressed. It marks the BOM dirty and says so, because rows WERE
+   * added. A BOM that already has lines is never touched; the button stays.
+   */
+  const autoFillFromSample = (orderId: string | null | undefined, rows: readonly ItemRow[]) => {
+    if (!orderId || rows.some((r) => r.item_id)) return;
+    const locked = !!orderLocks[orderId] && !areaOverride(overrideState, "material_bom", raiseFor[orderId]);
+    if (locked || !(perms.canEdit || perms.canCreate)) return;
+    fillFromSample({ orderId, base: rows, auto: true });
+  };
 
   // ---------------- SAVE ----------------
 
@@ -7201,6 +7341,21 @@ export function MbaMasterScreen({
                 <Copy className="h-4 w-4" aria-hidden />
                 Copy from…
               </Button>
+              {/* FILL FROM APPROVED SAMPLE (spec 2026-11-16) — the linked sample
+                  costing's trims, blank cells only; nothing saved until Save. */}
+              {form.garment_order_id && (!lockMessage || bomOverride) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fillFromSample()}
+                  disabled={isPending}
+                  title="Add the approved sample costing's trims to this BOM — blank cells only"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden />
+                  Fill from Approved Sample
+                </Button>
+              )}
             </div>
           ),
         }}

@@ -666,6 +666,9 @@ export async function seedAmendmentFromOrder(
       style_ref_no: r.style_ref_no ?? r.style_no ?? null,
       style_id: master?.id ?? null,
       approved_sample_id: master?.approved_sample_id ?? null,
+      /* NULL (0850): a legacy order was never based on a sample costing, and
+         inventing the link would be a guess written into the record. */
+      sample_cost_sheet_id: null,
       article_no: master?.article_no ?? null,
       /* ORDER UNIT (0471) — NULL, meaning "not answered", even where a master
          row was matched above. A seeded line is a legacy order being read into

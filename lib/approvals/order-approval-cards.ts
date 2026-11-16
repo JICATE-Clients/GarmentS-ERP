@@ -5,6 +5,11 @@ import { kpisFromJson, type BudgetBaseline, type BudgetKpis } from "@/lib/orders
 import type { Refusal } from "@/lib/orders/budget/totals";
 import { staffNames } from "@/lib/people/order-people";
 import { breakdownOfBudget, type BudgetBreakdownPair } from "./budget-breakdown";
+import { sampleBaselinesForOrders, sampleComparisonForOrders } from "@/lib/orders/sample-link/baseline";
+import type { SampleComparison } from "@/lib/orders/sample-link/baseline-calc";
+import { loadSampleRates } from "@/lib/orders/sample-link/rates-actions";
+import { EMPTY_SAMPLE_RATES } from "@/lib/orders/sample-link/rates";
+import { sampleCausesOf, type SampleCauses } from "./sample-causes";
 
 /**
  * THE MD'S APPROVAL, AS AN ORDER (client 2026-09-29, "MD Approval Screen in
@@ -34,7 +39,9 @@ import { breakdownOfBudget, type BudgetBreakdownPair } from "./budget-breakdown"
  *    (its first frozen baseline), in the same rows;
  * 4. the display names (`creator_names`, SECURITY DEFINER — `profiles` RLS
  *    hides other users' rows).
- * Four round trips for a queue of one or of twenty. The breakdown is pure
+ * Beside 2 + 3, in parallel: the SAMPLE QUOTE baselines
+ * (`sampleBaselinesForOrders` — styles' linked costings, two reads of its own,
+ * spec 2026-11-16). Four round trips on the critical path for a queue of one or of twenty. The breakdown is pure
  * arithmetic over what those returned.
  */
 export type OrderApprovalCard = {
@@ -73,6 +80,12 @@ export type OrderApprovalCard = {
   breakdown: BudgetBreakdownPair;
   /** V0's order quantity (from its frozen KPIs), for V0's figures per piece. */
   v0Qty: number | Refusal | null;
+  /** The buyer-approved SAMPLE QUOTE the order's styles were based on (0850),
+   *  ₹ per piece — or why it cannot be compared. Null = no style links a sample. */
+  sample: SampleComparison | null;
+  /** "Priced above the sample" — the budget lines whose rate is not the
+   *  sample's (`sampleCausesOf`). Null without an ok sample comparison. */
+  sampleCauses: SampleCauses | null;
 };
 
 type Entry = {
@@ -106,7 +119,7 @@ export async function loadOrderApprovalCards(
     styles: Style[] | null;
     merchandiser_id: string | null;
   };
-  const [factsRes, revRes] = await Promise.all([
+  const [factsRes, revRes, samples, rates] = await Promise.all([
     allOrderIds.length
       ? s
           .from("garment_order_amendments")
@@ -122,7 +135,20 @@ export async function loadOrderApprovalCards(
           .in("garment_order_id", allOrderIds)
           .order("reopened_at", { ascending: true })
       : Promise.resolve({ data: [], error: null }),
+    // Never throws — a failed read costs the cards their sample comparison only.
+    sampleBaselinesForOrders(allOrderIds),
+    /* The sample's RATE per budget line (bom-budget's `loadSampleRates`, read
+       as it is) — for "Priced above the sample". Asked about every item and
+       process on the queue's lines in one pass; a failure costs that list only. */
+    allOrderIds.length
+      ? loadSampleRates(allOrderIds, {
+          itemIds: budgets.flatMap((b) => (b.lines ?? []).map((l) => (l as { item_id?: string | null }).item_id ?? "")),
+          processIds: budgets.flatMap((b) => (b.lines ?? []).map((l) => (l as { process_id?: string | null }).process_id ?? "")),
+        }).catch((e: Error) => ({ ok: false as const, error: e.message }))
+      : Promise.resolve({ ok: true as const, index: EMPTY_SAMPLE_RATES }),
   ]);
+  if (!rates.ok) console.error("[approval-cards] sample rates:", rates.error);
+  const rateIndex = rates.ok ? rates.index : EMPTY_SAMPLE_RATES;
   // Enrichment reads: a failure costs the card a fact, never the card.
   if (factsRes.error) console.error("[approval-cards] order facts:", factsRes.error.message);
   if (revRes.error) console.error("[approval-cards] revisions:", revRes.error.message);
@@ -165,6 +191,7 @@ export async function loadOrderApprovalCards(
       const orders = (b.orders ?? []).flatMap((o) => (o.garment_order ? [o.garment_order] : []));
       const orderIds = orderIdsOf(b);
       const kpis = kpisFromJson(b.submitted_summary);
+      const sample = sampleComparisonForOrders(orderIds, samples);
       const open = openOf.get(b.id) ?? null;
       const first = open?.garment_order_id ? (v0Of.get(open.garment_order_id) ?? null) : null;
 
@@ -229,6 +256,10 @@ export async function loadOrderApprovalCards(
         // V0 handed in from the batch read above; no per-card query.
         breakdown: await breakdownOfBudget(b, first),
         v0Qty: open ? (kpisFromJson(((first ?? open.baseline) as BudgetBaseline | null)?.kpis)?.order_qty ?? null) : null,
+        sample,
+        sampleCauses: sample?.ok
+          ? sampleCausesOf((b.lines ?? []) as unknown as Parameters<typeof sampleCausesOf>[0], rateIndex, kpis?.order_qty ?? null)
+          : null,
       };
     }),
   );

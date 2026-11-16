@@ -130,6 +130,15 @@ import {
   pullMergeIsEmpty,
 } from "@/lib/orders/budget/pull-merge";
 import {
+  EMPTY_SAMPLE_RATES,
+  isSampleRate,
+  mergeSampleRates,
+  sampleCmtOpsFor,
+  sampleRateFor,
+  type SampleRateIndex,
+} from "@/lib/orders/sample-link/rates";
+import { loadSampleRates } from "@/lib/orders/sample-link/rates-actions";
+import {
   BUDGET_LINE_BASES,
   budgetStatusText,
   budgetStatusTone,
@@ -776,6 +785,12 @@ export function BudgetScreen({
     });
   };
 
+  /** THE APPROVED SAMPLES' RATES (spec 2026-11-16) for the orders on this
+   *  budget — what a BLANK rate is defaulted from and what the "from sample"
+   *  marker compares against (`lib/orders/sample-link/rates.ts`). Fetched with
+   *  each BOM pull; a late answer for an earlier open is dropped. */
+  const [sampleRates, setSampleRates] = useState<SampleRateIndex>(EMPTY_SAMPLE_RATES);
+
   useUnsavedGuard(dirty || isPending);
   /* OPEN ONE BUDGET FROM A LINK — `?open=<budget id>` (0616, the Amendment
      Entry page's "Open budget"). Above every early return, like every hook. */
@@ -1024,6 +1039,7 @@ export function BudgetScreen({
     setStaleKeys(new Set());
     setSizeWise(new Map());
     driftSeq.current++;
+    setSampleRates(EMPTY_SAMPLE_RATES);
     fetchRateHistory(null);
     amendSeq.current++;
     setAmendScope(null);
@@ -1055,6 +1071,7 @@ export function BudgetScreen({
     setStaleKeys(new Set());
     setSizeWise(new Map());
     driftSeq.current++;
+    setSampleRates(EMPTY_SAMPLE_RATES);
     fetchRateHistory(b.id);
     setDirty(false);
     /* A SAVED DRAFT IS BROUGHT INTO STEP WITH ITS BOMs AS IT OPENS — no button
@@ -1166,6 +1183,18 @@ export function BudgetScreen({
         toastError(res.error);
         return;
       }
+      /* THE SAMPLE'S RATES, asked about the items and processes this pull
+         names. A failure costs the defaults, never the pull (logged). */
+      const refRows = [...pool, ...res.lines];
+      const sr = await loadSampleRates([...ids], {
+        itemIds: refRows.map((l) => l.item_id).filter((v): v is string => !!v),
+        processIds: refRows.map((l) => l.process_id).filter((v): v is string => !!v),
+      });
+      if (seq != null && seq !== driftSeq.current) return;
+      if (!sr.ok) console.warn(sr.error);
+      const sampleIx = sr.ok ? mergeSampleRates(sampleRates, sr.index) : sampleRates;
+      if (sr.ok) setSampleRates(sampleIx);
+
       const scope = new Set(ids);
       const held = pool.filter(
         (c) =>
@@ -1299,8 +1328,41 @@ export function BudgetScreen({
           return next;
         });
       }
-      if (pullMergeIsEmpty(plan)) return;
+      /* BLANK RATES TAKE THE APPROVED SAMPLE'S FIGURE (spec 2026-11-16) — on
+         this pull's orders only, after the merge above so a new or re-unitted
+         line is included. Counted on the same predicate the pass applies. */
+      const sampleFill = (x: CostRow) => {
+        if (!x.garment_order_id || !scope.has(x.garment_order_id)) return null;
+        return samplePatchFor(x, sampleIx);
+      };
+      const predicted = [
+        ...pool.filter(
+          (x) =>
+            !drops.has(x.key) &&
+            !updates.has(x.key) &&
+            !(x.source === "fabric_process" && refits.has(fabricGroupKey(x))),
+        ),
+        ...[...updates].map(([k, u]) => {
+          const x = pool.find((p) => p.key === k);
+          if (!x) return rowOf(k, u);
+          const moved = (x.uom_id || null) !== (u.uom_id ?? null);
+          return { ...rowOf(x.key, u), ...operatorFacts(x), ...(moved ? { rate: "" } : {}), from_bom: true };
+        }),
+        ...[...refits.values()].flat(),
+        ...added,
+      ];
+      const fromSample = predicted.filter((x) => sampleFill(x)).length;
+      if (fromSample > 0) {
+        mutCosts((xs) =>
+          xs.map((x) => {
+            const d = sampleFill(x);
+            return d ? { ...x, ...d } : x;
+          }),
+        );
+      }
+      if (pullMergeIsEmpty(plan) && fromSample === 0) return;
       const parts: string[] = [];
+      if (fromSample > 0) parts.push(`${fromSample} rate${fromSample === 1 ? "" : "s"} from the approved sample`);
       if (added.length) parts.push(`${added.length} added`);
       if (updates.size) parts.push(`${updates.size} updated`);
       if (refits.size) parts.push(`${refits.size} fabric process${refits.size === 1 ? "" : "es"} re-fitted`);
@@ -1382,6 +1444,46 @@ export function BudgetScreen({
     if (!l) return null;
     if (rupeesOnly(r.source, r.is_import) && l.currency_code) return null;
     return l;
+  };
+  /**
+   * THE APPROVED SAMPLE'S RATE FOR A BLANK BOX (spec 2026-11-16) — the rule is
+   * `sampleRateFor`; this is only which boxes may take it: an editable, blank,
+   * non-FOC rate the amendment scope leaves open, and not a CMT line the
+   * planner has broken up (its rate is the breakup's). Never a typed rate,
+   * never a BOM's — those boxes are not blank.
+   */
+  const sampleLineOf = (r: CostRow) => ({
+    source: r.source,
+    garment_order_id: r.garment_order_id,
+    item_id: r.item_id,
+    process_id: r.process_id,
+    style_ref_no: r.style_ref_no,
+    uom_id: r.uom_id,
+    rate_type: r.rate_type,
+  });
+  const sampleOpen = (r: CostRow) =>
+    editable &&
+    !r.is_foc &&
+    r.rate.trim() === "" &&
+    !rateLock(r) &&
+    !(r.source === "cmt" && r.cmt_ops.some((o) => !!o.cmt_process_id || o.rate.trim() !== ""));
+  const sampleDefaultFor = (r: CostRow, ix: SampleRateIndex) => (sampleOpen(r) ? sampleRateFor(sampleLineOf(r), ix) : null);
+  /**
+   * WHAT THE SAMPLE WRITES INTO A BLANK LINE. A CMT line whose sample piece is
+   * priced by CMT operations takes them as its breakup (operation + rate, the
+   * blank end row after them), and its rate follows the breakup's total — the
+   * `setBreakup` rule. Any other line takes the rate alone. Null = nothing.
+   */
+  const samplePatchFor = (r: CostRow, ix: SampleRateIndex): Partial<CostRow> | null => {
+    if (!sampleOpen(r)) return null;
+    const cmt = sampleCmtOpsFor(sampleLineOf(r), ix);
+    if (cmt) {
+      const rows = cmtOpRowsOf(cmt.ops);
+      const total = cmtBreakupTotal(breakupOf(rows));
+      if (typeof total === "number") return { cmt_ops: rows, rate: String(total), currency_code: "", ex_rate: "" };
+    }
+    const d = sampleRateFor(sampleLineOf(r), ix);
+    return d ? { rate: String(d.rate), currency_code: "", ex_rate: "" } : null;
   };
   const applyLastRate = (r: CostRow) => {
     const l = lastRateOf(r);
@@ -2009,7 +2111,42 @@ export function BudgetScreen({
         />
         {errNode(r, "rate")}
         {(() => {
-          const l = lastRateOf(r);
+          /* FROM THE APPROVED SAMPLE (spec 2026-11-16): said while the box
+             holds the sample's figure, and offered while it is blank. */
+          if (r.is_foc) return null;
+          const smp = sampleRateFor(sampleLineOf(r), sampleRates);
+          if (!smp) return null;
+          if (isSampleRate(r.rate, smp)) {
+            return (
+              // truncate-reveal: exempt -- the sample's name is in the span's own title
+              <span
+                className="mt-0.5 block truncate text-right text-[10.5px] leading-tight text-muted-foreground"
+                title={`Rate from the approved sample ${smp.label}`}
+              >
+                from sample · {smp.label}
+              </span>
+            );
+          }
+          const offer = sampleDefaultFor(r, sampleRates);
+          if (!offer) return null;
+          return (
+            <button
+              type="button"
+              tabIndex={-1}
+              // truncate-reveal: exempt -- the whole value is in the button's own title and in the rate box once applied
+              className="mt-0.5 block w-full truncate text-right text-[10.5px] leading-tight text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary"
+              title={`Use ₹ ${fmtNumber(offer.rate)} from the approved sample ${offer.label}`}
+              onClick={() => {
+                const patch = samplePatchFor(r, sampleRates);
+                if (patch) setCost(r.key, patch);
+              }}
+            >
+              sample ₹ {fmtNumber(offer.rate)}
+            </button>
+          );
+        })()}
+        {(() => {
+          const l = sampleDefaultFor(r, sampleRates) ? null : lastRateOf(r);
           if (!l) return null;
           const money = l.currency_code ? `${fmtNumber(l.rate)} ${l.currency_code}` : `₹ ${fmtNumber(l.rate)}`;
           return (
@@ -2805,6 +2942,19 @@ export function BudgetScreen({
   }
 
   const breakupRow = breakupKey ? (costs.find((c) => c.key === breakupKey) ?? null) : null;
+  /** "from sample SMP/…" while a line's breakup is exactly its sample's. */
+  const sampleBreakupLabel = (r: CostRow): string | null => {
+    const s = sampleCmtOpsFor(sampleLineOf(r), sampleRates);
+    if (!s) return null;
+    const key = (ops: { cmt_process_id: string | null; rate: number | null }[]) =>
+      JSON.stringify(
+        ops
+          .filter((o) => o.cmt_process_id)
+          .map((o) => [o.cmt_process_id, o.rate == null ? null : Math.round(o.rate * 10000) / 10000])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      );
+    return key(breakupOf(r.cmt_ops)) === key(s.ops) ? `from sample ${s.label}` : null;
+  };
 
   // ---- Other Expenses / Other Incomes ----------------------------------------
 
@@ -4736,7 +4886,14 @@ export function BudgetScreen({
         origin={breakupOrigin}
         title={
           breakupRow
-            ? ["CMT breakup", breakupRow.style_ref_no ?? breakupRow.description, coordinateName(breakupRow)]
+            ? [
+                "CMT breakup",
+                breakupRow.style_ref_no ?? breakupRow.description,
+                coordinateName(breakupRow),
+                /* FROM THE APPROVED SAMPLE (2026-11-16): said while the breakup
+                   is still exactly the sample's operations. */
+                sampleBreakupLabel(breakupRow),
+              ]
                 .filter(Boolean)
                 .join(" · ")
             : "CMT breakup"

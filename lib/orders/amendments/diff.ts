@@ -257,7 +257,10 @@ const STYLES: TabSpec<StyleRow> = {
      * KNITTED → WOVEN". The id is the field that decides; the label below says
      * what the operator calls it.
      */
-    { field: "approved_sample_id", label: "Approved Sample No" },
+    { field: "approved_sample_id", label: "Approved Sample No (legacy)" },
+    /* THE APPROVED SAMPLE COSTING the line is based on (0850): re-basing an
+       approved order on a different quote is a change an approver must see. */
+    { field: "sample_cost_sheet_id", label: "Approved Sample No" },
     { field: "style_category_id", label: "Style Category" },
   ],
 };

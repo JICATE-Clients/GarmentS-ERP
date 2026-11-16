@@ -232,6 +232,12 @@ import {
   type SqFabricRow,
 } from "@/lib/orders/amendments/sq-copy";
 import {
+  copySampleFilesToOrder,
+  listApprovedSampleCostings,
+  loadSampleOrderSeed,
+} from "@/lib/orders/sample-link/service";
+import type { ApprovedSampleOption, SampleOrderSeed } from "@/lib/orders/sample-link/types";
+import {
   gsmRange,
   structureProblems,
   structureRequiredCells,
@@ -520,6 +526,13 @@ type StyleRow = {
    * editing a master every other order also points at.
    */
   approved_sample_id: string | null;
+  /**
+   * THE APPROVED SAMPLE COSTING this line is based on (0850, spec 2026-11-16) —
+   * Style ▸ "Fetch from Approved Sample / Costing". Picking one stores it here
+   * and prefills the line's BLANK fields (`fetchFromSample`); clearing it only
+   * clears the link, never what the prefill filled.
+   */
+  sample_cost_sheet_id: string | null;
   article_no: string;
   /** The category NAME. A display cache — `style_category_id` is the row, and
    *  both are written from the picker's one event so they cannot disagree. */
@@ -1079,6 +1092,7 @@ function toRows(src: SeededAmendmentChildren, newKey: () => string) {
       style_ref_no: txt(x.style_ref_no),
       style_id: x.style_id,
       approved_sample_id: x.approved_sample_id,
+      sample_cost_sheet_id: x.sample_cost_sheet_id ?? null,
       article_no: txt(x.article_no),
       style_category: txt(x.style_category),
       style_category_id: x.style_category_id,
@@ -1856,7 +1870,11 @@ const STYLE_FIELD_W: Record<string, FieldWidth> = {
      the rest reachable rather than being lost. It is still the widest of the
      seven identity fields, which is the proportion that matters here. */
   Style: "term",
-  "Approved Sample No": "code",
+  /* `term` (176): the option reads "SMP/26-27/0042 / MEN'S PIQUE POLO", and
+     the picker's value is `Truncated`-backed past that. The approved SAMPLE
+     COSTING (0850) — the legacy `samples` picker that held this label before
+     2026-11-16 is gone (0 rows, never used; client saw two sample fields). */
+  "Approved Sample No": "term",
   "Style Category": "code",
   "Article No.": "code",
   "Order Unit": "num",
@@ -2153,6 +2171,27 @@ export function GarmentOrderScreen({
     // only response. A set after unmount is a no-op.
     void loadSqOptions().then((res) => {
       if (res.ok) setSqOptions(res.rows);
+    });
+  }, [mode]);
+  /**
+   * Style ▸ "Fetch from Approved Sample / Costing" (0850, spec 2026-11-16) —
+   * the approved sample cost sheets a line can be based on. Loaded the first
+   * time an order opens and once, for `sqOptions`' reason above (a fetch on
+   * every list mount queues ahead of the operator's next click), and UP HERE
+   * for the reason every hook in this file is: above the `if (mode === "list")`
+   * return. A failed load is said, never shown as an empty list.
+   */
+  const [sampleCostOptions, setSampleCostOptions] = useState<ApprovedSampleOption[]>([]);
+  const [sampleCostError, setSampleCostError] = useState<string | null>(null);
+  const sampleCostLoaded = useRef(false);
+  useEffect(() => {
+    if (mode === "list" || sampleCostLoaded.current) return;
+    sampleCostLoaded.current = true;
+    void listApprovedSampleCostings().then((res) => {
+      if (res.ok) {
+        setSampleCostOptions(res.rows);
+        setSampleCostError(null);
+      } else setSampleCostError(res.error);
     });
   }, [mode]);
   /**
@@ -2549,6 +2588,7 @@ export function GarmentOrderScreen({
     style_ref_no: "",
     style_id: null,
     approved_sample_id: null,
+    sample_cost_sheet_id: null,
     article_no: "",
     style_category: "",
     style_category_id: null,
@@ -4698,6 +4738,7 @@ export function GarmentOrderScreen({
         style_id: r.style_id,
         // The Style master's header fields, merged onto the line (0461).
         approved_sample_id: r.approved_sample_id,
+        sample_cost_sheet_id: r.sample_cost_sheet_id,
         article_no: r.article_no || null,
         style_category: r.style_category || null,
         style_category_id: r.style_category_id,
@@ -7447,6 +7488,430 @@ export function GarmentOrderScreen({
        nothing keeps in step with the first. */
   };
 
+  /**
+   * Style ▸ "Approved Sample / Costing" options — narrowed to the ORDER's
+   * customer on the screen, for `samplesForCustomer`'s reason (the Customer is a
+   * header field still being chosen). A costing with no customer stays offered,
+   * and the one the line already holds always survives, even if it has since
+   * been revised away — dropping it would show a linked line as unlinked.
+   */
+  const sampleCostItemsFor = (held: string | null) => {
+    const want = form.customer_id;
+    const items = sampleCostOptions
+      .filter((o) => !want || o.buyer_id === want || o.buyer_id === null || o.id === held)
+      .map((o) => ({ id: o.id, code: o.costing_code, name: o.label }));
+    if (held && !items.some((o) => o.id === held)) {
+      items.push({ id: held, code: null, name: "(sample costing no longer approved)" });
+    }
+    return items;
+  };
+
+  /**
+   * FETCH FROM APPROVED SAMPLE / COSTING (0850, spec 2026-11-16).
+   *
+   * Picking stores the link at once, then loads the costing and fills the
+   * line — BLANK FIELDS ONLY. A value the operator typed (or a style master
+   * seeded) is never overwritten, so re-picking or picking late is always safe,
+   * and the toast says exactly what was filled and what was left alone.
+   * Clearing the picker clears only the link.
+   *
+   * What fills what (see `loadSampleOrderSeed` for how each is resolved):
+   *  - Style (ref)       ← the sample style's name; and, exactly as typing it
+   *    would, `settleStyleRef` then seeds the Prices / Quantities / Color-Print
+   *    rows that key off a ref.
+   *  - Description       ← the sample style's description.
+   *  - Style Category    ← the Garment category, only when the service could
+   *    resolve one AND this screen's category list holds it.
+   *  - Sizes             ← the sample's size names matched to this screen's
+   *    sizes by name; an unmatched name is reported, never invented.
+   *  - FOB               ← the quoted price, into this style's blank Price
+   *    rows — only when the order's currency is blank or the same; a quote in
+   *    USD is never typed into a EUR order as if it were EUR.
+   *  - Fabrics           ← each costing fabric's structure into Color/Print's
+   *    structure list (additive), and structure + composition + GSM into
+   *    every Combo of this style that has no fabric yet (`copyFromSq`'s rule).
+   *    The PROCESS ROUTE has no field on Order Entry — it is the Fabric BOM's —
+   *    so it is not placed here, and the toast says so.
+   */
+  /**
+   * THE CUSTOMER PICK, as one function (2026-11-16): the header picker and the
+   * sample prefill (`applySampleSeed`) must seed the same things — approvals
+   * and task owners — or a customer filled from a sample would skip both.
+   */
+  const chooseCustomer = (id: string | null) => {
+    set({ customer_id: id });
+    /**
+     * SEED THE APPROVALS GRID FROM THIS BUYER'S OWN DEFAULTS —
+     * the one place this fires, deliberately not folded into any
+     * grid top-up: those seed once, from a fixed master, the
+     * moment the document opens; this seeds from whichever
+     * customer is CURRENTLY picked, which can change (or be
+     * picked for the first time) at any point while the order
+     * is open.
+     *
+     * ONLY WHEN EMPTY — the same "only if empty" test every
+     * other seed uses, so re-picking the same customer (or a
+     * saved order's own already-loaded rows) never clobbers
+     * rows the operator has already edited or a completion the
+     * worklist has recorded against a `row_uid`.
+     *
+     * `data.customerApprovalDefaults` is the WHOLE table,
+     * filtered here client-side — the same shape
+     * `nominatedVendorOptions` already uses for
+     * `customer_nominated_vendors`, not a fetch triggered by
+     * the picker. Empty for a buyer with no defaults
+     * configured: the operator adds approvals by hand, the
+     * same empty-and-explain shape every scoped list here
+     * uses.
+     */
+    if (id) {
+      setTaApprovalRows((xs) =>
+        xs.length
+          ? xs
+          : data.customerApprovalDefaults
+              .filter((d) => d.customer_id === id)
+              .map((d) => ({
+                key: newKey(),
+                row_uid: crypto.randomUUID(),
+                approval_id: d.approval_id,
+              })),
+      );
+      /* TASK OWNER AUTO-POPULATE (0547) — an async server
+         lookup, unlike the synchronous seed above, since it
+         reads this buyer's most recent SAVED order rather than
+         a table already loaded into `data`. `!editId` is the
+         new-order guard `applyDefaultTaskOwners` itself
+         documents; see that function's own note for why a
+         SAVED order must never re-fire this on a Customer
+         change. */
+      if (!editId) {
+        void fetchDefaultTaskOwners(id).then(applyDefaultTaskOwners);
+      }
+    }
+  };
+
+  const fetchFromSample = (rowKey: string, costSheetId: string | null) => {
+    updateStyle(rowKey, { sample_cost_sheet_id: costSheetId });
+    if (!costSheetId) return;
+    const hadFiles = (() => {
+      const r = styles.find((x) => x.key === rowKey);
+      return r ? filesForStyle(r).length > 0 : true;
+    })();
+    start(async () => {
+      const res = await loadSampleOrderSeed(costSheetId);
+      if (!res.ok) {
+        toastError(res.error);
+        return;
+      }
+      const seed = res.data;
+      const { filled, notes, ref } = applySampleSeed(rowKey, seed);
+
+      /* FILES ARE COPIED, NOT LINKED: the sample's objects live in `sample-docs`
+         and the order reads `garment-order-docs` (see copySampleFilesToOrder).
+         Blank-only like every other field — a line that already carries a file
+         keeps exactly what it has. */
+      /* ASKED OF THE SERVER, NOT OF THE SEED: the seed reads the sample's files
+         as the operator, who may hold no Sales access — the copy action reads
+         them itself (service role) and says what it found. A copy failure
+         never undoes the rest of the prefill. */
+      if (hadFiles) {
+        notes.push("Files — this style already has files, kept as they are");
+      } else if (!ref) {
+        notes.push("Files — name the style first");
+      } else {
+        const copy = await copySampleFilesToOrder(seed.cost_sheet_id, editId ?? uploadFolder);
+        if (!copy.ok) notes.push(`Files could not be copied: ${copy.error}`);
+        else {
+          const rows: AttachmentRow[] = copy.files.map((f) => ({
+            key: crypto.randomUUID(),
+            doc_kind: f.doc_kind ?? "",
+            file_name: f.file_name,
+            storage_path: f.storage_path,
+            mime_type: f.mime_type,
+            size_bytes: f.size_bytes,
+            style_ref_no: ref,
+            is_primary: f.is_primary,
+            print_on_report: f.print_on_report,
+          }));
+          if (rows.length) {
+            setAttachments((xs) => [...xs, ...rows]);
+            filled.push(`Files (${rows.length})`);
+          } else if (!copy.failed.length) {
+            notes.push(
+              "Attach files — the sample carries none" +
+                (seed.style.image_url ? ` (it names a picture link: ${seed.style.image_url})` : ""),
+            );
+          }
+          if (copy.failed.length) notes.push(`Files could not be copied: ${copy.failed.join(", ")}`);
+        }
+      }
+
+      const from = seed.smp_no ?? "the sample";
+      const tail = notes.length ? ` Not filled: ${notes.join("; ")}.` : "";
+      success(
+        filled.length
+          ? `Filled from ${from}: ${filled.join(", ")}. Blank fields only — typed values were kept.${tail}`
+          : `Linked to ${from}. Nothing was filled — every field it could fill already has a value.${tail}`,
+      );
+    });
+  };
+
+  /**
+   * Puts a sample's seed onto the order — BLANK FIELDS ONLY — and returns what
+   * it filled and what it did not (with why), for `fetchFromSample`'s toast.
+   *
+   * What does NOT come across, on purpose:
+   *  - Quantities / size ratios / combo piece counts: Sample Entry's quantities
+   *    are the SAMPLE pieces sent to the buyer (billable samples), not the
+   *    buyer's production PO — copying them would state an order nobody placed.
+   *  - Delivery Date, Received Date, PO No: the sample's own dates and the
+   *    buyer's sample reference, not this PO's.
+   *  - Agent, Country, Ship mode: no field on this screen to put them in.
+   *  - Fabric process route: the Fabric BOM's, not Order Entry's.
+   */
+  const applySampleSeed = (
+    rowKey: string,
+    seed: SampleOrderSeed,
+  ): { filled: string[]; notes: string[]; ref: string } => {
+    const filled: string[] = [];
+    const notes: string[] = [];
+    const row = styles.find((x) => x.key === rowKey);
+    if (!row) return { filled, notes, ref: "" };
+    const caps = (v: string | null | undefined) => (v ?? "").trim().toUpperCase();
+
+    // ---- the header ------------------------------------------------------------
+    const h = seed.header;
+    /* THE HEADER IS THE SAMPLE'S ONLY WHEN THE CUSTOMER IS: a sample of another
+       buyer (offered because it names no customer, or picked before the
+       Customer changed) must not hand this order its merchandiser or season. */
+    const sameBuyer = !form.customer_id || !h.customer_id || form.customer_id === h.customer_id;
+    if (!sameBuyer) notes.push("Merchandiser / Season / Year — the sample belongs to another customer");
+    if (!form.customer_id && h.customer_id) {
+      if (data.customers.some((c) => c.id === h.customer_id)) {
+        chooseCustomer(h.customer_id);
+        filled.push("Customer");
+      } else notes.push("Customer — the sample's customer is not in this list");
+    }
+    if (sameBuyer && !form.merchandiser_id && h.merchandiser_id) {
+      if (data.merchandisers.some((m) => m.id === h.merchandiser_id)) {
+        set({ merchandiser_id: h.merchandiser_id });
+        filled.push("Merchandiser");
+      } else notes.push("Merchandiser — not in this order's merchandiser list");
+    }
+    if (sameBuyer && !form.season.trim() && (h.season_name || h.season_code)) {
+      const hit = data.seasons.find(
+        (n) => caps(n) === caps(h.season_name) || caps(n) === caps(h.season_code),
+      );
+      if (hit) {
+        set({ season: hit });
+        filled.push("Season");
+      } else notes.push(`Season — "${h.season_name ?? h.season_code}" is not in the season list`);
+    }
+    if (sameBuyer && !form.amend_year.trim() && h.season_year) {
+      set({ amend_year: String(h.season_year).slice(0, 4) });
+      filled.push("Year");
+    }
+
+    // ---- the style line's own fields ----------------------------------------
+    const newRef = !row.style_ref_no.trim() && caps(seed.style.style_name) ? caps(seed.style.style_name) : "";
+    if (newRef) filled.push("Style");
+    const desc = !row.description.trim() && caps(seed.style.description) ? caps(seed.style.description) : "";
+    if (desc) filled.push("Description");
+    const article = !row.article_no.trim() && caps(seed.style.article_no) ? caps(seed.style.article_no) : "";
+    if (article) filled.push("Article No.");
+    const unit = !row.unit_kind && seed.style.unit_kind ? seed.style.unit_kind : null;
+    if (unit) filled.push("Order Unit");
+    else if (!row.unit_kind) notes.push("Order Unit — the sample does not say PCS or SET");
+    const cat =
+      !row.style_category_id && seed.style.style_category_id
+        ? (data.categories.find((c) => c.id === seed.style.style_category_id) ?? null)
+        : null;
+    if (cat) filled.push("Style Category");
+    else if (!row.style_category_id) notes.push("pick Style Category; the sample has none");
+
+    const sizeIds: string[] = [];
+    if (!row.sizes.some((z) => z.size_id)) {
+      const unmatched: string[] = [];
+      for (const name of seed.style.sizes) {
+        const hit = sizeOpts.find((o) => caps(o.name) === caps(name));
+        if (hit && !sizeIds.includes(hit.id)) sizeIds.push(hit.id);
+        else if (!hit) unmatched.push(name);
+      }
+      if (sizeIds.length) filled.push(`Sizes (${sizeIds.length})`);
+      if (unmatched.length) notes.push(`sizes not in the size master: ${unmatched.join(", ")}`);
+    }
+
+    const coordIds = !row.coordinates.some((c) => c.coordinate_id) ? seed.style.coordinates : [];
+    if (coordIds.length) filled.push(`Coordinates (${coordIds.length})`);
+    else if (!row.coordinates.some((c) => c.coordinate_id)) notes.push("Coordinates — the sample names none");
+
+    const compRows =
+      !row.components.some((c) => c.component_id || c.fabric_category_id) ? seed.style.components : [];
+    if (compRows.length) filled.push(`Components (${compRows.length})`);
+
+    /* PO QTY: the buyer's expected order qty the sample style states — never
+       its sample pieces. Not on a SET pack, where PO Qty is derived from packs. */
+    const poQty =
+      !row.po_qty.trim() && !form.is_set_pack && seed.style.po_qty != null ? String(seed.style.po_qty) : "";
+    if (poQty) filled.push("PO Qty");
+    else if (!row.po_qty.trim() && seed.style.po_qty == null) notes.push("PO Qty — the sample states no order quantity");
+
+    const procRows = !row.processes.some((p) => p.process_id) ? seed.style.processes : [];
+    if (procRows.length) filled.push(`Process (${procRows.length})`);
+    else if (!row.processes.some((p) => p.process_id)) notes.push("Process — the sample declares no embellishment");
+    if (!compRows.length && !row.components.some((c) => c.component_id || c.fabric_category_id))
+      notes.push("Components — the costing weighed none");
+
+    /* PURE UPDATER: the blank tests run again on the row as it stands, so a
+       keystroke landing while the costing loaded is not overwritten either. */
+    setStyles((xs) =>
+      xs.map((x) => {
+        if (x.key !== rowKey) return x;
+        const next = { ...x };
+        if (newRef && !x.style_ref_no.trim()) {
+          next.style_ref_no = newRef;
+          next.style_id = null;
+        }
+        if (desc && !x.description.trim()) next.description = desc;
+        if (article && !x.article_no.trim()) next.article_no = article;
+        if (poQty && !x.po_qty.trim()) next.po_qty = poQty;
+        if (unit && !x.unit_kind) next.unit_kind = unit;
+        if (cat && !x.style_category_id) {
+          next.style_category_id = cat.id;
+          next.style_category = cat.name ?? "";
+        }
+        if (sizeIds.length && !x.sizes.some((z) => z.size_id)) {
+          next.sizes = sizeIds.map((id) => ({ key: newKey(), size_id: id }));
+        }
+        if (coordIds.length && !x.coordinates.some((c) => c.coordinate_id)) {
+          next.coordinates = coordIds.map((id) => ({ key: newKey(), coordinate_id: id }));
+        }
+        if (compRows.length && !x.components.some((c) => c.component_id || c.fabric_category_id)) {
+          next.components = compRows.map((c) => ({
+            key: newKey(),
+            coordinate_id: c.coordinate_id,
+            component_id: c.component_id,
+            fabric_category_id: c.structure_id,
+            // Derived from the Structure, as the cell derives it — never typed.
+            comp_type: compTypeFor(c.structure_id) ?? "",
+            item_id: null,
+          }));
+        }
+        if (procRows.length && !x.processes.some((p) => p.process_id)) {
+          next.processes = procRows.map((p) => ({ key: newKey(), ...p }));
+        }
+        return next;
+      }),
+    );
+    // A typed ref seeds the ref-keyed tabs on blur; a fetched one does the same.
+    if (newRef) settleStyleRef(rowKey, newRef, "");
+    const ref = newRef || row.style_ref_no.trim();
+    const refKey = styleKey(ref);
+    // The Quantities tab follows the line's PO Qty, as it does when one is typed.
+    if (poQty && ref) followStylePoQty(ref, "", poQty);
+
+    // ---- FOB -----------------------------------------------------------------
+    const fob = seed.style.fob_price;
+    const sampleCcy = seed.style.currency_code;
+    if (fob != null && fob > 0 && refKey) {
+      if (form.currency_code && sampleCcy && form.currency_code !== sampleCcy) {
+        notes.push(`FOB — the sample is quoted in ${sampleCcy}, this order is in ${form.currency_code}`);
+      } else {
+        const mine = priceDetails.filter((x) => styleKey(x.style_ref_no) === refKey);
+        // No price row yet means `settleStyleRef` just seeded one, blank.
+        if (!mine.length || mine.some((x) => !x.price.trim())) filled.push("FOB");
+        else notes.push("FOB — every price row is already filled");
+        setPriceDetails((xs) =>
+          xs.map((x) =>
+            styleKey(x.style_ref_no) === refKey && !x.price.trim() ? { ...x, price: String(fob) } : x,
+          ),
+        );
+        if (!form.currency_code && sampleCcy) {
+          set({ currency_code: sampleCcy });
+          filled.push("Currency");
+        }
+      }
+    } else if (fob == null) notes.push("FOB — the sample costing carries no quoted price");
+
+    // ---- fabrics ---------------------------------------------------------------
+    const fabrics = seed.fabrics.filter((f) => f.fabric_id || f.gsm != null);
+    const structureIds = [...new Set(fabrics.map((f) => f.fabric_id).filter((id): id is string => !!id))];
+    if (structureIds.length) {
+      setStructures((xs) => {
+        const have = new Set(xs.map((x) => x.structure_id).filter(Boolean));
+        const missing = structureIds.filter((id) => !have.has(id));
+        if (!missing.length) return xs;
+        const seeded = missing.map((id) => ({ ...blankStructure(), structure_id: id }));
+        const blankAt = xs.findIndex((x) => !x.structure_id && !x.item_sub_type);
+        if (blankAt === -1) return [...xs, ...seeded];
+        return [...xs.slice(0, blankAt), ...seeded, ...xs.slice(blankAt + 1)];
+      });
+      filled.push(`Fabric structures (${structureIds.length})`);
+    }
+    /* A combo's fabric: structure + composition + GSM from the costing, and the
+       PARTS cut from it — the style's components on that structure, exactly as
+       `seedComboFromStyle` buckets them. Colour per part is the combo's own
+       answer and is left blank. */
+    const comboFabrics = (): ComboStructRow[] =>
+      fabrics.map((f) => ({
+        ...blankStruct(),
+        structure_id: f.fabric_id,
+        composition_id: f.composition_id,
+        gsm: f.gsm == null ? "" : String(f.gsm),
+        components: seed.style.components
+          .filter((c) => f.fabric_id && c.structure_id === f.fabric_id)
+          .map((c) => ({
+            key: newKey(),
+            coordinate_id: c.coordinate_id,
+            component_id: c.component_id,
+            color_name: "",
+            print_id: null,
+            processed_as_trim: false,
+          })),
+      }));
+
+    // Colourways: only onto a style with no combo of its own yet.
+    const mineCombos = refKey ? combos.filter((c) => styleKey(c.style_ref_no) === refKey) : [];
+    const newComboNames = refKey && !mineCombos.length ? seed.style.combos.map((c) => caps(c)) : [];
+    if (newComboNames.length) {
+      setCombos((xs) => {
+        if (xs.some((c) => styleKey(c.style_ref_no) === refKey)) return xs;
+        const made = newComboNames.map((name) => ({
+          ...blankCombo(),
+          style_ref_no: ref,
+          style: ref,
+          article_no: article || row.article_no,
+          combo: name,
+          // The seeder's rule: the description mirrors the combo (see ComboRow).
+          combo_description: name,
+          structures: comboFabrics(),
+        }));
+        const blankAt = xs.findIndex((c) => !c.style_ref_no.trim() && !c.combo.trim());
+        if (blankAt === -1) return [...xs, ...made];
+        return [...xs.slice(0, blankAt), ...made, ...xs.slice(blankAt + 1)];
+      });
+      filled.push(`Combos (${newComboNames.length})`);
+    } else if (mineCombos.length && seed.style.combos.length) {
+      notes.push("Combos — this style already has its colourways");
+    }
+    const openCombos = mineCombos.filter((c) => !c.structures.some(structSaysSomething));
+    if (fabrics.length && openCombos.length) {
+      const open = new Set(openCombos.map((c) => c.key));
+      setCombos((xs) =>
+        xs.map((c) =>
+          open.has(c.key) && !c.structures.some(structSaysSomething) ? { ...c, structures: comboFabrics() } : c,
+        ),
+      );
+      filled.push(`Fabrics into ${openCombos.length} combo${openCombos.length > 1 ? "s" : ""}`);
+    }
+    if (fabrics.some((f) => f.processes.length)) {
+      notes.push("fabric process route — it belongs to the Fabric BOM");
+    }
+    notes.push("Quantities / delivery / PO No — a sample's quantities and dates are the sample's, not this PO's");
+
+    return { filled, notes, ref };
+  };
+
   const seedComboFromStyle = (comboKey: string) => {
     setCombos((xs) =>
       xs.map((r) => {
@@ -7713,6 +8178,7 @@ export function GarmentOrderScreen({
     !r.style_ref_no.trim() &&
     !r.style_id &&
     !r.approved_sample_id &&
+    !r.sample_cost_sheet_id &&
     !r.article_no.trim() &&
     !r.style_category_id &&
     !r.order_unit_id &&
@@ -7965,19 +8431,40 @@ export function GarmentOrderScreen({
      * field width: a child-grid row is a table line rendered as fields.
      */
     {
+      /* ONE SAMPLE FIELD (client 2026-11-16, screenshot 4204: "two sample no
+         fields"). The legacy "Approved Sample No" picker read `samples` — 0 rows,
+         and no order ever held a value — so it is gone and THIS picker takes its
+         label. `approved_sample_id` stays in the record and the save untouched.
+
+         FETCH FROM APPROVED SAMPLE / COSTING (0850, spec 2026-11-16). Lists the
+         APPROVED sample cost sheets only, shown "[Sample No] / [Style Name]".
+         Picking one stores the link and prefills this line's BLANK fields —
+         see `fetchFromSample`. Not `required`: an order booked straight off a
+         buyer PO never had a sample.
+
+         PICK ONCE BY HAND as well as by `unique`: this grid renders its own row
+         (`forceCards` + `listRows`), where the column's scope does not reach
+         the cell, so the sibling rows' picks are passed as `usedIds`. One
+         sample costing is one style — the same quote on two lines is the same
+         style twice. */
       header: "Approved Sample No",
-      // pick-once: exempt -- the same material repeats across colour / size / component lines
+      unique: (r) => r.sample_cost_sheet_id,
       cell: (r) => (
-        /* NOT `required` — `samples` has ZERO approved rows in this database,
-           and a required field with an empty picker is a record that cannot be
-           saved with nothing on screen to fix it. That is the exact call the
-           Style master made on 2026-08-13 for its copy of this field. */
         <RecordPicker
           label="Approved Sample No"
           compact
-          items={samplesForCustomer(r.approved_sample_id)}
-          value={r.approved_sample_id}
-          onChange={(id) => updateStyle(r.key, { approved_sample_id: id })}
+          placeholder="Fetch from approved sample…"
+          items={sampleCostItemsFor(r.sample_cost_sheet_id)}
+          usedIds={styles
+            .filter((x) => x.key !== r.key && x.sample_cost_sheet_id)
+            .map((x) => x.sample_cost_sheet_id as string)}
+          emptyHint={
+            sampleCostError
+              ? `Could not load approved sample costings: ${sampleCostError}`
+              : "No approved sample costing for this customer yet."
+          }
+          value={r.sample_cost_sheet_id}
+          onChange={(id) => fetchFromSample(r.key, id)}
         />
       ),
     },
@@ -18323,13 +18810,6 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
    *
    * THE LIST IS EMPTY IN THIS DATABASE, which is why the cell is not `required`.
    */
-  const samplesForCustomer = (held: string | null) => {
-    const want = form.customer_id;
-    if (!want) return data.samples;
-    return data.samples.filter(
-      (x) => x.customer_id === want || x.customer_id === null || x.id === held,
-    );
-  };
 
   /**
    * ...MINUS THE COMPONENTS THIS LINE HAS ALREADY SPOKEN FOR (client
@@ -23042,57 +23522,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                 fit
                 items={customerFold.rows}
                 value={form.customer_id}
-                onChange={(id) => {
-                  set({ customer_id: id });
-                  /**
-                   * SEED THE APPROVALS GRID FROM THIS BUYER'S OWN DEFAULTS —
-                   * the one place this fires, deliberately not folded into any
-                   * grid top-up: those seed once, from a fixed master, the
-                   * moment the document opens; this seeds from whichever
-                   * customer is CURRENTLY picked, which can change (or be
-                   * picked for the first time) at any point while the order
-                   * is open.
-                   *
-                   * ONLY WHEN EMPTY — the same "only if empty" test every
-                   * other seed uses, so re-picking the same customer (or a
-                   * saved order's own already-loaded rows) never clobbers
-                   * rows the operator has already edited or a completion the
-                   * worklist has recorded against a `row_uid`.
-                   *
-                   * `data.customerApprovalDefaults` is the WHOLE table,
-                   * filtered here client-side — the same shape
-                   * `nominatedVendorOptions` already uses for
-                   * `customer_nominated_vendors`, not a fetch triggered by
-                   * the picker. Empty for a buyer with no defaults
-                   * configured: the operator adds approvals by hand, the
-                   * same empty-and-explain shape every scoped list here
-                   * uses.
-                   */
-                  if (id) {
-                    setTaApprovalRows((xs) =>
-                      xs.length
-                        ? xs
-                        : data.customerApprovalDefaults
-                            .filter((d) => d.customer_id === id)
-                            .map((d) => ({
-                              key: newKey(),
-                              row_uid: crypto.randomUUID(),
-                              approval_id: d.approval_id,
-                            })),
-                    );
-                    /* TASK OWNER AUTO-POPULATE (0547) — an async server
-                       lookup, unlike the synchronous seed above, since it
-                       reads this buyer's most recent SAVED order rather than
-                       a table already loaded into `data`. `!editId` is the
-                       new-order guard `applyDefaultTaskOwners` itself
-                       documents; see that function's own note for why a
-                       SAVED order must never re-fire this on a Customer
-                       change. */
-                    if (!editId) {
-                      void fetchDefaultTaskOwners(id).then(applyDefaultTaskOwners);
-                    }
-                  }
-                }}
+                onChange={chooseCustomer}
               />
             </Field>
             {/**
