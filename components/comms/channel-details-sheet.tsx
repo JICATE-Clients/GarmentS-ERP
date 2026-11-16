@@ -362,21 +362,21 @@ export function ChannelDetailsSheet({
               }}
             />
           )}
+          {/* ON EVERY CHANNEL (user 2026-11-16, "intha field ella channel kum
+              venum"): it used to sit inside the members-only block, so a
+              channel you had not joined showed no "Who can see it" at all. */}
+          <InfoRow
+            icon={c.visibility === "private" ? Lock : Hash}
+            label="Who can see it"
+            hint={c.visibility === "private" ? "Private · only members" : "Public · everyone in the company"}
+            disabled={!can.rename || c.is_archived}
+            onClick={() => {
+              setVisPick(c.visibility === "public" ? "public" : "private");
+              setPanel("visibility");
+            }}
+          />
           {can.preferences && c.me && (
             <>
-              {/* WHO CAN SEE IT (user 2026-11-16, artifact "Channel Visibility
-                  Switch", 0851): owners change it; everyone else reads it. Gated
-                  on `rename` because the RPC asks the same question. */}
-              <InfoRow
-                icon={c.visibility === "private" ? Lock : Hash}
-                label="Who can see it"
-                hint={c.visibility === "private" ? "Private · only members" : "Public · everyone in the company"}
-                disabled={!can.rename || c.is_archived}
-                onClick={() => {
-                  setVisPick(c.visibility === "public" ? "public" : "private");
-                  setPanel("visibility");
-                }}
-              />
               <InfoRow icon={Bell} label="Notification settings" hint={NOTIFY_LABEL[c.me.notify_level]} onClick={() => setPanel("notify")} />
               <div className="flex min-h-[52px] items-center gap-5 px-5">
                 <Layers className="h-[22px] w-[22px] shrink-0 text-muted-foreground" aria-hidden />
@@ -462,7 +462,7 @@ export function ChannelDetailsSheet({
               </ul>
             ) : (
               <ul className="list-disc space-y-1 rounded-lg bg-warning/10 py-3 pl-8 pr-4 text-sm text-foreground">
-                <li>All {active.length} members stay in it.</li>
+                <li>All {active.length} members stay in it, and so do you, as an owner.</li>
                 <li>It is hidden from Browse channels.</li>
                 <li>New people can join only when the owner adds them.</li>
               </ul>

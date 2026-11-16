@@ -60,7 +60,7 @@ import { useToast } from "@/components/ui/toast";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { hasPermission } from "@/lib/auth/types";
 import { deleteChatForMe, joinChannel, leaveConversation, markRead, markUnread, setBlocked, setChatFlags, setMuted } from "@/lib/comms/actions";
-import { setConversationPrefs } from "@/lib/comms/channel-actions";
+import { setChannelVisibility, setConversationPrefs } from "@/lib/comms/channel-actions";
 import { loadChannelsToFind, loadPulseFiles } from "@/lib/comms/pulse-actions";
 import type { FileKind, PulseFile } from "@/lib/comms/files-service";
 import { messageHref } from "@/lib/comms/search";
@@ -316,6 +316,8 @@ export function ConversationList({
   const [notifyFor, setNotifyFor] = useState<ConversationSummary | null>(null);
   const [moveFor, setMoveFor] = useState<ConversationSummary | null>(null);
   const [blocking, setBlocking] = useState<ConversationSummary | null>(null);
+  // 0851: the owner's channel waiting on "Make public / Make private?" (artifact "Channel List Visibility").
+  const [switchingVis, setSwitchingVis] = useState<ConversationSummary | null>(null);
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null);
   const seq = useRef(0);
 
@@ -602,6 +604,21 @@ export function ConversationList({
       .filter((ms) => placed.get(c.id) !== ms.id)
       .map((ms, i) => ({ label: `Move to ${ms.name}`, icon: FolderInput, separatorBefore: i === 0, onClick: () => moveTo(c.id, ms.id) })),
     ...(placed.has(c.id) ? [{ label: "Remove from section", icon: FolderMinus, onClick: () => moveTo(c.id, null) }] : []),
+    // PUBLIC ⇄ PRIVATE FROM THE LIST (user 2026-11-16, artifact "Channel List
+    // Visibility"): only on a channel you OWN, the same switch as Channel info ▸
+    // Who can see it, and the same RPC (0851) refuses anyone else. Asks first.
+    ...(c.kind === "channel" && c.my_role === "owner" && !c.is_archived && !c.is_announcement
+      ? [
+          {
+            label: c.visibility === "private" ? "Make public" : "Make private",
+            hint: c.visibility === "private" ? "Add everyone in the company" : "Only members can see it",
+            icon: c.visibility === "private" ? Hash : Lock,
+            separatorBefore: true,
+            disabled: menuBusy,
+            onClick: () => setSwitchingVis(c),
+          },
+        ]
+      : []),
     ...(c.kind !== "direct" && !c.is_announcement
       ? [
           {
@@ -675,6 +692,31 @@ export function ConversationList({
           if (placed.has(c.id)) moveTo(c.id, null);
           if (c.id === activeId) router.push("/comms");
         });
+      }}
+    />
+    <PulseConfirm
+      open={!!switchingVis}
+      tone="primary"
+      title={
+        switchingVis?.visibility === "private"
+          ? `Make #${switchingVis.title.replace(/^#/, "")} public? Everyone in the company is added and can read its old messages.`
+          : `Make #${(switchingVis?.title ?? "").replace(/^#/, "")} private? All ${switchingVis?.member_count ?? 0} members stay; it is hidden from Browse channels.`
+      }
+      confirmLabel={switchingVis?.visibility === "private" ? "Make public" : "Make private"}
+      isPending={menuBusy}
+      onCancel={() => setSwitchingVis(null)}
+      onConfirm={() => {
+        const c = switchingVis;
+        if (!c) return;
+        const to = c.visibility === "private" ? "public" : "private";
+        runMenu(
+          () => setChannelVisibility(c.id, to),
+          `#${c.title.replace(/^#/, "")} is now ${to}`,
+          () => {
+            setSwitchingVis(null);
+            window.dispatchEvent(new Event(CHANNELS_CHANGED));
+          },
+        );
       }}
     />
     <Sheet open={!!notifyFor} onClose={() => setNotifyFor(null)} title="Notifications" size="sm" alignToPane>
