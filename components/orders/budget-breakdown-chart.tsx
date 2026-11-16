@@ -5,7 +5,7 @@ import { Truncated } from "@/components/ui/truncated";
 import { fmtMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { isRefusal, type Refusal } from "@/lib/orders/budget/totals";
-import type { BreakdownBucketKey, BudgetBreakdown } from "@/lib/orders/budget/breakdown";
+import { perPiece, type BreakdownBucketKey, type BudgetBreakdown } from "@/lib/orders/budget/breakdown";
 
 /**
  * WHERE EACH RUPEE OF SALES GOES — the approval chart (client 2026-09-29,
@@ -51,9 +51,14 @@ export function BudgetBreakdownChart({
   original = null,
   compare = true,
   wide = false,
+  quote = null,
   className,
 }: {
   current: BudgetBreakdown;
+  /** THE SAMPLE QUOTE (Quote in Budget Approval, 2026-11-16) — drawn as a
+   *  second "was vs now" in ₹ PER PIECE: grey = the quote (already per piece),
+   *  colour = this budget over `qty`. Independent of `compare`, which is V0's. */
+  quote?: { baseline: BudgetBreakdown; qty: number | Refusal | null } | null;
   /** V0 — omit for a budget that has never been revised. */
   original?: BudgetBreakdown | null;
   /** `false` draws the share bar only — for a surface that shows V0 its own
@@ -69,6 +74,7 @@ export function BudgetBreakdownChart({
     <div className={cn("space-y-3", className)}>
       <ShareBar b={current} wide={wide} />
       {compare && original && <VersionCompare original={original} current={current} />}
+      {quote && <QuoteCompare quote={quote.baseline} current={current} qty={quote.qty} />}
     </div>
   );
 }
@@ -541,6 +547,58 @@ function VersionCompare({ original, current }: { original: BudgetBreakdown; curr
             </li>
           );
         })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * QUOTE vs BUDGET, ₹ PER PIECE — `VersionCompare`'s shape (one hue per row, the
+ * baseline grey), in rupees because the quote is a price per piece and the
+ * question is "how much more does a piece cost than we quoted". The budget
+ * side is its bucket over the order quantity (`perPiece`); a side that refuses
+ * draws no bar and prints "—", never a 0.
+ */
+function QuoteCompare({ quote, current, qty }: { quote: BudgetBreakdown; current: BudgetBreakdown; qty: number | Refusal | null }) {
+  const rows = [
+    ...current.buckets.map((c) => ({
+      key: c.key as BreakdownBucketKey | "profit",
+      label: c.label,
+      was: quote.buckets.find((o) => o.key === c.key)?.amount ?? ({ refused: "Not recorded" } as Refusal),
+      now: perPiece(c.amount, qty),
+    })),
+    { key: "profit" as const, label: "Net Profit", was: quote.profit, now: perPiece(current.profit, qty) },
+  ];
+  const max = Math.max(1, ...rows.flatMap((r) => [r.was, r.now]).map((f) => (typeof f === "number" ? Math.abs(f) : 0)));
+  const w = (f: Fig) => (typeof f === "number" && f > 0 ? `${(f / max) * 100}%` : "0%");
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Quote vs Budget · ₹ per piece</span>
+        <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-3 rounded-full bg-muted-foreground/50" aria-hidden /> Quote
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-3 rounded-full bg-foreground" aria-hidden /> Budget
+          </span>
+        </span>
+      </div>
+      <ul className="grid gap-2">
+        {rows.map((r) => (
+          <li key={r.key} className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto] items-center gap-x-2">
+            <Truncated className="text-sm">{r.label}</Truncated>
+            <span className="grid gap-[3px]" aria-hidden>
+              <span className="h-1.5 rounded-full bg-muted-foreground/50" style={{ width: w(r.was) }} />
+              <span className="h-1.5 rounded-full" style={{ width: w(r.now), background: COLOR[r.key] }} />
+            </span>
+            <span className="whitespace-nowrap text-right text-xs tabular-nums">
+              <span className="text-muted-foreground">{isRefusal(r.was) ? "—" : fmtMoney(r.was)}</span>
+              {" → "}
+              <span className="font-semibold">{isRefusal(r.now) ? "—" : fmtMoney(r.now)}</span>
+            </span>
+          </li>
+        ))}
       </ul>
     </div>
   );

@@ -58,6 +58,7 @@ import {
   Spool,
   CalendarClock,
   Copy,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RowHoverRemove } from "@/components/ui/row-hover-remove";
@@ -187,9 +188,13 @@ import {
      Save refuses" and "what the action refuses" are one rule with one
      wording. See its header for why the picker narrowing is not a guard. */
   stageRouteProblems,
+  stageRank,
   type FabricProcessRow,
   type FabricProcessScope,
 } from "@/lib/orders/fabric-bom/processes";
+/* FILL FROM APPROVED SAMPLE (user 2026-11-16) — the rule and its read. */
+import { sampleFabricBomFill } from "@/lib/orders/sample-link/fabric-bom-fill";
+import { loadOrderSampleFabrics } from "@/lib/orders/sample-link/fabric-actions";
 /* PRINT CHECKPOINTS A + B and the per-branch print gate (client 2026-09-19) —
    the same functions the server's guard reads. */
 import { printRouteProblems, printedGroup } from "@/lib/orders/fabric-bom/print-route";
@@ -5161,6 +5166,165 @@ export function FabricBomScreen({
   };
 
   /*
+   * FILL FROM APPROVED SAMPLE (user 2026-11-16: "fabric costing details to the
+   * fabric plan, fetch all possible data"). The order's style lines name the
+   * approved sample costing they were quoted from (0850); its Fabric tab fills
+   * the Manual entries Manual already lists (panels, size-wise grams, length,
+   * table width) and an EMPTY fabric route. `sampleFabricBomFill` is the rule —
+   * blank cells only — and says what it could not fill and why. Nothing is
+   * saved here: `mutEntries` / `mutProcs` mark the BOM dirty and Save stores it
+   * through the BOM's own guard.
+   */
+  const sampleFillSeq = useRef(0);
+  const fillFromSample = (auto = false) => {
+    const orderId = form.garment_order_id;
+    if (!orderId) return;
+    const seq = ++sampleFillSeq.current;
+    start(async () => {
+      const res = await loadOrderSampleFabrics(orderId);
+      // A late answer for a BOM the operator has since left is dropped.
+      if (seq !== sampleFillSeq.current) return;
+      if (!res.ok) {
+        // On open this is a convenience: a failure (0850 not applied, no
+        // permission) is logged, never a toast on every BOM opened.
+        if (auto) console.warn(res.error);
+        else toastError(res.error);
+        return;
+      }
+      if (res.samples.length === 0) {
+        if (!auto) toastError("No style on this order is linked to an approved sample costing — link one on Order Entry ▸ Style");
+        return;
+      }
+      const stageById = new Map(data.processLookups.stages.map((st) => [st.id, st] as const));
+      const knitting = data.processes.filter((p) => p.is_knitting && p.for_fabric && !p.inactive);
+      const plan = sampleFabricBomFill(
+        entries.map((e) => ({
+          key: e.key,
+          style_ref_no: e.style_ref_no,
+          structure_id: e.structure_id,
+          item_id: e.item_id,
+          panels: e.panels,
+          size_wise: e.size_wise,
+          sizes: e.sizes.map((z) => ({ size_id: z.size_id, grams: z.grams, length: z.length, table_width: z.table_width })),
+        })),
+        res.samples,
+        {
+          sameStyle: patternSameStyle,
+          orderSizes: (ref) => orderSizesFor(ref).map((z) => ({ size_id: z.size_id, label: z.label })),
+          panelTakenElsewhere: (key, ref, p) =>
+            panelTaken(
+              takenPanels(
+                entries.map((x) => ({ key: x.key, style_ref_no: x.style_ref_no.trim() || null, panels: x.panels })),
+                { key, style_ref_no: ref.trim() || null },
+              ),
+              p,
+            ),
+          routeBlocked: (itemId) => {
+            if (procs.some((x) => x.item_id === itemId)) return "has_steps";
+            const sc = scopeFor(itemId);
+            if (sc.assort_color_wise || sc.component_wise) return "its route is split colour- or component-wise";
+            if (mappedFormsOf(lines, null, itemId).length > 1) return "it is cut both Open Width and Tubular (one route per layout)";
+            return null;
+          },
+          stagesOf: (pid) =>
+            (data.processes.find((x) => x.id === pid)?.stage_roles ?? []).map((r) => {
+              const st = stageById.get(r.stage_id);
+              return { id: r.stage_id, rank: st ? stageRank(st) : null };
+            }),
+          knittingProcessId: knitting.length === 1 ? knitting[0].id : null,
+          isKnitting: (pid) => !!data.processes.find((x) => x.id === pid)?.is_knitting,
+        },
+      );
+
+      const byKey = new Map(plan.entries.map((p) => [p.key, p] as const));
+      if (byKey.size) {
+        const free = (v: string) => !v.trim();
+        mutEntries((xs) =>
+          xs.map((e) => {
+            const p = byKey.get(e.key);
+            if (!p) return e;
+            let sizes = e.sizes;
+            for (const c of p.sizes) {
+              const i = sizes.findIndex((z) => z.size_id === c.size_id);
+              /* THE DERIVED ROW'S OWN KEY (`manualSizeRows`), so a size the grid
+                 was already drawing keeps its identity when it becomes real. */
+              const base =
+                i >= 0 ? sizes[i] : blankManualSize(`size:${c.size_id}`, c.size_id, defaultDiaFor(entryKnitCode(e)));
+              const next = {
+                ...base,
+                ...(c.grams && free(base.grams) ? { grams: c.grams } : {}),
+                ...(c.length && free(base.length) ? { length: c.length } : {}),
+                ...(c.table_width && free(base.table_width) ? { table_width: c.table_width } : {}),
+              };
+              sizes = i >= 0 ? sizes.map((z, j) => (j === i ? next : z)) : [...sizes, next];
+            }
+            return {
+              ...e,
+              ...(p.panels && e.panels.length === 0 ? { panels: p.panels } : {}),
+              ...(p.size_wise !== undefined ? { size_wise: p.size_wise } : {}),
+              sizes,
+            };
+          }),
+        );
+      }
+      if (plan.routes.length) {
+        mutProcs((xs) => [
+          ...xs,
+          ...plan.routes
+            // Re-checked at apply time: a route typed meanwhile stands.
+            .filter((r) => !xs.some((x) => x.item_id === r.item_id))
+            .flatMap((r) =>
+              r.steps.map((st) => ({
+                ...blankFabricProcess(newKey(), r.item_id),
+                process_id: st.process_id,
+                stage_id: st.stage_id,
+              })),
+            ),
+        ]);
+      }
+
+      const parts: string[] = [];
+      if (byKey.size) parts.push(`${byKey.size} Manual entr${byKey.size === 1 ? "y" : "ies"} filled in`);
+      if (plan.routes.length) parts.push(`${plan.routes.length} fabric route${plan.routes.length === 1 ? "" : "s"} added`);
+      if (plan.unstaged) {
+        parts.push(`${plan.unstaged} route step${plan.unstaged === 1 ? " needs" : "s need"} a Stage`);
+      }
+      if (parts.length) {
+        success(`From the approved sample: ${parts.join(" · ")}. Left for you: Dia and each step's Loss % — check and Save`);
+      } else if (!auto && plan.notes.length === 0) {
+        success("Everything the approved sample says is already on this BOM");
+      }
+      if (plan.notes.length && (!auto || parts.length)) {
+        toastError(
+          `Not filled: ${plan.notes.slice(0, 4).join("; ")}${plan.notes.length > 4 ? ` and ${plan.notes.length - 4} more` : ""}`,
+        );
+      }
+    });
+  };
+
+  /*
+   * AUTO-FILL ON OPEN (user 2026-11-16, as Material BOM does): once per order
+   * opening, as soon as Manual lists its fabrics and while NO entry holds a
+   * gram weight yet, on an order the operator may write. It marks the BOM dirty
+   * and says so, because it did fill something. A BOM with weights is never
+   * touched; the button stays for that.
+   */
+  const sampleAutoFor = useRef<string | null>(null);
+  const bomWritable = (!lockMessage || !!bomOverride) && (perms.canEdit || perms.canCreate);
+  const sampleAutoReady =
+    !!form.garment_order_id &&
+    bomWritable &&
+    entries.some((e) => !!e.item_id) &&
+    !entries.some((e) => e.sizes.some((z) => z.grams.trim() !== ""));
+  useEffect(() => {
+    if (!sampleAutoReady || sampleAutoFor.current === form.garment_order_id) return;
+    sampleAutoFor.current = form.garment_order_id;
+    fillFromSample(true);
+    // Fires on readiness only; `fillFromSample` reads the render it was called from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sampleAutoReady, form.garment_order_id]);
+
+  /*
    * COMPONENTS FROM THE PATTERN SHEET (client 2026-10-15, Option A — pre-fill
    * and lock; `pattern-components.ts` holds the rule). The sheet names the
    * parts, their roll form and Finish Dia; on the Components tab those are
@@ -9481,12 +9645,29 @@ export function FabricBomScreen({
               source is excluded, and a permanently empty dropdown is the
               "permanently closed gate" this module has already been told off
               for once. */}
-          {copySources.length > 0 && (
-            <div className="mb-3 flex items-center justify-end">
-              <Button type="button" variant="outline" size="sm" onClick={() => setCopyOpen(true)}>
-                <Copy className="h-4 w-4" aria-hidden />
-                Copy from…
-              </Button>
+          {(copySources.length > 0 || (!!form.garment_order_id && bomWritable)) && (
+            <div className="mb-3 flex items-center justify-end gap-2">
+              {copySources.length > 0 && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setCopyOpen(true)}>
+                  <Copy className="h-4 w-4" aria-hidden />
+                  Copy from…
+                </Button>
+              )}
+              {/* FILL FROM APPROVED SAMPLE (user 2026-11-16) — the linked sample
+                  costing's fabrics, blank cells only; nothing saved until Save. */}
+              {!!form.garment_order_id && bomWritable && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fillFromSample()}
+                  disabled={isPending}
+                  title="Fill Manual and empty fabric routes from the approved sample costing — blank cells only"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden />
+                  Fill from Approved Sample
+                </Button>
+              )}
             </div>
           )}
           {/* A SEARCHABLE CHOOSER, NOT A DROPDOWN (user 2026-10-16). It used to

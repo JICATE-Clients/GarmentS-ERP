@@ -29,6 +29,14 @@ import { RevisionComparePanel } from "@/components/approvals/revision-compare-pa
 import { revisionCompareAction } from "@/lib/approvals/revision-compare-actions";
 import type { RevisionCompare } from "@/lib/approvals/revision-compare";
 import { BudgetBreakdownChart } from "@/components/orders/budget-breakdown-chart";
+import {
+  BudgetTiles,
+  CostLinesCard,
+  PerPieceSummaryCard,
+  QuoteVerdict,
+  sampleQuoteFact,
+} from "@/components/approvals/budget-approval-parts";
+import { quoteViewOf } from "@/lib/approvals/quote-view";
 import type { OrderApprovalCard as OrderCardData } from "@/lib/approvals/order-approval-cards";
 import type { PoApprovalCard, PoChangeCard } from "@/lib/approvals/po-approval-cards";
 import { approvePo, declinePo } from "@/lib/purchase/po-actions";
@@ -681,6 +689,12 @@ export function ApprovalsInboxScreen({
             const right: ReactNode[] = [];
 
             if (decideCard) {
+              /* THE SAMPLE QUOTE, INSIDE THE SAME PARTS AS ORDERS ▸ BUDGET APPROVAL
+                 (Quote in Budget Approval, user 2026-11-16: one approval, one set of
+                 parts — `budget-approval-parts.tsx`). Null = today's sheet. */
+              const bdc = decideCard.breakdown;
+              const view = quoteViewOf(decideCard.sample, bdc.ok ? bdc.current : null, decideCard.orderQty);
+              const quoteFact = sampleQuoteFact(decideCard.sample);
               /* ORDER APPROVAL — the order card's identity and facts. */
               left.push(
                 <SheetIdentity
@@ -704,6 +718,7 @@ export function ApprovalsInboxScreen({
                       value: typeof decideCard.orderQty === "number" ? `${fmtNumber(decideCard.orderQty)} ${decideCard.orderUnit ?? ""}`.trim() : "—",
                     },
                     { label: "Ship date", value: decideCard.earliestShipment ? fmtDate(decideCard.earliestShipment) : "—" },
+                    ...(quoteFact ? [{ label: "Sample quote", value: quoteFact, full: true }] : []),
                     { label: "Merchandiser", value: decideCard.merchandiser ?? "—" },
                     { label: "Submitted by", value: decideCard.submittedBy ?? decideRow.created_by_name ?? "—", full: true },
                     ...(decideRevision
@@ -715,6 +730,11 @@ export function ApprovalsInboxScreen({
                   ]}
                 />,
               );
+              /* THE VERDICT AND THE FOUR TILES — the overview's own (phone: 2 × 2). */
+              mid.push(<QuoteVerdict key="verdict" view={view} />);
+              if (bdc.ok) {
+                mid.push(<BudgetTiles key="tiles" totals={bdc.totals} qty={decideCard.orderQty} view={view} />);
+              }
               /* A REVISION IS DECIDED ON LAST vs LATEST (client 2026-09-24). */
               if (decideRevision) {
                 mid.push(
@@ -728,13 +748,31 @@ export function ApprovalsInboxScreen({
               /* THE CHART BEFORE THE FIGURES (client 2026-09-29). */
               mid.push(
                 <div key="chart" className="rounded-xl border border-border bg-surface p-3">
-                  {decideCard.breakdown.ok ? (
-                    <BudgetBreakdownChart current={decideCard.breakdown.current} original={decideCard.breakdown.original} />
+                  {bdc.ok ? (
+                    <BudgetBreakdownChart
+                      current={bdc.current}
+                      original={bdc.original}
+                      quote={view ? { baseline: view.baseline, qty: decideCard.orderQty } : null}
+                    />
                   ) : (
-                    <p className="text-sm text-warning">Breakdown unavailable — {decideCard.breakdown.refused}</p>
+                    <p className="text-sm text-warning">Breakdown unavailable — {bdc.refused}</p>
                   )}
                 </div>,
               );
+              /* THE COST LINES AND THE PER PIECE SUMMARY — the overview's own parts,
+                 so the phone shows everything the desktop page does. */
+              if (bdc.ok) {
+                mid.push(
+                  <CostLinesCard
+                    key="lines"
+                    totals={bdc.totals}
+                    qty={decideCard.orderQty}
+                    view={view}
+                    causes={decideCard.sampleCauses}
+                  />,
+                  <PerPieceSummaryCard key="pp" totals={bdc.totals} current={bdc.current} qty={decideCard.orderQty} view={view} />,
+                );
+              }
             }
 
             if (decideChange) {

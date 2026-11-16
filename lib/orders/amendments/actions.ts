@@ -98,6 +98,12 @@ function normalizeStyles(data: AmendmentInput) {
       style_id: r.style_id,
       // The Style master's header fields, merged onto the line (0461).
       approved_sample_id: r.approved_sample_id,
+      /* THE APPROVED SAMPLE COSTING (0850) — SENT ONLY WHEN SET. `writeChildren`
+         rewrites this table wholesale, so an absent key is a NULL on insert,
+         which is exactly what an unset link means; and leaving it out of the
+         payload when null keeps every save working on a database where 0850
+         has not been applied yet (PostgREST refuses an unknown column). */
+      ...(r.sample_cost_sheet_id ? { sample_cost_sheet_id: r.sample_cost_sheet_id } : {}),
       article_no: clean(r.article_no),
       style_category: clean(r.style_category),
       style_category_id: r.style_category_id,
@@ -145,6 +151,7 @@ function normalizeStyles(data: AmendmentInput) {
         r.style_ref_no ||
         r.style_id ||
         r.approved_sample_id ||
+        r.sample_cost_sheet_id ||
         r.article_no ||
         r.style_category_id ||
         r.order_unit_id ||

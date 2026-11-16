@@ -1,6 +1,6 @@
 import "server-only";
 import { getOrderBudget } from "@/lib/orders/budget/service";
-import { budgetTotals, generalSummary } from "@/lib/orders/budget/totals";
+import { budgetTotals, generalSummary, type BudgetTotals } from "@/lib/orders/budget/totals";
 import { compareToBaseline, fabricProcessAmountOf, type BudgetBaseline } from "@/lib/orders/budget/amendment";
 import { lineInputOf, orderInputsOfSnapshot } from "@/lib/orders/budget/figures";
 import {
@@ -31,7 +31,15 @@ import { firstBaselineOf } from "@/lib/orders/order-amendments/service";
  * sheet for the one budget it opens.
  */
 export type BudgetBreakdownPair =
-  | { ok: true; current: BudgetBreakdown; original: BudgetBreakdown | null }
+  | {
+      ok: true;
+      current: BudgetBreakdown;
+      original: BudgetBreakdown | null;
+      /** The budget's engine totals AS SUBMITTED — the tiles' and the Cost
+       *  Lines' figures on the decision sheet, which has no live budget of its
+       *  own (Quote in Budget Approval, 2026-11-16). */
+      totals: BudgetTotals;
+    }
   | { ok: false; refused: string };
 
 /**
@@ -66,7 +74,7 @@ export async function breakdownOfBudget(
         );
       }
     }
-    return { ok: true, current: breakdownOfTotals(totals), original };
+    return { ok: true, current: breakdownOfTotals(totals), original, totals };
   } catch (e) {
     return { ok: false, refused: e instanceof Error ? e.message : "The budget's figures could not be worked out" };
   }
