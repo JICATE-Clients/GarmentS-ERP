@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Bookmark,
   BookmarkCheck,
@@ -26,7 +26,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { MESSAGE_MAX, mentionToken, plainText, type CommAttachment, type CommMessage } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
-import { MessageBody, clockTime, initials } from "./message-body";
+import { MessageBody, clockTime, editedTimeLabel, initials } from "./message-body";
+import { Tooltip } from "@/components/ui/tooltip";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
 import { EmojiPicker } from "./emoji-picker";
 import { MessageAttachments } from "./message-attachments";
@@ -269,7 +270,7 @@ export function MessageItem({
       >
         {m.pinned && <Pin className="h-3 w-3" aria-label="Pinned" />}
         {m.saved && <BookmarkCheck className="h-3 w-3" aria-label="Saved" />}
-        {m.edited_at && <span>Edited</span>}
+        {m.edited_at && <EditedMark at={m.edited_at}>Edited</EditedMark>}
         <time dateTime={m.created_at}>{clockTime(m.created_at)}</time>
         {/* WhatsApp's ticks, on messages I sent: one grey = sent, two blue = everyone has read it. */}
         {bubble && mine && !deleted && (
@@ -388,7 +389,11 @@ export function MessageItem({
             m.body && <MessageBody body={m.body} names={names} meId={meId} trailer={timeInText ? metaLine(true) : toolsInText ? channelTools : undefined} />
           )}
           {/* A bubble shows Edited and Saved beside its time instead (metaLine). */}
-          {!bubble && m.edited_at && <span className="text-[11px] text-muted-foreground">(edited)</span>}
+          {!bubble && m.edited_at && (
+            <EditedMark at={m.edited_at} className="text-[11px] text-muted-foreground">
+              (edited)
+            </EditedMark>
+          )}
           {/* Your own bookmark, always visible — `saved` is read per person (0737), never anyone else's. */}
           {!bubble && m.saved && (
             <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary">
@@ -907,5 +912,23 @@ function EditBox({
         <span className="text-[11px] text-muted-foreground">Enter to save · Esc to cancel</span>
       </div>
     </div>
+  );
+}
+
+/**
+ * "(edited)" / "Edited" with the last edit's date and time on hover, focus or
+ * press-and-hold (user 2026-11-16, artifact "Edited Time Tooltip"). The app's
+ * one black `Tooltip`; the bubble is decorative, so the word itself carries
+ * the same text as its accessible name.
+ */
+function EditedMark({ at, className, children }: { at: string; className?: string; children: ReactNode }) {
+  const label = editedTimeLabel(at);
+  if (!label) return <span className={className}>{children}</span>;
+  return (
+    <Tooltip label={label} touch className="inline">
+      <span tabIndex={0} aria-label={`Edited ${label}`} className={cn("cursor-default rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
+        {children}
+      </span>
+    </Tooltip>
   );
 }

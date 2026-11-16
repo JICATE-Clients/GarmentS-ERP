@@ -18,7 +18,7 @@
 //   4. THE SCREENS DRAW FROM THE SERVER'S ANSWER, and the sidebar fold is part
 //      of the module's accordion.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { commErrorText } from "../lib/comms/types.ts";
 import {
@@ -45,15 +45,23 @@ const read = (p: string) => readFileSync(resolve(root, p), "utf8");
 const stripSql = (s: string) => s.replace(/--[^\n]*/g, "");
 const m0737 = stripSql(read("supabase/migrations/0737_communication_hub_core.sql"));
 const m0751 = stripSql(read("supabase/migrations/0751_comms_channel_management.sql"));
+// 0852 redefined the name rule (case kept, user 2026-11-16); it is the source now.
+const m0852 = stripSql(read("supabase/migrations/0852_comm_channel_name_keeps_case.sql"));
 const code = ["lib/comms/channel-actions.ts", "lib/comms/channel-service.ts"].map(read).join("\n");
 const actions = read("lib/comms/actions.ts");
 
 // ---------- 1. the halves agree ----------
 
-const defined = new Set(Array.from(m0751.matchAll(/create or replace function public\.(comm_[a-z_]+)/g), (m) => m[1]));
+// Every comms migration, not 0751 alone: later RPCs (0839 photo, 0851
+// visibility) live in their own files.
+const commMigrations = readdirSync(resolve(root, "supabase/migrations"))
+  .filter((f) => /^\d{4}_comms?_.*\.sql$/.test(f))
+  .map((f) => stripSql(read(`supabase/migrations/${f}`)))
+  .join("\n");
+const defined = new Set(Array.from(commMigrations.matchAll(/create or replace function public\.(comm_[a-z_]+)/g), (m) => m[1]));
 const called = Array.from(new Set(Array.from(code.matchAll(/\.rpc\(\s*"(comm_[a-z_]+)"/g), (m) => m[1])));
 const missing = called.filter((f) => !defined.has(f));
-check(called.length >= 7 && missing.length === 0, `every channel RPC the code calls exists in 0751 (${called.join(", ")}${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
+check(called.length >= 7 && missing.length === 0, `every channel RPC the code calls exists in a comms migration (${called.join(", ")}${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
 check(/p_description: d\.description,\s*p_create_key: d\.create_key/.test(actions), "createChannel passes 0751's description and retry key");
 check(!/can\("communication", "create"\)\)\) return fail/.test(actions), "createChannel leaves the create decision to the RPC (workspace admins may create too)");
 
@@ -65,14 +73,15 @@ const rpcArgs = Array.from(code.matchAll(/\.rpc\(\s*"comm_[a-z_]+"\s*,\s*\{([^}]
 check(rpcArgs.every((a) => !/p_(author|sender|actor|me|caller|user_id|admin)\b/.test(a)), "no channel RPC call passes the caller's id");
 check(!/createAdminClient/.test(code), "channel reads and writes never use the service role");
 
-const sqlRe = m0751.match(/when p_slug !~ '([^']+)' then/)?.[1];
-const tsRe = read("lib/comms/channels.ts").match(/if \(!\/(\^\[a-z0-9\][^/]+)\/\.test\(slug\)\)/)?.[1];
+const sqlRe = m0852.match(/when p_slug !~ '([^']+)' then/)?.[1];
+const tsRe = read("lib/comms/channels.ts").match(/if \(!\/(\^\[A-Za-z0-9\][^/]+)\/\.test\(slug\)\)/)?.[1];
 check(!!sqlRe && sqlRe === tsRe, `the name rule is one regex in SQL and TS (${sqlRe})`);
-check(/name ~ '\^\[a-z0-9\]\[a-z0-9_-\]\{0,79\}\$'/.test(m0751), "the table constraint enforces the same rule, capped at 80");
+check(/name ~ '\^\[A-Za-z0-9\]\[A-Za-z0-9_-\]\{0,79\}\$'/.test(m0852), "the table constraint enforces the same rule, capped at 80");
 const vectors: [string, string, boolean][] = [
-  ["  Cutting   Room ", "cutting-room", true],
+  ["  Cutting   Room ", "Cutting-Room", true],
   ["cutting-room", "cutting-room", true],
-  ["QC_2026", "qc_2026", true],
+  ["QC_2026", "QC_2026", true],
+  ["merch team", "merch-team", true],
   ["#general", "#general", false],
   ["-lead", "-lead", false],
   ["a.b", "a.b", false],
@@ -169,7 +178,7 @@ check(/c\.visibility = 'public' or m\.user_id is not null/.test(m0751), "discove
 
 const K = "aaaaaaaa-0000-4000-8000-000000000001";
 const p1 = createChannelInput.safeParse({ name: "Cutting Room", visibility: "public", create_key: K });
-check(p1.success && p1.data.name === "cutting-room" && p1.data.description === null && p1.data.member_ids.length === 0, "createChannelInput normalises the name and defaults the rest");
+check(p1.success && p1.data.name === "Cutting-Room" && p1.data.description === null && p1.data.member_ids.length === 0, "createChannelInput normalises the name and defaults the rest");
 check(!createChannelInput.safeParse({ name: "#general", visibility: "public", create_key: K }).success, "createChannelInput refuses a name breaking the rule");
 check(!createChannelInput.safeParse({ name: "ok", visibility: "public" }).success, "createChannelInput requires the retry key");
 check(!createChannelInput.safeParse({ name: "ok", visibility: "secret", create_key: K }).success, "an unknown visibility is refused");

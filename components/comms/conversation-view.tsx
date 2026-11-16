@@ -49,6 +49,7 @@ import { ThreadPanel } from "./thread-panel";
 import { ForwardSheet } from "./forward-sheet";
 import { ChannelHeaderPeople } from "./add-channel-people";
 import { ChatSearchPanel } from "./chat-search-panel";
+import { JumpToDayPill, isoDay, type JumpTarget } from "./jump-to-date";
 import { suggestReplies } from "@/lib/comms/smart-reply-actions";
 import { PhotoImg, useUserPhoto } from "./person-photo";
 import { ruleReplies } from "@/lib/comms/smart-reply-rules";
@@ -64,6 +65,9 @@ type Pending = {
 };
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
+
+/** The one system line a channel shows besides "added": 0851's visibility change. */
+const VISIBILITY_LINE = / made this channel (public|private)\./;
 
 /** Fresh rows replace stale ones by id; the result is in reading order. */
 function merge(a: CommMessage[], b: CommMessage[]): CommMessage[] {
@@ -120,7 +124,7 @@ export function ConversationView({
   focus?: { messageId: string; threadParentId: string | null } | null;
 }) {
   const router = useRouter();
-  const { error: toastError } = useToast();
+  const { error: toastError, toast } = useToast();
   const instance = useId().replace(/[^A-Za-z0-9]/g, "");
   const listRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -356,6 +360,57 @@ export function ConversationView({
     requestAnimationFrame(() => document.getElementById(`msg-${found.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
     if (m.parent_id) setThreadOf(found);
     setTimeout(() => setFlashId((f) => (f === found.id ? null : f)), 4000);
+  }
+
+  /**
+   * "Jump to…" from a day pill (user 2026-11-16, artifact "Jump to Date"):
+   * read older pages until the chosen day is wholly loaded — the oldest loaded
+   * message is from an EARLIER day — or the conversation runs out, then scroll
+   * to that day's pill. A day with no messages lands on the next day that has
+   * some, and says so. Same reach cap as Search's jump, scaled up: 25 pages.
+   */
+  const [jumping, setJumping] = useState(false);
+  async function jumpToDay(t: JumpTarget) {
+    if (jumping) return;
+    const want = t.kind === "beginning" ? null : isoDay(t.date);
+    let loaded = messages;
+    let cur = cursor;
+    const reached = () => !cur || (want !== null && !!loaded[0] && isoDay(new Date(loaded[0].created_at)) < want);
+    setJumping(true);
+    for (let i = 0; i < 25 && !reached(); i++) {
+      const r = await loadMessages(id, cur);
+      if (!r.ok) {
+        setJumping(false);
+        toastError(r.error);
+        return;
+      }
+      loaded = merge(r.page.messages, loaded);
+      cur = r.page.next_cursor;
+      stick.current = false;
+      setMessages(loaded);
+      setCursor(cur);
+    }
+    setJumping(false);
+    if (!reached()) toast("That date is further back than 1,000 messages — showing the earliest loaded.", "info");
+    stick.current = false;
+    // Two frames: the loaded pages commit, then every day pill is in the DOM.
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToDay(want)));
+  }
+
+  function scrollToDay(want: string | null) {
+    const el = listRef.current;
+    if (!el) return;
+    const pills = Array.from(el.querySelectorAll<HTMLElement>("[data-day]"));
+    const hit = want === null ? pills[0] : pills.find((p) => (p.dataset.day ?? "") >= want);
+    const behavior: ScrollBehavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    if (!hit) {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+      if (want) toast(`No messages on or after ${fmtDate(want)}.`, "info");
+      return;
+    }
+    const top = want === null ? 0 : el.scrollTop + hit.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    el.scrollTo({ top, behavior });
+    if (want && hit.dataset.day !== want) toast(`No messages on ${fmtDate(want)} — showing ${fmtDate(hit.dataset.day ?? "")}.`, "info");
   }
 
   async function loadOlder() {
@@ -616,7 +671,9 @@ export function ConversationView({
   const timeline = useMemo(() => {
     type Row = { kind: "msg"; at: string; m: CommMessage } | { kind: "added"; at: string; key: string; by: string; who: string[] };
     const shown: Row[] = messages
-      .filter((m) => !(channel && m.kind === "system"))
+      // …except "X made this channel public / private" (0851, artifact
+      // "Channel Visibility Switch"): members see why the channel changed.
+      .filter((m) => !(channel && m.kind === "system" && !VISIBILITY_LINE.test(m.body ?? "")))
       .map((m) => ({ kind: "msg" as const, at: m.created_at, m }));
     if (!channel) return shown;
     const floor = cursor && messages[0] ? messages[0].created_at : null;
@@ -843,8 +900,8 @@ export function ConversationView({
                 </Button>
               </span>
             ) : (
-              <Button size="sm" variant="ghost" onClick={() => void loadOlder()} disabled={loadingOlder}>
-                {loadingOlder && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Load earlier messages
+              <Button size="sm" variant="ghost" onClick={() => void loadOlder()} disabled={loadingOlder || jumping}>
+                {(loadingOlder || jumping) && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Load earlier messages
               </Button>
             )}
           </div>
@@ -945,10 +1002,12 @@ export function ConversationView({
               {newDay && wall ? (
                 dayChip
               ) : newDay && (
-                <div className="my-2 flex items-center gap-2.5 px-3" role="separator">
-                  <span className="h-px flex-1 bg-border" />
-                  <span className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-[12px] font-bold text-muted-foreground">{dayLabel(m.created_at)}</span>
-                  <span className="h-px flex-1 bg-border" />
+                // The day pill opens "Jump to…" (jump-to-date.tsx); `data-day` is
+                // what jumpToDay scrolls to.
+                <div className="my-2 flex items-center gap-2.5 px-3" data-day={isoDay(new Date(m.created_at))}>
+                  <span className="h-px flex-1 bg-border" role="separator" />
+                  <JumpToDayPill label={dayLabel(m.created_at)} onJump={(t) => void jumpToDay(t)} />
+                  <span className="h-px flex-1 bg-border" role="separator" />
                 </div>
               )}
               <MessageItem

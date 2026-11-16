@@ -419,8 +419,10 @@ export function ConversationList({
     // groups field"). Group chats, announcements and community groups now sit
     // with the person chats under Direct messages, in the same newest-first
     // order — the heading went, the chats did not.
-    { key: "direct", title: "Direct messages", items: loose.filter((c) => c.kind !== "channel") },
+    // CHANNELS FIRST, DIRECT MESSAGES NEXT (user 2026-11-16, artifact "Pulse
+    // Sidebar Order"): only the order of the two headings changed.
     { key: "channel", title: "Channels", items: loose.filter((c) => c.kind === "channel") },
+    { key: "direct", title: "Direct messages", items: loose.filter((c) => c.kind !== "channel") },
   ];
   const takenNames = new Set(["DIRECT MESSAGES", "GROUPS", "CHANNELS", ...mySections.map((ms) => ms.name.toUpperCase())]);
   const newName = sectionName.trim();
