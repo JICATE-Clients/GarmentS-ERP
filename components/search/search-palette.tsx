@@ -23,10 +23,9 @@ import {
   Clock,
   type LucideIcon,
 } from "lucide-react";
-import { NAV } from "@/components/shell/nav";
 import { searchNav } from "@/components/shell/nav-search";
+import { visibleModules } from "@/components/navigation/navigation-config";
 import { useAppUser } from "@/lib/auth/permission-context";
-import { hasPermission } from "@/lib/auth/types";
 import { useFavorites } from "@/lib/use-favorites";
 import { useRecent, recordRecent } from "@/lib/use-recent";
 import type { SearchEntity, SearchResult } from "@/lib/search/types";
@@ -91,11 +90,9 @@ export function SearchPalette({
 
   useEffect(() => setMounted(true), []);
 
-  // Permission-filtered modules for local nav search.
-  const modules = useMemo(
-    () => NAV.filter((i) => hasPermission(user, i.module, "view")),
-    [user],
-  );
+  // Permission-filtered modules for local nav search — the same filter as the
+  // sidebar (a module with none of its pages ticked is not offered, 2026-11-16).
+  const modules = useMemo(() => visibleModules(user), [user]);
 
   // Favorites (pinned modules) + recent items — re-read from storage on open.
   const { favorites, toggle, isFavorite } = useFavorites(isOpen);

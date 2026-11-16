@@ -3,6 +3,7 @@ import { canViewHref, requireUser } from "@/lib/auth/server";
 import { hasPermission, type Module } from "@/lib/auth/types";
 import { createAdminClient } from "@/lib/supabase/server";
 import { NAV } from "@/components/shell/nav";
+import { visibleModules } from "@/components/navigation/navigation-config";
 import { myStaff } from "@/lib/people/order-people";
 
 /**
@@ -23,7 +24,8 @@ import { myStaff } from "@/lib/people/order-people";
  *      already had a screen of its own — the worklist now carries the two
  *      that did not (approvals waiting, unread alerts). A login linked to no
  *      staff record — an administrator, a test account — has no "mine".
- *   4. Otherwise the Dashboard, exactly as before.
+ *   4. Otherwise the Dashboard — when its tick is on. Without it (2026-11-16),
+ *      the first module of their own menu, so a Pulse-only login opens Pulse.
  *
  * The roles are read with the service role, pinned to the session's own id —
  * the same reason `lib/hr/my-profile.ts` gives, and the same safety: nothing in
@@ -66,5 +68,15 @@ export default async function StartPage() {
     NAV.some((n) => n.href !== "/" && hasPermission(user, n.module as Module, "view"));
 
   if (!opensAModule) redirect("/my-profile");
-  redirect((await myStaff(user.id)) && (await mayOpen(MY_WORKLIST)) ? MY_WORKLIST : "/");
+  if ((await myStaff(user.id)) && (await mayOpen(MY_WORKLIST))) redirect(MY_WORKLIST);
+  /* NO DASHBOARD TICK, NO DASHBOARD (user 2026-11-16: "if I assign Pulse only
+     they will see Pulse only"). Home is not gated by its own tick — its cards
+     each are — so a Pulse-only login used to open onto a Home page their menu
+     does not even list. They land on the first module of THEIR menu instead
+     (`visibleModules`, the sidebar's own filter), so sign-in matches the rail. */
+  if (!hasPermission(user, "dashboard", "view")) {
+    const first = visibleModules(user).find((m) => m.href !== "/");
+    if (first) redirect(first.href);
+  }
+  redirect("/");
 }
