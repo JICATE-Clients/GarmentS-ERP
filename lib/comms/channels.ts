@@ -38,19 +38,21 @@ export const CHANNEL_DESC_MAX = 500;
 export const DISCOVER_PAGE = 30;
 
 /**
- * `comm_channel_slug()`: trimmed, lowercased, runs of whitespace → one '-'.
- * The screen shows this as "will be created as #…" while the operator types.
+ * `comm_channel_slug()`: trimmed, runs of whitespace → one '-', and the CASE
+ * KEPT as typed (0852, user 2026-11-16 — 0751 lowercased it). Uniqueness is
+ * still case-folded (0737's index on lower(name)), so #Sampling and #SAMPLING
+ * are one name. The screen shows this as "will be created as #…".
  */
 export function normalizeChannelName(raw: string | null | undefined): string {
-  return (raw ?? "").trim().toLowerCase().replace(/\s+/g, "-");
+  return (raw ?? "").trim().replace(/\s+/g, "-");
 }
 
 /** `comm_channel_name_problem()` — null when the (normalised) name is valid. */
 export function channelNameProblem(slug: string): string | null {
   if (!slug) return "A channel needs a name.";
   if (slug.length > CHANNEL_NAME_MAX) return "Keep the channel name to 80 characters.";
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug)) {
-    return "Use lowercase letters, numbers, - and _ in a channel name, starting with a letter or number.";
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(slug)) {
+    return "Use letters, numbers, - and _ in a channel name, starting with a letter or number.";
   }
   return null;
 }

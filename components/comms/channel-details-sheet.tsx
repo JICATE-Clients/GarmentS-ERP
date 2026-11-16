@@ -41,7 +41,8 @@ import { Toggle } from "@/components/ui/toggle";
 import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { addMembers, leaveConversation, openDirect, removeMember, setMemberRole, syncDepartmentMembers } from "@/lib/comms/actions";
-import { setChannelArchived, setChannelPhoto, setConversationPrefs, transferChannelOwnership, updateChannel } from "@/lib/comms/channel-actions";
+import { setChannelArchived, setChannelPhoto, setChannelVisibility, setConversationPrefs, transferChannelOwnership, updateChannel } from "@/lib/comms/channel-actions";
+import { Segmented } from "@/components/ui/segmented";
 import {
   CHANNEL_DESC_MAX,
   CHANNEL_NAME_MAX,
@@ -116,7 +117,9 @@ export function ChannelDetailsSheet({
   const [stepDown, setStepDown] = useState<"admin" | "member">("admin");
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   // Which small sheet a row opened (artifact "Compact Channel Info"), and whether every member shows.
-  const [panel, setPanel] = useState<"notify" | "edit" | "owner" | null>(null);
+  const [panel, setPanel] = useState<"notify" | "edit" | "owner" | "visibility" | null>(null);
+  // 0851: the choice inside "Who can see it", before it is confirmed.
+  const [visPick, setVisPick] = useState<"public" | "private">(c.visibility === "public" ? "public" : "private");
   const [showAllMembers, setShowAllMembers] = useState(false);
   const [findingMember, setFindingMember] = useState(false);
   const [memberQuery, setMemberQuery] = useState("");
@@ -361,6 +364,19 @@ export function ChannelDetailsSheet({
           )}
           {can.preferences && c.me && (
             <>
+              {/* WHO CAN SEE IT (user 2026-11-16, artifact "Channel Visibility
+                  Switch", 0851): owners change it; everyone else reads it. Gated
+                  on `rename` because the RPC asks the same question. */}
+              <InfoRow
+                icon={c.visibility === "private" ? Lock : Hash}
+                label="Who can see it"
+                hint={c.visibility === "private" ? "Private · only members" : "Public · everyone in the company"}
+                disabled={!can.rename || c.is_archived}
+                onClick={() => {
+                  setVisPick(c.visibility === "public" ? "public" : "private");
+                  setPanel("visibility");
+                }}
+              />
               <InfoRow icon={Bell} label="Notification settings" hint={NOTIFY_LABEL[c.me.notify_level]} onClick={() => setPanel("notify")} />
               <div className="flex min-h-[52px] items-center gap-5 px-5">
                 <Layers className="h-[22px] w-[22px] shrink-0 text-muted-foreground" aria-hidden />
@@ -397,6 +413,62 @@ export function ChannelDetailsSheet({
             )}
           </section>
         )}
+
+        <Sheet
+          open={panel === "visibility"}
+          onClose={() => setPanel(null)}
+          title="Who can see it"
+          size="sm"
+          alignToPane
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setPanel(null)} disabled={pending}>
+                Cancel
+              </Button>
+              <Button
+                disabled={pending || visPick === c.visibility}
+                onClick={() =>
+                  run(
+                    () => setChannelVisibility(c.id, visPick),
+                    visPick === "public" ? "The channel is now public." : "The channel is now private.",
+                    () => setPanel(null),
+                  )
+                }
+              >
+                {pending && <Loader2 className="h-4 w-4 animate-spin" />} {visPick === "public" ? "Make public" : "Make private"}
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <Field label="This channel is">
+              <Segmented
+                name="channel-visibility-change"
+                value={visPick}
+                onChange={setVisPick}
+                options={[
+                  { value: "public", label: "Public" },
+                  { value: "private", label: "Private" },
+                ]}
+              />
+            </Field>
+            {visPick === c.visibility ? (
+              <p className="text-sm text-muted-foreground">Pick the other option to change who can see this channel.</p>
+            ) : visPick === "public" ? (
+              <ul className="list-disc space-y-1 rounded-lg bg-success/10 py-3 pl-8 pr-4 text-sm text-foreground">
+                <li>Everyone in the company is added.</li>
+                <li>They can read the messages already in it.</li>
+                <li>It shows under Browse channels.</li>
+              </ul>
+            ) : (
+              <ul className="list-disc space-y-1 rounded-lg bg-warning/10 py-3 pl-8 pr-4 text-sm text-foreground">
+                <li>All {active.length} members stay in it.</li>
+                <li>It is hidden from Browse channels.</li>
+                <li>New people can join only when the owner adds them.</li>
+              </ul>
+            )}
+          </div>
+        </Sheet>
 
         <Sheet open={panel === "notify"} onClose={() => setPanel(null)} title="Notifications" size="sm" alignToPane>
           {c.me && (
@@ -461,7 +533,7 @@ export function ChannelDetailsSheet({
               required={can.rename}
               hint={can.rename ? (nameProblem ?? (slug !== c.name ? `Will be renamed to #${slug}.` : undefined)) : "Only owners can rename the channel."}
             >
-              {/* caps-input: exempt -- a channel name is stored lowercase by rule (0751); capitals would be refused */}
+              {/* caps-input: exempt -- a channel name is saved in the case it was typed (0852) */}
               <Input uppercase={false} value={name} maxLength={CHANNEL_NAME_MAX + 20} onChange={(e) => setName(e.target.value)} readOnly={!can.rename} aria-invalid={!!nameProblem} />
             </Field>
             <Field label="Topic">

@@ -110,6 +110,28 @@ export async function setChannelArchived(conversationId: string, archived: boole
   return { ok: true, changed };
 }
 
+/**
+ * 0851: make a channel public (everyone in the company is added) or private
+ * (members stay, it leaves Browse channels). Owner only — the RPC decides.
+ */
+export async function setChannelVisibility(conversationId: string, visibility: "public" | "private"): Promise<Ok | Fail> {
+  if (visibility !== "public" && visibility !== "private") return fail("Choose public or private.");
+  const s = await createClient();
+  const { data, error } = await s.rpc("comm_set_channel_visibility", { p_conv: conversationId, p_visibility: visibility });
+  if (error) return fail(commErrorText(error, "Who can see the channel could not be changed."));
+  const changed = data === true;
+  if (changed) {
+    await writeAudit({
+      action: visibility === "public" ? "comm.channel_made_public" : "comm.channel_made_private",
+      entityType: "comm_conversation",
+      entityId: conversationId,
+      metadata: { visibility },
+    });
+    revHub();
+  }
+  return { ok: true, changed };
+}
+
 export async function transferChannelOwnership(input: TransferInput): Promise<Ok | Fail> {
   const parsed = transferInput.safeParse(input);
   if (!parsed.success) return fail("Pick the new owner.");
