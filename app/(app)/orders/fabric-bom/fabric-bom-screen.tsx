@@ -287,6 +287,7 @@ import type { FabricOption } from "@/lib/orders/fabric-bom/fabric-options";
 import { FabricQuickCreateSheet } from "@/components/masters/fabric-quick-create-sheet";
 import {
   declaredPanelsFor,
+  seedFabricItemOk,
   fabricFormLabel,
   layoutTypeLabel,
   fabricGroupKey,
@@ -1248,7 +1249,7 @@ export function FabricBomScreen({
   overrideState?: OverrideEditState | null;
 }) {
   const router = useRouter();
-  const { success, error: toastError } = useToast();
+  const { success, warning, error: toastError } = useToast();
   const [isPending, start] = useTransition();
   /* PERMISSION OVERRIDE (0653) — the "Commit Changes (Override)" dialog. */
   const overrideCommit = useOverrideCommit();
@@ -2808,6 +2809,17 @@ export function FabricBomScreen({
            screenshot 2636 was taken in. */
         coordinate_id: r.coordinate_id,
         component_id: r.component_id,
+        /* THE CLOTH THE ORDER ALREADY NAMES (2026-11-16) — a style based on an
+           approved sample carries its fabric item on the component declaration.
+           Taken only for an active fabric of this line's own structure; else the
+           Fabric cell stays blank for the operator. The unit follows the
+           fabric, as a hand pick's does. */
+        ...(seedFabricItemOk(r.item_id, r.structure_id, fabrics)
+          ? {
+              item_id: r.item_id,
+              consumption_uom_id: fabrics.find((f) => f.id === r.item_id)?.base_uom_id ?? null,
+            }
+          : {}),
         color_name: r.color_name ?? "",
         /* THE ORDER'S "Roll form print" LANDS ON Required Print — the mapping
            the client chose over a column of its own (2026-09-02), because
@@ -5292,11 +5304,21 @@ export function FabricBomScreen({
       if (parts.length) {
         success(`From the approved sample: ${parts.join(" · ")}. Left for you: Dia and each step's Loss % — check and Save`);
       } else if (!auto && plan.notes.length === 0) {
-        success("Everything the approved sample says is already on this BOM");
+        success("Everything the approved sample can fill is already on this BOM");
       }
+      /* WHAT IS LEFT FOR THE OPERATOR — an ORANGE warning, never the red error
+         (user 2026-11-16: "if that message shows, show it in ORANGE"). Only
+         lines with something to do; the sample named once. A real failure (the
+         read above) stays an error. */
       if (plan.notes.length && (!auto || parts.length)) {
-        toastError(
-          `Not filled: ${plan.notes.slice(0, 4).join("; ")}${plan.notes.length > 4 ? ` and ${plan.notes.length - 4} more` : ""}`,
+        const shown = plan.notes.slice(0, 5);
+        const more = plan.notes.length - shown.length;
+        warning(
+          [
+            `Check these${plan.sampleLabels.length ? ` (from ${plan.sampleLabels.join(", ")})` : ""}:`,
+            ...shown.map((n) => `• ${n}`),
+            ...(more > 0 ? [`• and ${more} more`] : []),
+          ].join("\n"),
         );
       }
     });

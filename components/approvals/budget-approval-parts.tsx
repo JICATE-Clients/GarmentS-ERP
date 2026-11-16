@@ -1,6 +1,7 @@
 "use client";
 
 import { Card, CardBody } from "@/components/ui/card";
+import { Truncated } from "@/components/ui/truncated";
 import { fmtDate, fmtFixed, fmtMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
@@ -137,9 +138,9 @@ type QuoteLine = { quote: string; change: string; tone: string };
 function QuoteSub({ q }: { q?: QuoteLine | null }) {
   if (!q) return null;
   return (
-    <div className="truncate text-[11px] text-muted-foreground" title={`Quote ${q.quote} · ${q.change}`}>
+    <Truncated text={`Quote ${q.quote} · ${q.change}`} className="text-[11px] text-muted-foreground">
       Quote {q.quote} · <span className={q.tone}>{q.change}</span>
-    </div>
+    </Truncated>
   );
 }
 
@@ -147,7 +148,7 @@ function Tile({ label, value, sub, tone, quote }: { label: string; value: string
   return (
     <div className={TILE}>
       <div className="text-[11px] font-semibold text-muted-foreground">{label}</div>
-      <div className={cn("truncate text-base font-bold leading-6 tabular-nums", tone)}>{value}</div>
+      <Truncated text={value} className={cn("text-base font-bold leading-6 tabular-nums", tone)} />
       <div className="text-[11px] text-muted-foreground">{sub}</div>
       <QuoteSub q={quote} />
     </div>
@@ -184,9 +185,10 @@ function MarginTile({ pct, quote }: { pct: Fig; quote?: QuoteLine | null }) {
         <div className={cn("text-base font-bold leading-6 tabular-nums", isRefusal(pct) ? "text-warning" : ok ? "text-success" : "text-warning")}>
           {isRefusal(pct) ? "—" : `${fmtFixed(pct, 1)}%`}
         </div>
-        <div className={cn("truncate text-[11px]", isRefusal(pct) ? "text-warning" : ok ? "text-success" : "text-warning")}>
-          {isRefusal(pct) ? pct.refused : ok ? `above ${MARGIN_TARGET_PCT}% line` : `below ${MARGIN_TARGET_PCT}% line`}
-        </div>
+        <Truncated
+          text={isRefusal(pct) ? pct.refused : ok ? `above ${MARGIN_TARGET_PCT}% line` : `below ${MARGIN_TARGET_PCT}% line`}
+          className={cn("text-[11px]", isRefusal(pct) ? "text-warning" : ok ? "text-success" : "text-warning")}
+        />
         <QuoteSub q={quote} />
       </div>
     </div>
@@ -425,9 +427,9 @@ function PricedAboveSample({ causes }: { causes: SampleCauses }) {
         <ul className="space-y-1 text-xs">
           {top.map((l, i) => (
             <li key={i} className="flex items-baseline justify-between gap-3">
-              <span className="min-w-0 truncate" title={`${l.label} · ${fmtMoney(l.sample)} → ${fmtMoney(l.budget)}`}>
+              <Truncated text={`${l.label} · ${fmtMoney(l.sample)} → ${fmtMoney(l.budget)}`} className="flex-1">
                 {l.label} <span className="text-muted-foreground">· {fmtMoney(l.sample)} → {fmtMoney(l.budget)}</span>
-              </span>
+              </Truncated>
               <span className={cn("shrink-0 tabular-nums font-semibold", changeTone(l.effectPc, false))}>{eff(l.effectPc)}</span>
             </li>
           ))}

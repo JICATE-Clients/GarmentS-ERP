@@ -18,7 +18,7 @@ import type { FabricStageRole } from "./stage-routes";
 import type { FabricComposition, YarnProcessOption } from "./yarn-process";
 import { yarnStageTwins, type YarnStageLike, type YarnStageRole } from "./yarn-stage-routes";
 import type { FabricBom, OrderFabricSeedRow, OrderPalette } from "./types";
-import type { StyleComponentDecl } from "./component-map";
+import { declaredFabricItem, type StyleComponentDecl } from "./component-map";
 
 export { getOrderProduction };
 export type { BomTaskRow };
@@ -229,16 +229,26 @@ export async function getOrderFabricSeed(
 ): Promise<OrderFabricSeedRow[]> {
   const s = await createClient();
 
-  const { data } = await s
-    .from("garment_order_amendment_combos")
-    .select(
-      "style_ref_no, style, article_no, combo, " +
-        "structures:garment_order_amendment_combo_structures(" +
-        "structure_id, fabric_type, item_sub_type, gsm, gsm_tolerance, " +
-        "components:garment_order_amendment_combo_components(coordinate_id, component_id, color_name, print_id))",
-    )
-    .eq("amendment_id", garmentOrderId)
-    .order("sno");
+  /* THE FABRIC ITEM PER PANEL (2026-11-16), read beside the combo tree: the
+     Style's own component declaration may name the cloth (an order based on an
+     approved sample), and a seeded line then starts with it. A failed read
+     costs the item only — the seed is the combo tree. */
+  const [{ data }, declsRes] = await Promise.all([
+    s
+      .from("garment_order_amendment_combos")
+      .select(
+        "style_ref_no, style, article_no, combo, " +
+          "structures:garment_order_amendment_combo_structures(" +
+          "structure_id, fabric_type, item_sub_type, gsm, gsm_tolerance, " +
+          "components:garment_order_amendment_combo_components(coordinate_id, component_id, color_name, print_id))",
+      )
+      .eq("amendment_id", garmentOrderId)
+      .order("sno"),
+    s
+      .from("garment_order_amendment_style_components")
+      .select("style_ref_no, coordinate_id, component_id, fabric_category_id, item_id")
+      .eq("amendment_id", garmentOrderId),
+  ]);
 
   type ComboRow = {
     style_ref_no: string | null;
@@ -265,6 +275,8 @@ export async function getOrderFabricSeed(
   };
 
   const rows = (data ?? []) as unknown as ComboRow[];
+  if (declsRes.error) console.error("[fabric-bom seed] style components:", declsRes.error.message);
+  const decls = (declsRes.data ?? []) as unknown as StyleComponentDecl[];
 
   const structureIds = new Set<string>();
   const componentIds = new Set<string>();
@@ -341,6 +353,7 @@ export async function getOrderFabricSeed(
           item_sub_type: st.item_sub_type,
           gsm: st.gsm,
           gsm_tolerance: st.gsm_tolerance,
+          item_id: declaredFabricItem(decls, c.style_ref_no, st.structure_id, cp.coordinate_id, cp.component_id),
         });
       }
     }
@@ -1412,7 +1425,7 @@ export async function getOrderStyleComponents(
     // `layout_type` (0527) WAS selected here for `componentsHiddenForLayout`
     // — retired 2026-09-05 along with the column itself (Order Info's
     // Layout Type field was removed, and the column went with it).
-    .select("style_ref_no, coordinate_id, component_id, fabric_category_id")
+    .select("style_ref_no, coordinate_id, component_id, fabric_category_id, item_id")
     .eq("amendment_id", garmentOrderId)
     .order("sno");
 

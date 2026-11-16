@@ -7762,6 +7762,24 @@ export function GarmentOrderScreen({
     if (!compRows.length && !row.components.some((c) => c.component_id || c.fabric_category_id))
       notes.push("Components — the costing weighed none");
 
+    // ---- the fabric ITEM per structure (structure + yarn mix, one match only) ----
+    const itemOfStructure = new Map<string, string>();
+    for (const f of seed.fabrics) {
+      if (!f.fabric_id || itemOfStructure.has(f.fabric_id)) continue;
+      if (f.item_id) itemOfStructure.set(f.fabric_id, f.item_id);
+      else
+        notes.push(
+          `pick the fabric for ${f.fabric_name ?? "a structure"}: ${f.item_candidates} candidate${f.item_candidates === 1 ? "" : "s"}`,
+        );
+    }
+    {
+      const comps = compRows.length
+        ? compRows.map((c) => ({ fabric_category_id: c.structure_id, item_id: null as string | null }))
+        : row.components;
+      const n = comps.filter((c) => !c.item_id && c.fabric_category_id && itemOfStructure.has(c.fabric_category_id)).length;
+      if (n) filled.push(`Fabric item on ${n} component${n > 1 ? "s" : ""}`);
+    }
+
     /* PURE UPDATER: the blank tests run again on the row as it stands, so a
        keystroke landing while the costing loaded is not overwritten either. */
     setStyles((xs) =>
@@ -7796,6 +7814,16 @@ export function GarmentOrderScreen({
             comp_type: compTypeFor(c.structure_id) ?? "",
             item_id: null,
           }));
+        }
+        /* THE FABRIC ITEM, blank-only, on every component cut from a structure
+           the sample resolved to exactly one item (`matchFabricItem`) — the
+           line's stored "Fabric" (`item_id`), which the Style master fills. */
+        if (itemOfStructure.size) {
+          next.components = next.components.map((c) =>
+            !c.item_id && c.fabric_category_id && itemOfStructure.has(c.fabric_category_id)
+              ? { ...c, item_id: itemOfStructure.get(c.fabric_category_id) ?? null }
+              : c,
+          );
         }
         if (procRows.length && !x.processes.some((p) => p.process_id)) {
           next.processes = procRows.map((p) => ({ key: newKey(), ...p }));

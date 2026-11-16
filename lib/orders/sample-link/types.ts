@@ -97,6 +97,11 @@ export type SampleOrderSeed = {
     /** The Composition master row whose name is the typed Quality, when exactly one is. */
     composition_id: string | null;
     gsm: number | null;
+    /** The fabric ITEM of this structure whose yarn mix is the sample's — set only
+     *  when exactly one active item matches (`matchFabricItem`). */
+    item_id: string | null;
+    /** How many active fabric items the structure holds (for "N candidates"). */
+    item_candidates: number;
     /** Process route names in order (knitting, dyeing, …). */
     processes: string[];
   }[];

@@ -12,7 +12,9 @@ import {
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-type Tone = "success" | "error" | "info";
+/** `warning` (user 2026-11-16: "if that message shows, show it in ORANGE") — a
+ *  thing for the operator to check after something WORKED, never a failure. */
+type Tone = "success" | "error" | "info" | "warning";
 interface Toast {
   id: number;
   message: string;
@@ -37,12 +39,16 @@ interface Toast {
 const TTL_MS: Record<Tone, number> = {
   success: 4000,
   info: 4000,
+  /* A short "Check these" list to read — longer than a confirmation, and it
+     pauses on hover / focus like every tone. */
+  warning: 8000,
   error: 10000,
 };
 
 interface ToastApi {
   toast: (message: string, tone?: Tone) => void;
   success: (message: string) => void;
+  warning: (message: string) => void;
   error: (message: string) => void;
 }
 
@@ -81,6 +87,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const api: ToastApi = {
     toast,
     success: (m) => toast(m, "success"),
+    warning: (m) => toast(m, "warning"),
     error: (m) => toast(m, "error"),
   };
 
@@ -88,6 +95,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     success: "border-success bg-success-soft text-success",
     error: "border-danger bg-danger-soft text-danger",
     info: "border-info bg-info-soft text-info",
+    warning: "border-warning bg-warning-soft text-warning",
   };
 
   return (
@@ -104,7 +112,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
          * silent to a screen reader. Politeness can't vary per message within one
          * region, hence the split: failures interrupt, confirmations wait.
          */}
-        <ToastRegion politeness="polite" toasts={toasts} tones={["success", "info"]} toneClass={toneClass} onDismiss={remove} />
+        <ToastRegion politeness="polite" toasts={toasts} tones={["success", "info", "warning"]} toneClass={toneClass} onDismiss={remove} />
         <ToastRegion politeness="assertive" toasts={toasts} tones={["error"]} toneClass={toneClass} onDismiss={remove} />
       </div>
     </ToastContext.Provider>
@@ -178,7 +186,8 @@ function ToastItem({
         className,
       )}
     >
-      <span className="min-w-0 flex-1">{toast.message}</span>
+      {/* `pre-line`: a message that lists things (a "Check these" list) keeps its lines. */}
+      <span className="min-w-0 flex-1 whitespace-pre-line">{toast.message}</span>
       {/* Still worth keeping now that toasts expire: it clears a stack of them
           at once, and it is the only way out for a keyboard user who has paused
           the timer by focusing the toast. */}

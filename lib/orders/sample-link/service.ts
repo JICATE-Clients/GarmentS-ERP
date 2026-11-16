@@ -6,6 +6,7 @@ import { isInactive } from "@/lib/masters/inactive";
 import { sampleOptionLabel, type ApprovedSampleOption, type SampleOrderSeed } from "./types";
 import { sampleTrimConsumption, sampleTrimCostPerPiece, sampleTrimUnitRate } from "./trims";
 import { listSampleStyleProcesses } from "@/lib/sales/sample-entry/style-processes";
+import { matchFabricItem, type FabricItemCandidate } from "./fabric-item-match";
 
 // ============================================================================
 // Order Entry ▸ Style line ▸ "Fetch from Approved Sample / Costing" (spec
@@ -143,6 +144,7 @@ export async function loadSampleOrderSeed(
         "pieces:sample_costing_pieces(id, sno, coordinate_id, lines:sample_costing_piece_processes(sno, kind, process_id, " +
         "process:processes!process_id(for_garments, for_components))), " +
         "fabrics:sample_costing_fabrics(id, sno, fabric_id, quality, structure:categories!fabric_id(name), " +
+        "yarns:sample_costing_fabric_yarns(sno, item_id, yarn_name, mix_pct), " +
         "processes:sample_costing_fabric_processes(sno, process_name, process:processes!process_id(name))), " +
         "weights:sample_costing_component_weights(sno, piece_id, fabric_line_id, component_id, component_ids, size_name, gsm), " +
         "trims:sample_costing_trims(sno, item_id, description, qty, rate, is_direct, pack_price, pack_size)",
@@ -215,6 +217,7 @@ export async function loadSampleOrderSeed(
           quality: string | null;
           structure: One<{ name: string | null }>;
           processes: { sno: number | null; process_name: string | null; process: One<{ name: string | null }> }[] | null;
+          yarns: { sno: number | null; item_id: string | null; yarn_name: string | null; mix_pct: number | string | null }[] | null;
         }[]
       | null;
     weights:
@@ -307,7 +310,52 @@ export async function loadSampleOrderSeed(
     const g = numOrNull(st.gsm);
     if (st.structure_id && g != null && g > 0 && !entryGsm.has(st.structure_id)) entryGsm.set(st.structure_id, g);
   }
+  /* THE FABRIC ITEM, by structure + yarn mix (`matchFabricItem`). Three flat
+     reads, none an embed: `material_mixings` holds two FKs to `items`, so an
+     embed of it is ambiguous (fabric-bom/service.ts getBomYarnComposition). */
+  const structIds = [...new Set((r.fabrics ?? []).map((f) => f.fabric_id).filter((x): x is string => !!x))];
+  const sampleYarnIds = [
+    ...new Set((r.fabrics ?? []).flatMap((f) => (f.yarns ?? []).map((y) => y.item_id)).filter((x): x is string => !!x)),
+  ];
+  const candidatesByStruct = new Map<string, FabricItemCandidate[]>();
+  const yarnName = new Map<string, string>();
+  if (structIds.length) {
+    const [itemRes, yarnRes] = await Promise.all([
+      s.from("items").select("id, name, is_active, category_id").in("category_id", structIds),
+      sampleYarnIds.length
+        ? s.from("items").select("id, name").in("id", sampleYarnIds)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+    if (itemRes.error) return { ok: false, error: `Could not read the fabric items: ${itemRes.error.message}` };
+    if (yarnRes.error) return { ok: false, error: `Could not read the sample's yarns: ${yarnRes.error.message}` };
+    for (const y of (yarnRes.data ?? []) as { id: string; name: string | null }[]) yarnName.set(y.id, (y.name ?? "").trim());
+    const items = ((itemRes.data ?? []) as { id: string; name: string | null; is_active: boolean | null; category_id: string | null }[])
+      .filter((i) => !isInactive(i) && i.category_id);
+    const mixRes = items.length
+      ? await s.from("material_mixings").select("item_id, component_item_id, blend_pct").in("item_id", items.map((i) => i.id))
+      : { data: [], error: null };
+    if (mixRes.error) return { ok: false, error: `Could not read the fabric compositions: ${mixRes.error.message}` };
+    const mixOf = new Map<string, FabricItemCandidate["mixings"]>();
+    for (const m of (mixRes.data ?? []) as { item_id: string | null; component_item_id: string | null; blend_pct: number | string | null }[]) {
+      if (!m.item_id || !m.component_item_id) continue;
+      mixOf.set(m.item_id, [...(mixOf.get(m.item_id) ?? []), { yarn_id: m.component_item_id, blend_pct: numOrNull(m.blend_pct) }]);
+    }
+    for (const i of items) {
+      const list = candidatesByStruct.get(i.category_id as string) ?? [];
+      list.push({ id: i.id, name: (i.name ?? "").trim(), mixings: mixOf.get(i.id) ?? [] });
+      candidatesByStruct.set(i.category_id as string, list);
+    }
+  }
+
   const fabrics: SampleOrderSeed["fabrics"] = bySno(r.fabrics).map((f) => {
+    const match = matchFabricItem(
+      f.fabric_id ? (candidatesByStruct.get(f.fabric_id) ?? []) : [],
+      bySno(f.yarns).map((y) => ({
+        item_id: y.item_id,
+        name: (y.yarn_name ?? "").trim() || (y.item_id ? (yarnName.get(y.item_id) ?? "") : ""),
+        mix_pct: numOrNull(y.mix_pct),
+      })),
+    );
     const weighed = new Set(
       (r.weights ?? [])
         .filter((w) => w.fabric_line_id === f.id)
@@ -324,6 +372,8 @@ export async function loadSampleOrderSeed(
          master) wins; else the master whose name is the typed Quality. */
       composition_id: (f.fabric_id ? entryComp.get(f.fabric_id) : undefined) ?? compByName.get(norm(f.quality)) ?? null,
       gsm,
+      item_id: match.item_id,
+      item_candidates: match.candidates,
       processes: bySno(f.processes)
         .map((p) => (p.process_name ?? "").trim() || (one(p.process)?.name ?? "").trim())
         .filter(Boolean),
