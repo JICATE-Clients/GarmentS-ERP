@@ -13,14 +13,7 @@ import { useToast } from "@/components/ui/toast";
 import { ApprovalTimeline } from "@/components/approvals/approval-timeline";
 import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import { forwardTimeoff, timeoffFileLink, type loadTimeoffPanel } from "@/lib/hr/timeoff-actions";
-import { fmtDate } from "@/lib/format";
-import {
-  hhmm,
-  TIMEOFF_FILE_ACCEPT,
-  TIMEOFF_FILE_MAX_BYTES,
-  type PersonOption,
-  type TimeoffRequest,
-} from "@/lib/hr/timeoff-types";
+import { TIMEOFF_FILE_ACCEPT, TIMEOFF_FILE_MAX_BYTES, type PersonOption } from "@/lib/hr/timeoff-types";
 
 /** Shared pieces of the HR ▸ Time Off screens (0770). */
 
@@ -271,16 +264,9 @@ export function TypeDot({ color, children }: { color: string; children: ReactNod
   );
 }
 
-/** "12/11/2026", "12/11/2026 (1st half)", "12/11/2026 10:00–11:30", "12/11 → 14/11/2026". */
-export function whenOf(r: Pick<TimeoffRequest, "start_date" | "end_date" | "day_part" | "start_time" | "end_time">): string {
-  if (r.day_part === "hourly") return `${fmtDate(r.start_date)} ${hhmm(r.start_time)}–${hhmm(r.end_time)}`;
-  if (r.start_date === r.end_date) {
-    if (r.day_part === "first_half") return `${fmtDate(r.start_date)} (1st half)`;
-    if (r.day_part === "second_half") return `${fmtDate(r.start_date)} (2nd half)`;
-    return fmtDate(r.start_date);
-  }
-  return `${fmtDate(r.start_date)} → ${fmtDate(r.end_date)}`;
-}
+/** Lives in lib/hr/timeoff-types.ts so a SERVER page can call it too — the
+ *  Calendar's list crashed calling it from here, a "use client" file. */
+export { whenOf } from "@/lib/hr/timeoff-types";
 
 /**
  * A small sheet that asks for a reason before a consequential step — withdraw,

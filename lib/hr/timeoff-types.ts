@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { StatusTone } from "@/lib/ui/status-tone";
 import { statusTone } from "@/lib/ui/status-tone";
+import { fmtDate } from "@/lib/format";
 
 /**
  * HR ▸ Time Off (0770) — the MyJKKN Time Off port. Shared shapes and words.
@@ -411,6 +412,17 @@ export function fmtMinutes(m: number | null): string {
 /** "09:30:00" → "09:30". */
 export function hhmm(t: string | null): string {
   return t ? t.slice(0, 5) : "";
+}
+
+/** "12/11/2026", "12/11/2026 (1st half)", "12/11/2026 10:00–11:30", "12/11 → 14/11/2026". Server-safe. */
+export function whenOf(r: Pick<TimeoffRequest, "start_date" | "end_date" | "day_part" | "start_time" | "end_time">): string {
+  if (r.day_part === "hourly") return `${fmtDate(r.start_date)} ${hhmm(r.start_time)}–${hhmm(r.end_time)}`;
+  if (r.start_date === r.end_date) {
+    if (r.day_part === "first_half") return `${fmtDate(r.start_date)} (1st half)`;
+    if (r.day_part === "second_half") return `${fmtDate(r.start_date)} (2nd half)`;
+    return fmtDate(r.start_date);
+  }
+  return `${fmtDate(r.start_date)} → ${fmtDate(r.end_date)}`;
 }
 
 /** A file attached to a request (0843) — private bucket, one file, 5 MB. */

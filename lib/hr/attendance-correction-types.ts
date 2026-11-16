@@ -27,9 +27,17 @@ export interface DayPart {
   w: number;
 }
 
+/**
+ * What the sheet PRINTS for a code. A holiday is stored as "H" (0848's check
+ * constraint) and printed "HL" (user 2026-11-16: "change hol as HL").
+ */
+export function codeText(code: DayCode): string {
+  return code === "H" ? "HL" : code;
+}
+
 /** "P", or "P/CL" for a split day; "" for none. */
 export function partsLabel(parts: DayPart[]): string {
-  return parts.map((p) => p.code).join("/");
+  return parts.map((p) => codeText(p.code)).join("/");
 }
 
 /**
@@ -59,6 +67,9 @@ export interface AttDay {
   /** PERMISSION COMP-OFF minutes — extra hours spent, not permission (0849). */
   permCoMin: number;
   future: boolean;
+  /** A day of their employment in this month — counted in Total Days even
+   *  when still to come (the month is laid out from the calendar). */
+  counted: boolean;
 }
 
 export interface AttTotals {

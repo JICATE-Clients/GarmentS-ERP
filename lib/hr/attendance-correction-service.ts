@@ -26,8 +26,8 @@ import type {
  * the first that answers wins:
  *
  *   1. HR's correction for that day (hr_attendance_corrections, 0848);
- *   2. a holiday (Holidays master) — H;
- *   3. the person's week off (blank = Sunday, user 2026-11-16) — WO;
+ *   2. the person's week off (blank = Sunday) — WO; Sunday wins over a holiday on it;
+ *   3. a holiday (the Calendar) — HL;
  *   4. APPROVED Time Off covering the day — OD / CL / EL / SL / CO / LOP by the
  *      leave type's code; a half day leaves the other half to the punches;
  *   5. the punches, judged by the same rules as the HR dashboard
@@ -91,13 +91,21 @@ export function totalsOf(days: AttDay[]): AttTotals {
   const key: Record<DayCode, keyof AttTotals | null> = {
     P: "present", HD: null, A: "absent", OD: "od", CL: "cl", EL: "el", SL: "sl", CO: "co", LOP: "lop", WO: "weekOff", H: "holidays",
   };
+  // THE WHOLE MONTH, FROM THE CALENDAR (user 2026-11-16: "total days for
+  // everyone … Sunday is 5 … unless their week off differs in their staff
+  // record"). Total Days, WO, HL and WD count every day of the person's
+  // employment in the month — days still to come included — so they are the
+  // same for everyone with the same week off. Paid counts only days already
+  // judged: a Sunday still to come is not yet paid.
+  let paidOffs = 0;
   for (const d of days) {
-    if (d.future) {
+    if (!d.counted) continue;
+    t.totalDays++;
+    if (d.future && !d.parts.length) {
       t.upcoming++;
       continue;
     }
-    if (!d.parts.length) continue;
-    t.totalDays++;
+    if (!d.future) for (const p of d.parts) if (p.code === "WO" || p.code === "H") paidOffs += p.w;
     if (d.corrected) t.corrections++;
     if (d.lateMin > 0 && d.parts.some((p) => p.code === "P")) t.late++;
     t.permissionMin += d.permissionMin;
@@ -109,7 +117,7 @@ export function totalsOf(days: AttDay[]): AttTotals {
   }
   t.workingDays = t.totalDays - t.weekOff - t.holidays;
   // SL is paid only if the leave type says so; it is unpaid in this setup (0770 seed).
-  t.paidDays = t.present + t.od + t.cl + t.el + t.co + t.weekOff + t.holidays;
+  t.paidDays = t.present + t.od + t.cl + t.el + t.co + paidOffs;
   return t;
 }
 
@@ -253,15 +261,25 @@ export async function getAttendanceSheet(month: string, kind: PersonKind): Promi
         permCoMin: permCo.get(r.id)?.get(d) ?? 0,
         // Today, before they have come in, is not yet an absence.
         future: d > lastJudged || (d === todayIst && !came),
+        counted: true,
       };
       const employed = d >= ATTENDANCE_START && (!r.joined_date || d >= r.joined_date) && (!r.date_of_leaving || d <= r.date_of_leaving);
-      if (!employed) return { ...base, future: false };
-      if (base.future) return base;
+      if (!employed) return { ...base, future: false, counted: false };
+
+      // The calendar's answer, known for every day of the month in advance.
+      // SUNDAY WINS over a holiday on it (user 2026-11-16: Deepavali on Sunday
+      // 8/11 stays WO — the day was off already).
+      const calDay: DayPart[] | null =
+        weekOff >= 0 && dayOfWeek(d) === weekOff
+          ? [{ code: "WO", w: 1 }]
+          : holidays.has(d)
+            ? [{ code: "H", w: 1 }] // a holiday is always paid (user 2026-11-16)
+            : null;
+      if (base.future) return calDay ? { ...base, calculated: calDay, parts: calDay } : base;
 
       let calc: DayPart[];
       const off = offs.get(r.id)?.get(d);
-      if (holidays.has(d)) calc = [{ code: "H", w: 1 }];
-      else if (weekOff >= 0 && dayOfWeek(d) === weekOff) calc = [{ code: "WO", w: 1 }];
+      if (calDay) calc = calDay;
       else if (off && !off.half) calc = [{ code: off.code, w: 1 }];
       else if (off) calc = [{ code: came ? "P" : "A", w: 0.5 }, { code: off.code, w: 0.5 }];
       else calc = [{ code: came ? "P" : "A", w: 1 }];

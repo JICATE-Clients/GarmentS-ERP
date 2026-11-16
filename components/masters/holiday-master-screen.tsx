@@ -15,7 +15,7 @@ import { MasterListShell } from "@/components/masters/master-list-shell";
 import { createHoliday, updateHoliday, deleteHoliday } from "@/lib/masters/holiday-actions";
 import {
   HOLIDAY_CATEGORIES,
-  HOLIDAY_PAY_TYPES,
+  HOLIDAY_PAY_CHOICES,
   type HolidayCategory,
   type HolidayPayType,
   type Holiday,
@@ -73,7 +73,7 @@ export function HolidayMasterScreen({ rows, perms }: { rows: Holiday[]; perms: P
       entry_date: r.entry_date,
       category: r.category ?? "National",
       name: r.name,
-      pay_type: r.pay_type ?? "Paid Holiday",
+      pay_type: "Paid Holiday" as HolidayPayType, // always paid now (user 2026-11-16); an old LOP row saves as paid
       is_date_range: r.is_date_range,
       holiday_date: r.holiday_date,
       end_date: r.end_date ?? "",
@@ -267,7 +267,7 @@ export function HolidayMasterScreen({ rows, perms }: { rows: Holiday[]; perms: P
           {/* Row 3 — Type · Date Range */}
           <Field label="Type" size="lg">
             <div className="flex h-8 flex-wrap items-center gap-4">
-              {HOLIDAY_PAY_TYPES.map((t) => (
+              {HOLIDAY_PAY_CHOICES.map((t) => (
                 <label key={t} className="flex cursor-pointer items-center gap-1.5">
                   <input
                     type="radio"

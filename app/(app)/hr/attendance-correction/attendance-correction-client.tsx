@@ -20,6 +20,7 @@ import {
   DAY_CODES,
   DAY_CODE_LABEL,
   partsLabel,
+  codeText,
   type AttDay,
   type AttPerson,
   type AttendanceSheet,
@@ -112,7 +113,7 @@ export function AttendanceCorrectionClient({
           <PersonCell name={p.name} person={p.key}>
             <span className="block text-sm font-medium">{p.name}</span>
             <span className="block text-xs text-muted-foreground">
-              {[p.code, p.departmentName].filter(Boolean).join(" · ") || "—"}
+              {p.departmentName || "—"}
               {p.totals.corrections ? (
                 <span className="text-warning">
                   {" · "}
@@ -124,9 +125,9 @@ export function AttendanceCorrectionClient({
         </button>
       ),
     },
-    num("Days", (p) => p.totals.totalDays),
+    { ...num("Total Days", (p) => p.totals.totalDays), className: "w-14 whitespace-normal leading-tight" }, // header wraps to two lines (user 2026-11-16)
     num("WO", (p) => p.totals.weekOff),
-    num("Hol", (p) => p.totals.holidays),
+    num("HL", (p) => p.totals.holidays),
     num("WD", (p) => p.totals.workingDays, "font-medium"),
     num("P", (p) => p.totals.present, "text-success font-medium"),
     num("OD", (p) => p.totals.od, "text-primary"),
@@ -137,8 +138,20 @@ export function AttendanceCorrectionClient({
     num("LOP", (p) => p.totals.lop, "text-danger"),
     num("A", (p) => p.totals.absent, "text-danger font-medium"),
     num("Late", (p) => p.totals.late, "text-warning"),
-    { header: "Perm", align: "right", cell: (p) => <span className="tabular-nums">{hm(p.totals.permissionMin) || "—"}</span> },
-    { header: "Perm CO", align: "right", cell: (p) => <span className="tabular-nums">{hm(p.totals.permCoMin) || "—"}</span> },
+    // 0 rather than "—" for no permission, and narrow (user 2026-11-16: "make
+    // it perm and perm comp also 0 0 not - and reduce the width").
+    {
+      header: "Perm",
+      align: "right",
+      className: "w-12",
+      cell: (p) => <span className={`tabular-nums ${p.totals.permissionMin ? "" : "text-muted-foreground"}`}>{hm(p.totals.permissionMin) || "0"}</span>,
+    },
+    {
+      header: "Perm CO",
+      align: "right",
+      className: "w-12 whitespace-normal leading-tight",
+      cell: (p) => <span className={`tabular-nums ${p.totals.permCoMin ? "" : "text-muted-foreground"}`}>{hm(p.totals.permCoMin) || "0"}</span>,
+    },
     num("Paid", (p) => p.totals.paidDays, "font-semibold"),
   ];
 
@@ -166,13 +179,10 @@ export function AttendanceCorrectionClient({
       <PageHeader
         title="Attendance Correction"
         description="The month's final attendance per person — present, on duty, leave and loss of pay, counted from the punches and approved Time Off."
-        actions={
-          <MovementDownload
-            title={`Attendance ${sideLabel} ${monthName(sheet.month)}`}
-            headers={sheetHeaders}
-            rows={sheetRows}
-          />
-        }
+        // NO EMPTY BAND ABOVE THE FILTERS (user 2026-11-16: "fix this space,
+        // move everything a little bit up"). The header row held only Back and
+        // Download; Download now ends the filter row, and the tab's ✕ / Esc go back.
+        back={false}
       />
       <FieldRow>
         <ToggleGroup<PersonKind>
@@ -185,7 +195,7 @@ export function AttendanceCorrectionClient({
             { value: "worker", label: "Workers" },
           ]}
         />
-        <Field label="Month" w="range">
+        <Field label="Month" w="term">
           <Input
             type="month"
             value={sheet.month}
@@ -221,6 +231,13 @@ export function AttendanceCorrectionClient({
             }}
           />
         </Field>
+        <div className="ml-auto self-end">
+          <MovementDownload
+            title={`Attendance ${sideLabel} ${monthName(sheet.month)}`}
+            headers={sheetHeaders}
+            rows={sheetRows}
+          />
+        </div>
       </FieldRow>
       {!sheet.correctionsReady && (
         <p className="text-sm text-warning">
@@ -232,12 +249,12 @@ export function AttendanceCorrectionClient({
       )}
       <p className="text-sm text-muted-foreground">
         {loading ? "Working out the month…" : `${rows.length} ${rows.length === 1 ? "person" : "people"} · ${monthName(sheet.month)}`}
-        {!loading && ` · counted from ${fmtDate(ATTENDANCE_START)}`}
-        {sheet.month === thisMonth && !loading && " up to today"}
+        {!loading && sheet.month === ATTENDANCE_START.slice(0, 7) && ` · counted from ${fmtDate(ATTENDANCE_START)}`}
+        {sheet.month === thisMonth && !loading && " · P / A filled up to today"}
       </p>
       <p className="text-xs text-muted-foreground">
-        Days counted · WO week off · Hol holiday · WD working days · P present · A absent · OD on duty · CL casual · EL earned · SL sick · CO comp off · LOP loss of pay · Perm
-        permission hours · Perm CO permission taken from extra hours worked · Paid = present + OD + CL + EL + CO + week off + holidays. Click a name to see and correct the
+        Total Days in the month · WO week off · HL holiday · WD working days · P present · A absent · OD on duty · CL casual · EL earned · SL sick · CO comp off · LOP loss of pay · Perm
+        permission hours · Perm CO permission taken from extra hours worked · Paid (so far) = present + OD + CL + EL + CO + week offs and holidays already past. Click a name to see and correct the
         days.
       </p>
       <div className={loading ? "opacity-60 transition-opacity" : undefined}>
@@ -327,7 +344,7 @@ function PersonDays({
           >
             {DAY_CODES.map((c) => (
               <option key={c} value={c}>
-                {c} — {DAY_CODE_LABEL[c]}
+                {codeText(c)} — {DAY_CODE_LABEL[c]}
               </option>
             ))}
           </Select>
