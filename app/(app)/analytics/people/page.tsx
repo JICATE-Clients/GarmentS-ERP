@@ -86,13 +86,13 @@ export default async function PeopleBoardPage({ searchParams }: { searchParams: 
           p.staff.ok ? { label: "Active staff", value: fmtCompactNumber(p.staff.data.length), hint: n(depts.size, "department"), href: "/hr/staff" } : locked("Active staff", "HR & Payroll ▸ People ▸ Staff"),
           p.leave.ok
             ? { label: "On leave today", value: fmtCompactNumber(onLeaveToday(leaveAll, t)), hint: "approved leave", mood: "look", href: "/hr/time-off/calendar" }
-            : locked("On leave today", "Leave Calendar"),
+            : locked("On leave today", "Calendar"),
           tk
             ? { label: "Problems open", value: fmtCompactNumber(tk.open), hint: tk.late ? `${tk.late} past the deadline` : "none late", mood: tk.late ? "problem" : "good", href: "/resolve/analytics" }
             : locked("Problems open", "Problem Summary"),
           p.leave.ok
             ? { label: "Leave to approve", value: fmtCompactNumber(waitingLeave), hint: waitingLeave ? "waiting a decision" : "nothing waiting", mood: waitingLeave ? "look" : "good", href: "/hr/time-off/approvals" }
-            : locked("Leave to approve", "Leave Calendar"),
+            : locked("Leave to approve", "Calendar"),
           p.trips.ok
             ? { label: `Trips · ${period.label}`, value: fmtCompactNumber(trips.length), hint: `${fmtCompactInr(trips.reduce((a, x) => a + x.cost, 0))} cost`, href: "/logistics/transport/board" }
             : locked("Trips", "Fleet Board"),
@@ -136,7 +136,7 @@ export default async function PeopleBoardPage({ searchParams }: { searchParams: 
               format={(v) => fmtCompactNumber(v)}
             />
           ) : (
-            <NoAccess what="Leave" screen="Leave Calendar" />
+            <NoAccess what="Leave" screen="Calendar" />
           )}
         </VizCard>
       </Row3>

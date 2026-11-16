@@ -1443,7 +1443,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/hr/time-off/on-duty", label: "On Duty Requests", description: "Work away from the desk, applied in advance" },
           { href: "/hr/time-off/comp-off", label: "Comp Off Requests", description: "Claim credits for days worked, book them as leave" },
           { href: "/hr/time-off/approvals", label: "Time Off Approvals", description: "Approve or reject leave, permissions, claims and encashments" },
-          { href: "/hr/time-off/calendar", label: "Leave Calendar", description: "Who is on leave, by month" },
+          { href: "/hr/time-off/calendar", label: "Calendar", description: "Holidays, week offs and who is on leave" },
           { href: "/hr/time-off/balances", label: "Leave Balances", description: "Entitled, used, pending and available, per person" },
           { href: "/hr/time-off/encashment", label: "Leave Encashment", description: "Turn unused leave into pay" },
           { href: "/hr/time-off/setup", label: "Time Off Setup", description: "Leave types, leave years and blackout dates" },

@@ -8,6 +8,10 @@ import { z } from "zod";
 
 export const HOLIDAY_CATEGORIES = ["National", "Festival", "Others"] as const;
 export const HOLIDAY_PAY_TYPES = ["Paid Holiday", "LOP"] as const;
+/** What may be CHOSEN: a holiday is always paid (user 2026-11-16: "hl is we are
+ * giving them or a govt holiday, then how can it be lop"). LOP stays in the type
+ * only so a row saved before then still reads. */
+export const HOLIDAY_PAY_CHOICES = ["Paid Holiday"] as const;
 export type HolidayCategory = (typeof HOLIDAY_CATEGORIES)[number];
 export type HolidayPayType = (typeof HOLIDAY_PAY_TYPES)[number];
 
