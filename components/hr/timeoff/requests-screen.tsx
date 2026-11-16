@@ -23,10 +23,11 @@ import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
-import { fmtDateTime } from "@/lib/format";
+import { fmtDate, fmtDateTime } from "@/lib/format";
 import {
   applyTimeoff,
   closeApprovedTimeoff,
+  loadCompOffMinutes,
   loadPersonBalances,
   loadTimeoffPanel,
   withdrawTimeoff,
@@ -194,6 +195,24 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
 
   const type = usable.find((t) => t.id === draft.leave_type_id);
   const person = people.find((p) => p.key === draft.person);
+
+  // PERMISSION COMP-OFF (0849) spends approved extra hours instead of the
+  // monthly permission limit — the hours usable on the picked date, re-read
+  // when the person or the date changes.
+  const isPco = mode === "permission" && type?.code === "PCO";
+  const [coMinutes, setCoMinutes] = useState<{ key: string; minutes: number | null } | null>(null);
+  const coKey = `${draft.person}|${draft.start_date}`;
+  useEffect(() => {
+    if (!open || !isPco || !draft.person || !draft.start_date) return;
+    let live = true;
+    loadCompOffMinutes(draft.person, draft.start_date).then((minutes) => {
+      if (live) setCoMinutes({ key: `${draft.person}|${draft.start_date}`, minutes });
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, isPco, draft.person, draft.start_date]);
+  const coAvail = isPco && coMinutes?.key === coKey ? coMinutes.minutes : undefined;
   const typesForPerson = usable.filter(
     (t) =>
       !person ||
@@ -215,7 +234,9 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
   const fromMin = hours?.in;
   const fromMax = hours ? addMinutes(hours.out, -(type?.sto_min_minutes || 15)) : undefined;
   const toMin = draft.start_time ? addMinutes(draft.start_time, type?.sto_min_minutes || 15) : undefined;
-  const toMaxByType = draft.start_time && type?.sto_max_minutes ? addMinutes(draft.start_time, type.sto_max_minutes) : undefined;
+  // A comp-off permission is as long as the hours there are to spend.
+  const longest = isPco ? (coAvail ?? undefined) : (type?.sto_max_minutes ?? undefined);
+  const toMaxByType = draft.start_time && longest ? addMinutes(draft.start_time, longest) : undefined;
   const toMax = hours && (!toMaxByType || hours.out < toMaxByType) ? (draft.start_time ? hours.out : undefined) : toMaxByType;
   const toFits = (from: string, to: string, t = type) =>
     !from || !to || (to >= addMinutes(from, t?.sto_min_minutes || 15) && (!t?.sto_max_minutes || to <= addMinutes(from, t.sto_max_minutes)));
@@ -229,6 +250,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
     // past From date too; this says so before Save rather than after.
     if (draft.start_date < t0) return "Time off is applied in advance — the date cannot be before today";
     if (mode === "permission") {
+      if (isPco && coAvail === 0) return "No comp-off hours to use on this date — claim the extra hours on Compensatory Off first";
       if (!draft.start_time || !draft.end_time) return "Enter the From and To time";
       if (draft.end_time <= draft.start_time) return "To must be after From";
     } else if (!draft.end_date || draft.end_date < draft.start_date) return "The To date cannot be before the From date";
@@ -572,7 +594,16 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
                 : ""}
             </p>
           )}
-          {type && mode === "permission" && (
+          {isPco && (
+            <p className="text-xs text-muted-foreground">
+              {coAvail === undefined
+                ? "Reading the comp-off hours…"
+                : coAvail === null
+                  ? "Comp-off hours are not set up yet (migration 0849)."
+                  : `Comp-off hours usable on ${fmtDate(draft.start_date)}: ${fmtMinutes(coAvail)}. Uses extra hours already worked and approved — not the monthly permission limit.`}
+            </p>
+          )}
+          {type && mode === "permission" && !isPco && (
             <p className="text-xs text-muted-foreground">
               {[
                 type.sto_min_minutes && `at least ${fmtMinutes(type.sto_min_minutes)}`,

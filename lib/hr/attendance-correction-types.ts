@@ -32,6 +32,12 @@ export function partsLabel(parts: DayPart[]): string {
   return parts.map((p) => p.code).join("/");
 }
 
+/**
+ * Attendance is counted FROM this date (user 2026-11-16: "i want the real data
+ * from the nov 1 2026"). Days before it count as nothing.
+ */
+export const ATTENDANCE_START = "2026-11-01";
+
 export type PersonKind = "staff" | "worker";
 
 /** One day of one person. */
@@ -50,6 +56,8 @@ export interface AttDay {
   lastOut: string | null;
   lateMin: number;
   permissionMin: number;
+  /** PERMISSION COMP-OFF minutes — extra hours spent, not permission (0849). */
+  permCoMin: number;
   future: boolean;
 }
 
@@ -70,6 +78,7 @@ export interface AttTotals {
   upcoming: number;
   late: number;
   permissionMin: number;
+  permCoMin: number;
   /** Present + OD + paid leave + week off + paid holidays. */
   paidDays: number;
   corrections: number;

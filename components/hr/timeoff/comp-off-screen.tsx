@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { VoiceTextarea } from "@/components/ui/voice-textarea";
-import { PersonField, PHONE_FIELDS, PhoneActionBar, PhoneCard, PhoneCards } from "./shared";
+import { addMinutes, PersonField, PHONE_FIELDS, PhoneActionBar, PhoneCard, PhoneCards, TimeSelect } from "./shared";
 import { Field, FieldRow } from "@/components/ui/field";
 import { Segmented, ToggleGroup } from "@/components/ui/segmented";
 import { Sheet } from "@/components/ui/sheet";
@@ -23,8 +23,20 @@ import { useCreateIntent } from "@/lib/use-create-intent";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
 import { fmtDate } from "@/lib/format";
-import { claimCompOff, withdrawCompOff } from "@/lib/hr/timeoff-actions";
-import { fmtDays, statusLabel, timeoffTone, type CompOffCredit, type PersonOption } from "@/lib/hr/timeoff-types";
+import { Select } from "@/components/ui/select";
+import { claimCompOff, claimCompOffHours, withdrawCompOff } from "@/lib/hr/timeoff-actions";
+import { fmtDays, fmtMinutes, hhmm, statusLabel, timeoffTone, type CompOffCredit, type PersonOption } from "@/lib/hr/timeoff-types";
+
+/** Extra time is claimed in 15-minute steps, up to 4 hours. */
+const HOUR_STEPS = Array.from({ length: 16 }, (_, i) => (i + 1) * 15);
+
+/** "1 day", or for an hour credit "1h" / "1h · 30m used". */
+function creditText(r: CompOffCredit): string {
+  if (!r.credit_minutes) return `${fmtDays(r.credit_days)} day`;
+  return r.used_minutes > 0
+    ? `${fmtMinutes(r.credit_minutes)} · ${fmtMinutes(r.used_minutes)} used`
+    : fmtMinutes(r.credit_minutes);
+}
 
 /**
  * HR ▸ Time Off ▸ Compensatory Off (0770, MyJKKN §9.6).
@@ -57,14 +69,16 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
     [rows, scope],
   );
 
-  // Usable credit per person — approved and not expired.
+  // Usable credit per person — approved and not expired: days, and the hours
+  // still unspent (0849).
   const usableByPerson = useMemo(() => {
-    const m = new Map<string, { name: string; person: string | null; days: number }>();
+    const m = new Map<string, { name: string; person: string | null; days: number; minutes: number }>();
     for (const r of rows) {
       if (r.status !== "approved" || r.expired) continue;
       const k = r.staff_id ?? r.worker_id ?? "";
-      const cur = m.get(k) ?? { name: r.person_name, person: personKeyOf(r), days: 0 };
-      cur.days += r.credit_days;
+      const cur = m.get(k) ?? { name: r.person_name, person: personKeyOf(r), days: 0, minutes: 0 };
+      if (r.credit_minutes) cur.minutes += r.credit_minutes - r.used_minutes;
+      else cur.days += r.credit_days;
       m.set(k, cur);
     }
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -75,8 +89,21 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
   const [person, setPerson] = useState("");
   const [dates, setDates] = useState<string[]>([]);
   const [nextDate, setNextDate] = useState("");
-  const [credit, setCredit] = useState<"1" | "0.5">("1");
+  // "hours" (0849): extra time worked on a day, spent on a PERMISSION COMP-OFF.
+  const [credit, setCredit] = useState<"1" | "0.5" | "hours">("1");
+  // Hours: how long (a quick pick) AND when — From / To (user 2026-11-16:
+  // "they can pick 1 hr but also they need to pick from 7 to 8 pm"). Picking
+  // the length with a From set fills To; picking To sets the length.
+  const [minutes, setMinutes] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [reason, setReason] = useState("");
+  const spanOf = (f: string, t: string) => {
+    if (!f || !t) return 0;
+    const [fh, fm] = f.split(":").map(Number);
+    const [th, tm] = t.split(":").map(Number);
+    return th * 60 + tm - (fh * 60 + fm);
+  };
   const dirty = open && (dates.length > 0 || !!reason.trim());
   useUnsavedGuard(dirty || isPending);
 
@@ -85,6 +112,9 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
     setDates([]);
     setNextDate("");
     setCredit("1");
+    setMinutes("");
+    setFrom("");
+    setTo("");
     setReason("");
     setOpen(true);
   }
@@ -108,13 +138,20 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
     ? "Pick the person"
     : dates.length === 0
       ? "Add at least one worked date"
-      : !reason.trim()
-        ? "Say what the work was"
-        : null;
+      : credit === "hours" && (!from || !to)
+        ? "Pick when the extra time was worked — From and To"
+        : credit === "hours" && spanOf(from, to) < 15
+          ? "To must be at least 15 minutes after From"
+          : !reason.trim()
+          ? "Say what the work was"
+          : null;
 
   function submit() {
     startTransition(async () => {
-      const r = await claimCompOff(person, dates, Number(credit), reason);
+      const r =
+        credit === "hours"
+          ? await claimCompOffHours(person, dates, from, to, reason)
+          : await claimCompOff(person, dates, Number(credit), reason);
       if (!r.ok) {
         toastError(r.error);
         return;
@@ -138,8 +175,20 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
 
   const columns: Column<CompOffCredit>[] = [
     ...(selfOnly ? [] : [{ header: "Person", cell: (r: CompOffCredit) => <PersonCell name={r.person_name} person={personKeyOf(r)} /> }]),
-    { header: "Worked", cell: (r) => <span className="text-sm tabular-nums">{fmtDate(r.worked_date)}</span> },
-    { header: "Credit", align: "right", cell: (r) => <span className="text-sm tabular-nums">{fmtDays(r.credit_days)}</span> },
+    {
+      header: "Worked",
+      cell: (r) => (
+        <span className="text-sm tabular-nums whitespace-nowrap">
+          {fmtDate(r.worked_date)}
+          {r.extra_from && r.extra_to && (
+            <span className="block text-xs text-muted-foreground">
+              {hhmm(r.extra_from)}–{hhmm(r.extra_to)}
+            </span>
+          )}
+        </span>
+      ),
+    },
+    { header: "Credit", align: "right", cell: (r) => <span className="text-sm tabular-nums whitespace-nowrap">{creditText(r)}</span> },
     {
       header: "Punch",
       cell: (r) => (
@@ -176,7 +225,14 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
           {usableByPerson.slice(0, 12).map((p) => (
             <span key={p.name} className="inline-flex items-center gap-2 rounded-control border border-border bg-card px-3 py-1.5 text-sm">
               <PersonAvatar name={p.name} person={p.person} className="h-5 w-5 text-[8px]" />
-              {p.name} · <span className="font-semibold tabular-nums">{fmtDays(p.days)}</span> day(s) usable
+              {p.name} ·{" "}
+              {p.days > 0 && (
+                <>
+                  <span className="font-semibold tabular-nums">{fmtDays(p.days)}</span> day(s)
+                </>
+              )}
+              {p.days > 0 && p.minutes > 0 && " + "}
+              {p.minutes > 0 && <span className="font-semibold tabular-nums">{fmtMinutes(p.minutes)}</span>} usable
             </span>
           ))}
         </div>
@@ -194,7 +250,10 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
         />
         <div className="flex flex-wrap gap-2">
           <Link href="/hr/time-off/leave?new=1" className={buttonClasses({ variant: "outline", className: "hidden md:inline-flex" })}>
-            Book comp-off as leave
+            Use days as leave
+          </Link>
+          <Link href="/hr/time-off/permission?new=1" className={buttonClasses({ variant: "outline", className: "hidden md:inline-flex" })}>
+            Use hours as permission
           </Link>
           {people.length > 0 && (
             <Button className="hidden md:inline-flex" onClick={openClaim}>
@@ -209,7 +268,7 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
           <PhoneCard
             key={r.id}
             color={r.expired ? "var(--muted-foreground)" : "var(--success)"}
-            title={`${fmtDays(r.credit_days)} day credit`}
+            title={r.credit_minutes ? `${creditText(r)} credit` : `${fmtDays(r.credit_days)} day credit`}
             status={
               r.expired ? (
                 <StatusPill tone={timeoffTone("expired")}>Expired</StatusPill>
@@ -217,7 +276,7 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
                 <StatusPill tone={timeoffTone(r.status)}>{statusLabel(r.status)}</StatusPill>
               )
             }
-            when={`Worked ${fmtDate(r.worked_date)}`}
+            when={`Worked ${fmtDate(r.worked_date)}${r.extra_from && r.extra_to ? ` ${hhmm(r.extra_from)}–${hhmm(r.extra_to)}` : ""}`}
             figure={`Use by ${fmtDate(r.expires_on)} · punch ${r.had_punch ? "found" : "none"}`}
             person={selfOnly ? null : { name: r.person_name, key: personKeyOf(r) }}
             note={r.reason}
@@ -237,7 +296,10 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
 
       <PhoneActionBar>
         <Link href="/hr/time-off/leave?new=1" className={buttonClasses({ variant: "outline" })}>
-          Book as leave
+          Use days as leave
+        </Link>
+        <Link href="/hr/time-off/permission?new=1" className={buttonClasses({ variant: "outline" })}>
+          Use hours as permission
         </Link>
         {people.length > 0 && <Button onClick={openClaim}>+ Claim Credit</Button>}
       </PhoneActionBar>
@@ -272,10 +334,66 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
                 options={[
                   { value: "1", label: "Full day" },
                   { value: "0.5", label: "Half day" },
+                  { value: "hours", label: "Hours" },
                 ]}
               />
             </Field>
+            {credit === "hours" && (
+              <Field label="Extra time worked" w="code">
+                <Select
+                  value={minutes}
+                  onChange={(e) => {
+                    const m = e.target.value;
+                    setMinutes(m);
+                    if (m && from) setTo(addMinutes(from, Number(m)));
+                  }}
+                >
+                  <option value="">—</option>
+                  {HOUR_STEPS.map((m) => (
+                    <option key={m} value={String(m)}>
+                      {fmtMinutes(m)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
           </FieldRow>
+          {credit === "hours" && (
+            <FieldRow>
+              <div className="grid w-full grid-cols-2 gap-3 sm:contents">
+                <Field label="From" w="code" required>
+                  <TimeSelect
+                    value={from}
+                    onChange={(v) => {
+                      setFrom(v);
+                      if (v && minutes) setTo(addMinutes(v, Number(minutes)));
+                      else if (v && to && spanOf(v, to) < 15) setTo("");
+                    }}
+                  />
+                </Field>
+                <Field label="To" w="code" required>
+                  <TimeSelect
+                    value={to}
+                    min={from ? addMinutes(from, 15) : undefined}
+                    onChange={(v) => {
+                      setTo(v);
+                      const span = spanOf(from, v);
+                      setMinutes(HOUR_STEPS.includes(span) ? String(span) : "");
+                    }}
+                  />
+                </Field>
+              </div>
+              {from && to && spanOf(from, to) >= 15 && (
+                <p className="self-end pb-2 text-sm text-muted-foreground">= {fmtMinutes(spanOf(from, to))} extra</p>
+              )}
+            </FieldRow>
+          )}
+          {credit === "hours" && (
+            <p className="text-xs text-muted-foreground">
+              Approved hours are used on Permission Requests as PERMISSION COMP-OFF — they do not count against the monthly
+              permission limit, and lapse a month after the day worked.
+            </p>
+          )}
 
           <FieldRow>
             <Field label="Worked date" w="code" required={dates.length === 0}>

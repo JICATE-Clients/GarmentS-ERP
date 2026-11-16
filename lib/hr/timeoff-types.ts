@@ -174,6 +174,13 @@ export type CompOffCredit = {
   person_code: string | null;
   worked_date: string;
   credit_days: number;
+  /** An HOUR credit (0849) — extra time worked, spent on PERMISSION COMP-OFF. null = a day credit. */
+  credit_minutes: number | null;
+  /** Of an hour credit, the minutes already spent. */
+  used_minutes: number;
+  /** When the extra time was worked ("19:00:00"), for an hour credit. */
+  extra_from: string | null;
+  extra_to: string | null;
   reason: string;
   had_punch: boolean;
   status: CreditStatus;

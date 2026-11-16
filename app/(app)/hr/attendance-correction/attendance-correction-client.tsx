@@ -2,7 +2,6 @@
 
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useState, useTransition } from "react";
-import { PencilLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { Field, FieldRow } from "@/components/ui/field";
@@ -17,6 +16,7 @@ import { fmtDate } from "@/lib/format";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { clearAttendanceCorrection, saveAttendanceCorrection } from "@/lib/hr/attendance-correction-actions";
 import {
+  ATTENDANCE_START,
   DAY_CODES,
   DAY_CODE_LABEL,
   partsLabel,
@@ -59,33 +59,29 @@ export function AttendanceCorrectionClient({
   sheet: AttendanceSheet;
   thisMonth: string;
   canEdit: boolean;
-  initial: { dept: string; cat: string; q: string };
+  initial: { dept: string; q: string };
 }) {
   const router = useRouter();
   const [loading, startTransition] = useTransition();
   const [dept, setDept] = useState(initial.dept);
-  const [cat, setCat] = useState(initial.cat);
   const [q, setQ] = useState(initial.q);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const search = useDeferredValue(q.trim().toLowerCase());
 
-  const url = (p: { month: string; kind: PersonKind; dept: string; cat: string; q: string }) => {
+  const url = (p: { month: string; kind: PersonKind; dept: string; q: string }) => {
     const u = new URLSearchParams({ month: p.month, kind: p.kind });
     if (p.dept) u.set("dept", p.dept);
-    if (p.cat) u.set("cat", p.cat);
     if (p.q.trim()) u.set("q", p.q.trim());
     return `/hr/attendance-correction?${u}`;
   };
-  const here = { month: sheet.month, kind: sheet.kind, dept, cat, q };
+  const here = { month: sheet.month, kind: sheet.kind, dept, q };
   const mirror = (patch: Partial<typeof here>) => window.history.replaceState(null, "", url({ ...here, ...patch }));
   const go = (patch: Partial<typeof here>) => startTransition(() => router.replace(url({ ...here, ...patch }), { scroll: false }));
 
   const activeDept = sheet.departments.some((d) => d.id === dept) ? dept : "";
-  const activeCat = sheet.categories.some((c) => c.id === cat) ? cat : "";
   const rows = sheet.people.filter(
     (p) =>
       (!activeDept || p.departmentId === activeDept) &&
-      (!activeCat || p.categoryId === activeCat) &&
       (!search || [p.name, p.code, p.biometricId].some((v) => v?.toLowerCase().includes(search))),
   );
   const open = sheet.people.find((p) => p.key === openKey) ?? null;
@@ -99,52 +95,58 @@ export function AttendanceCorrectionClient({
     },
   });
   const columns: Column<AttPerson>[] = [
-    { header: sheet.kind === "staff" ? "Staff ID" : "Worker ID", cell: (p) => <span className="tabular-nums">{p.code ?? "—"}</span> },
+    // ID, department and the correction count ride under the name (user
+    // 2026-11-16: no sideways scroll) — 18 columns did not fit a 1366 laptop.
     {
       header: "Name",
+      // A set width, so the spare width of a full-width listing goes to the
+      // figures rather than the name (user 2026-11-16: "reduce the width").
+      className: "w-48",
       cell: (p) => (
-        <button type="button" className="text-left hover:underline" onClick={() => setOpenKey(p.key)}>
+        <button
+          type="button"
+          className="text-left hover:underline"
+          aria-label={`Open ${p.name}'s days`}
+          onClick={() => setOpenKey(p.key)}
+        >
           <PersonCell name={p.name} person={p.key}>
-            <span className="block text-sm">{p.name}</span>
-            {p.designationName && <span className="block text-xs text-muted-foreground">{p.designationName}</span>}
+            <span className="block text-sm font-medium">{p.name}</span>
+            <span className="block text-xs text-muted-foreground">
+              {[p.code, p.departmentName].filter(Boolean).join(" · ") || "—"}
+              {p.totals.corrections ? (
+                <span className="text-warning">
+                  {" · "}
+                  {p.totals.corrections} corrected
+                </span>
+              ) : null}
+            </span>
           </PersonCell>
         </button>
       ),
     },
-    { header: "Department", cell: (p) => p.departmentName ?? "—" },
     num("Days", (p) => p.totals.totalDays),
     num("WO", (p) => p.totals.weekOff),
     num("Hol", (p) => p.totals.holidays),
-    num("Working", (p) => p.totals.workingDays, "font-medium"),
-    num("Present", (p) => p.totals.present, "text-success font-medium"),
+    num("WD", (p) => p.totals.workingDays, "font-medium"),
+    num("P", (p) => p.totals.present, "text-success font-medium"),
     num("OD", (p) => p.totals.od, "text-primary"),
     num("CL", (p) => p.totals.cl, "text-primary"),
     num("EL", (p) => p.totals.el, "text-primary"),
     num("SL", (p) => p.totals.sl, "text-primary"),
     num("CO", (p) => p.totals.co, "text-primary"),
     num("LOP", (p) => p.totals.lop, "text-danger"),
-    num("Absent", (p) => p.totals.absent, "text-danger font-medium"),
+    num("A", (p) => p.totals.absent, "text-danger font-medium"),
     num("Late", (p) => p.totals.late, "text-warning"),
     { header: "Perm", align: "right", cell: (p) => <span className="tabular-nums">{hm(p.totals.permissionMin) || "—"}</span> },
+    { header: "Perm CO", align: "right", cell: (p) => <span className="tabular-nums">{hm(p.totals.permCoMin) || "—"}</span> },
     num("Paid", (p) => p.totals.paidDays, "font-semibold"),
-    {
-      header: "",
-      align: "right",
-      cell: (p) => (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Open ${p.name}'s days`}
-          onClick={() => setOpenKey(p.key)}
-        >
-          <PencilLine className="size-4" />
-          {p.totals.corrections ? <span className="text-xs text-warning">{p.totals.corrections}</span> : null}
-        </Button>
-      ),
-    },
   ];
 
-  const sheetHeaders = columns.slice(0, -1).map((c) => c.header);
+  // The Excel spells the short headers out — it travels without the legend.
+  const sheetHeaders = [
+    sheet.kind === "staff" ? "Staff ID" : "Worker ID", "Name", "Department", "Total Days", "Week Off", "Holidays",
+    "Working Days", "Present", "OD", "CL", "EL", "SL", "Comp Off", "LOP", "Absent", "Late", "Permission (h:mm)", "Permission Comp-off (h:mm)", "Paid Days",
+  ];
   const sheetRows = rows.map((p) => [
     p.code ?? "",
     p.name,
@@ -154,6 +156,7 @@ export function AttendanceCorrectionClient({
       p.totals.cl, p.totals.el, p.totals.sl, p.totals.co, p.totals.lop, p.totals.absent, p.totals.late,
     ].map(n),
     hm(p.totals.permissionMin),
+    hm(p.totals.permCoMin),
     n(p.totals.paidDays),
   ]);
   const sideLabel = sheet.kind === "staff" ? "Staff" : "Workers";
@@ -176,7 +179,7 @@ export function AttendanceCorrectionClient({
           label="Staff or workers"
           role="tablist"
           value={sheet.kind}
-          onChange={(k) => go({ kind: k, dept: "", cat: "" })}
+          onChange={(k) => go({ kind: k, dept: "" })}
           options={[
             { value: "staff", label: "Staff" },
             { value: "worker", label: "Workers" },
@@ -187,6 +190,7 @@ export function AttendanceCorrectionClient({
             type="month"
             value={sheet.month}
             max={thisMonth}
+            min={ATTENDANCE_START.slice(0, 7)}
             onChange={(e) => /^\d{4}-\d{2}$/.test(e.target.value) && e.target.value >= "2000-01" && go({ month: e.target.value })}
           />
         </Field>
@@ -202,22 +206,6 @@ export function AttendanceCorrectionClient({
             {sheet.departments.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Category" w="term">
-          <Select
-            value={activeCat}
-            onChange={(e) => {
-              setCat(e.target.value);
-              mirror({ cat: e.target.value });
-            }}
-          >
-            <option value="">All categories</option>
-            {sheet.categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
               </option>
             ))}
           </Select>
@@ -244,11 +232,12 @@ export function AttendanceCorrectionClient({
       )}
       <p className="text-sm text-muted-foreground">
         {loading ? "Working out the month…" : `${rows.length} ${rows.length === 1 ? "person" : "people"} · ${monthName(sheet.month)}`}
-        {sheet.month === thisMonth && !loading && " · counted up to today"}
+        {!loading && ` · counted from ${fmtDate(ATTENDANCE_START)}`}
+        {sheet.month === thisMonth && !loading && " up to today"}
       </p>
       <p className="text-xs text-muted-foreground">
-        WO week off · Hol holiday · OD on duty · CL casual · EL earned · SL sick · CO comp off · LOP loss of pay · Perm
-        permission hours · Paid = present + OD + CL + EL + CO + week off + holidays. Click a name to see and correct the
+        Days counted · WO week off · Hol holiday · WD working days · P present · A absent · OD on duty · CL casual · EL earned · SL sick · CO comp off · LOP loss of pay · Perm
+        permission hours · Perm CO permission taken from extra hours worked · Paid = present + OD + CL + EL + CO + week off + holidays. Click a name to see and correct the
         days.
       </p>
       <div className={loading ? "opacity-60 transition-opacity" : undefined}>
@@ -359,7 +348,12 @@ function PersonDays({
             onKeyDown={(e) => e.key === "Enter" && edit.reason.trim() && save()}
           />
         ) : (
-          <span className="text-muted-foreground">{d.corrected?.reason ?? (d.permissionMin ? `Permission ${hm(d.permissionMin)}` : "")}</span>
+          <span className="text-muted-foreground">
+            {d.corrected?.reason ??
+              [d.permissionMin && `Permission ${hm(d.permissionMin)}`, d.permCoMin && `Perm comp-off ${hm(d.permCoMin)}`]
+                .filter(Boolean)
+                .join(" · ")}
+          </span>
         ),
     },
     {

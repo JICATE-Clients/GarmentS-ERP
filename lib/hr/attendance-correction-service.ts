@@ -6,6 +6,7 @@ import { nowTime } from "@/lib/calendar";
 import { readPunches } from "@/lib/hr/punch-read";
 import { listCategoryTimings } from "@/lib/masters/category-timing-service";
 import { computeGroupDays, type Person, type PersonDay } from "./timing-calc";
+import { ATTENDANCE_START } from "./attendance-correction-types";
 import type {
   AttDay,
   AttPerson,
@@ -85,7 +86,7 @@ const clock = (ms: number | null) => (ms == null ? null : fmtTime(nowTime(new Da
 export function totalsOf(days: AttDay[]): AttTotals {
   const t: AttTotals = {
     totalDays: 0, weekOff: 0, holidays: 0, workingDays: 0, present: 0, od: 0, cl: 0, el: 0, sl: 0,
-    co: 0, lop: 0, absent: 0, upcoming: 0, late: 0, permissionMin: 0, paidDays: 0, corrections: 0,
+    co: 0, lop: 0, absent: 0, upcoming: 0, late: 0, permissionMin: 0, permCoMin: 0, paidDays: 0, corrections: 0,
   };
   const key: Record<DayCode, keyof AttTotals | null> = {
     P: "present", HD: null, A: "absent", OD: "od", CL: "cl", EL: "el", SL: "sl", CO: "co", LOP: "lop", WO: "weekOff", H: "holidays",
@@ -100,6 +101,7 @@ export function totalsOf(days: AttDay[]): AttTotals {
     if (d.corrected) t.corrections++;
     if (d.lateMin > 0 && d.parts.some((p) => p.code === "P")) t.late++;
     t.permissionMin += d.permissionMin;
+    t.permCoMin += d.permCoMin;
     for (const p of d.parts) {
       const k = key[p.code];
       if (k) (t[k] as number) += p.w;
@@ -201,12 +203,16 @@ export async function getAttendanceSheet(month: string, kind: PersonKind): Promi
   type Off = { code: DayCode; half: boolean };
   const offs = new Map<string, Map<string, Off>>(); // personId → date → leave
   const perm = new Map<string, Map<string, number>>(); // personId → date → minutes
+  const permCo = new Map<string, Map<string, number>>(); // the same, PERMISSION COMP-OFF
   for (const t of (timeOffRes.data ?? []) as unknown as TimeOffRow[]) {
     const pid = (kind === "staff" ? t.staff_id : t.worker_id) as string;
     if (t.request_category === "short_time_off" || t.day_part === "hourly") {
-      const m = perm.get(pid) ?? new Map<string, number>();
+      // PERMISSION COMP-OFF (0849) spends extra hours worked, not permission.
+      const pco = (t.leave_type?.code ?? "").trim().toUpperCase() === "PCO";
+      const into = pco ? permCo : perm;
+      const m = into.get(pid) ?? new Map<string, number>();
       m.set(t.start_date, (m.get(t.start_date) ?? 0) + (t.duration_minutes ?? 0));
-      perm.set(pid, m);
+      into.set(pid, m);
       continue;
     }
     const code = leaveCode(t);
@@ -244,10 +250,11 @@ export async function getAttendanceSheet(month: string, kind: PersonKind): Promi
         lastOut: came && pd!.lastAt !== pd!.firstAt ? clock(pd!.lastAt) : null,
         lateMin: came ? pd!.lateMin : 0,
         permissionMin: perm.get(r.id)?.get(d) ?? 0,
+        permCoMin: permCo.get(r.id)?.get(d) ?? 0,
         // Today, before they have come in, is not yet an absence.
         future: d > lastJudged || (d === todayIst && !came),
       };
-      const employed = (!r.joined_date || d >= r.joined_date) && (!r.date_of_leaving || d <= r.date_of_leaving);
+      const employed = d >= ATTENDANCE_START && (!r.joined_date || d >= r.joined_date) && (!r.date_of_leaving || d <= r.date_of_leaving);
       if (!employed) return { ...base, future: false };
       if (base.future) return base;
 
