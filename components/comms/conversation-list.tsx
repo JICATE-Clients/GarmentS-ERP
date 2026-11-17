@@ -34,6 +34,7 @@ import {
   Heart,
   HeartOff,
   House,
+  ChartColumn,
   LogOut,
   Megaphone,
   Pin,
@@ -184,7 +185,10 @@ export function ConversationList({
   activeFileId = null,
   onNewChat,
   favorites,
+  analytics = false,
 }: {
+  /** 0857: a workspace owner / admin — adds the Analytics shortcut. */
+  analytics?: boolean;
   conversations: ConversationSummary[];
   /** The person's Home Favourites (lib/favorites/service.ts), drawn as a strip
    *  above the shortcuts. Absent = no strip. */
@@ -1032,6 +1036,9 @@ export function ConversationList({
                   removed from the card, Starred added. Saved messages stay
                   reachable from the open chat's menu. */}
               <Shortcut onClick={() => setFilter("favorites")} icon={Star} label="Starred" count={countOf("favorites")} />
+              {/* Pulse ▸ Analytics (0857, user 2026-11-17): workspace owners and
+                  admins only; the page and the database refuse everyone else. */}
+              {analytics && <Shortcut href="/comms/analytics" icon={ChartColumn} label="Analytics" />}
               {/* No "Channels" shortcut (user 2026-11-13, artifact "Shortcuts Without
                   Channels"): it was added the same day and removed on request. */}
             </ul>
@@ -1882,11 +1889,16 @@ function Row({
             {when}
           </span>
           <span className="flex h-4 items-center gap-0.5 md:h-[18px] max-md:h-5">
-            {(mentions > 0 || unread > 0) && (
+            {/* A CHANNEL COUNTS ONLY MENTIONS (user 2026-11-17, artifact
+                "Channel Mention Count": "normal message count visible aaga
+                koodathu, mention mattum count"). A plain unread channel is
+                bold and nothing more; the grey count it had is withdrawn.
+                Direct messages and groups keep their unread count. */}
+            {(mentions > 0 || (unread > 0 && c.kind !== "channel")) && (
               <span
                 className={cn(
                   "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-extrabold tabular-nums md:h-[18px] md:min-w-[18px] md:px-1.5 md:text-[11px] max-md:h-5 max-md:min-w-5 max-md:px-1.5 max-md:text-[11px]",
-                  mentions > 0 ? "bg-danger-solid text-white" : c.kind === "channel" ? "bg-muted-foreground text-surface" : UNREAD_FILL,
+                  mentions > 0 ? "bg-danger-solid text-white" : UNREAD_FILL,
                 )}
                 aria-hidden
               >

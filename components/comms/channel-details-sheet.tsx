@@ -9,6 +9,7 @@ import {
   Bell,
   BellOff,
   Bookmark,
+  Globe,
   Camera,
   Building2,
   Check,
@@ -174,6 +175,9 @@ export function ChannelDetailsSheet({
     ? keepPool.filter((m) => (m.full_name ?? "").toLowerCase().includes(keepQuery.trim().toLowerCase()))
     : keepPool;
   const owners = active.filter((m) => m.role === "owner");
+  // No Add in a PUBLIC channel (user 2026-11-17, artifact "Public Channel Add").
+  const isPublic = c.visibility === "public";
+  const canAddHere = can.add_members && !isPublic;
   const slug = normalizeChannelName(name);
   const nameProblem = can.rename ? channelNameProblem(slug) : null;
   const dirty =
@@ -373,8 +377,10 @@ export function ChannelDetailsSheet({
           )}
           {can.governs && can.role === null && <p className="mt-1 text-xs text-muted-foreground">You manage this public channel as a workspace admin.</p>}
           <div className="mt-4 flex gap-3">
-            {/* 0856: Add stays for everyone, greyed when you cannot add (WhatsApp). */}
-            {!c.is_archived && (
+            {/* 0856: Add stays for everyone, greyed when you cannot add (WhatsApp).
+                Never in a PUBLIC channel (user 2026-11-17, artifact "Public Channel
+                Add"): everyone is in it, or joins it from Browse channels. */}
+            {!c.is_archived && !isPublic && (
               <RoundAction
                 icon={UserPlus}
                 label="Add"
@@ -753,19 +759,27 @@ export function ChannelDetailsSheet({
               {findingMember ? <X className="h-5 w-5" /> : <Search className="h-5 w-5" />}
             </IconButton>
           </div>
-          {can.add_members && (
+          {isPublic && !c.is_archived && (
+            <p className="mx-5 mb-2 flex items-start gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
+              <Globe className="mt-px h-4 w-4 shrink-0" aria-hidden />
+              <span>
+                This is a public channel. Everyone can join it from <b className="text-foreground">Browse channels</b>, so there is no Add here.
+              </span>
+            </p>
+          )}
+          {canAddHere && (
             <MemberActionRow icon={UserPlus} label="Add people" onClick={() => setShowAdd((v) => !v)} expanded={showAdd} />
           )}
           {/* OWNER ONLY ADDS (user 2026-11-12, artifact "Channel Add — Owner Only", option B):
               a moderator or member sees no add control, and this one line says why, so the
               missing button does not read as a fault. 0836 refuses the add in the database. */}
-          {!can.add_members && !c.is_archived && (
+          {!can.add_members && !c.is_archived && !isPublic && (
             <p className="mx-5 mb-2 flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
               <Lock className="h-4 w-4 shrink-0" aria-hidden />
               Only the channel owner can add people.
             </p>
           )}
-          {showAdd && (
+          {showAdd && canAddHere && (
             <div className="mx-5 mb-2 space-y-2 rounded-lg border border-border p-2">
               <div className="h-64">
                 <PeoplePicker selected={adding} onChange={setAdding} exclude={active.map((m) => m.user_id)} autoFocus />
@@ -788,7 +802,7 @@ export function ChannelDetailsSheet({
               </Button>
             </div>
           )}
-          {can.add_members && c.department_id && (
+          {canAddHere && c.department_id && (
             <MemberActionRow
               icon={Building2}
               label={`Add ${c.department_name ?? "department"} members`}

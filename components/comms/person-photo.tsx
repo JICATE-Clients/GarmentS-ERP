@@ -43,7 +43,7 @@ export function useUserPhoto(userId: string | null | undefined): string | null {
 export function PhotoImg({ src }: { src: string }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a Supabase storage public URL.
-    <img src={src} alt="" loading="lazy" className="h-full w-full object-cover" />
+    <img src={src} alt="" loading="lazy" className="h-full w-full object-cover object-[center_12%]" />
   );
 }
 
