@@ -70,12 +70,10 @@ function whatHappened(d: AttDay): string {
 
 export function ImproperPunches({
   people,
-  onOpen,
   canEdit,
   onSaved,
 }: {
   people: AttPerson[];
-  onOpen: (p: AttPerson) => void;
   /** HR: may correct a day and raise a regularise for someone. A HOD views. */
   canEdit: boolean;
   onSaved: () => void;
@@ -125,12 +123,10 @@ export function ImproperPunches({
       header: "Name",
       className: "w-44",
       cell: ({ p }) => (
-        <button type="button" className="text-left hover:underline" aria-label={`Open ${p.name}'s days`} onClick={() => onOpen(p)}>
           <PersonCell name={p.name} person={p.key}>
             <span className="block text-sm font-medium">{p.name}</span>
             <span className="block text-xs text-muted-foreground">{p.departmentName || "—"}</span>
           </PersonCell>
-        </button>
       ),
     },
     {
