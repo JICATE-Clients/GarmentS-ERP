@@ -1,10 +1,11 @@
 import "server-only";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { addDays, dayOfWeek, endOfMonth, today } from "@/lib/calendar";
 import { fmtTime } from "@/lib/format";
 import { nowTime } from "@/lib/calendar";
 import { readPunches } from "@/lib/hr/punch-read";
 import { listCategoryTimings } from "@/lib/masters/category-timing-service";
+import type { CategoryTiming } from "@/lib/masters/category-timing-types";
 import { computeGroupDays, type Person, type PersonDay } from "./timing-calc";
 import { ATTENDANCE_START } from "./attendance-correction-types";
 import type {
@@ -121,8 +122,15 @@ export function totalsOf(days: AttDay[]): AttTotals {
   return t;
 }
 
-export async function getAttendanceSheet(month: string, kind: PersonKind): Promise<AttendanceSheet> {
-  const s = await createClient();
+/**
+ * `only`: ONE person's month — the employee's own Calendar (user 2026-11-17:
+ * "they have to see their present, absent and everything also in there").
+ * Read with the privileged client because a self-service login holds no unit
+ * (RLS would show it nothing), and every read is pinned to that one id, which
+ * the CALLER takes from the session, never from the request.
+ */
+export async function getAttendanceSheet(month: string, kind: PersonKind, only?: string): Promise<AttendanceSheet> {
+  const s = only ? createAdminClient() : await createClient();
   const from = `${month}-01`;
   const to = endOfMonth(from);
   const todayIst = today();
@@ -132,32 +140,67 @@ export async function getAttendanceSheet(month: string, kind: PersonKind): Promi
     "id, name, code, biometric_id, week_off, joined_date, date_of_leaving, category_id, category:employee_categories!category_id(name), " +
     "department_id, department:departments!department_id(name, short_name), designation:designations!designation_id(name)";
 
+  const idCol = kind === "staff" ? "staff_id" : "worker_id";
+  const fromIso = `${addDays(from, -1)}T00:00:00+05:30`; // a night shift's day starts the evening before
+  const toIso = `${addDays(to, 2)}T00:00:00+05:30`;
+  type Punch = { id: number; user_id: string; punch_time: string };
+
+  // One person: their card number first, so only THEIR punches are read.
+  let onlyBio: string | null = null;
+  if (only) {
+    const one = await s.from(table).select("biometric_id").eq("id", only).maybeSingle();
+    if (one.error) throw new Error(one.error.message);
+    onlyBio = String((one.data as { biometric_id: string | null } | null)?.biometric_id ?? "").trim() || null;
+  }
+  const punchesOf = async (): Promise<{ rows: Punch[]; capped: boolean }> => {
+    if (!only) return readPunches<Punch>(s, "id, user_id, punch_time", fromIso, toIso);
+    if (!onlyBio) return { rows: [], capped: false };
+    const r = await s
+      .from("punches")
+      .select("id, user_id, punch_time")
+      .eq("user_id", onlyBio)
+      .gte("punch_time", fromIso)
+      .lt("punch_time", toIso)
+      .order("punch_time")
+      .order("id");
+    if (r.error) throw new Error(`punches: ${r.error.message}`);
+    return { rows: (r.data ?? []) as Punch[], capped: false };
+  };
+
+  // One person (their own Calendar) is read whether or not the record is active.
+  let peopleQ = only ? s.from(table).select(sel) : s.from(table).select(sel).eq("is_active", true);
+  let offQ = s
+    .from("timeoff_requests")
+    .select(
+      "staff_id, worker_id, request_category, day_part, start_date, end_date, duration_minutes, leave_type:timeoff_leave_types!leave_type_id(code, name, is_paid)",
+    )
+    .eq("status", "approved")
+    .not(idCol, "is", null)
+    .lte("start_date", to)
+    .gte("end_date", from);
+  let corrQ = s
+    .from("hr_attendance_corrections")
+    .select("staff_id, worker_id, work_date, status, reason")
+    .not(idCol, "is", null)
+    .gte("work_date", from)
+    .lte("work_date", to);
+  if (only) {
+    peopleQ = peopleQ.eq("id", only);
+    offQ = offQ.eq(idCol, only);
+    corrQ = corrQ.eq(idCol, only);
+  }
+
   const [peopleRes, timings, punchRead, timeOffRes, holidayRes, corrRes] = await Promise.all([
-    s.from(table).select(sel).eq("is_active", true).order("name"),
-    listCategoryTimings(),
-    // From the evening before the 1st: a night shift's day starts the day before.
-    readPunches<{ id: number; user_id: string; punch_time: string }>(
-      s,
-      "id, user_id, punch_time",
-      `${addDays(from, -1)}T00:00:00+05:30`,
-      `${addDays(to, 2)}T00:00:00+05:30`,
-    ),
-    s
-      .from("timeoff_requests")
-      .select(
-        "staff_id, worker_id, request_category, day_part, start_date, end_date, duration_minutes, leave_type:timeoff_leave_types!leave_type_id(code, name, is_paid)",
-      )
-      .eq("status", "approved")
-      .not(kind === "staff" ? "staff_id" : "worker_id", "is", null)
-      .lte("start_date", to)
-      .gte("end_date", from),
+    peopleQ.order("name"),
+    // The category hours, read with the same client: a self-service login
+    // may not be able to read them through RLS, and late / present needs them.
+    only
+      ? s.from("hr_category_timings").select("*").order("effective_from").then((r) => (r.data ?? []) as CategoryTiming[])
+      : listCategoryTimings(),
+    punchesOf(),
+    offQ,
     s.from("holidays").select("name, pay_type, holiday_date, end_date").lte("holiday_date", to),
-    s
-      .from("hr_attendance_corrections")
-      .select("staff_id, worker_id, work_date, status, reason")
-      .not(kind === "staff" ? "staff_id" : "worker_id", "is", null)
-      .gte("work_date", from)
-      .lte("work_date", to),
+    corrQ,
   ]);
   if (peopleRes.error) throw new Error(peopleRes.error.message);
   if (timeOffRes.error) throw new Error(timeOffRes.error.message);
