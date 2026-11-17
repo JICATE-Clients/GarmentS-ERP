@@ -5,8 +5,24 @@
  */
 
 /** A day's code, as the sheet prints it and as a correction stores it (0848). */
+/** What HR may correct a day TO (0848's check constraint). */
 export const DAY_CODES = ["P", "HD", "A", "OD", "CL", "EL", "SL", "CO", "LOP", "WO", "H"] as const;
-export type DayCode = (typeof DAY_CODES)[number];
+/**
+ * PD — PENDING (user 2026-11-17): they punched, so they were not absent, but
+ * came late, left early or missed a punch with nothing asked for. It waits on
+ * a Permission / On Duty / Leave or a Regularise request for that date; once
+ * the month has closed, a day still pending is A. Never stored, never a
+ * correction target — always worked out.
+ */
+export type DayCode = (typeof DAY_CODES)[number] | "PD";
+
+/** Why a day is pending. */
+export type PunchIssue = "late" | "early" | "missing";
+export const PUNCH_ISSUE_LABEL: Record<PunchIssue, string> = {
+  late: "came late",
+  early: "left early",
+  missing: "a punch is missing",
+};
 
 export const DAY_CODE_LABEL: Record<DayCode, string> = {
   P: "Present",
@@ -20,6 +36,7 @@ export const DAY_CODE_LABEL: Record<DayCode, string> = {
   LOP: "Loss of pay",
   WO: "Week off",
   H: "Holiday",
+  PD: "Pending — late, early or a missing punch, nothing applied",
 };
 
 export interface DayPart {
@@ -63,6 +80,14 @@ export interface AttDay {
   firstIn: string | null;
   lastOut: string | null;
   lateMin: number;
+  /** Minutes before Punch Out they left (0 when they stayed). */
+  earlyMin: number;
+  /** What made the day irregular — set whenever they punched improperly, even once covered. */
+  issues: PunchIssue[];
+  /** What answered the issues, if anything ("permission", "on duty", "regularised", "leave"). */
+  coveredBy: string | null;
+  /** A Regularise for this date is raised and waiting on HOD / HR. */
+  regulariseAsked: boolean;
   permissionMin: number;
   /** PERMISSION COMP-OFF minutes — extra hours spent, not permission (0849). */
   permCoMin: number;
@@ -85,6 +110,8 @@ export interface AttTotals {
   co: number;
   lop: number;
   absent: number;
+  /** Days waiting on a permission or a Regularise request. */
+  pending: number;
   /** Days of the month still to come (current month only). */
   upcoming: number;
   late: number;
@@ -120,4 +147,6 @@ export interface AttendanceSheet {
   /** False until 0848 is run — the sheet still calculates, corrections are off. */
   correctionsReady: boolean;
   capped: boolean;
+  /** A card number on more than one record — its punches go to the first name only. */
+  sharedCards: { card: string; names: string[] }[];
 }

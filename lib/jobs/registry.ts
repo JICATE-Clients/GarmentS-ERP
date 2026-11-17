@@ -47,6 +47,14 @@ export const JOBS = {
     everyMinutes: 60,
     runNowNote: "Overdue milestones not yet alerted are alerted now. Each milestone is only ever alerted once.",
   },
+  "attendance-pending": {
+    label: "Pending attendance",
+    does: "Tells each staff member about yesterday's pending day — a late, early or missing punch with nothing applied — and reminds them two days before the month closes.",
+    schedule: "15 4 * * *",
+    when: "Daily at 9:45 am",
+    everyMinutes: 1440,
+    runNowNote: "Anyone with a pending day yesterday is told now. Each day is told once.",
+  },
   "order-risk": {
     label: "Order delivery risk",
     does: "Checks every open order's progress against its delivery date and alerts the merchandiser and the MD when it slips.",

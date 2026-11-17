@@ -13,6 +13,42 @@ import { useUnsavedGuard } from "@/lib/reload-guard";
 import { cn } from "@/lib/utils";
 import { removeCalendarHoliday, saveCalendarHoliday } from "@/lib/hr/calendar-actions";
 import { HOLIDAY_CATEGORIES, type HolidayCategory } from "@/lib/masters/holiday-types";
+import { codeText, DAY_CODE_LABEL, type AttDay, type AttTotals, type DayCode } from "@/lib/hr/attendance-correction-types";
+
+/** A day code's badge colours — the same reading as Attendance Correction. */
+function badgeClass(code: DayCode): string {
+  if (code === "PD") return "bg-warning/20 text-warning";
+  if (code === "P") return "bg-success/15 text-success";
+  if (code === "A" || code === "LOP") return "bg-danger/15 text-danger";
+  if (code === "WO") return "bg-success/15 text-success";
+  if (code === "H") return "bg-danger/15 text-danger";
+  return "bg-primary/15 text-primary"; // OD, CL, EL, SL, CO
+}
+
+/** The employee's month in one line of tiles, above their calendar. */
+export function MyMonthSummary({ totals: t }: { totals: AttTotals }) {
+  const tiles: [string, number, string][] = [
+    ["Present", t.present, "text-success"],
+    ["On duty", t.od, "text-primary"],
+    ["Leave", t.cl + t.el + t.sl + t.co, "text-primary"],
+    ["LOP", t.lop, "text-danger"],
+    ["Absent", t.absent, "text-danger"],
+    ["Pending", t.pending, "text-warning"],
+    ["Late", t.late, "text-warning"],
+    ["Paid days", t.paidDays, "text-foreground"],
+  ];
+  const n = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+  return (
+    <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+      {tiles.map(([label, v, cls]) => (
+        <div key={label} className="rounded-control border border-border px-2 py-1.5">
+          <div className="text-[11px] text-muted-foreground">{label}</div>
+          <div className={cn("text-lg font-semibold tabular-nums", cls)}>{n(v)}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -44,12 +80,16 @@ export function CalendarGrid({
   holidays,
   today,
   canEdit,
+  myDays = null,
 }: {
   cells: { date: string | null }[];
   holidays: CalHoliday[];
   today: string;
   canEdit: boolean;
+  /** The signed-in employee's own days — each day then shows THEIR answer. */
+  myDays?: AttDay[] | null;
 }) {
+  const myDay = new Map((myDays ?? []).map((d) => [d.date, d]));
   const router = useRouter();
   const { success, error } = useToast();
   const [busy, start] = useTransition();
@@ -127,6 +167,9 @@ export function CalendarGrid({
           const date = c.date;
           const h = holidayOn(date);
           const sunday = i % 7 === 6;
+          // SUNDAY WINS (user 2026-11-16): a holiday on a Sunday is still WO —
+          // the same answer Attendance Correction counts. Its name still shows.
+          const hl = !!h && !sunday;
           return (
             <div
               key={date}
@@ -142,33 +185,76 @@ export function CalendarGrid({
               }}
               className={cn(
                 "min-h-12 min-w-0 border-b border-r border-border p-1 md:min-h-24 md:p-1.5",
-                sunday && !h && "bg-success/10",
-                h && "bg-danger/10",
+                sunday && "bg-success/10",
+                hl && "bg-danger/10",
                 canEdit && "cursor-pointer hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-primary",
                 date === today && "ring-2 ring-inset ring-primary/40",
               )}
             >
               <div className="flex items-baseline justify-between gap-1">
-                <span className={cn("text-xs font-semibold tabular-nums", date === today && "text-primary", h && "text-danger")}>
+                <span className={cn("text-xs font-semibold tabular-nums", date === today && "text-primary", hl && "text-danger")}>
                   {Number(date.slice(8))}
                 </span>
                 {h && (
-                  <span className="hidden truncate text-[10px] font-semibold text-danger md:inline" title={h.name}>
+                  <span className={cn("hidden truncate text-[10px] font-semibold md:inline", hl ? "text-danger" : "text-success")} title={h.name}>
                     {h.name}
                   </span>
                 )}
               </div>
-              {!h && sunday && (
-                <span className="mt-1 inline-block rounded bg-success/15 px-1 text-[10px] font-bold text-success md:text-xs">WO</span>
-              )}
-              {h && <span className="mt-1 inline-block rounded bg-danger/15 px-1 text-[10px] font-bold text-danger md:text-xs">HL</span>}
+              {(() => {
+                const mine = myDays ? myDay.get(date) : undefined;
+                // An employee's own day: their code(s), and on a laptop the times.
+                if (mine && mine.parts.length) {
+                  return (
+                    <>
+                      <span className="mt-1 flex flex-wrap gap-0.5">
+                        {mine.parts.map((pt, k) => (
+                          <span
+                            key={k}
+                            title={DAY_CODE_LABEL[pt.code] + (pt.w < 1 ? " (half day)" : "")}
+                            className={cn("inline-block rounded px-1 text-[10px] font-bold md:text-xs", badgeClass(pt.code))}
+                          >
+                            {codeText(pt.code)}
+                            {pt.w < 1 ? "½" : ""}
+                          </span>
+                        ))}
+                      </span>
+                      {mine.parts.some((pt) => pt.code === "PD") && (
+                        // Pending: explain it (0852). A link, so it works without edit rights.
+                        <a
+                          href={`/hr/time-off/regularise?date=${date}`}
+                          className="mt-0.5 block text-[10px] font-semibold text-warning underline"
+                        >
+                          Regularise
+                        </a>
+                      )}
+                      {mine.firstIn && (
+                        <span className="mt-0.5 hidden text-[10px] tabular-nums text-muted-foreground md:block">
+                          {mine.firstIn}
+                          {mine.lastOut ? ` – ${mine.lastOut}` : ""}
+                          {mine.lateMin > 0 && mine.parts.some((pt) => pt.code === "P") ? " · late" : ""}
+                        </span>
+                      )}
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    {sunday && (
+                      <span className="mt-1 inline-block rounded bg-success/15 px-1 text-[10px] font-bold text-success md:text-xs">WO</span>
+                    )}
+                    {hl && <span className="mt-1 inline-block rounded bg-danger/15 px-1 text-[10px] font-bold text-danger md:text-xs">HL</span>}
+                  </>
+                );
+              })()}
             </div>
           );
         })}
       </div>
       <p className="text-xs text-muted-foreground">
         <span className="mr-1 inline-block size-2.5 rounded-sm bg-danger/30 align-middle" /> HL holiday (paid)
-        <span className="ml-3 mr-1 inline-block size-2.5 rounded-sm bg-success/30 align-middle" /> WO week off (Sunday)
+        <span className="ml-3 mr-1 inline-block size-2.5 rounded-sm bg-success/30 align-middle" /> WO week off (Sunday — a holiday on a Sunday stays WO)
+        {myDays && " · P present · A absent · PD pending — late, early or a missing punch: regularise it before the month ends or it counts as absent · CL / EL / SL / CO leave · OD on duty · LOP loss of pay"}
         {canEdit && " · Click a day to mark it a holiday, or to change or remove one."}
       </p>
 
@@ -227,7 +313,7 @@ export function CalendarGrid({
               </Select>
             </Field>
             <p className="text-xs text-muted-foreground">
-              A paid holiday for everyone. Counted at once on Attendance Correction (HL) and skipped when leave days are counted.
+              A paid holiday for everyone. Counted at once on Attendance (HL) and skipped when leave days are counted.
             </p>
           </div>
         )}

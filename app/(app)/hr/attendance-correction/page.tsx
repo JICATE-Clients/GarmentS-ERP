@@ -1,6 +1,7 @@
 import { can, requirePermission } from "@/lib/auth/server";
 import { today } from "@/lib/calendar";
 import { getAttendanceSheet } from "@/lib/hr/attendance-correction-service";
+import { attendanceScope } from "@/lib/hr/attendance-scope";
 import { ATTENDANCE_START, type PersonKind } from "@/lib/hr/attendance-correction-types";
 import { AttendanceCorrectionClient } from "./attendance-correction-client";
 
@@ -25,7 +26,13 @@ export default async function AttendanceCorrectionPage({ searchParams }: Props) 
       : thisMonth;
   const kind: PersonKind = sp.kind === "worker" ? "worker" : "staff";
 
-  const [sheet, canEdit] = await Promise.all([getAttendanceSheet(month, kind), can("hr_payroll", "edit")]);
+  // A HOD sees only the departments they head; HR, ED and admins see everyone.
+  const scope = await attendanceScope();
+  const [sheet, canEdit] = await Promise.all([
+    getAttendanceSheet(month, kind, undefined, scope.all ? {} : { departments: scope.departments }),
+    // A HOD views; correcting a day stays with HR.
+    scope.all ? can("hr_payroll", "edit") : Promise.resolve(false),
+  ]);
 
   return (
     <AttendanceCorrectionClient

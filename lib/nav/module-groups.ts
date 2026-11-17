@@ -1412,7 +1412,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/hr/movement-register", label: "Daily Movement Register", description: "Every punch of the day, in order, per person" },
           // User 2026-11-16: the month's FINAL attendance per person — working
           // days, present, OD, leave, LOP — with HR's day-by-day corrections (0848).
-          { href: "/hr/attendance-correction", label: "Attendance Correction", description: "The month's final attendance per person, with corrections" },
+          { href: "/hr/attendance-correction", label: "Attendance", description: "The month's attendance register — P, A, pending days and corrections" },
           { href: "/hr/piece-records", label: "Piece Records", description: "Piece-rate output per worker" },
           // Leave & Encashment REMOVED (user 2026-11-03: "remove leave &
           // encashment from time and attendance"). Time Off below does the
@@ -1442,6 +1442,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/hr/time-off/permission", label: "Permission Requests", description: "Short time off, in hours" },
           { href: "/hr/time-off/on-duty", label: "On Duty Requests", description: "Work away from the desk, applied in advance" },
           { href: "/hr/time-off/comp-off", label: "Comp Off Requests", description: "Claim credits for days worked, book them as leave" },
+          // A late / early / missing punch explained after the day (0852, user 2026-11-17).
+          { href: "/hr/time-off/regularise", label: "Regularise Requests", description: "Explain a late, early or missing punch so the day counts" },
           { href: "/hr/time-off/approvals", label: "Time Off Approvals", description: "Approve or reject leave, permissions, claims and encashments" },
           { href: "/hr/time-off/calendar", label: "Calendar", description: "Holidays, week offs and who is on leave" },
           { href: "/hr/time-off/balances", label: "Leave Balances", description: "Entitled, used, pending and available, per person" },
