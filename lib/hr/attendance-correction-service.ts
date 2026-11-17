@@ -210,7 +210,18 @@ export async function getAttendanceSheet(
     corrQ = corrQ.eq(idCol, only);
   }
 
-  const [peopleRes, timings, punchRead, timeOffRes, holidayRes, corrRes] = await Promise.all([
+  // Regularise requests still waiting on HOD / HR — the Improper punches view says so.
+  let askQ = s
+    .from("timeoff_requests")
+    .select("staff_id, worker_id, start_date")
+    .eq("status", "pending")
+    .eq("request_category", "regularisation")
+    .not(idCol, "is", null)
+    .gte("start_date", from)
+    .lte("start_date", to);
+  if (only) askQ = askQ.eq(idCol, only);
+
+  const [peopleRes, timings, punchRead, timeOffRes, holidayRes, corrRes, askRes] = await Promise.all([
     peopleQ.order("name"),
     // The category hours, read with the same client: a self-service login
     // may not be able to read them through RLS, and late / present needs them.
@@ -221,7 +232,13 @@ export async function getAttendanceSheet(
     offQ,
     s.from("holidays").select("name, pay_type, holiday_date, end_date").lte("holiday_date", to),
     corrQ,
+    askQ,
   ]);
+  const asked = new Set(
+    ((askRes.data ?? []) as { staff_id: string | null; worker_id: string | null; start_date: string }[]).map(
+      (a) => `${a.staff_id ?? a.worker_id}|${a.start_date}`,
+    ),
+  );
   if (peopleRes.error) throw new Error(peopleRes.error.message);
   if (timeOffRes.error) throw new Error(timeOffRes.error.message);
   if (holidayRes.error) throw new Error(holidayRes.error.message);
@@ -339,6 +356,7 @@ export async function getAttendanceSheet(
         earlyMin: came ? pd!.earlyMin : 0,
         issues: [],
         coveredBy: null,
+        regulariseAsked: false,
         permissionMin: perm.get(r.id)?.get(d) ?? 0,
         permCoMin: permCo.get(r.id)?.get(d) ?? 0,
         // Today, before they have come in, is not yet an absence.
@@ -369,10 +387,15 @@ export async function getAttendanceSheet(
         const issues: PunchIssue[] = [];
         if (came) {
           if (pd!.lateMin > 0) issues.push("late");
-          if (pd!.earlyMin > 0) issues.push("early");
+          // TODAY IS NOT OVER: the dashboard's rules read a judged day as it
+          // stood at its close, so a last punch at lunch would read "left early"
+          // while they are still at work. Early is only judged once the day has
+          // gone; coming in late today is already a fact.
+          if (pd!.earlyMin > 0 && d < todayIst) issues.push("early");
           if (pd!.status === "inside" && d < todayIst) issues.push("missing");
         }
         base.issues = issues;
+        base.regulariseAsked = asked.has(`${r.id}|${d}`);
         const permitted = (base.permissionMin > 0 || base.permCoMin > 0) ? "permission" : null;
         base.coveredBy = !issues.length
           ? null

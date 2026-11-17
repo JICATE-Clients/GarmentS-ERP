@@ -31,6 +31,7 @@ import {
 import { MovementDownload } from "../movement-register/movement-download";
 import { AttendanceRegister } from "./attendance-register";
 import { AttendanceGrid } from "./attendance-grid";
+import { ImproperPunches } from "./improper-punches";
 
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (d: string) => WEEKDAY[new Date(`${d}T00:00:00Z`).getUTCDay()];
@@ -73,7 +74,8 @@ export function AttendanceCorrectionClient({
   const [openKey, setOpenKey] = useState<string | null>(null);
   // The page opens on the REGISTER (user 2026-11-17: "every name in a line with
   // all the attendance marking"); Totals is the full count table it replaced.
-  const [view, setView] = useState<"register" | "totals">("register");
+  // Improper punches (user 2026-11-17): why a day is PENDING, one line per improper punch.
+  const [view, setView] = useState<"register" | "improper" | "totals">("register");
   const search = useDeferredValue(q.trim().toLowerCase());
 
   const url = (p: { month: string; kind: PersonKind; dept: string; q: string }) => {
@@ -93,6 +95,11 @@ export function AttendanceCorrectionClient({
       (!search || [p.name, p.code, p.biometricId].some((v) => v?.toLowerCase().includes(search))),
   );
   const open = sheet.people.find((p) => p.key === openKey) ?? null;
+  // Days still waiting (pending, or a regularise raised) — the count on the switch.
+  const improperCount = rows.reduce(
+    (n, p) => n + p.days.filter((d) => d.parts.some((x) => x.code === "PD")).length,
+    0,
+  );
 
   const num = (header: string, pick: (p: AttPerson) => number, cls?: string): Column<AttPerson> => ({
     header,
@@ -188,7 +195,7 @@ export function AttendanceCorrectionClient({
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Attendance Correction"
+        title="Attendance"
         description="The month's final attendance per person — present, on duty, leave and loss of pay, counted from the punches and approved Time Off."
         // NO EMPTY BAND ABOVE THE FILTERS (user 2026-11-16: "fix this space,
         // move everything a little bit up"). The header row held only Back and
@@ -270,12 +277,16 @@ export function AttendanceCorrectionClient({
         {sheet.month === thisMonth && !loading && " · P / A filled up to today"}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <ToggleGroup<"register" | "totals">
+        <ToggleGroup<"register" | "improper" | "totals">
           label="View"
           value={view}
           onChange={setView}
           options={[
             { value: "register", label: "Register" },
+            {
+              value: "improper",
+              label: `Improper punches${improperCount ? ` (${improperCount})` : ""}`,
+            },
             { value: "totals", label: "Totals" },
           ]}
         />
@@ -303,7 +314,7 @@ export function AttendanceCorrectionClient({
           <b className="text-warning">PR</b> permission · <b className="text-warning">PC</b> permission comp-off · orange dot late · amber box corrected by HR. Hover a day
           for its times; click a name to correct a day and see the whole history.
         </p>
-      ) : (
+      ) : view === "improper" ? null : (
       <p className="text-xs text-muted-foreground">
         Total Days in the month · WO week off · HL holiday · WD working days · P present · A absent · OD on duty · CL casual · EL earned · SL sick · CO comp off · LOP loss of pay · Perm
         permission hours · Perm CO permission taken from extra hours worked · Paid (so far) = present + OD + CL + EL + CO + week offs and holidays already past. Click a name to see and correct the
@@ -316,7 +327,20 @@ export function AttendanceCorrectionClient({
             people={rows}
             month={sheet.month}
             onOpen={(p) => setOpenKey(p.key)}
+            onPending={(p) => {
+              // A person's PD count → their improper punches, and why.
+              setQ(p.name);
+              mirror({ q: p.name });
+              setView("improper");
+            }}
             empty={`No ${sideLabel.toLowerCase()} for this selection.`}
+          />
+        ) : view === "improper" ? (
+          <ImproperPunches
+            people={rows}
+            onOpen={(p) => setOpenKey(p.key)}
+            canEdit={canEdit && sheet.correctionsReady}
+            onSaved={() => startTransition(() => router.refresh())}
           />
         ) : (
           <DataTable

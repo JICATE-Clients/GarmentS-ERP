@@ -49,6 +49,8 @@ export function Mark({ code }: { code: DayCode; half?: boolean }) {
 
 export function DayCell({ d }: { d: AttDay | undefined }) {
   if (!d) return <td className="border-l border-border bg-muted/40" />; // no such date this month
+  // Before joining / after leaving: not a day of theirs — shaded, never a blank that reads as missing.
+  if (!d.counted) return <td title={`${d.date.split("-").reverse().join("/")} · not employed yet / any more`} className="border-l border-border bg-muted" />;
   const perm = d.permissionMin + d.permCoMin;
   const title = [
     d.date.split("-").reverse().join("/"),

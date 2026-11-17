@@ -313,7 +313,7 @@ export function CalendarGrid({
               </Select>
             </Field>
             <p className="text-xs text-muted-foreground">
-              A paid holiday for everyone. Counted at once on Attendance Correction (HL) and skipped when leave days are counted.
+              A paid holiday for everyone. Counted at once on Attendance (HL) and skipped when leave days are counted.
             </p>
           </div>
         )}

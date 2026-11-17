@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { PaginationBar } from "@/components/ui/pagination";
 import { PersonCell } from "@/components/ui/person-avatar";
 import { Truncated } from "@/components/ui/truncated";
@@ -30,11 +31,14 @@ export function AttendanceGrid({
   people,
   month,
   onOpen,
+  onPending,
   empty,
 }: {
   people: AttPerson[];
   month: string;
   onOpen: (p: AttPerson) => void;
+  /** The PD count clicked — show that person's improper punches and why. */
+  onPending?: (p: AttPerson) => void;
   empty: string;
 }) {
   const pg = usePagination(people);
@@ -91,12 +95,54 @@ export function AttendanceGrid({
                       </PersonCell>
                     </button>
                   </td>
-                  {days.map((d) => (
-                    <DayCell key={d} d={byDay.get(d)} />
-                  ))}
+                  {(() => {
+                    /* Days before joining (or after leaving) are ONE grey cell that
+                       says so (user 2026-11-17, SAKILA.S joined 13/11: "why is this
+                       empty") — a row of blanks read as missing attendance. */
+                    const cells: ReactNode[] = [];
+                    const notOurs = (d: number) => !byDay.get(d)?.counted;
+                    const ddmm = (d: number) => `${String(d).padStart(2, "0")}/${month.slice(5)}`;
+                    for (let i = 0; i < days.length; ) {
+                      const d = days[i];
+                      if (!notOurs(d)) {
+                        cells.push(<DayCell key={d} d={byDay.get(d)} />);
+                        i++;
+                        continue;
+                      }
+                      let j = i;
+                      while (j < days.length && notOurs(days[j])) j++;
+                      const span = j - i;
+                      const before = j < days.length; // a counted day follows → they had not joined yet
+                      cells.push(
+                        <td
+                          key={`gap${d}`}
+                          colSpan={span}
+                          className="border-l border-border bg-muted-foreground/10 px-1 text-center text-[10px] italic text-muted-foreground"
+                        >
+                          {span >= 3 ? (before ? `Joined ${ddmm(days[j])}` : `Left ${ddmm(days[i - 1] ?? d)}`) : ""}
+                        </td>,
+                      );
+                      i = j;
+                    }
+                    return cells;
+                  })()}
                   <td className="border-l-2 border-border px-1 text-right font-semibold tabular-nums text-success">{n(t.present)}</td>
                   <td className="border-l border-border px-1 text-right font-semibold tabular-nums text-danger">{n(t.absent)}</td>
-                  <td className="border-l border-border px-1 text-right font-semibold tabular-nums text-warning">{t.pending ? n(t.pending) : ""}</td>
+                  <td className="border-l border-border px-1 text-right font-semibold tabular-nums text-warning">
+                    {t.pending ? (
+                      <button
+                        type="button"
+                        className="underline decoration-dotted underline-offset-2 hover:decoration-solid"
+                        title="Why these days are pending"
+                        aria-label={`Why ${p.name}'s days are pending`}
+                        onClick={() => onPending?.(p)}
+                      >
+                        {n(t.pending)}
+                      </button>
+                    ) : (
+                      ""
+                    )}
+                  </td>
                   <td className="border-l border-border px-1 text-right font-bold tabular-nums">{n(t.paidDays)}</td>
                 </tr>
               );

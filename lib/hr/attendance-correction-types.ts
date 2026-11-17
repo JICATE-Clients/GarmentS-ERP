@@ -86,6 +86,8 @@ export interface AttDay {
   issues: PunchIssue[];
   /** What answered the issues, if anything ("permission", "on duty", "regularised", "leave"). */
   coveredBy: string | null;
+  /** A Regularise for this date is raised and waiting on HOD / HR. */
+  regulariseAsked: boolean;
   permissionMin: number;
   /** PERMISSION COMP-OFF minutes — extra hours spent, not permission (0849). */
   permCoMin: number;
