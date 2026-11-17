@@ -24,7 +24,7 @@ export default async function ProcessingAnalysisPage() {
     {
       header: "Delivery",
       cell: (r) => (
-        <Link href={`/stores/process-orders/${r.id}`} className="font-mono text-sm text-primary hover:underline">
+        <Link href={`/process/processing-analysis/${r.id}`} className="font-mono text-sm text-primary hover:underline">
           {r.code ?? "—"}
         </Link>
       ),

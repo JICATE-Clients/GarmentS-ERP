@@ -366,3 +366,173 @@ export async function listProcessingReceipts(): Promise<{ id: string; code: stri
     }));
   return withCreators(rows);
 }
+
+/** PROCESSING ANALYSIS — ONE DELIVERY, its sheet (the processing twin of the Knitting Analysis). */
+export type ProcessingSheet = {
+  id: string;
+  code: string | null;
+  order_date: string | null;
+  status: string;
+  vendor_name: string | null;
+  unit: string | null;
+  process_name: string | null;
+  chain: { name: string; loss_pct: number }[];
+  allowed_pct: number | null;
+  gst_pct: number;
+  lines: {
+    id: string;
+    description: string;
+    re_no: string | null;
+    colour: string | null;
+    shade: string | null;
+    target: string | null;
+    program_kg: number | null;
+    rate: number;
+    sent_kg: number;
+    used_kg: number;
+    received_kg: number;
+    written_off_kg: number;
+    at_vendor_kg: number;
+  }[];
+  dcs: { id: string; code: string | null; dc_date: string | null; status: string; line: string; store: string | null; lot: string | null; kg: number }[];
+  receipts: { id: string; code: string | null; receipt_date: string | null; vendor_dc_no: string | null; line: string; used_kg: number; received_kg: number; loss_kg: number; loss_pct: number | null; store: string | null; lot: string | null }[];
+  totals: { sent: number; used: number; received: number; written_off: number; at_vendor: number; loss: number; loss_pct: number | null; over: boolean };
+};
+
+const SHADE_WORDS: Record<string, string> = {
+  white_bleach: "White / Bleach",
+  light_pastels: "Light / Pastels",
+  medium_brights: "Medium / Brights",
+  dark_extra_dark: "Dark / Extra Dark",
+  special_melange: "Special / Melange",
+};
+
+/**
+ * One processing delivery, read for its sheet: per line what was sent on its DCs, used by the processor,
+ * received back, written off at close and still at the vendor; every DC line and every receipt line; and
+ * the totals against the allowed loss (the order's, or a chain's steps compounded).
+ * LOSS = (used − received) + written off; its % is of what the processor consumed (used + written off).
+ */
+export async function getProcessingSheet(orderId: string): Promise<ProcessingSheet | null> {
+  const s = await createClient();
+  const { data: o, error } = await s
+    .from("process_orders")
+    .select(
+      "id, code, order_date, status, allowed_loss_pct, gst_rate_pct, process_id, " +
+        "vendor:master_vendors!vendor_id(name), location:locations!location_id(name), process:processes!process_id(name), " +
+        "chain:process_order_chain_steps(sno, loss_pct, process:processes!process_id(name)), " +
+        "lines:process_order_lines(id, description, color_name, shade_group, target_gsm, target_dia, program_kg, rate, sort_order, so:sales_orders!sales_order_id(order_number))",
+    )
+    .eq("id", orderId)
+    .maybeSingle();
+  if (error) throw new Error(`Could not read the delivery: ${error.message}`);
+  if (!o) return null;
+  type N = { name: string | null } | { name: string | null }[] | null;
+  const nm = (x: N) => one(x)?.name ?? null;
+  const row = o as unknown as {
+    id: string; code: string | null; order_date: string | null; status: string; allowed_loss_pct: number | string | null; gst_rate_pct: number | string | null; process_id: string | null;
+    vendor: N; location: N; process: N;
+    chain: { sno: number; loss_pct: number | string; process: N }[] | null;
+    lines: { id: string; description: string | null; color_name: string | null; shade_group: string | null; target_gsm: number | string | null; target_dia: string | null; program_kg: number | string | null; rate: number | string; sort_order: number; so: { order_number: string | null } | { order_number: string | null }[] | null }[] | null;
+  };
+  if (!row.process_id) return null;
+  const lineIds = (row.lines ?? []).map((l) => l.id);
+  const [dlRes, rlRes, stRes] = await Promise.all([
+    lineIds.length
+      ? s.from("dc_line_items").select("process_order_line_id, sent_qty, returned_qty, shortage_qty, lot_no, from_store_id, dc:delivery_challans!delivery_challan_id(id, code, dc_date, status)").in("process_order_line_id", lineIds)
+      : Promise.resolve({ data: [], error: null }),
+    lineIds.length
+      ? s.from("dc_receipt_lines").select("process_order_line_id, received_qty, input_used_qty, loss_qty, loss_pct, lot_no, store_id, receipt:dc_receipts!receipt_id(id, code, receipt_date, vendor_dc_no)").in("process_order_line_id", lineIds)
+      : Promise.resolve({ data: [], error: null }),
+    s.from("stores").select("id, name"),
+  ]);
+  if (dlRes.error) throw new Error(`Could not read the DCs: ${dlRes.error.message}`);
+  if (rlRes.error) throw new Error(`Could not read the receipts: ${rlRes.error.message}`);
+  const store = new Map(((stRes.data ?? []) as { id: string; name: string }[]).map((x) => [x.id, x.name]));
+  const lines = (row.lines ?? []).sort((a, b) => a.sort_order - b.sort_order);
+  const labelOf = new Map(lines.map((l) => [l.id, l.description ?? "Line"]));
+  type Dc = { id: string; code: string | null; dc_date: string | null; status: string };
+  type Dl = { process_order_line_id: string; sent_qty: number | string; returned_qty: number | string | null; shortage_qty: number | string | null; lot_no: string | null; from_store_id: string | null; dc: Dc | Dc[] | null };
+  type Rc = { id: string; code: string | null; receipt_date: string | null; vendor_dc_no: string | null };
+  type Rl = { process_order_line_id: string; received_qty: number | string; input_used_qty: number | string; loss_qty: number | string | null; loss_pct: number | string | null; lot_no: string | null; store_id: string | null; receipt: Rc | Rc[] | null };
+  // A draft or cancelled DC carried nothing.
+  const dls = ((dlRes.data ?? []) as unknown as Dl[]).filter((d) => {
+    const st = one(d.dc)?.status;
+    return !!st && st !== "draft" && st !== "cancelled";
+  });
+  const rls = (rlRes.data ?? []) as unknown as Rl[];
+  const outLines = lines.map((l) => {
+    const mine = dls.filter((d) => d.process_order_line_id === l.id);
+    const sent = r3(mine.reduce((t, d) => t + num(d.sent_qty), 0));
+    const off = r3(mine.reduce((t, d) => t + num(d.shortage_qty), 0));
+    const rec = rls.filter((r) => r.process_order_line_id === l.id);
+    const used = r3(rec.reduce((t, r) => t + num(r.input_used_qty), 0));
+    const received = r3(rec.reduce((t, r) => t + num(r.received_qty), 0));
+    return {
+      id: l.id,
+      description: l.description ?? "Line",
+      re_no: (Array.isArray(l.so) ? l.so[0]?.order_number : l.so?.order_number) ?? null,
+      colour: l.color_name,
+      shade: l.shade_group ? (SHADE_WORDS[l.shade_group] ?? null) : null,
+      target: [l.target_gsm != null ? `${num(l.target_gsm)} GSM` : null, l.target_dia].filter(Boolean).join(" · ") || null,
+      program_kg: l.program_kg == null ? null : num(l.program_kg),
+      rate: num(l.rate),
+      sent_kg: sent,
+      used_kg: used,
+      received_kg: received,
+      written_off_kg: off,
+      at_vendor_kg: r3(Math.max(0, sent - used - off)),
+    };
+  });
+  const sum = (k: "sent_kg" | "used_kg" | "received_kg" | "written_off_kg" | "at_vendor_kg") => r3(outLines.reduce((t, l) => t + l[k], 0));
+  const t = { sent: sum("sent_kg"), used: sum("used_kg"), received: sum("received_kg"), written_off: sum("written_off_kg"), at_vendor: sum("at_vendor_kg") };
+  const loss = r3(Math.max(0, t.used - t.received) + t.written_off);
+  const base = t.used + t.written_off;
+  const lossPct = base > 0 ? Math.round((loss / base) * 100 * 1000) / 1000 : null;
+  const chain = (row.chain ?? []).sort((a, b) => a.sno - b.sno).map((c) => ({ name: nm(c.process) ?? "Step", loss_pct: num(c.loss_pct) }));
+  const steps = chain.map((c) => c.loss_pct).filter((x) => x > 0);
+  const allowed = steps.length ? compoundedLoss(steps) : row.allowed_loss_pct == null ? null : num(row.allowed_loss_pct);
+  return {
+    id: row.id,
+    code: row.code,
+    order_date: row.order_date,
+    status: row.status,
+    vendor_name: nm(row.vendor),
+    unit: nm(row.location),
+    process_name: nm(row.process),
+    chain,
+    allowed_pct: allowed,
+    gst_pct: num(row.gst_rate_pct),
+    lines: outLines,
+    dcs: dls.map((d) => {
+      const dc = one(d.dc)!;
+      return {
+        id: dc.id,
+        code: dc.code,
+        dc_date: dc.dc_date,
+        status: dc.status,
+        line: labelOf.get(d.process_order_line_id) ?? "Line",
+        store: d.from_store_id ? (store.get(d.from_store_id) ?? null) : null,
+        lot: d.lot_no,
+        kg: r3(num(d.sent_qty)),
+      };
+    }),
+    receipts: rls.map((r) => {
+      const rc = one(r.receipt);
+      return {
+        id: rc?.id ?? "",
+        code: rc?.code ?? null,
+        receipt_date: rc?.receipt_date ?? null,
+        vendor_dc_no: rc?.vendor_dc_no ?? null,
+        line: labelOf.get(r.process_order_line_id) ?? "Line",
+        used_kg: r3(num(r.input_used_qty)),
+        received_kg: r3(num(r.received_qty)),
+        loss_kg: r3(num(r.loss_qty)),
+        loss_pct: r.loss_pct == null ? null : num(r.loss_pct),
+        store: r.store_id ? (store.get(r.store_id) ?? null) : null,
+        lot: r.lot_no,
+      };
+    }),
+    totals: { ...t, loss, loss_pct: lossPct, over: lossPct != null && allowed != null && lossPct > allowed + 0.0005 },
+  };
+}

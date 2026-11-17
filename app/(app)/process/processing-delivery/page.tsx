@@ -51,6 +51,10 @@ export default async function ProcessingDeliveryPage() {
       cell: (r) =>
         r.dc_codes.length ? (
           <span className="flex flex-col text-xs">
+            {/* The delivery's sheet (sent · received · loss), once anything has gone out. */}
+            <Link href={`/process/processing-analysis/${r.id}`} className="text-primary hover:underline">
+              Report
+            </Link>
             {r.dc_codes.map((d) => (
               <Link key={d.id} href={`/stores/process-dc/${d.id}/print`} className="font-mono text-primary hover:underline">
                 {d.code ?? "DC"}
