@@ -829,7 +829,9 @@ export function ConversationView({
             conversationId={conversation.id}
             channelName={conversation.title.replace(/^#/, "")}
             members={conversation.members}
-            canAdd={!!abilities?.add_members && !conversation.is_archived}
+            // No Add in a PUBLIC channel (user 2026-11-17, artifact "Public Channel Add"):
+            // everyone is in it or joins from Browse channels.
+            canAdd={!!abilities?.add_members && !conversation.is_archived && conversation.visibility !== "public"}
             onOpenInfo={() => setDetailsOpen(true)}
           />
         )}
