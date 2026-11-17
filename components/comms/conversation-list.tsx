@@ -423,7 +423,12 @@ export function ConversationList({
     // order — the heading went, the chats did not.
     // CHANNELS FIRST, DIRECT MESSAGES NEXT (user 2026-11-16, artifact "Pulse
     // Sidebar Order"): only the order of the two headings changed.
-    { key: "channel", title: "Channels", items: loose.filter((c) => c.kind === "channel") },
+    // A TAG LIFTS A CHANNEL, A MESSAGE DOES NOT (user 2026-11-17, artifact
+    // "Channel Unread Rules"): a channel where someone @mentioned you jumps to
+    // the top of Channels, newest mention first; a channel with only plain
+    // unread messages keeps its place and just turns bold with a grey count.
+    // Opening it clears the mention, so it drops back to where it was.
+    { key: "channel", title: "Channels", items: liftMentioned(loose.filter((c) => c.kind === "channel"), activeId) },
     { key: "direct", title: "Direct messages", items: loose.filter((c) => c.kind !== "channel") },
   ];
   const takenNames = new Set(["DIRECT MESSAGES", "GROUPS", "CHANNELS", ...mySections.map((ms) => ms.name.toUpperCase())]);
@@ -1726,6 +1731,22 @@ export function ChatAvatar({ c, size }: { c: ConversationSummary; size: "row" | 
  * message, the star and the unread count. No star / archive buttons on the
  * row (user 2026-11-02) — favourite and archive live in the open chat's menu.
  */
+/** A channel that @mentions you, while it is not the open one. */
+function tagged(c: ConversationSummary, activeId: string | null | undefined): boolean {
+  return c.kind === "channel" && c.id !== activeId && c.mention_count > 0;
+}
+
+/**
+ * Channels that mention you first (latest activity first among them), then
+ * every other channel in the order it already had — a plain message never
+ * reorders the list.
+ */
+function liftMentioned(list: ConversationSummary[], activeId: string | null | undefined): ConversationSummary[] {
+  const time = (c: ConversationSummary) => (c.last_message_at ? Date.parse(c.last_message_at) : 0);
+  const up = list.filter((c) => tagged(c, activeId)).sort((a, b) => time(b) - time(a));
+  return up.length === 0 ? list : [...up, ...list.filter((c) => !tagged(c, activeId))];
+}
+
 function Row({
   c,
   when,
@@ -1745,6 +1766,10 @@ function Row({
   menu: DropdownItem[];
 }) {
   const unread = active || c.muted ? 0 : c.unread_count;
+  // A channel's count says WHY it is lit (artifact "Channel Unread Rules"): a
+  // red "@ n" for mentions of you, a grey count for plain unread messages.
+  // Person and group chats keep the one theme-coloured count.
+  const mentions = c.kind === "channel" && !active ? c.mention_count : 0;
   const label = c.kind === "direct" ? nameCase(c.title) : c.title.replace(/^#/, "");
   const tag = c.is_announcement
     ? "Announcements"
@@ -1759,7 +1784,7 @@ function Row({
             : null;
   return (
     // data-unread: what the "↓ N more unread" pill counts (ConversationList).
-    <li data-unread={unread > 0 ? "" : undefined} className="group/row relative flex items-center">
+    <li data-unread={unread > 0 || mentions > 0 ? "" : undefined} className="group/row relative flex items-center">
       <Link
         href={`/comms/c/${c.id}`}
         aria-current={active ? "page" : undefined}
@@ -1785,9 +1810,9 @@ function Row({
         {c.kind === "channel" && !c.is_announcement ? (
           <span className="flex h-5 w-5 shrink-0 items-center justify-center max-md:h-[22px] max-md:w-[22px]">
             {c.visibility === "private" ? (
-              <Lock className={cn("h-4 w-4 max-md:h-5 max-md:w-5", active ? "text-foreground md:text-primary-foreground" : unread > 0 ? "text-foreground [&>rect]:fill-current" : "text-muted-foreground")} strokeWidth={unread > 0 && !active ? 2.4 : 2} aria-label="Private" />
+              <Lock className={cn("h-4 w-4 max-md:h-5 max-md:w-5", active ? "text-foreground md:text-primary-foreground" : (unread > 0 || mentions > 0) ? "text-foreground [&>rect]:fill-current" : "text-muted-foreground")} strokeWidth={(unread > 0 || mentions > 0) && !active ? 2.4 : 2} aria-label="Private" />
             ) : (
-              <Hash className={cn("h-[17px] w-[17px] max-md:h-[21px] max-md:w-[21px]", active ? "text-foreground md:text-primary-foreground" : unread > 0 ? "text-foreground" : "text-muted-foreground")} strokeWidth={unread > 0 && !active ? 2.6 : 2} aria-hidden />
+              <Hash className={cn("h-[17px] w-[17px] max-md:h-[21px] max-md:w-[21px]", active ? "text-foreground md:text-primary-foreground" : (unread > 0 || mentions > 0) ? "text-foreground" : "text-muted-foreground")} strokeWidth={(unread > 0 || mentions > 0) && !active ? 2.6 : 2} aria-hidden />
             )}
           </span>
         ) : (
@@ -1799,7 +1824,7 @@ function Row({
             // SLACK-STYLE LETTERS, COMPACT (user 2026-11-14, artifact "Pulse Type and Spacing", compact row):
             // 15px / 20px, regular when read, bold when unread.
             "min-w-0 flex-1 text-[15px] leading-5 max-md:text-[16px] max-md:leading-5",
-            active ? "font-bold max-md:text-primary md:text-primary-foreground" : unread > 0 ? "font-extrabold text-heading" : "font-normal text-foreground",
+            active ? "font-bold max-md:text-primary md:text-primary-foreground" : unread > 0 || mentions > 0 ? "font-extrabold text-heading" : "font-normal text-foreground",
           )}
         />
         {tag && (
@@ -1817,7 +1842,7 @@ function Row({
             )}
           />
         )}
-        {c.mention_count > 0 && !active && (
+        {c.kind !== "channel" && c.mention_count > 0 && !active && (
           <span className={cn("shrink-0 text-xs font-extrabold", UNREAD_TEXT)} aria-hidden>
             @
           </span>
@@ -1847,12 +1872,15 @@ function Row({
             {when}
           </span>
           <span className="flex h-4 items-center gap-0.5 md:h-[18px] max-md:h-5">
-            {unread > 0 && (
+            {(mentions > 0 || unread > 0) && (
               <span
-                className={cn("flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-extrabold tabular-nums md:h-[18px] md:min-w-[18px] md:px-1.5 md:text-[11px] max-md:h-5 max-md:min-w-5 max-md:px-1.5 max-md:text-[11px]", UNREAD_FILL)}
+                className={cn(
+                  "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-extrabold tabular-nums md:h-[18px] md:min-w-[18px] md:px-1.5 md:text-[11px] max-md:h-5 max-md:min-w-5 max-md:px-1.5 max-md:text-[11px]",
+                  mentions > 0 ? "bg-danger-solid text-white" : c.kind === "channel" ? "bg-muted-foreground text-surface" : UNREAD_FILL,
+                )}
                 aria-hidden
               >
-                {unread > 99 ? "99+" : unread}
+                {mentions > 0 ? `@ ${mentions > 99 ? "99+" : mentions}` : unread > 99 ? "99+" : unread}
               </span>
             )}
             {/* The ⌄'s slot: zero wide at rest, 20px while the row is hovered,
