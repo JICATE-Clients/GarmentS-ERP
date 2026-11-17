@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { fetchAll } from "@/lib/supabase/fetch-all";
 import { resolveMyStaffId } from "./self-service";
 import { getPreviewedRoleIds, getRolesPreview } from "./role-simulation";
@@ -125,6 +125,20 @@ async function loadAppUser(): Promise<AppUser | null> {
     permissions,
     ...screenFactsOf(screenFacts),
   };
+
+  /* A HOD SEES THEIR DEPARTMENT'S ATTENDANCE (user 2026-11-17). Heading a
+     department (hr_department_heads) opens Attendance Correction to VIEW —
+     from the fact, not a per-person grant, so it follows the HOD when a
+     department changes hands. Which people it shows is narrowed to their own
+     departments by lib/hr/attendance-scope.ts. Asked only for a self-service
+     login (myStaffId), in screen mode, holding HR view at all. */
+  if (base.myStaffId && base.screenGrants && base.permissions.includes("hr_payroll:view" as PermissionKey)) {
+    const { count } = await createAdminClient()
+      .from("hr_department_heads")
+      .select("department_id", { count: "exact", head: true })
+      .eq("staff_id", base.myStaffId);
+    if ((count ?? 0) > 0) base.screenGrants = [...base.screenGrants, "/hr/attendance-correction|view"];
+  }
 
   // Only a REAL Super Admin's own cookie can put them into preview — a role
   // being previewed can never grant itself the switcher back (`realIsSuperAdmin`

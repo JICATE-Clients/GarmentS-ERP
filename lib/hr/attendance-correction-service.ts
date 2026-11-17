@@ -15,6 +15,7 @@ import type {
   AttendanceSheet,
   DayCode,
   DayPart,
+  PunchIssue,
   PersonKind,
 } from "./attendance-correction-types";
 
@@ -33,7 +34,12 @@ import type {
  *      leave type's code; a half day leaves the other half to the punches;
  *   5. the punches, judged by the same rules as the HR dashboard
  *      (`computeGroupDays`: the category's hours and grace) — P when they came,
- *      A when they did not.
+ *      A when they did not, and PD (PENDING) when they came IMPROPERLY: late
+ *      by any minute past the grace, out any minute before Punch Out, or a
+ *      punch missing — with no Permission / On Duty / Leave / Regularise for
+ *      that date (user 2026-11-17: "they punched in and out, so definitely not
+ *      absent … it should show as pending"). Once the month has closed, a day
+ *      still pending is A (user's choice: "A at month end").
  *
  * A day before joining, after leaving, or still to come counts as nothing.
  * Permission (short time off) never changes a day; its minutes are summed.
@@ -87,10 +93,10 @@ const clock = (ms: number | null) => (ms == null ? null : fmtTime(nowTime(new Da
 export function totalsOf(days: AttDay[]): AttTotals {
   const t: AttTotals = {
     totalDays: 0, weekOff: 0, holidays: 0, workingDays: 0, present: 0, od: 0, cl: 0, el: 0, sl: 0,
-    co: 0, lop: 0, absent: 0, upcoming: 0, late: 0, permissionMin: 0, permCoMin: 0, paidDays: 0, corrections: 0,
+    co: 0, lop: 0, absent: 0, pending: 0, upcoming: 0, late: 0, permissionMin: 0, permCoMin: 0, paidDays: 0, corrections: 0,
   };
   const key: Record<DayCode, keyof AttTotals | null> = {
-    P: "present", HD: null, A: "absent", OD: "od", CL: "cl", EL: "el", SL: "sl", CO: "co", LOP: "lop", WO: "weekOff", H: "holidays",
+    P: "present", HD: null, A: "absent", OD: "od", CL: "cl", EL: "el", SL: "sl", CO: "co", LOP: "lop", WO: "weekOff", H: "holidays", PD: "pending",
   };
   // THE WHOLE MONTH, FROM THE CALENDAR (user 2026-11-16: "total days for
   // everyone … Sunday is 5 … unless their week off differs in their staff
@@ -129,12 +135,25 @@ export function totalsOf(days: AttDay[]): AttTotals {
  * (RLS would show it nothing), and every read is pinned to that one id, which
  * the CALLER takes from the session, never from the request.
  */
-export async function getAttendanceSheet(month: string, kind: PersonKind, only?: string): Promise<AttendanceSheet> {
-  const s = only ? createAdminClient() : await createClient();
+export async function getAttendanceSheet(
+  month: string,
+  kind: PersonKind,
+  only?: string,
+  /**
+   * `system`: the morning Pending alert (no session) — every person.
+   * `departments`: a HOD's view (lib/hr/attendance-scope.ts) — only these departments.
+   * Both read with the privileged client; the filter here is what limits them.
+   */
+  opts: { system?: boolean; departments?: string[] } = {},
+): Promise<AttendanceSheet> {
+  const privileged = !!only || !!opts.system || !!opts.departments;
+  const s = privileged ? createAdminClient() : await createClient();
   const from = `${month}-01`;
   const to = endOfMonth(from);
   const todayIst = today();
   const lastJudged = to < todayIst ? to : todayIst;
+  // The month is over: a day still pending now counts as absent.
+  const monthClosed = to < todayIst;
   const table = kind === "staff" ? "staff" : "workers";
   const sel =
     "id, name, code, biometric_id, week_off, joined_date, date_of_leaving, category_id, category:employee_categories!category_id(name), " +
@@ -184,6 +203,7 @@ export async function getAttendanceSheet(month: string, kind: PersonKind, only?:
     .not(idCol, "is", null)
     .gte("work_date", from)
     .lte("work_date", to);
+  if (opts.departments) peopleQ = peopleQ.in("department_id", opts.departments.length ? opts.departments : ["00000000-0000-0000-0000-000000000000"]);
   if (only) {
     peopleQ = peopleQ.eq("id", only);
     offQ = offQ.eq(idCol, only);
@@ -194,7 +214,7 @@ export async function getAttendanceSheet(month: string, kind: PersonKind, only?:
     peopleQ.order("name"),
     // The category hours, read with the same client: a self-service login
     // may not be able to read them through RLS, and late / present needs them.
-    only
+    privileged
       ? s.from("hr_category_timings").select("*").order("effective_from").then((r) => (r.data ?? []) as CategoryTiming[])
       : listCategoryTimings(),
     punchesOf(),
@@ -224,11 +244,22 @@ export async function getAttendanceSheet(month: string, kind: PersonKind, only?:
   // ---- punches → present / late per day, by the dashboard's rules ----
   const people: Person[] = [];
   const bioOf = new Map<string, string>();
-  const seen = new Set<string>();
+  /* A CARD ON TWO RECORDS IS SAID, NEVER SETTLED QUIETLY (2026-11-17). The
+     punches can only be one person's, and the first record alphabetically
+     used to take them silently — THIRUGNANAM P (card 3372) read A every day
+     while a test record holding the same number read P. Still the first record
+     gets them (nothing here can know which is right), but the screen names
+     both so HR fixes the card number. */
+  const seen = new Map<string, string>(); // card → first holder's name
+  const shared = new Map<string, string[]>();
   for (const r of rows) {
     const bio = String(r.biometric_id ?? "").trim();
-    if (!bio || seen.has(bio)) continue;
-    seen.add(bio);
+    if (!bio) continue;
+    if (seen.has(bio)) {
+      shared.set(bio, [...(shared.get(bio) ?? [seen.get(bio)!]), r.name]);
+      continue;
+    }
+    seen.set(bio, r.name);
     bioOf.set(r.id, bio);
     people.push({
       bio,
@@ -255,8 +286,13 @@ export async function getAttendanceSheet(month: string, kind: PersonKind, only?:
   const offs = new Map<string, Map<string, Off>>(); // personId → date → leave
   const perm = new Map<string, Map<string, number>>(); // personId → date → minutes
   const permCo = new Map<string, Map<string, number>>(); // the same, PERMISSION COMP-OFF
+  const regularised = new Set<string>(); // `${personId}|${date}` — an approved Regularise
   for (const t of (timeOffRes.data ?? []) as unknown as TimeOffRow[]) {
     const pid = (kind === "staff" ? t.staff_id : t.worker_id) as string;
+    if (t.request_category === "regularisation") {
+      for (let d = t.start_date < from ? from : t.start_date; d <= t.end_date && d <= to; d = addDays(d, 1)) regularised.add(`${pid}|${d}`);
+      continue;
+    }
     if (t.request_category === "short_time_off" || t.day_part === "hourly") {
       // PERMISSION COMP-OFF (0849) spends extra hours worked, not permission.
       const pco = (t.leave_type?.code ?? "").trim().toUpperCase() === "PCO";
@@ -300,6 +336,9 @@ export async function getAttendanceSheet(month: string, kind: PersonKind, only?:
         firstIn: came ? clock(pd!.firstAt) : null,
         lastOut: came && pd!.lastAt !== pd!.firstAt ? clock(pd!.lastAt) : null,
         lateMin: came ? pd!.lateMin : 0,
+        earlyMin: came ? pd!.earlyMin : 0,
+        issues: [],
+        coveredBy: null,
         permissionMin: perm.get(r.id)?.get(d) ?? 0,
         permCoMin: permCo.get(r.id)?.get(d) ?? 0,
         // Today, before they have come in, is not yet an absence.
@@ -324,8 +363,25 @@ export async function getAttendanceSheet(month: string, kind: PersonKind, only?:
       const off = offs.get(r.id)?.get(d);
       if (calDay) calc = calDay;
       else if (off && !off.half) calc = [{ code: off.code, w: 1 }];
-      else if (off) calc = [{ code: came ? "P" : "A", w: 0.5 }, { code: off.code, w: 0.5 }];
-      else calc = [{ code: came ? "P" : "A", w: 1 }];
+      else {
+        // An improper punch — late, early, or one punch of the pair missing
+        // (an odd count on a day already over; today they may still be in).
+        const issues: PunchIssue[] = [];
+        if (came) {
+          if (pd!.lateMin > 0) issues.push("late");
+          if (pd!.earlyMin > 0) issues.push("early");
+          if (pd!.status === "inside" && d < todayIst) issues.push("missing");
+        }
+        base.issues = issues;
+        const permitted = (base.permissionMin > 0 || base.permCoMin > 0) ? "permission" : null;
+        base.coveredBy = !issues.length
+          ? null
+          : regularised.has(`${r.id}|${d}`)
+            ? "regularised"
+            : permitted ?? (off ? "leave" : null);
+        const mark: DayCode = !came ? "A" : issues.length && !base.coveredBy ? (monthClosed ? "A" : "PD") : "P";
+        calc = off ? [{ code: mark, w: 0.5 }, { code: off.code, w: 0.5 }] : [{ code: mark, w: 1 }];
+      }
 
       const fix = corrections.get(`${r.id}|${d}`) ?? null;
       return { ...base, calculated: calc, parts: fix ? fromCode(fix.status) : calc, corrected: fix };
@@ -360,5 +416,6 @@ export async function getAttendanceSheet(month: string, kind: PersonKind, only?:
     categories: uniq(out.map((p) => [p.categoryId, p.categoryName])),
     correctionsReady,
     capped: punchRead.capped,
+    sharedCards: [...shared].map(([card, names]) => ({ card, names })),
   };
 }

@@ -17,6 +17,7 @@ import { codeText, DAY_CODE_LABEL, type AttDay, type AttTotals, type DayCode } f
 
 /** A day code's badge colours — the same reading as Attendance Correction. */
 function badgeClass(code: DayCode): string {
+  if (code === "PD") return "bg-warning/20 text-warning";
   if (code === "P") return "bg-success/15 text-success";
   if (code === "A" || code === "LOP") return "bg-danger/15 text-danger";
   if (code === "WO") return "bg-success/15 text-success";
@@ -32,12 +33,13 @@ export function MyMonthSummary({ totals: t }: { totals: AttTotals }) {
     ["Leave", t.cl + t.el + t.sl + t.co, "text-primary"],
     ["LOP", t.lop, "text-danger"],
     ["Absent", t.absent, "text-danger"],
+    ["Pending", t.pending, "text-warning"],
     ["Late", t.late, "text-warning"],
     ["Paid days", t.paidDays, "text-foreground"],
   ];
   const n = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
   return (
-    <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+    <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
       {tiles.map(([label, v, cls]) => (
         <div key={label} className="rounded-control border border-border px-2 py-1.5">
           <div className="text-[11px] text-muted-foreground">{label}</div>
@@ -217,6 +219,15 @@ export function CalendarGrid({
                           </span>
                         ))}
                       </span>
+                      {mine.parts.some((pt) => pt.code === "PD") && (
+                        // Pending: explain it (0852). A link, so it works without edit rights.
+                        <a
+                          href={`/hr/time-off/regularise?date=${date}`}
+                          className="mt-0.5 block text-[10px] font-semibold text-warning underline"
+                        >
+                          Regularise
+                        </a>
+                      )}
                       {mine.firstIn && (
                         <span className="mt-0.5 hidden text-[10px] tabular-nums text-muted-foreground md:block">
                           {mine.firstIn}
@@ -243,7 +254,7 @@ export function CalendarGrid({
       <p className="text-xs text-muted-foreground">
         <span className="mr-1 inline-block size-2.5 rounded-sm bg-danger/30 align-middle" /> HL holiday (paid)
         <span className="ml-3 mr-1 inline-block size-2.5 rounded-sm bg-success/30 align-middle" /> WO week off (Sunday — a holiday on a Sunday stays WO)
-        {myDays && " · P present · A absent · CL / EL / SL / CO leave · OD on duty · LOP loss of pay"}
+        {myDays && " · P present · A absent · PD pending — late, early or a missing punch: regularise it before the month ends or it counts as absent · CL / EL / SL / CO leave · OD on duty · LOP loss of pay"}
         {canEdit && " · Click a day to mark it a holiday, or to change or remove one."}
       </p>
 

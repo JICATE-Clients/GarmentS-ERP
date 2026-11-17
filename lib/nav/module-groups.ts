@@ -1442,6 +1442,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/hr/time-off/permission", label: "Permission Requests", description: "Short time off, in hours" },
           { href: "/hr/time-off/on-duty", label: "On Duty Requests", description: "Work away from the desk, applied in advance" },
           { href: "/hr/time-off/comp-off", label: "Comp Off Requests", description: "Claim credits for days worked, book them as leave" },
+          // A late / early / missing punch explained after the day (0852, user 2026-11-17).
+          { href: "/hr/time-off/regularise", label: "Regularise Requests", description: "Explain a late, early or missing punch so the day counts" },
           { href: "/hr/time-off/approvals", label: "Time Off Approvals", description: "Approve or reject leave, permissions, claims and encashments" },
           { href: "/hr/time-off/calendar", label: "Calendar", description: "Holidays, week offs and who is on leave" },
           { href: "/hr/time-off/balances", label: "Leave Balances", description: "Entitled, used, pending and available, per person" },

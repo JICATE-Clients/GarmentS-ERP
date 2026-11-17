@@ -1,4 +1,5 @@
 import {
+  History,
   Radio,
   Award,
   BadgeCheck,
@@ -139,6 +140,7 @@ export const GROUP_HUB_ICONS: Readonly<Record<string, HubMark>> = {
   "/hr/time-off/permission": { icon: Timer, tone: "warning" },
   "/hr/time-off/on-duty": { icon: Briefcase, tone: "info" },
   "/hr/time-off/comp-off": { icon: CalendarPlus, tone: "accent" },
+  "/hr/time-off/regularise": { icon: History, tone: "warning" },
   "/hr/time-off/approvals": { icon: ClipboardCheck, tone: "success" },
   "/hr/time-off/calendar": { icon: CalendarDays, tone: "info" },
   "/hr/time-off/balances": { icon: Scale, tone: "primary" },

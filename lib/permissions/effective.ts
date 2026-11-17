@@ -60,7 +60,12 @@ export function permissionAllows(
  * VIEW only: marking a holiday still needs the screen's Edit, and a person
  * blocked from the screen (0840, checked before this) stays blocked.
  */
-export const OPEN_VIEW_SCREENS: ReadonlySet<string> = new Set(["/hr/time-off/calendar"]);
+export const OPEN_VIEW_SCREENS: ReadonlySet<string> = new Set([
+  "/hr/time-off/calendar",
+  // Anyone can have a PENDING day to explain (0852) — the database still lets a
+  // person apply only for themself unless they are HR.
+  "/hr/time-off/regularise",
+]);
 
 // ---------------------------------------------------------------------------
 // The editable tree
