@@ -5,6 +5,7 @@ import { getProductionDcSetup } from "@/lib/stores/production-dc-service";
 import { listBinStock } from "@/lib/stores/process-dc-service";
 import { getKnitCandidates, getKnitGauges, getKnitOrderOptions, getKnitters, getKnittingOrder, listYarnAtKnitter } from "@/lib/production/knitting-service";
 import { KnittingEditor } from "../_components/knitting-editor";
+import { getKnitConfirmedRates } from "@/lib/process/rate-confirmation-service";
 
 /** Yarn can still go out on these (a draft is issued and sent in the same click). */
 const OPEN_FOR_DC = ["draft", "issued", "in_process", "partially_received"];
@@ -24,7 +25,7 @@ export default async function KnittingOrderPage({
   if (!doc) notFound();
   // ONE SCREEN (user 2026-11-12): each yarn row picks its store · bin and shows what it holds.
   const dcOpen = OPEN_FOR_DC.includes(doc.status) && !doc.close_pending;
-  const [choices, knitters, gauges, canEdit, cand, setup, binStock, atKnitter] = await Promise.all([
+  const [choices, knitters, gauges, canEdit, cand, setup, binStock, atKnitter, confirmed] = await Promise.all([
     getKnitOrderOptions(),
     getKnitters(doc.vendor_id),
     getKnitGauges(),
@@ -34,6 +35,8 @@ export default async function KnittingOrderPage({
     getProductionDcSetup(),
     dcOpen ? listBinStock({ withAge: true }) : Promise.resolve([]),
     dcOpen && doc.status !== "draft" ? listYarnAtKnitter(doc) : Promise.resolve([]),
+    // 0859: the knitter's confirmed category rates — an enrichment, never a reason the order will not open.
+    getKnitConfirmedRates(doc.vendor_id).catch(() => []),
   ]);
   return (
     <KnittingEditor
@@ -51,6 +54,7 @@ export default async function KnittingOrderPage({
       binStock={binStock}
       atKnitter={atKnitter}
       prefillSend={send === "1" && dcOpen}
+      initialConfirmed={confirmed}
     />
   );
 }

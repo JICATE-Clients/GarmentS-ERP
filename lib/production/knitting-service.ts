@@ -58,14 +58,14 @@ export async function listKnittingOrders(): Promise<KnittingOrderListRow[]> {
         "vendor:master_vendors!vendor_id(name), so:sales_orders!sales_order_id(order_number, buyer:buyers!buyer_id(name)), " +
         "fabrics:process_order_knit_fabrics(programmed_kg, so:sales_orders!sales_order_id(order_number, buyer:buyers!buyer_id(name)), " +
         "fabric:items!fabric_item_id(category_id, category:categories!category_id(name)), " +
-        "yarns:process_order_knit_yarns(id, yarn_item_id, required_kg, process_order_line_id, yarn:items!yarn_item_id(name)))",
+        "yarns:process_order_knit_yarns(id, yarn_item_id, required_kg, process_order_line_id, by_vendor, yarn:items!yarn_item_id(name)))",
     )
     .eq("process_type", "knitting")
     // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22).
     .order("created_at", { ascending: true });
   if (error) throw new Error(`Could not read the knitting orders: ${error.message}`);
 
-  type Yarn = { id: string; yarn_item_id: string; required_kg: number | null; process_order_line_id: string | null; yarn: unknown };
+  type Yarn = { id: string; yarn_item_id: string; required_kg: number | null; process_order_line_id: string | null; by_vendor: boolean | null; yarn: unknown };
   type Fabric = { programmed_kg: number; so: unknown; fabric: unknown; yarns: Yarn[] | null };
   const raw = (data ?? []) as unknown as Record<string, unknown>[];
   const fabricsOf = (r: Record<string, unknown>) => (r.fabrics as Fabric[] | null) ?? [];
@@ -98,6 +98,8 @@ export async function listKnittingOrders(): Promise<KnittingOrderListRow[]> {
       const pendingByItem = new Map<string, { name: string; kg: number }>();
       for (const f of fabrics) {
         for (const y of f.yarns ?? []) {
+          // BY VENDOR (0857): the knitter's own yarn is never ours to issue.
+          if (y.by_vendor) continue;
           const req = num(y.required_kg);
           /* NET OF WHAT CAME BACK (user 2026-11-14, KO/26-27/0002: 280 sent, 180 returned, 100 knitted —
              the list read 0 to issue). Yarn the knitter returned, or moved onto another KO (0833), is no
@@ -219,7 +221,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
         "vendor:master_vendors!vendor_id(name), so:sales_orders!sales_order_id(order_number), " +
         "fabrics:process_order_knit_fabrics(id, sno, sales_order_id, fabric_item_id, source_key, width_form, knit_dia, finished_dia, gsm, knit_gsm, loop_length, loop_length_ref, gauge_id, ply, programmed_kg, roll_weight_kg, expected_rolls, rate_per_kg, " +
         "fabric:items!fabric_item_id(name, category_id, category:categories!category_id(name)), fso:sales_orders!sales_order_id(order_number), " +
-        "yarns:process_order_knit_yarns(id, sno, yarn_item_id, blend_pct, allowance_pct, required_kg, bag_weight_kg, required_bags, dc_cap_override_kg, process_order_line_id, yarn:items!yarn_item_id(name)))",
+        "yarns:process_order_knit_yarns(id, sno, yarn_item_id, blend_pct, allowance_pct, required_kg, bag_weight_kg, required_bags, dc_cap_override_kg, process_order_line_id, by_vendor, yarn:items!yarn_item_id(name)))",
     )
     .eq("id", id)
     .maybeSingle();
@@ -231,6 +233,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
   type YarnRow = {
     id: string; sno: number; yarn_item_id: string; blend_pct: number; allowance_pct: number; required_kg: number;
     bag_weight_kg: number | null; required_bags: number | null; dc_cap_override_kg: number | null; process_order_line_id: string | null;
+    by_vendor: boolean | null;
     yarn: { name: string } | { name: string }[] | null;
   };
   type FabricItem = { name: string; category_id?: string | null; category?: { name: string | null } | { name: string | null }[] | null };
@@ -388,6 +391,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
           required_bags: numN(y.required_bags),
           dc_cap_override_kg: numN(y.dc_cap_override_kg),
           process_order_line_id: y.process_order_line_id,
+          by_vendor: !!y.by_vendor,
           dispatched_kg: y.process_order_line_id ? (sentByLine.get(y.process_order_line_id) ?? 0) : 0,
           used_kg: r3(byYarn.get(y.id)?.used ?? 0),
           returned_kg: r3(byYarn.get(y.id)?.returned ?? 0),

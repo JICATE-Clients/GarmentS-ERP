@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { ClipboardList, Clock, FileText, Plus, Store, Tag, TrendingUp, User, X } from "lucide-react";
+import { ClipboardList, Clock, FileText, LayoutGrid, Plus, Store, Tag, TrendingUp, User, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,6 @@ import { Field, FieldRow } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusPill } from "@/components/ui/status-pill";
-import { Segmented } from "@/components/ui/segmented";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { DOC_BOTTOM_BAR, DOC_FRAME, DocRemarksLine } from "@/components/purchase/doc-surface";
@@ -25,6 +24,8 @@ import type { BinStockOption } from "@/lib/stores/process-dc-service";
 import { FieldError } from "@/components/ui/field";
 import { KnitAtKnitterPanel } from "./knit-at-knitter-panel";
 import { reopenKnitBalance, shortCloseKnitBalance } from "@/lib/production/knitting-actions";
+import { loadKnitConfirmedRates } from "@/lib/process/rate-confirmation-actions";
+import { confirmedRateFor, type KnitConfirmedRate } from "@/lib/process/rate-confirmation-types";
 import { cancelKnittingOrder, undoKnittingDc, dispatchKnittingYarn, issueKnittingOrder, loadKnitCandidates, saveKnittingOrder, setKnittingDcCap } from "@/lib/production/knitting-actions";
 import type { KnitOrderOption } from "@/lib/production/knitting-service";
 import { ORDER_BY_BANDS, type OrderByBand } from "@/lib/purchase/re-po/filters";
@@ -63,6 +64,9 @@ type YarnRow = {
   dispatched_kg: number;
   /** Came back from the knitter — returned, or moved onto another KO (0833). Owed again while open (user 2026-11-14). */
   back_kg: number;
+  /** BY VENDOR (0857, user 2026-11-17): the knitter supplies THIS yarn from their own stock (the 5 %
+   *  Lycra of a 95/5 blend) — no DC Cap, no Send Qty, nothing drawn when the fabric comes back. */
+  by_vendor: boolean;
   /* SEND FROM HERE (user 2026-11-12): the store and bin it leaves from, and the kg going now. */
   store_id: string;
   bin_id: string;
@@ -91,6 +95,11 @@ type FabricRow = {
   programmed: string;
   roll_weight: string;
   rate: string;
+  /** The fabric's category — what a knitter's confirmed rate is keyed by (0859). */
+  category_id: string | null;
+  /** Screen-only: `rate` was filled from a Rate Confirmation and not typed over since (0859). A
+   *  knitter change refills such a row; a typed rate is never overwritten. */
+  rate_auto?: boolean;
   /** 0845 — the RE's approved budget Knitting rate; above it (or none) the MD approves. */
   budget_rate: number | null;
   /** Screen-only: "change" was pressed on a picked fabric, so its picker shows again. */
@@ -130,6 +139,7 @@ function rowsFromDoc(doc: KnittingOrder): FabricRow[] {
     programmed: str(f.programmed_kg),
     roll_weight: str(f.roll_weight_kg),
     rate: f.rate_per_kg ? String(f.rate_per_kg) : "",
+    category_id: f.category_id,
     budget_rate: f.budget_rate,
     yarns: f.yarns.map((y) => ({
       key: y.id,
@@ -144,6 +154,7 @@ function rowsFromDoc(doc: KnittingOrder): FabricRow[] {
       cap_saved: str(y.dc_cap_override_kg),
       dispatched_kg: y.dispatched_kg,
       back_kg: (y.returned_kg ?? 0) + (y.transferred_kg ?? 0),
+      by_vendor: y.by_vendor,
       store_id: "",
       bin_id: "",
       send: "",
@@ -167,9 +178,9 @@ function rowsFromDoc(doc: KnittingOrder): FabricRow[] {
    knitter, an RE, a fabric), so they are not drawn; Budget becomes "Fabric BOM" and Progress
    means "already on another KO". Filters only — nothing here is saved. */
 const NO_BUYER = "__none__";
-type KoFilters = { buyer: string[]; category: string[]; ship: string[]; bom: string[]; progress: string[] };
+type KoFilters = { kind: string[]; buyer: string[]; category: string[]; ship: string[]; bom: string[]; progress: string[] };
 type KoFilterKey = keyof KoFilters;
-const NO_KO_FILTERS: KoFilters = { buyer: [], category: [], ship: [], bom: [], progress: [] };
+const NO_KO_FILTERS: KoFilters = { kind: [], buyer: [], category: [], ship: [], bom: [], progress: [] };
 
 const dayNo = (iso: string) => Math.floor(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86_400_000);
 
@@ -183,6 +194,9 @@ function shipBand(ship: string | null, today: string): OrderByBand {
 /** The values an RE holds for one pill — a list, since an RE has several fabric categories. */
 function koFacet(o: KnitOrderOption, k: KoFilterKey, today: string): string[] {
   switch (k) {
+    // ORDER TYPE (user 2026-11-17): a Knitting Order takes REs only today; SWO / IWO join here later.
+    case "kind":
+      return ["re"];
     case "buyer":
       return [o.buyer_id ?? NO_BUYER];
     case "category":
@@ -213,7 +227,10 @@ export function KnittingEditor({
   atKnitter = [],
   prefillSend = false,
   initialReIds = [],
+  initialConfirmed = [],
 }: {
+  /** The knitter's confirmed category rates in force today (0859) — the order's knitter, if any. */
+  initialConfirmed?: KnitConfirmedRate[];
   /** A NEW order opened from the list's To Program view starts with this RE picked. */
   initialReIds?: string[];
   /** QUICK RE-ISSUE (client recording 2026-11-14): opened from the list's Send Yarn icon — every
@@ -276,15 +293,34 @@ export function KnittingEditor({
      offered, each tagged with its RE, and each saved line keeps its own RE. */
   const [reIds, setReIds] = useState<string[]>(() => doc?.res.map((r) => r.id) ?? initialReIds);
   const [vendorId, setVendorId] = useState(doc?.vendor_id ?? "");
+  /* RATE CONFIRMATION (0859, spec §4.2): the knitter's confirmed rate per fabric category fills
+     Basic Rate on pick; a rate typed over it reads AMBER (D3) and the budget check decides as before. */
+  const [confirmed, setConfirmed] = useState<KnitConfirmedRate[]>(initialConfirmed);
+  const [, startRates] = useTransition();
+  const confirmedOf = (r: { category_id: string | null; sales_order_id: string }) => confirmedRateFor(confirmed, r.category_id, r.sales_order_id);
+  function changeVendor(next: string) {
+    setVendorId(next);
+    startRates(async () => {
+      const rates = next ? await loadKnitConfirmedRates(next) : [];
+      setConfirmed(rates);
+      // A row whose rate came from the previous knitter's card (or is blank) takes this one's.
+      setRows((rs) =>
+        rs.map((r) => {
+          if (!r.source_key || (r.rate.trim() && !r.rate_auto)) return r;
+          const c = confirmedRateFor(rates, r.category_id, r.sales_order_id);
+          return c ? { ...r, rate: String(c.basic_rate), rate_auto: true } : r.rate_auto ? { ...r, rate: "", rate_auto: false } : r;
+        }),
+      );
+    });
+  }
   /** The Buyer pill (screen-only, never saved): narrows the Orders pill as on Raise PO. */
   const [pillFilters, setPillFilters] = useState<KoFilters>(NO_KO_FILTERS);
   const [orderDate, setOrderDate] = useState(doc?.order_date ?? today);
   const [expectedDate, setExpectedDate] = useState(doc?.expected_date ?? "");
   const [allowedLoss, setAllowedLoss] = useState(str(doc?.allowed_loss_pct));
-  /* SESSION 1 (0845, user 2026-11-14): GST % on the knitting charge (Net Rate is before GST), and
-     BY VENDOR — the knitter uses their own yarn, so the order carries no yarn lines and no DC. */
+  /* GST % on the knitting charge (0845) — ONE field, on the header (user 2026-11-17, screenshot 4221):
+     each fabric line's Net Rate = its Basic Rate × (1 + this GST %), and the Net Rate meets the budget. */
   const [gstPct, setGstPct] = useState(doc ? str(doc.gst_rate_pct) : "5");
-  const [byVendor, setByVendor] = useState(doc?.is_by_vendor ?? false);
   const [notes, setNotes] = useState(doc?.notes ?? "");
   const [candidates, setCandidates] = useState<KnitCandidate[]>(initialCandidates);
   const [customerByRe, setCustomerByRe] = useState<Record<string, string | null>>(initialCustomers);
@@ -320,6 +356,7 @@ export function KnittingEditor({
       : r0.map((f) => ({
           ...f,
           yarns: f.yarns.map((y) => {
+            if (y.by_vendor) return y;
             const cap = n(y.cap) ?? yarnRequirement(n(f.programmed) ?? 0, y.blend_pct ?? 0, n(y.allowance) ?? 0, n(y.bag_weight)).cap;
             const left = Math.max(0, Math.round((cap - y.dispatched_kg + y.back_kg) * 1000) / 1000);
             const have = stockLeft.get(y.yarn_item_id) ?? 0;
@@ -340,47 +377,14 @@ export function KnittingEditor({
       : [{ ...blankRowStatic(), key: "new-first" }];
   });
 
-  // By Vendor: the rows keep their yarns (so switching back restores them) but nothing reads them.
-  const typed = rows.filter((r) => !isBlank(r)).map((r) => (byVendor ? { ...r, yarns: [] } : r));
-  const current = JSON.stringify([reIds, vendorId, orderDate, expectedDate, allowedLoss, gstPct, byVendor, notes.trim().toUpperCase(), typed.map((r) => ({ ...r, key: undefined, picking: undefined, yarns: r.yarns.map((y) => ({ ...y, allowance_typed: undefined, store_id: undefined, bin_id: undefined, send: undefined })) }))]);
+  const typed = rows.filter((r) => !isBlank(r));
+  const current = JSON.stringify([reIds, vendorId, orderDate, expectedDate, allowedLoss, gstPct, notes.trim().toUpperCase(), typed.map((r) => ({ ...r, key: undefined, picking: undefined, rate_auto: undefined, yarns: r.yarns.map((y) => ({ ...y, allowance_typed: undefined, store_id: undefined, bin_id: undefined, send: undefined })) }))]);
   const [baseline, setBaseline] = useState(current);
   const dirty = !readOnly && current !== baseline;
   const sendTyped = rows.some((r) => r.yarns.some((y) => y.send.trim() !== ""));
   useUnsavedGuard(dirty || sendTyped || isPending);
 
   const candByKey = useMemo(() => new Map(candidates.map((c) => [pickKey(c.sales_order_id, c.key), c])), [candidates]);
-
-  /** By Vendor off again: a row that never had yarns (saved as By Vendor) takes its BOM blend back. */
-  function changeByVendor(next: boolean) {
-    setByVendor(next);
-    if (next) return;
-    setRows((rs) =>
-      rs.map((r) => {
-        if (r.yarns.length || !r.source_key) return r;
-        const c = candByKey.get(r.source_key);
-        if (!c) return r;
-        return {
-          ...r,
-          yarns: c.yarns.map((y, i) => ({
-            key: `${r.key}-y${i}`,
-            yarn_item_id: y.yarn_item_id,
-            yarn_name: y.yarn_name,
-            blend_pct: y.blend_pct,
-            allowance: allowedLoss,
-            allowance_typed: false,
-            bag_weight: bagWtOf(y.yarn_item_id),
-            cap: "",
-            cap_saved: "",
-            dispatched_kg: 0,
-            back_kg: 0,
-            store_id: "",
-            bin_id: "",
-            send: "",
-          })),
-        };
-      }),
-    );
-  }
 
   function setRow(key: string, patch: Partial<FabricRow>) {
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -478,6 +482,12 @@ export function KnittingEditor({
       knit_gsm: str(c.gsm),
       // ATM-style: the BOM's balance still to knit, editable.
       programmed: balance ? String(balance) : "",
+      category_id: c.category_id,
+      // RATE CONFIRMATION (0859): the knitter's confirmed rate for this fabric's category.
+      ...(() => {
+        const rc = confirmedRateFor(confirmed, c.category_id, c.sales_order_id);
+        return rc ? { rate: String(rc.basic_rate), rate_auto: true } : { rate: "", rate_auto: false };
+      })(),
       budget_rate: c.budget_rate,
       yarns: c.yarns.map((y, i) => ({
         key: `${rowKey}-y${i}`,
@@ -492,6 +502,7 @@ export function KnittingEditor({
         cap_saved: "",
         dispatched_kg: 0,
         back_kg: 0,
+        by_vendor: false,
         store_id: "",
         bin_id: "",
         send: "",
@@ -501,7 +512,7 @@ export function KnittingEditor({
 
   // ---------- what the screen can answer before Save ----------
   const blendOf = (r: FabricRow) => r.yarns.reduce((t, y) => t + (y.blend_pct ?? 0), 0);
-  const blendBad = (r: FabricRow) => !byVendor && (r.yarns.length === 0 || r.yarns.some((y) => y.blend_pct == null) || Math.abs(blendOf(r) - 100) > 0.01);
+  const blendBad = (r: FabricRow) => (r.yarns.length === 0 || r.yarns.some((y) => y.blend_pct == null) || Math.abs(blendOf(r) - 100) > 0.01);
   const progBad = (r: FabricRow) => !((n(r.programmed) ?? 0) > 0);
   /** PARTIAL ALLOCATION (0847): the RE slice behind a row, and what is still free on it. */
   const sliceOfRow = (r: FabricRow) => (r.source_key ? candByKey.get(r.source_key) : undefined);
@@ -513,8 +524,15 @@ export function KnittingEditor({
     const b = balanceOf(r);
     return !readOnly && b != null && (n(r.programmed) ?? 0) > b + 0.0005;
   };
-  /** 0845 — the MD must approve: above the RE's budget Knitting rate, or no budget rate at all. */
-  const overBudget = (r: FabricRow) => !!r.source_key && (r.budget_rate == null || (n(r.rate) ?? 0) > r.budget_rate + 1e-9);
+  /** D3 — the typed Basic Rate differs from the knitter's confirmed rate for this category. */
+  const rateOverridden = (r: FabricRow) => {
+    const c = confirmedOf(r);
+    return !!c && r.rate.trim() !== "" && Math.abs((n(r.rate) ?? 0) - c.basic_rate) > 1e-6;
+  };
+  /** NET RATE = BASIC × (1 + header GST %) (0857, user 2026-11-17: ₹10.00 + 5 % = ₹10.50). */
+  const netRate = (r: FabricRow) => Math.round((n(r.rate) ?? 0) * (1 + (n(gstPct) ?? 0) / 100) * 10000) / 10000;
+  /** 0845 → 0857 — the MD must approve: the NET rate above the RE's budget Knitting rate, or no budget rate at all. */
+  const overBudget = (r: FabricRow) => !!r.source_key && (r.budget_rate == null || netRate(r) > r.budget_rate + 1e-5);
   const knitDiaBad = (r: FabricRow) => !r.knit_dia.trim();
   const anyBad = typed.some((r) => !r.source_key || progBad(r) || knitDiaBad(r) || blendBad(r));
   const canSave = !readOnly && !!vendorId && reIds.length > 0 && typed.length > 0 && !anyBad;
@@ -601,6 +619,7 @@ export function KnittingEditor({
     };
     for (const r of typed) {
       for (const y of r.yarns) {
+        if (y.by_vendor) continue;
         let want = n(y.send) ?? 0;
         if (want <= 0) continue;
         const out: Piece[] = [];
@@ -679,7 +698,6 @@ export function KnittingEditor({
         allowed_loss_pct: n(allowedLoss),
         notes: notes.trim() || null,
         gst_rate_pct: n(gstPct),
-        is_by_vendor: byVendor,
         fabrics: typed.map((r) => ({
           sales_order_id: r.sales_order_id || reIds[0] || null,
           id: UUID_RE.test(r.key) ? r.key : null,
@@ -702,7 +720,8 @@ export function KnittingEditor({
             blend_pct: y.blend_pct ?? 0,
             allowance_pct: n(y.allowance) ?? 0,
             bag_weight_kg: n(y.bag_weight),
-            dc_cap_kg: n(y.cap),
+            dc_cap_kg: y.by_vendor ? null : n(y.cap),
+            by_vendor: y.by_vendor,
           })),
         })),
     };
@@ -739,7 +758,7 @@ export function KnittingEditor({
         return;
       }
       if (sends.length) await runDispatch(id);
-      else success(byVendor ? "Issued — the knitter uses their own yarn; receive the fabric when it comes" : "Issued — send its yarn from the same screen when it is ready");
+      else success(typed.every((r) => r.yarns.every((y) => y.by_vendor)) ? "Issued — the knitter uses their own yarn; receive the fabric when it comes" : "Issued — send its yarn from the same screen when it is ready");
       if (!doc) router.replace(`${BASE}/${id}`);
       else router.refresh();
     });
@@ -815,9 +834,11 @@ export function KnittingEditor({
      offer one choice. Buyer is a filter only; Orders IS the KO's RE list and Knitter its vendor. */
   /* A choice's count is the REs it would leave with every OTHER pill applied, and a TICKED RE is
      never filtered out — Raise PO's two rules (lib/purchase/re-po/filters.ts). */
+  /* THE SEQUENCE (user 2026-11-17): Order Type → Buyer → RE No → Category. Category comes AFTER the
+     RE, so it never narrows the RE list — it narrows the fabrics of the REs already ticked. */
   const passes = (o: KnitOrderOption, skip: KoFilterKey | null) =>
     (Object.keys(pillFilters) as KoFilterKey[]).every(
-      (k) => k === skip || !pillFilters[k].length || pillFilters[k].some((v) => koFacet(o, k, today).includes(v)),
+      (k) => k === skip || k === "category" || !pillFilters[k].length || pillFilters[k].some((v) => koFacet(o, k, today).includes(v)),
     );
   const countOf = (k: KoFilterKey, v: string) => orders.filter((o) => passes(o, k) && koFacet(o, k, today).includes(v)).length;
   const anyOf = (k: KoFilterKey) => orders.filter((o) => passes(o, k)).length;
@@ -827,7 +848,18 @@ export function KnittingEditor({
   ]
     .map(([value, label]) => ({ value, label, count: countOf("buyer", value) }))
     .sort((a, b) => (a.value === NO_BUYER ? 1 : b.value === NO_BUYER ? -1 : a.label.localeCompare(b.label)));
-  const categoryOptions: FilterPillOption[] = categories.map((c) => ({ value: c.id, label: c.name, count: countOf("category", c.id) }));
+  /* CATEGORY FOLLOWS THE RE (user 2026-11-17: "only the fabric categories belonging to that RE Number").
+     Options = the categories on the ticked REs' Fabric BOMs; the count is that RE's fabrics in it. A
+     held category that falls out of scope stops filtering at once (AGENTS.md "Cascading filters") —
+     derived, so a changed RE pick can never leave a stale category hiding every fabric. */
+  const catFabrics = candidates.filter((c) => reIds.includes(c.sales_order_id));
+  const catScope = new Set(orders.filter((o) => reIds.includes(o.id)).flatMap((o) => o.category_ids));
+  for (const c of catFabrics) if (c.category_id) catScope.add(c.category_id);
+  const catPicked = pillFilters.category.filter((id) => catScope.has(id));
+  const categoryOptions: FilterPillOption[] = categories
+    .filter((c) => catScope.has(c.id))
+    .map((c) => ({ value: c.id, label: c.name, count: catFabrics.filter((x) => x.category_id === c.id).length }));
+  const kindOptions: FilterPillOption[] = [{ value: "re", label: "RE", count: countOf("kind", "re") }];
   const shipOptions: FilterPillOption[] = ORDER_BY_BANDS.map((b) => ({
     value: b.value,
     label: b.label,
@@ -885,7 +917,7 @@ export function KnittingEditor({
     candidateOptions
       .filter((o) => !r.sales_order_id || candByKey.get(o.value)?.sales_order_id === r.sales_order_id)
       // The header's Category pill narrows the fabric list too (spec Session 1, 0845).
-      .filter((o) => !pillFilters.category.length || pillFilters.category.includes(candByKey.get(o.value)?.category_id ?? ""))
+      .filter((o) => !catPicked.length || catPicked.includes(candByKey.get(o.value)?.category_id ?? ""))
       .map((o) =>
       o.value === r.source_key
         ? { ...o, disabled: undefined }
@@ -907,8 +939,7 @@ export function KnittingEditor({
   /** One word on the block's title line: what still needs doing, or that it is ready. */
   const blockState = (r: FabricRow): { tone: "ok" | "warn" | "bad"; text: string } | null => {
     if (!r.source_key) return null;
-    // By Vendor (0845) carries no yarns by design — not a missing composition.
-    if (!byVendor && r.yarns.length === 0) return { tone: "bad", text: "No composition on the fabric master" };
+    if (r.yarns.length === 0) return { tone: "bad", text: "No composition on the fabric master" };
     if (blendBad(r)) return { tone: "bad", text: `Blend ${fmtNumber(blendOf(r))}% — must be 100%` };
     if (knitDiaBad(r)) return { tone: "bad", text: `Knit Dia to fill${r.finished_dia ? ` for Fin Dia ${r.finished_dia}` : ""}` };
     if (progBad(r)) return { tone: "bad", text: "Program Kg to fill" };
@@ -997,7 +1028,7 @@ export function KnittingEditor({
             <Field label="KO Date" required w="code">
               <Input type="date" value={orderDate} readOnly={readOnly} onChange={(e) => setOrderDate(e.target.value)} required />
             </Field>
-            {/* GST beside the KO Date (spec Session 1): on the knitting charge; Net Rate is before it. */}
+            {/* GST beside the KO Date (spec Session 1) — the order's one GST %; every line's Net Rate uses it. */}
             <Field label="GST %" w="range">
               <Input type="number" min="0" max="28" step="any" value={gstPct} readOnly={readOnly} onChange={(e) => setGstPct(e.target.value)} />
             </Field>
@@ -1017,20 +1048,8 @@ export function KnittingEditor({
             <Field label="Allowed Loss %" w="range" hint={readOnly ? undefined : "Fills every yarn row"}>
               <Input type="number" min="0" max="99" step="any" value={allowedLoss} readOnly={readOnly} onChange={(e) => changeAllowedLoss(e.target.value)} />
             </Field>
-            {/* BY VENDOR (0845, user 2026-11-14): Yes = the knitter uses their own yarn — no yarn
-                lines, no Job Work DC, no stock check; the knitter bills fabric kg x Net Rate. */}
-            <Field label="By Vendor" w="code" hint={byVendor ? "Knitter's own yarn" : undefined}>
-              <Segmented
-                name="ko-by-vendor"
-                value={byVendor ? "yes" : "no"}
-                disabled={readOnly}
-                onChange={(v) => changeByVendor(v === "yes")}
-                options={[
-                  { value: "no", label: "No" },
-                  { value: "yes", label: "Yes" },
-                ]}
-              />
-            </Field>
+            {/* BY VENDOR moved to each yarn line (0857, user 2026-11-17): in a 95/5 blend the
+                cotton goes from our store while the knitter brings the Lycra. */}
           </FieldRow>
 
           {/* THE MD'S WORD ON THE NET RATE (0845) — said once, above the fabrics it is about. */}
@@ -1054,6 +1073,18 @@ export function KnittingEditor({
           {readOnly ? null : (
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-x-1 gap-y-2 rounded-xl border border-[#dde4eb] bg-[#fafbfc] px-3 py-2.5">
+                <FilterPill
+                  id="ko-kind"
+                  label="Order Type"
+                  family="order"
+                  icon={LayoutGrid}
+                  multiple
+                  options={kindOptions}
+                  anyCount={anyOf("kind")}
+                  value={pillFilters.kind}
+                  emptyText="No open order"
+                  onChange={setPill("kind")}
+                />
                 <FilterPill
                   id="ko-buyer"
                   label="Buyer"
@@ -1088,9 +1119,9 @@ export function KnittingEditor({
                   multiple
                   disabled={categoryOptions.length === 0}
                   options={categoryOptions}
-                  anyCount={anyOf("category")}
-                  value={pillFilters.category}
-                  emptyText="No Fabric BOM lists a category yet"
+                  anyCount={catFabrics.length}
+                  value={catPicked}
+                  emptyText={reIds.length ? "This RE's Fabric BOM lists no category" : "Choose the RE No first"}
                   onChange={setPill("category")}
                 />
                 <span aria-hidden className="mx-0.5 hidden h-5 w-px shrink-0 bg-[#dde4eb] sm:block" />
@@ -1105,7 +1136,7 @@ export function KnittingEditor({
                   options={knitterOptions}
                   value={vendorId}
                   emptyText="No vendor is registered as a knitter"
-                  onChange={setVendorId}
+                  onChange={changeVendor}
                 />
                 <span aria-hidden className="mx-0.5 hidden h-5 w-px shrink-0 bg-[#dde4eb] sm:block" />
                 {/* The three status pills show their icon alone until used, as on Raise PO. */}
@@ -1229,6 +1260,7 @@ export function KnittingEditor({
                     (t, y) => {
                       const c = yarnCalc(f, y);
                       t.kg += c.required;
+                      if (y.by_vendor) return t; // the knitter's own: no bags, no DC Cap of ours
                       t.bags += c.bags ?? 0;
                       t.cap += c.cap;
                       t.sent += y.dispatched_kg;
@@ -1299,8 +1331,15 @@ export function KnittingEditor({
                             <span className={overBalance(f) ? "text-danger" : ""}>Available Balance <b className="tabular-nums">{fmtNumber(bal)} kg</b></span>
                             <span className={overBudget(f) ? "text-danger" : ""}>
                               Budget Rate <b className="tabular-nums">{f.budget_rate == null ? "none" : `${fmtMoney(f.budget_rate)}/kg`}</b>
-                              {overBudget(f) ? " — goes to the MD" : ""}
+                              {overBudget(f) ? ` — Net Rate ${fmtMoney(netRate(f))} goes to the MD` : ""}
                             </span>
+                            {vendorId ? (
+                              <span className={rateOverridden(f) ? "text-warning" : "text-muted-foreground"}>
+                                {confirmedOf(f)
+                                  ? `Confirmed ${fmtMoney(confirmedOf(f)!.basic_rate)}/kg (${confirmedOf(f)!.code ?? "rate card"})${rateOverridden(f) ? " — overridden" : ""}`
+                                  : "No confirmed rate"}
+                              </span>
+                            ) : null}
                             <span className="flex-1" />
                             {c.short_closed ? (
                               <span className="text-muted-foreground">
@@ -1334,23 +1373,29 @@ export function KnittingEditor({
                                 rail took its share. Fixed layout splits the pane between the
                                 columns, and a heading too long for its share wraps to two lines
                                 (THW) instead of widening it. Labels stay the client's words. */}
-                            <table className="w-full table-fixed border-collapse">
+                            <table className="w-full max-w-[56rem] table-fixed border-collapse">
                               {/* Form holds "Open Width" / "Tubular" (it spilled into the next cell at an
                                   even share, 4118); the rest share what is left. */}
+                              {/* FIT TO THE VALUE, NO SCROLL (user 2026-11-17, screenshots 4222 + after: "compact it … fit
+                                  with value is enough", "Gauge compact it more", "Loop Length fit with cell … avoid the
+                                  scrolling"). The word and money columns hold set widths — Form "Open Width", Gauge
+                                  "Test 24G", Ply "2-Ply", Program Qty "1,234.567" (4124), Basic and "₹10.50" — 32rem.
+                                  The six figures (dias, GSMs, loop, roll wt: 2–3 digits) SHARE the rest, so the row is
+                                  capped at 56rem (4rem each) and narrows with the pane instead of scrolling; their
+                                  headings wrap (THW). */}
                               <colgroup>
-                                <col className="w-[6.5rem]" />
-                                {/* Finishing Dia … Roll Wt share what is left; Program Qty holds "1,234.567"
-                                    (it clipped 319.75 to "319.7" at an even share, 4124). */}
+                                <col className="w-[6rem]" />
                                 <col />
                                 <col />
                                 <col />
                                 <col />
+                                <col className="w-[5.5rem]" />
                                 <col />
                                 <col />
-                                <col />
-                                <col />
-                                <col className="w-[6.5rem]" />
-                                <col />
+                                <col className="w-[5rem]" />
+                                <col className="w-[5.5rem]" />
+                                <col className="w-[4.5rem]" />
+                                <col className="w-[5.5rem]" />
                               </colgroup>
                               <thead>
                                 <tr>
@@ -1370,6 +1415,10 @@ export function KnittingEditor({
                                   <th className={THWR}>Roll Wt (kg)</th>
                                   <th className={THW}>Ply</th>
                                   <th className={THWR}>Program Qty (kg) *</th>
+                                  {/* 0857 (user 2026-11-17): Basic · Net = Basic × (1 + the header's GST %). GST % is NOT
+                                      repeated here — "already we have one common GST field in top of the detail
+                                      section … no need in table" (user, screenshot 4221). */}
+                                  <th className={THWR}>Basic Rate (₹/kg)</th>
                                   <th className={THWR}>Net Rate (₹/kg)</th>
                                 </tr>
                               </thead>
@@ -1426,7 +1475,7 @@ export function KnittingEditor({
                                     {readOnly ? (
                                       <span className={CELL}>{gauges.find((g) => g.id === f.gauge_id)?.name ?? "—"}</span>
                                     ) : (
-                                      <Select aria-label="Gauge" value={f.gauge_id} onChange={(e) => setRow(f.key, { gauge_id: e.target.value })}>
+                                      <Select compact aria-label="Gauge" value={f.gauge_id} onChange={(e) => setRow(f.key, { gauge_id: e.target.value })}>
                                         <option value=""></option>
                                         {gauges
                                           .filter((g) => !g.inactive || g.id === f.gauge_id)
@@ -1456,7 +1505,7 @@ export function KnittingEditor({
                                     {readOnly ? (
                                       <span className={CELL}>{f.ply || "—"}</span>
                                     ) : (
-                                      <Select aria-label="Ply" value={f.ply} onChange={(e) => setRow(f.key, { ply: e.target.value })}>
+                                      <Select compact aria-label="Ply" value={f.ply} onChange={(e) => setRow(f.key, { ply: e.target.value })}>
                                         <option value=""></option>
                                         {PLY_OPTIONS.map((p) => (
                                           <option key={p} value={p}>
@@ -1487,12 +1536,29 @@ export function KnittingEditor({
                                       or with none to compare, the cell reads red and Issue goes to the MD. The
                                       budget figure sits in the strip above (user 2026-11-14, screenshot 152739:
                                       under the box it wrapped to two lines and doubled the row's height). */}
-                                  <td className={`${TD} w-28 ${overBudget(f) ? "bg-danger/10" : ""}`}>
+                                  <td className={`${TD} w-28`}>
                                     {readOnly ? (
                                       <span className={CELLR}>{f.rate ? fmtMoney(n(f.rate) ?? 0) : "—"}</span>
                                     ) : (
-                                      <Input type="number" min="0" step="any" aria-label="Net rate per kg" className={NUM} value={f.rate} onChange={(e) => setRow(f.key, { rate: e.target.value })} />
+                                      <Input
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        aria-label="Basic rate per kg"
+                                        /* D3 OVERRIDE IN AMBER (spec §4.2): a rate that differs from the knitter's
+                                           confirmed one reads amber; the budget check still decides. */
+                                        className={`${NUM} ${rateOverridden(f) ? "font-semibold text-warning" : ""}`}
+                                        title={confirmedOf(f) ? `Confirmed ${fmtMoney(confirmedOf(f)!.basic_rate)}/kg (${confirmedOf(f)!.code ?? "rate card"})` : "No confirmed rate for this knitter and category"}
+                                        value={f.rate}
+                                        onChange={(e) => setRow(f.key, { rate: e.target.value, rate_auto: false })}
+                                      />
                                     )}
+                                  </td>
+                                  <td
+                                    className={`${TD} ${overBudget(f) ? "bg-danger/10" : ""}`}
+                                    title={`Basic + ${fmtNumber(n(gstPct) ?? 0)}% GST (header) · ${f.budget_rate == null ? "no approved budget rate" : `budget ${fmtMoney(f.budget_rate)}/kg`}`}
+                                  >
+                                    <span className={`${CELLR} font-semibold ${overBudget(f) ? "text-danger" : ""}`}>{f.rate ? fmtMoney(netRate(f)) : "—"}</span>
                                   </td>
                                 </tr>
                               </tbody>
@@ -1501,11 +1567,6 @@ export function KnittingEditor({
 
                           {/* ITS YARNS, STRAIGHT UNDER IT — blend from the fabric master; kg and bags derived.
                               BY VENDOR (0845): the knitter's own yarn — nothing of ours to list or send. */}
-                          {byVendor ? (
-                            <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-                              By Vendor — the knitter uses their own yarn. No yarn is issued from our store for this fabric.
-                            </p>
-                          ) : (
                           <div className="overflow-x-auto" data-grid-style="sheet" data-grid-cells="flat">
                             {/* FITS ITS BLOCK (screenshot 4124): auto layout made the yarn row wider than the
                                 fabric row above it, so it scrolled sideways and Send Qty sat off screen.
@@ -1517,6 +1578,7 @@ export function KnittingEditor({
                                   the rest evenly. */}
                               <colgroup>
                                 <col className={sendable ? "w-[20%]" : "w-[28%]"} />
+                                <col className="w-[5.5rem]" />
                                 <col />
                                 <col />
                                 <col />
@@ -1535,7 +1597,7 @@ export function KnittingEditor({
                                     keeper sends now — one blue heading over all eleven made the store's
                                     three columns impossible to find (4130). */}
                                 <tr>
-                                  <th colSpan={issued ? 7 : 6} className={`${TH} !text-center !text-[10px] uppercase tracking-wide`}>
+                                  <th colSpan={issued ? 8 : 7} className={`${TH} !text-center !text-[10px] uppercase tracking-wide`}>
                                     Planning
                                   </th>
                                   {sendable ? (
@@ -1546,6 +1608,7 @@ export function KnittingEditor({
                                 </tr>
                                 <tr>
                                   <th className={`${THW} pl-7`}>↳ Yarn</th>
+                                  <th className={THW}>By Vendor</th>
                                   <th className={THWR}>Blend %</th>
                                   <th className={THWR}>Allow %</th>
                                   <th className={THWR}>Required Kg</th>
@@ -1568,6 +1631,25 @@ export function KnittingEditor({
                                     <tr key={y.key}>
                                       <td className={TD}>
                                         <Truncated className="block px-2 pl-7 text-sm" text={y.yarn_name || "—"} />
+                                      </td>
+                                      {/* BY VENDOR, PER YARN (0857): Yes = the knitter's own stock — no DC Cap, no Send Qty,
+                                          nothing drawn on receipt. Yarn already sent from our store stays No (the save
+                                          refuses the switch too). */}
+                                      <td className={TD} title={y.dispatched_kg > 0 && !y.by_vendor ? "Yarn has already gone from our store on this line" : undefined}>
+                                        {readOnly || (y.dispatched_kg > 0 && !y.by_vendor) ? (
+                                          <span className={`${CELL} ${y.by_vendor ? "font-semibold text-primary" : ""}`}>{y.by_vendor ? "Yes" : "No"}</span>
+                                        ) : (
+                                          <Select
+                                            compact
+                                            aria-label={`By Vendor, ${y.yarn_name}`}
+                                            value={y.by_vendor ? "yes" : "no"}
+                                            className={y.by_vendor ? "font-semibold text-primary" : undefined}
+                                            onChange={(e) => setYarn(f.key, y.key, { by_vendor: e.target.value === "yes", send: "", cap: "" })}
+                                          >
+                                            <option value="no">No</option>
+                                            <option value="yes">Yes</option>
+                                          </Select>
+                                        )}
                                       </td>
                                       <td className={TD}>
                                         <span className={`${CELLR} ${y.blend_pct == null ? "text-danger" : ""}`}>{y.blend_pct == null ? "None" : fmtNumber(y.blend_pct)}</span>
@@ -1596,7 +1678,9 @@ export function KnittingEditor({
                                       {/* BAG WT, TYPED HERE (moved off the RE rail, user 2026-11-14): "bags × [kg]".
                                           One weight per yarn — typing it fills every row of that yarn. */}
                                       <td className={TD}>
-                                        {readOnly ? (
+                                        {y.by_vendor ? (
+                                          <span className={`${CELLR} text-muted-foreground`}>—</span>
+                                        ) : readOnly ? (
                                           <span className={`${CELLR} whitespace-nowrap ${c.bags == null ? "text-muted-foreground" : ""}`}>{c.bags == null ? "—" : `${c.bags} × ${fmtNumber(n(y.bag_weight) ?? 0)}`}</span>
                                         ) : (
                                           <span className="flex items-center justify-end gap-1 whitespace-nowrap px-1 text-xs tabular-nums">
@@ -1620,8 +1704,10 @@ export function KnittingEditor({
                                           or the lot released may say otherwise. Blank shows the calculated cap as its
                                           placeholder; a typed one reads amber. A draft saves it with the order; an
                                           issued order commits it on leaving the box. */}
-                                      <td className={TD} title={`Calculated: ${fmtNumber(c.calc)} kg (whole bags)`}>
-                                        {!readOnly || (issued && sendable) ? (
+                                      <td className={TD} title={y.by_vendor ? "Knitter's own yarn — no DC" : `Calculated: ${fmtNumber(c.calc)} kg (whole bags)`}>
+                                        {y.by_vendor ? (
+                                          <span className={`${CELLR} text-xs text-muted-foreground`}>Knitter&apos;s own</span>
+                                        ) : !readOnly || (issued && sendable) ? (
                                           <Input
                                             type="number"
                                             min="0"
@@ -1648,7 +1734,16 @@ export function KnittingEditor({
                                           <span className={CELLR}>{y.dispatched_kg ? fmtNumber(y.dispatched_kg) : "—"}</span>
                                         </td>
                                       ) : null}
-                                      {sendable ? (
+                                      {sendable && y.by_vendor ? (
+                                        <>
+                                          <td className={`${TD} ${SEND_TD}`}>
+                                            <span className={`${CELLR} text-muted-foreground`}>—</span>
+                                          </td>
+                                          <td className={`${TD} ${SEND_TD}`}>
+                                            <span className={`${CELLR} text-muted-foreground`}>—</span>
+                                          </td>
+                                        </>
+                                      ) : sendable ? (
                                         <>
                                           <td className={`${TD} ${SEND_TD}`}>
                                             <span className={`${CELLR} ${inStock(y) > 0 ? "" : "text-danger"}`}>{fmtNumber(inStock(y))}</span>
@@ -1678,6 +1773,7 @@ export function KnittingEditor({
                                     <td className={SUM_TD}>
                                       <span className={`${CELL} pl-7`}>Yarn for this fabric</span>
                                     </td>
+                                    <td className={SUM_TD} />
                                     <td className={SUM_TD}>
                                       <span className={CELLR}>{fmtNumber(blendOf(f))}</span>
                                     </td>
@@ -1702,7 +1798,6 @@ export function KnittingEditor({
                               </tbody>
                             </table>
                           </div>
-                          )}
                         </>
                       ) : null}
                     </section>
@@ -1883,6 +1978,7 @@ function blankRowStatic(): Omit<FabricRow, "key"> {
     programmed: "",
     roll_weight: "",
     rate: "",
+    category_id: null,
     budget_rate: null,
     yarns: [],
   };

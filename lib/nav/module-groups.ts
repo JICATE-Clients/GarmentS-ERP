@@ -1294,16 +1294,9 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
       { kind: "link", href: "/stores/overview", label: "Overview", icon: LayoutDashboard, moduleGrant: true },
       // Stock Setup and Issues & Requisitions, CSP Receipts and Transfers moved to
       // Purchase (user 2026-11-02); their old hub and screen addresses redirect.
-      {
-        kind: "group",
-        slug: "processing",
-        label: "Processing",
-        icon: Cog,
-        description: "Process orders — their DCs are under Purchase ▸ Purchase Store ▸ Delivery Challan",
-        children: [
-          { href: "/stores/process-orders", label: "Process Orders", description: "Orders raised on a processing store" },
-        ],
-      },
+      /* Stores ▸ Processing (Process Orders) MOVED to Process ▸ Processing (user 2026-11-17, decision
+         S2): a dyeing / finishing order is raised as a Processing Delivery now. The old addresses
+         redirect; an order's own page (/stores/process-orders/<id>) still answers. */
       {
         kind: "group",
         slug: "receipts",
@@ -1358,6 +1351,21 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
     module: "stores",
     description: "Job work at outside processors — knitting orders, the yarn sent and the fabric back",
     entries: [
+      /* RATE CONFIRMATION (user 2026-11-17, spec "Rate Confirmation & Over-Budget Approval System",
+         DB 0859): the job-work vendors' agreed rates, confirmed before orders are placed. Its own
+         sub-module BESIDE Knitting, not inside it — it prices dyeing and finishing too (Phases 3–4).
+         FIRST in the module (user 2026-11-17: "move to top before knitting") — rates are confirmed
+         before any order is placed. */
+      {
+        kind: "group",
+        slug: "rates",
+        label: "Rate Confirmation",
+        icon: BadgeIndianRupee,
+        description: "Job-work vendors' agreed rates — by fabric category, shade group or process",
+        children: [
+          { href: "/process/rate-confirmations", label: "Rate Confirmations", description: "Vendors' confirmed rates — by fabric category (knitting), shade group (dyeing) or process (finishing)" },
+        ],
+      },
       {
         kind: "group",
         slug: "knitting",
@@ -1368,6 +1376,21 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/process/knitting-hub", label: "Knitting Orders", description: "Program, yarn DC, fabric receipt and yarn return — one order per RE" },
           { href: "/process/knitting-receipts", label: "Fabric Receipts", description: "Knitted fabric received from the knitters" },
           { href: "/process/knitting-returns", label: "Yarn Returns", description: "Unknitted yarn the knitters sent back" },
+        ],
+      },
+      /* PROCESSING (user 2026-11-17, spec "Dyeing & Processing Delivery Module" §2.1): the processes
+         after knitting — dyeing, heat setting, compacting, printing — one process or a chain on one DC,
+         the fabric back at the stage the process produces (0864), and the loss against the allowed. */
+      {
+        kind: "group",
+        slug: "processing",
+        label: "Processing",
+        icon: Cog,
+        description: "Fabric to dyers and finishers — the delivery, the receipt, the loss",
+        children: [
+          { href: "/process/processing-delivery", label: "Processing Delivery (DC)", description: "Send fabric to a processor — one process or a chain, rates and stock checked" },
+          { href: "/process/processing-receipts", label: "Fabric Receipt (GRN)", description: "Processed fabric back from the processor, at its new stage" },
+          { href: "/process/processing-analysis", label: "Processing Analysis", description: "Sent, received and lost at each processor, against the allowed loss" },
         ],
       },
     ],

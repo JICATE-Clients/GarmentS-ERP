@@ -214,6 +214,9 @@ export const SCREEN_ALIASES: Readonly<Record<string, string>> = {
   // The sample-tracking screen, off the Sample Entry row since the Samples &
   // Development hub retired into it (2026-10-06).
   "/sales/samples": "/sales/sample-entry",
+  // A processing delivery's own page (issue, Delivery Now, Close) is opened from Process ▸ Processing ▸
+  // Processing Delivery (2026-11-17); the list here only redirects there.
+  "/stores/process-orders": "/process/processing-delivery",
 };
 
 /**

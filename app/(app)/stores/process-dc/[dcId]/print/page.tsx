@@ -10,6 +10,7 @@ import { CompanyLine, presentFacts } from "@/components/documents/document-kit";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { withCreators } from "@/lib/created-by";
 import { KnitJobWorkChallan, type KnitChallanFabric, type KnitChallanLine } from "./knit-job-work-challan";
+import { SHADE_LABEL, type ShadeGroup } from "@/lib/process/rate-confirmation-types";
 
 type Sb = Awaited<ReturnType<typeof createClient>>;
 type Dc = NonNullable<Awaited<ReturnType<typeof getProcessDc>>>;
@@ -127,6 +128,54 @@ async function loadKnitChallanExtras(s: Sb, dc: Dc): Promise<{ fabrics: KnitChal
 }
 
 /**
+ * A PROCESSING DELIVERY'S DC (0864 / 0865, user 2026-11-17): what the dyer or finisher works to — the
+ * process, or the CHAIN in order with each step's loss; per line its RE, Target Colour · Shade Group,
+ * Target GSM and Dia / Width. Read off the order lines the DC lines point at. Null for a DC whose order
+ * names no process (a general process order) — that DC prints exactly as before.
+ */
+type ProcessingLineSpec = { re: string | null; colour: string | null; shade: string | null; gsm: number | null; dia: string | null };
+async function loadProcessingExtras(
+  s: Sb,
+  dc: Dc,
+): Promise<{ process: string | null; chain: { name: string; loss: number }[]; byLine: Map<string, ProcessingLineSpec> } | null> {
+  if (!dc.process_order_id) return null;
+  const { data: po, error } = await s
+    .from("process_orders")
+    .select("process:processes!process_id(name), chain:process_order_chain_steps(sno, loss_pct, process:processes!process_id(name))")
+    .eq("id", dc.process_order_id)
+    .not("process_id", "is", null)
+    .maybeSingle();
+  if (error) throw new Error(`Job work DC print — processing order: ${error.message}`);
+  if (!po) return null;
+  type N = { name: string } | { name: string }[] | null;
+  const nameOf = (x: N) => (Array.isArray(x) ? (x[0]?.name ?? null) : (x?.name ?? null));
+  const row = po as unknown as { process: N; chain: { sno: number; loss_pct: number | string; process: N }[] | null };
+  const polIds = [...new Set(dc.lines.map((l) => l.process_order_line_id).filter((x): x is string => !!x))];
+  const { data: pol, error: lErr } = polIds.length
+    ? await s.from("process_order_lines").select("id, color_name, shade_group, target_gsm, target_dia, so:sales_orders!sales_order_id(order_number)").in("id", polIds)
+    : { data: [], error: null };
+  if (lErr) throw new Error(`Job work DC print — order lines: ${lErr.message}`);
+  type L = { id: string; color_name: string | null; shade_group: ShadeGroup | null; target_gsm: number | string | null; target_dia: string | null; so: { order_number: string | null } | { order_number: string | null }[] | null };
+  const byLine = new Map<string, ProcessingLineSpec>(
+    ((pol ?? []) as unknown as L[]).map((l) => [
+      l.id,
+      {
+        re: (Array.isArray(l.so) ? l.so[0]?.order_number : l.so?.order_number) ?? null,
+        colour: l.color_name,
+        shade: l.shade_group ? SHADE_LABEL[l.shade_group] : null,
+        gsm: l.target_gsm == null ? null : Number(l.target_gsm),
+        dia: l.target_dia,
+      },
+    ]),
+  );
+  return {
+    process: nameOf(row.process),
+    chain: (row.chain ?? []).sort((a, b) => a.sno - b.sno).map((c) => ({ name: nameOf(c.process) ?? "STEP", loss: Number(c.loss_pct) || 0 })),
+    byLine,
+  };
+}
+
+/**
  * THE PROCESS DC, AS PRINTED (doc/stores/dc-plan.md §3): the job-work challan the goods
  * travel on to the processor — vendor with address and GSTIN, the Process Order and RE it
  * is against, expected return, transport, the lines with HSN and lot, and the job-work
@@ -237,13 +286,26 @@ export default async function ProcessDcPrintPage({ params }: { params: Promise<{
     );
   }
 
+  const proc = await loadProcessingExtras(s, dc);
+  const specOfLine = (l: (typeof dc.lines)[number]) => (proc && l.process_order_line_id ? proc.byLine.get(l.process_order_line_id) : undefined);
+  const anyColour = !!proc && dc.lines.some((l) => specOfLine(l)?.colour || specOfLine(l)?.shade);
+  const anyTarget = !!proc && dc.lines.some((l) => specOfLine(l)?.gsm != null || specOfLine(l)?.dia);
   const facts = presentFacts([
     {
       label: "Sent to (processor)",
       value: v?.name ?? dc.vendor_name,
       sub: [vendorAddress, v?.gst_no ? `GSTIN ${v.gst_no}` : null].filter(Boolean).join(" · ") || undefined,
     },
-    { label: "Process", value: (dc.process_type ?? "").toUpperCase() },
+    {
+      label: proc?.chain.length ? "Process Chain" : "Process",
+      value: proc?.chain.length
+        ? proc.chain.map((c) => c.name.toUpperCase()).join(" → ")
+        : (proc?.process ?? dc.process_type ?? "").toUpperCase(),
+      sub: proc?.chain.length
+        ? `${proc.chain.length} steps at one processor · received once after the last` +
+          (proc.chain.some((c) => c.loss > 0) ? ` · loss ${proc.chain.map((c) => `${fmtNumber(c.loss)}%`).join(" + ")}` : "")
+        : undefined,
+    },
     { label: "DC Date", value: dc.dc_date ? fmtDate(dc.dc_date) : null, mono: true },
     { label: manyOrders ? "Knitting Orders" : "Process Order", value: manyOrders ? koList.map((k) => k.order_code ?? "").join(", ") : dc.process_order_code, mono: true },
     { label: "RE No", value: manyOrders ? [...new Set(koList.map((k) => k.re_no).filter(Boolean))].join(", ") : dc.order_no, mono: true },
@@ -255,7 +317,12 @@ export default async function ProcessDcPrintPage({ params }: { params: Promise<{
 
   return (
     <div>
-      <PoPrintToolbar backHref="/stores/process-dc" backLabel="Job Work DC" printable={dc.status !== "draft"} />
+      {/* A processing delivery's DC goes back to Process ▸ Processing; any other to the DC list. */}
+      <PoPrintToolbar
+        backHref={proc ? "/process/processing-delivery" : "/stores/process-dc"}
+        backLabel={proc ? "Processing Delivery" : "Job Work DC"}
+        printable={dc.status !== "draft"}
+      />
       <DocumentPrintStyles scope="po" />
       <article className="po-sheet mx-auto max-w-[1100px] space-y-3 bg-white pb-6 text-[12px] text-[#17202b]">
         <div className="po-keep">
@@ -291,6 +358,8 @@ export default async function ProcessDcPrintPage({ params }: { params: Promise<{
                 <Th>Item</Th>
                 <Th>HSN</Th>
                 <Th>Lot No</Th>
+                {anyColour ? <Th>Colour · Shade</Th> : null}
+                {anyTarget ? <Th>Target GSM · Dia</Th> : null}
                 {knitting ? <Th right>Bags</Th> : null}
                 <Th right>Qty</Th>
               </tr>
@@ -317,9 +386,21 @@ export default async function ProcessDcPrintPage({ params }: { params: Promise<{
                         ) : null}
                       </>
                     ) : null}
+                    {specOfLine(l)?.re ? <div className="text-[10.5px] font-semibold text-[#4b5563]">RE {specOfLine(l)!.re}</div> : null}
                   </Td>
                   <Td mono>{l.hsn ?? ""}</Td>
                   <Td>{l.lot_no ?? ""}</Td>
+                  {anyColour ? (
+                    <Td>
+                      <span className="font-semibold">{specOfLine(l)?.colour ?? ""}</span>
+                      {specOfLine(l)?.shade ? <div className="text-[10.5px] text-[#4b5563]">{specOfLine(l)!.shade}</div> : null}
+                    </Td>
+                  ) : null}
+                  {anyTarget ? (
+                    <Td>
+                      {[specOfLine(l)?.gsm != null ? `${fmtNumber(specOfLine(l)!.gsm!)} GSM` : null, specOfLine(l)?.dia ?? null].filter(Boolean).join(" · ")}
+                    </Td>
+                  ) : null}
                   {knitting ? <Td right>{l.bags ?? ""}</Td> : null}
                   <Td right>
                     {fmtNumber(l.sent_qty)} <span className="text-[10.5px] text-[#7b8594]">{l.uom ?? ""}</span>
@@ -327,7 +408,7 @@ export default async function ProcessDcPrintPage({ params }: { params: Promise<{
                 </tr>
               ))}
               <tr style={totalRowStyle()} className="font-semibold">
-                <Td colSpan={4} right>
+                <Td colSpan={4 + (anyColour ? 1 : 0) + (anyTarget ? 1 : 0)} right>
                   Total
                 </Td>
                 {knitting ? <Td right>{bagsTotal || ""}</Td> : null}

@@ -4,10 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { useToast } from "@/components/ui/toast";
-import { deleteKnittingOrder } from "@/lib/production/knitting-actions";
+import { deleteKnittingOrder, reopenKnittingOrder } from "@/lib/production/knitting-actions";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
-import { CalendarRange, FileText, Package, Plus, Truck, Users } from "lucide-react";
+import { CalendarRange, FileText, Package, Plus, RotateCcw, Truck, Users } from "lucide-react";
 import { buttonClasses } from "@/components/ui/button";
 import type { KnitBalanceRow } from "@/lib/production/knitting-service";
 import { ToggleGroup } from "@/components/ui/segmented";
@@ -139,7 +142,7 @@ export function KnittingOrdersList({
   canCreate?: boolean;
 }) {
   const router = useRouter();
-  const [, startTransition] = useTransition();
+  const [reopenPending, startTransition] = useTransition();
   const { success, error: toastError } = useToast();
   /* IN KNITTING IS DELETABLE FROM HERE (user 2026-11-14: "give access in ui for delete"). 0843:
      the delete undoes the order's sent yarn DCs itself — yarn back to its bin — then deletes, in
@@ -161,6 +164,20 @@ export function KnittingOrdersList({
               ? `${r.code ?? "Knitting order"} deleted — its receipts, yarn DCs and close were reversed`
               : `${r.code ?? "Knitting order"} deleted`,
         );
+        router.refresh();
+      } else toastError(res.error);
+    });
+  /* REOPEN (user 2026-11-17, 0856): a closed order's write-off is reversed and it takes receipts
+     again — so a wrong receipt can be deleted and the order closed afresh. A reason is asked. */
+  const [reopening, setReopening] = useState<KnittingOrderListRow | null>(null);
+  const [reopenReason, setReopenReason] = useState("");
+  const reopen = (r: KnittingOrderListRow) =>
+    startTransition(async () => {
+      const res = await reopenKnittingOrder(r.id, reopenReason);
+      if (res.ok) {
+        success(`${r.code ?? "Knitting order"} reopened — its write-off is back at the knitter`);
+        setReopening(null);
+        setReopenReason("");
         router.refresh();
       } else toastError(res.error);
     });
@@ -259,6 +276,9 @@ export function KnittingOrdersList({
               {canEdit && owes(r) && r.status !== "draft" ? (
                 <RowIconAction label="Send yarn" name={r.code} icon={Truck} onClick={() => router.push(`${BASE}/${r.id}?send=1`)} />
               ) : null}
+              {canEdit && r.status === "closed" ? (
+                <RowIconAction label="Reopen" name={r.code} icon={RotateCcw} onClick={() => setReopening(r)} />
+              ) : null}
               <RowIconAction label="Knitting Analysis" name={r.code} icon={FileText} onClick={() => router.push(`${BASE}/${r.id}/report`)} />
             </>
           }
@@ -354,6 +374,29 @@ export function KnittingOrdersList({
           empty={rows.length ? "No knitting orders match these filters." : "No knitting orders yet."}
         />
       )}
+      <ConfirmDialog
+        open={!!reopening}
+        title={`Reopen ${reopening?.code ?? "this knitting order"}?`}
+        body={
+          <div className="space-y-2">
+            <p>
+              The yarn written off at close goes back to the knitter and the order takes receipts again. Posted receipts stay as they are.
+            </p>
+            <Field label="Reason" required>
+              <Input value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
+            </Field>
+          </div>
+        }
+        confirmLabel="Reopen"
+        tone="primary"
+        isPending={reopenPending}
+        disabled={!reopenReason.trim()}
+        onConfirm={() => reopening && reopen(reopening)}
+        onCancel={() => {
+          setReopening(null);
+          setReopenReason("");
+        }}
+      />
     </div>
   );
 }

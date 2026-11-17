@@ -163,7 +163,7 @@ export const HUB_COUNT_TABLES: Record<string, string | null> = {
   // handed over), which the Requisition card beside it already counts.
   "/purchase/general-items-delivery": null,
   "/purchase/delivery-returns": "dc_returns",
-  "/stores/process-orders": "process_orders",
+  "/process/processing-delivery": "process_orders",
   "/purchase/csp-receipts": "csp_receipts",
   "/purchase/vendor-returns": "vendor_returns",
   // Adjustments and Transfers write `stock_ledger` entries rather than a

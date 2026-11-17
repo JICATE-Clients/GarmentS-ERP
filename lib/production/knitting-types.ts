@@ -109,6 +109,8 @@ export type KnitYarn = {
   dc_cap_override_kg: number | null;
   /** The Process Order line behind the yarn — what a Yarn DC line points at (0825). */
   process_order_line_id: string | null;
+  /** BY VENDOR (0857): the knitter supplies this yarn from their own stock — no DC, nothing drawn on receipt. */
+  by_vendor: boolean;
   /** What has gone out on Process DCs against this yarn (kg). */
   dispatched_kg: number;
   /** Phase 3 (0830): knitted into fabric · back on the shelf · written off at close. */
@@ -340,8 +342,9 @@ export type KnittingOrderInput = {
   notes: string | null;
   /** 0845 — GST % on the knitting charge. */
   gst_rate_pct: number | null;
-  /** 0845 — the knitter uses their own yarn: the server writes no yarn lines. */
-  is_by_vendor: boolean;
+  /** 0845's header switch, retired by 0857 (By Vendor is per yarn now). Never sent by the screen;
+   *  the server derives `process_orders.is_by_vendor` from the yarn lines. */
+  is_by_vendor?: boolean;
   fabrics: {
     /** 0849: the saved line's id — an order past draft is updated IN PLACE (DCs and receipts point at it). */
     id?: string | null;
@@ -363,7 +366,7 @@ export type KnittingOrderInput = {
     roll_weight_kg: number | null;
     rate_per_kg: number;
     /** `dc_cap_kg`: the store's DC Cap (0837); null = calculated. */
-    yarns: { id?: string | null; yarn_item_id: string; blend_pct: number; allowance_pct: number; bag_weight_kg: number | null; dc_cap_kg: number | null }[];
+    yarns: { id?: string | null; yarn_item_id: string; blend_pct: number; allowance_pct: number; bag_weight_kg: number | null; dc_cap_kg: number | null; by_vendor: boolean }[];
   }[];
 };
 

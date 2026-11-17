@@ -4,6 +4,7 @@ import { getMyQueue, getStrandedRuns, canAct, getAllOpenRuns, getMyRequests, get
 import { WORKFLOWS } from "@/lib/approvals/workflows";
 import { loadOrderApprovalCards } from "@/lib/approvals/order-approval-cards";
 import { loadPoApprovalCards, loadPoChangeCards, type PoApprovalCard, type PoChangeCard } from "@/lib/approvals/po-approval-cards";
+import { loadKnitRateCards, type KnitRateCard } from "@/lib/approvals/knitting-rate-cards";
 import type { CanActVerdict, MyRequestItem } from "@/lib/approvals/types";
 import { withCreators } from "@/lib/created-by";
 import { ifInstalled } from "@/lib/approvals/install";
@@ -101,6 +102,7 @@ export default async function ApprovalsPage({
         budgets={await budgetCards(rows)}
         pos={await poCards(rows)}
         poChanges={await poChangeCards(rows)}
+        knitRates={await knitRateCards(rows)}
         verdicts={await queueVerdicts(rows)}
         codes={await subjectCodes(rows)}
         faces={await hrFacesOf(rows)}
@@ -192,6 +194,7 @@ export default async function ApprovalsPage({
       budgets={await budgetCards(rows)}
       pos={await poCards(rows)}
       poChanges={await poChangeCards(rows)}
+      knitRates={await knitRateCards(rows)}
       verdicts={await queueVerdicts(rows)}
       codes={await subjectCodes(rows)}
       faces={await hrFacesOf([...rows, ...myRequests, ...myDecisions])}
@@ -247,6 +250,24 @@ async function poCards(rows: QueueRow[]): Promise<Record<string, PoApprovalCard>
     return await loadPoApprovalCards(ids);
   } catch (e) {
     console.error("[approvals] PO cards:", e instanceof Error ? e.message : e);
+    return {};
+  }
+}
+
+/**
+ * A KNITTING ORDER OVER BUDGET (0858, spec Phase 1, user 2026-11-17) — per fabric the budget and
+ * requested net rate and the cost variance, per RE the margin before and after. Same enrichment
+ * contract: a failure is an empty map and the row still opens.
+ */
+async function knitRateCards(rows: QueueRow[]): Promise<Record<string, KnitRateCard>> {
+  const ids = rows.filter((r) => r.workflow_key === WORKFLOWS.knitting_rate.key).map((r) => r.subject_id);
+  // 0863 — dyeing / finishing process orders: the same figures, the same sheet.
+  const procIds = rows.filter((r) => r.workflow_key === WORKFLOWS.process_rate.key).map((r) => r.subject_id);
+  try {
+    const [knit, proc] = await Promise.all([loadKnitRateCards(ids), loadKnitRateCards(procIds, "process_rate_approval_summary")]);
+    return { ...knit, ...proc };
+  } catch (e) {
+    console.error("[approvals] knitting rate cards:", e instanceof Error ? e.message : e);
     return {};
   }
 }
