@@ -27,13 +27,21 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
  */
 export async function listProcessingProcesses(): Promise<ProcessingProcess[]> {
   const s = await createClient();
-  const [pRes, sRes] = await Promise.all([
+  const [pRes, sRes, lRes] = await Promise.all([
     s.from("processes").select("id, name, inactive, is_dyeing, is_print").eq("for_fabric", true).eq("is_knitting", false).order("name"),
     s.from("process_fabric_stages").select("process_id, stage_id, is_base"),
+    s.from("config_lookups").select("id, code").eq("kind", "fabric_stage"),
   ]);
   if (pRes.error) throw new Error(`Could not read the processes: ${pRes.error.message}`);
   if (sRes.error) throw new Error(`Could not read the process stages: ${sRes.error.message}`);
   const stages = (sRes.data ?? []) as { process_id: string; stage_id: string; is_base: boolean }[];
+  /* THE ROUTE ORDER of the fabric stages — Greige → Dyed → Wash → Print (0563's four ledgers). A process
+     that OPENS a stage (its `is_base` row: Dyeing opens Dyed) takes the stages BEFORE it — Dyeing takes
+     Greige, never Dyed (user 2026-11-17, screenshot 4245: "stock at DYED is offered for DYEING"). A process
+     that opens none (compacting, stentering, heat setting) takes the stages it is listed against. */
+  const ORDER = ["grey", "dyed", "wash", "print"];
+  const rank = new Map(((lRes.data ?? []) as { id: string; code: string }[]).map((x) => [x.id, ORDER.indexOf((x.code ?? "").toLowerCase())]));
+  const allStageIds = [...rank.entries()].filter(([, r]) => r >= 0).sort((a, b) => a[1] - b[1]).map(([id]) => id);
   return ((pRes.data ?? []) as { id: string; name: string; inactive: boolean | null; is_dyeing: boolean | null; is_print: boolean | null }[])
     .filter((p) => !/PURCHASE$/i.test(p.name.trim()))
     .map((p) => {
@@ -43,11 +51,25 @@ export async function listProcessingProcesses(): Promise<ProcessingProcess[]> {
         id: p.id,
         name: p.name,
         kind,
-        input_stage_ids: mine.map((x) => x.stage_id),
+        input_stage_ids: (() => {
+          const base = mine.find((x) => x.is_base);
+          if (base) {
+            const r = rank.get(base.stage_id) ?? -1;
+            return r > 0 ? allStageIds.filter((id) => (rank.get(id) ?? -1) < r) : mine.filter((x) => !x.is_base).map((x) => x.stage_id);
+          }
+          return mine.map((x) => x.stage_id);
+        })(),
         output_stage_id: mine.find((x) => x.is_base)?.stage_id ?? null,
         inactive: isInactive(p),
       };
     });
+}
+
+/** The DC No the next Job Work DC will take (0868) — a peek at the sequence, never consumed. */
+export async function getNextDcCode(): Promise<string | null> {
+  const s = await createClient();
+  const { data, error } = await s.rpc("next_dc_code");
+  return error ? null : ((data as string | null) ?? null);
 }
 
 /** GREIGE / DYED / WASH / PRINT, by id — the stage words the screen prints. */
