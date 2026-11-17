@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
 import { CHAT_WALL_MASK } from "@/lib/comms/chat-wall";
 import { ArrowLeft, Hash, Loader2, Lock, Megaphone, MoreVertical, Pin, RotateCw, Search, Users, WifiOff, X } from "lucide-react";
@@ -150,6 +150,23 @@ export function ConversationView({
   const [infoOf, setInfoOf] = useState<CommMessage | null>(null);
   const [threadVersion, setThreadVersion] = useState(0);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  // ?vis=1 — the channel list's ⌄ ▸ Make private lands here and opens
+  // Channel details on "Who can see it" (0854, the who-stays checklist).
+  const visAsk = useSearchParams().get("vis") === "1";
+  const [seenVisAsk, setSeenVisAsk] = useState(false);
+  const [visStart, setVisStart] = useState(false);
+  if (visAsk !== seenVisAsk) {
+    setSeenVisAsk(visAsk);
+    if (visAsk) {
+      setDetailsOpen(true);
+      setVisStart(true);
+    }
+  }
+  const pathname = usePathname();
+  useEffect(() => {
+    // Drop ?vis=1 once read, so a reload does not open the sheet again.
+    if (visAsk) router.replace(pathname, { scroll: false });
+  }, [visAsk, pathname, router]);
   const [pinnedOpen, setPinnedOpen] = useState(false);
   // WhatsApp's chat header (user 2026-10-31, the Pulse mockup): 🔍 opens
   // Search messages beside the chat, ⋮ holds what the pin and ⓘ icons did
@@ -1173,7 +1190,11 @@ export function ConversationView({
           conversation={conversation}
           abilities={abilities}
           meId={meId}
-          onClose={() => setDetailsOpen(false)}
+          onClose={() => {
+            setDetailsOpen(false);
+            setVisStart(false);
+          }}
+          startPanel={visStart ? "visibility" : undefined}
           onSearch={() => {
             setThreadOf(null);
             setSearchOpen(true);
