@@ -47,7 +47,8 @@ const n = (v: string) => {
   return v.trim() === "" || !Number.isFinite(x) ? null : x;
 };
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
-const TH = "border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1.5 text-left text-xs font-semibold text-[var(--table-head-fg)]";
+/* Headings WRAP in full — never "Program …" (user 2026-11-17, screenshot 4247). */
+const TH = "border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1.5 text-left align-bottom text-xs font-semibold text-[var(--table-head-fg)] !whitespace-normal break-words ![text-overflow:clip] !overflow-visible";
 const THR = `${TH} !text-right`;
 const TD = "border border-border p-0 align-middle";
 const CELL = "block px-2 py-1.5 text-sm";
@@ -74,7 +75,10 @@ export function ProcessingDeliveryEditor({
   stages,
   vendors,
   today,
+  nextDcNo = null,
 }: {
+  /** The DC No the next Job Work DC will take (0868) — shown in place of "(auto)". */
+  nextDcNo?: string | null;
   orders: KnitOrderOption[];
   processes: ProcessingProcess[];
   stages: StageLabel[];
@@ -236,6 +240,10 @@ export function ProcessingDeliveryEditor({
     }
     return out;
   }, [candidates, lines, stock]);
+  const availableNote = proc
+    ? `Stock at ${proc.input_stage_ids.map((id) => stageName.get(id) ?? "?").join(" / ") || "any stage"} (and unstaged stock) for ${proc.name}. ` +
+      (proc.output_stage_id ? `It comes back ${stageName.get(proc.output_stage_id) ?? ""}.` : "It comes back at the stage it was sent.")
+    : undefined;
   const stagesOf = (c: ProcessingCandidate) => {
     const set = new Set(stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id).map((b) => (b.stage_id ? (stageName.get(b.stage_id) ?? "?") : "Unstaged")));
     return [...set].join(" · ");
@@ -307,15 +315,17 @@ export function ProcessingDeliveryEditor({
   return (
     <div className={`${DOC_FRAME} flex min-h-full flex-col`} data-focus-scope>
       <div className="space-y-4 p-4">
-        {/* HEADER (spec §7.1). DC No is given when the DC goes out. */}
+        {/* HEADER (spec §7.1) — ONE ROW (user 2026-11-17): each field the narrowest step that holds its
+            value. DC No shows the number the next DC takes (0868), not "(auto)"; it is the next one NOW,
+            so a DC saved elsewhere first takes it and this one the next. */}
         <FieldRow>
-          <Field label="DC No" w="code">
-            <Input readOnly value="(auto)" />
+          <Field label="DC No" w="range">
+            <Input readOnly value={nextDcNo ?? "(auto)"} title="The next DC No — given when the DC goes out" />
           </Field>
           <Field label="DC Date" required w="code" htmlFor="pd-date">
             <Input id="pd-date" type="date" required value={dcDate} onChange={(e) => setDcDate(e.target.value)} />
           </Field>
-          <Field label="Process" required w="party" htmlFor="pd-process">
+          <Field label="Process" required w="term" htmlFor="pd-process">
             <Select id="pd-process" required value={processId} onChange={(e) => changeProcess(e.target.value)}>
               <option value=""></option>
               {processes
@@ -346,16 +356,16 @@ export function ProcessingDeliveryEditor({
               <option value="multiple">Multiple Process</option>
             </Select>
           </Field>
-          <Field label="GST %" w="hug" htmlFor="pd-gst">
+          <Field label="GST %" w="num" htmlFor="pd-gst">
             <Input id="pd-gst" type="number" min="0" max="28" step="any" value={gstPct} onChange={(e) => setGstPct(e.target.value)} />
           </Field>
           <Field label="Expected Return" w="code" htmlFor="pd-exp">
             <Input id="pd-exp" type="date" min={dcDate} value={expected} onChange={(e) => setExpected(e.target.value)} />
           </Field>
-          <Field label="Vehicle No" w="code" htmlFor="pd-veh">
+          <Field label="Vehicle No" w="range" htmlFor="pd-veh">
             <Input id="pd-veh" value={vehicle} onChange={(e) => setVehicle(e.target.value)} />
           </Field>
-          <Field label="Allowed Loss %" w="range" htmlFor="pd-loss" hint={chainType === "multiple" && chainLoss > 0 && !allowedLoss.trim() ? `Chain: ${fmtNumber(chainLoss)}%` : undefined}>
+          <Field label="Allowed Loss %" w="hug" htmlFor="pd-loss" hint={chainType === "multiple" && chainLoss > 0 && !allowedLoss.trim() ? `Chain: ${fmtNumber(chainLoss)}%` : undefined}>
             <Input id="pd-loss" type="number" min="0" max="99" step="any" value={allowedLoss} onChange={(e) => setAllowedLoss(e.target.value)} />
           </Field>
         </FieldRow>
@@ -432,13 +442,6 @@ export function ProcessingDeliveryEditor({
             onChange={changeVendor}
           />
         </div>
-        {proc ? (
-          <p className="text-xs text-muted-foreground">
-            Process Only Show — stock at{" "}
-            <b>{proc.input_stage_ids.map((id) => stageName.get(id) ?? "?").join(" / ") || "any stage"}</b> (and unstaged stock) is offered for {proc.name}.
-            {proc.output_stage_id ? ` It comes back ${stageName.get(proc.output_stage_id) ?? ""}.` : " It comes back at the stage it was sent."}
-          </p>
-        ) : null}
         {loadNotes.map((t, i) => (
           <p key={i} className="text-xs text-warning">
             {t}
@@ -454,21 +457,42 @@ export function ProcessingDeliveryEditor({
             </div>
             {rows.length ? (
               <div className="overflow-x-auto" data-grid-style="sheet" data-grid-cells="flat">
-                <table className="w-full border-collapse">
+                {/* FIT, NOT FOLD, NO SCROLL (user 2026-11-17, screenshots 4245 / 4246: "like knitting, without
+                    scrolling"). The Knitting Order's rule: a fixed table whose columns take SHARES of the pane,
+                    so the row always fits it — rem widths scrolled, since this app's root font is above 16px.
+                    Category rides under the fabric; Net and Budget share a cell; Status says On Hold with
+                    its shortfall beneath. Shares sum to 100 % with and without the two dyeing columns (dyeing:
+                    17 + 13 + 10 + 7 × 4 + 8 + 6 + 8 + 10). */}
+                <table className="w-full table-fixed border-collapse">
+                  <colgroup>
+                    <col style={{ width: dyeing ? "17%" : "24%" }} />
+                    {dyeing ? <col style={{ width: "13%" }} /> : null}
+                    {dyeing ? <col style={{ width: "10%" }} /> : null}
+                    <col style={{ width: dyeing ? "7%" : "9%" }} />
+                    <col style={{ width: dyeing ? "7%" : "9%" }} />
+                    <col style={{ width: dyeing ? "7%" : "9%" }} />
+                    <col style={{ width: dyeing ? "7%" : "9%" }} />
+                    <col style={{ width: dyeing ? "8%" : "10%" }} />
+                    <col style={{ width: dyeing ? "6%" : "8%" }} />
+                    <col style={{ width: dyeing ? "8%" : "10%" }} />
+                    <col style={{ width: dyeing ? "10%" : "12%" }} />
+                  </colgroup>
                   <thead>
                     <tr>
-                      <th className={TH}>Fabric</th>
-                      <th className={TH}>Category</th>
+                      <th className={TH}>Fabric · Category</th>
                       {dyeing ? <th className={TH}>Target Colour</th> : null}
                       {dyeing ? <th className={TH}>Shade Group</th> : null}
-                      <th className={THR}>Program (kg)</th>
-                      <th className={THR}>Available (kg)</th>
-                      <th className={THR}>Dispatch (kg)</th>
-                      <th className={THR}>Basic Rate (₹/kg)</th>
-                      <th className={THR}>Net Rate</th>
-                      <th className={THR}>Budget</th>
-                      <th className={THR}>Target GSM</th>
-                      <th className={TH}>Target Dia / Width</th>
+                      <th className={THR}>Program kg</th>
+                      {/* PROCESS ONLY SHOW, SAID ON HOVER (user 2026-11-17: the sentence above the grid could hide)
+                          — which stages "Available" counts, and what the process gives back. */}
+                      <th className={THR} title={availableNote}>
+                        Available kg
+                      </th>
+                      <th className={THR}>Dispatch kg</th>
+                      <th className={THR}>Basic ₹/kg</th>
+                      <th className={THR}>Net · Budget</th>
+                      <th className={THR}>GSM</th>
+                      <th className={TH}>Dia / Width</th>
                       <th className={TH}>Status</th>
                     </tr>
                   </thead>
@@ -485,14 +509,17 @@ export function ProcessingDeliveryEditor({
                       return (
                         <tr key={c.key} data-grid-row>
                           <td className={TD}>
-                            <Truncated className="block max-w-[16rem] px-2 py-1.5 text-sm font-medium" text={c.fabric_name} />
-                            {c.placed_kg > 0 ? <span className="block px-2 pb-1 text-xs text-muted-foreground">{fmtNumber(c.placed_kg)} kg already on other deliveries</span> : null}
-                          </td>
-                          <td className={TD}>
-                            <span className={CELL}>{c.category_name ?? "—"}</span>
+                            {/* FABRIC · CATEGORY IS THE ONE CELL THAT CUTS (user 2026-11-17: "this field only we can
+                                give as …, a single row") — one line each, the whole name on hover (Truncated).
+                                Every other cell and heading wraps in full (screenshot 4247). */}
+                            <Truncated className="block px-2 pt-1.5 text-sm font-medium" text={c.fabric_name} />
+                            <Truncated
+                              className="block px-2 pb-1.5 text-xs text-muted-foreground"
+                              text={[c.category_name, c.placed_kg > 0 ? `${fmtNumber(c.placed_kg)} kg on other deliveries` : null].filter(Boolean).join(" · ") || "—"}
+                            />
                           </td>
                           {dyeing ? (
-                            <td className={`${TD} w-36`}>
+                            <td className={TD}>
                               <Input
                                 aria-label="Target colour"
                                 value={l.colour}
@@ -502,7 +529,7 @@ export function ProcessingDeliveryEditor({
                             </td>
                           ) : null}
                           {dyeing ? (
-                            <td className={`${TD} w-40`}>
+                            <td className={TD}>
                               <Select compact aria-label="Shade group" value={l.shade} onChange={(e) => pickShade(c, e.target.value as ShadeGroup | "")}>
                                 <option value=""></option>
                                 {SHADE_GROUPS.map((g) => (
@@ -519,10 +546,10 @@ export function ProcessingDeliveryEditor({
                           <td className={TD} title={stagesOf(c) || undefined}>
                             <span className={`${CELLR} ${availOf(c) > 0 ? "" : "text-danger"}`}>{fmtNumber(availOf(c))}</span>
                           </td>
-                          <td className={`${TD} w-28 ${short ? "bg-danger/10" : ""}`}>
+                          <td className={`${TD} ${short ? "bg-danger/10" : ""}`}>
                             <Input type="number" min="0" step="any" aria-label="Dispatch weight (kg)" className="text-right" value={l.dispatch} onChange={(e) => setLine(c.key, { dispatch: e.target.value })} />
                           </td>
-                          <td className={`${TD} w-28`} title={conf ? `Confirmed ₹${fmtFixed(conf.basic_rate, 2)}/kg (${conf.code ?? "rate card"})` : "No confirmed rate"}>
+                          <td className={TD} title={conf ? `Confirmed ₹${fmtFixed(conf.basic_rate, 2)}/kg (${conf.code ?? "rate card"})` : "No confirmed rate"}>
                             <Input
                               type="number"
                               min="0"
@@ -534,24 +561,27 @@ export function ProcessingDeliveryEditor({
                             />
                           </td>
                           <td className={`${TD} ${over ? "bg-danger/10" : ""}`}>
-                            <span className={`${CELLR} font-semibold ${over ? "text-danger" : ""}`}>{l.rate ? fmtMoney(net) : "—"}</span>
+                            <span className={`block px-2 pt-1.5 text-right text-sm font-semibold tabular-nums ${over ? "text-danger" : ""}`}>{l.rate ? fmtMoney(net) : "—"}</span>
+                            <span className="block px-2 pb-1.5 text-right text-xs tabular-nums text-muted-foreground">
+                              {l.budget === undefined ? "budget …" : l.budget === null ? "no budget" : `budget ${fmtMoney(l.budget)}`}
+                            </span>
                           </td>
                           <td className={TD}>
-                            <span className={`${CELLR} text-muted-foreground`}>{l.budget === undefined ? "…" : l.budget === null ? "None" : fmtMoney(l.budget)}</span>
-                          </td>
-                          <td className={`${TD} w-24`}>
                             <Input type="number" min="0" step="any" aria-label="Target GSM" className="text-right" value={l.gsm} onChange={(e) => setLine(c.key, { gsm: e.target.value })} />
                           </td>
-                          <td className={`${TD} w-32`}>
+                          <td className={TD}>
                             <Input aria-label="Target dia / width" value={l.dia} onChange={(e) => setLine(c.key, { dia: e.target.value })} />
                           </td>
-                          <td className={`${TD} whitespace-nowrap px-2`}>
+                          <td className={`${TD} px-2`}>
                             {want <= 0 ? (
                               <span className="text-xs text-muted-foreground">—</span>
                             ) : short ? (
-                              <StatusPill tone="danger">{`Stock On Hold · short ${fmtNumber(short)} kg`}</StatusPill>
+                              <span className="flex flex-col items-start gap-0.5 py-1">
+                                <StatusPill tone="danger">On Hold</StatusPill>
+                                <span className="text-xs text-danger">short {fmtNumber(short)} kg</span>
+                              </span>
                             ) : (
-                              <StatusPill tone="success">Stock Available</StatusPill>
+                              <StatusPill tone="success">Available</StatusPill>
                             )}
                           </td>
                         </tr>
