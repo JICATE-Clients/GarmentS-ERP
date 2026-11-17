@@ -48,7 +48,7 @@ import {
   useTransition,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Layers,
   ListChecks,
@@ -107,6 +107,8 @@ import { cn } from "@/lib/utils";
 import { today as calendarToday } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
+import { useEditorPresence } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { sectionValidity } from "@/lib/screens/validity";
@@ -1425,10 +1427,31 @@ export function FabricBomScreen({
   /* OPEN ONE RECORD FROM A LINK — `?open=<garment order id>` (0616, the
      Amendment Entry page's "Open …" buttons). Above every early return, like
      every hook; an id this unit cannot see opens nothing. */
+  /* LAND IN THE RECORD, NOT ON THE LIST (user 2026-11-17, same fix as Order
+     Entry — see `landing` in garment-order-screen.tsx). A `?open=` link painted
+     the list and the sidebar menu first, because `useOpenIntent` opens from an
+     effect. While the record is on its way the list is hidden and the sidebar
+     held down; cleared in the same render that opens the editor, whose own
+     `useEditorPresence` takes over in that commit. Server half:
+     `OPENS_FULL_EDITOR` in lib/editor-presence.ts. */
+  const openParams = useSearchParams();
+  const [landing, setLanding] = useState(() => {
+    const id = openParams.get("open");
+    return !embed && !!id && tasks.some((x) => x.id === id);
+  });
+  useEditorPresence(landing);
   useOpenIntent((orderId) => {
     const t = tasks.find((x) => x.id === orderId);
     if (t) openTask(t);
+    setLanding(false);
   });
+  /* THE TAB REMEMBERS THE OPEN FABRIC PLAN (user 2026-11-17: "order entry
+     reference eduthu ithaum athu mari correct pannu") — Order Entry's
+     `useTabResume`, keyed on the ORDER, which is what `?open=` above takes:
+     a saved plan reopens it, a new one starts it again for that order.
+     Leaving and coming back through the menu lands in the plan, not the list. */
+  const tabPath = usePathname();
+  useTabResume(tabPath, !embed && mode === "edit" && form.garment_order_id ? `?open=${form.garment_order_id}` : null);
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23). */
   useEmbeddedEditor({
     embed,
@@ -11813,7 +11836,7 @@ export function FabricBomScreen({
       {embed && mode === "list" && (
         <EmbeddedEditorWait found={tasks.some((x) => x.id === embed.id)} returnHref={embed.returnHref} what="Fabric Plan" />
       )}
-      <div className="space-y-4" hidden={!!embed}>
+      <div className="space-y-4" hidden={!!embed || landing}>
         {/* THE PRIMARY ACTION SITS BESIDE THE TITLE, NOT IN A BAND OF ITS OWN.
             It was a right-aligned div sharing a row with the search box, which
             is the shape `--check toolbar-size` recognises as a header row — so
