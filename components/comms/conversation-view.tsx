@@ -1202,7 +1202,16 @@ export function ConversationView({
           onPinned={() => setPinnedOpen(true)}
         />
       ) : (
-        <DetailsSheet open={detailsOpen} conversation={conversation} meId={meId} onClose={() => setDetailsOpen(false)} />
+        <DetailsSheet
+          open={detailsOpen}
+          conversation={conversation}
+          meId={meId}
+          onClose={() => setDetailsOpen(false)}
+          onSearch={() => {
+            setThreadOf(null);
+            setSearchOpen(true);
+          }}
+        />
       )}
       <PulseConfirm
         open={confirmLeave}

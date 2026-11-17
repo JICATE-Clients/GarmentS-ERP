@@ -335,8 +335,12 @@ export function MessageItem({
         ref={setToolsEl}
         className={cn(
           "relative ml-1.5 inline-flex items-center gap-0.5 align-middle -my-[3px] whitespace-nowrap",
-          "md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100",
-          reacting && "md:opacity-100",
+          // HOVER AT EVERY WIDTH (user 2026-11-17, artifact "Mobile Message
+          // Actions"): a narrow window driven by a mouse hides the chips until
+          // the row is hovered, exactly as the laptop does. Only a touch screen
+          // (no hover) keeps its ⌄ always visible.
+          "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100",
+          reacting && "opacity-100",
         )}
       >
         {canAct && actions.onReact && !deleted && !editing && (
@@ -347,7 +351,7 @@ export function MessageItem({
             title="React"
             aria-expanded={!!reacting}
             onClick={() => setReacting((r) => (r ? false : "quick"))}
-            className="hidden h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground md:inline-flex"
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [@media(hover:none)]:hidden"
           >
             <Smile className="h-[15px] w-[15px]" strokeWidth={1.8} aria-hidden />
           </button>
@@ -359,7 +363,7 @@ export function MessageItem({
             aria-label="Reply in thread"
             title="Reply in thread"
             onClick={() => actions.onReply!(m)}
-            className="hidden h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground md:inline-flex"
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [@media(hover:none)]:hidden"
           >
             <MessageSquareReply className="h-[14px] w-[14px]" strokeWidth={1.8} aria-hidden />
           </button>

@@ -42,6 +42,7 @@ import {
   Loader2,
   Lock,
   MessageCircle,
+  MessageCirclePlus,
   Plus,
   Search,
   Star,
@@ -436,16 +437,17 @@ export function ConversationList({
   const nameProblem = newName && takenNames.has(newName.toUpperCase()) ? "A section with this name already exists." : null;
   // The heading's ⋮ (user 2026-11-05, artifact "section ⋮ menu"): two items —
   // the way to start one of THIS kind, and Create new section.
-  const sectionMenu = (s: (typeof sections)[number]): DropdownItem[] => [
+  // DIRECT MESSAGES ⋮ IS JUST "NEW CHAT" (user 2026-11-17, artifact "Pulse
+  // Direct Messages Menu"): Start direct message, New group and Create new
+  // section left it. New group is still at the top of the New chat panel.
+  const sectionMenu = (s: (typeof sections)[number]): DropdownItem[] =>
+    s.key === "direct" && !s.mine
+      ? [{ label: "New chat", icon: MessageCirclePlus, onClick: () => (onNewChat ? onNewChat("direct") : router.push("/comms?new=1")) }]
+      : sectionMenuOf(s);
+  const sectionMenuOf = (s: (typeof sections)[number]): DropdownItem[] => [
     ...(s.mine
       ? [{ label: "Delete section", icon: Trash2, danger: true, onClick: () => saveSections(mySections.filter((x) => x.id !== s.mine?.id)) }]
-      : s.key === "direct"
-        ? [
-            { label: "Start direct message", icon: MessageCircle, onClick: () => (onNewChat ? onNewChat("direct") : router.push("/comms?new=1")) },
-            // New group moved here with the group chats when Groups lost its heading.
-            { label: "New group", icon: Users, onClick: () => (onNewChat ? onNewChat("group") : router.push("/comms?new=1&a=group")) },
-          ]
-        : // Channels ⋮ (user 2026-11-05, artifact "Channels ⋮ menu"): Create a
+      : // Channels ⋮ (user 2026-11-05, artifact "Channels ⋮ menu"): Create a
             // channel · Create new section. Browse channels was removed the same
             // day at the user's request; the heading's 🔍 ＋ icons left it too.
             [

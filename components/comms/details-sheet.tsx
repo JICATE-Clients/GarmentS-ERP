@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { BellOff, Bell, Loader2, LogOut, UserMinus, UserPlus } from "lucide-react";
+import { BellOff, Bell, Loader2, LogOut, Search, UserMinus, UserPlus, type LucideIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
 import { Field } from "@/components/ui/field";
@@ -39,11 +40,14 @@ export function DetailsSheet({
   conversation: c,
   meId,
   onClose,
+  onSearch,
 }: {
   open: boolean;
   conversation: ConversationDetail;
   meId: string;
   onClose: () => void;
+  /** Opens the chat's own search (the header ⋮ ▸ Search). */
+  onSearch?: () => void;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -57,6 +61,11 @@ export function DetailsSheet({
   const active = c.members.filter((m) => !m.removed_at);
   const myRole = c.me?.active ? c.me.role : null;
   const isOwner = myRole === "owner";
+  // 0856 (user 2026-11-17, artifact "Pulse Group Add Access"): only a group's
+  // owner (whoever made it) adds people; everyone else sees Add greyed out,
+  // WhatsApp's way, and a tap says who can.
+  const canAdd = c.kind === "group" ? isOwner : c.can_manage;
+  const ownerName = active.find((m) => m.role === "owner")?.full_name ?? "the owner";
   const settingsDirty = (name.trim() || null) !== (c.name ?? null) || (topic.trim() || null) !== (c.topic ?? null);
 
   function run(fn: () => Promise<{ ok: boolean; error?: string }>, done?: string, after?: () => void) {
@@ -75,21 +84,43 @@ export function DetailsSheet({
   return (
     <Sheet open={open} onClose={onClose} title="Details" size="sm" alignToPane>
       <div className="space-y-5">
+        {/* WHATSAPP'S HEADER TILES (0856): Add · Search · Mute · Exit. Add
+            stays for everyone, greyed when you cannot add. */}
         {c.me?.active && (
-          <section className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              size="sm"
+          <section className="flex justify-center gap-3">
+            {c.kind !== "direct" && !c.is_archived && (
+              <Tile
+                icon={UserPlus}
+                label="Add"
+                dimmed={!canAdd}
+                onClick={() =>
+                  canAdd
+                    ? setShowAdd(true)
+                    : toast.toast(
+                        c.kind === "group" ? `Only ${ownerName}, who made this group, can add people.` : "Only the owners or admins can add people.",
+                        "info",
+                      )
+                }
+              />
+            )}
+            {onSearch && (
+              <Tile
+                icon={Search}
+                label="Search"
+                onClick={() => {
+                  onClose();
+                  onSearch();
+                }}
+              />
+            )}
+            <Tile
+              icon={c.me.muted ? Bell : BellOff}
+              label={c.me.muted ? "Unmute" : "Mute"}
               disabled={pending}
               onClick={() => run(() => setMuted(c.id, !c.me!.muted), c.me!.muted ? "Notifications on." : "Muted.")}
-            >
-              {c.me.muted ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
-              {c.me.muted ? "Unmute" : "Mute"}
-            </Button>
+            />
             {c.kind !== "direct" && (
-              <Button variant="outline" size="sm" disabled={pending} onClick={() => setConfirmLeave(true)}>
-                <LogOut className="h-4 w-4" /> Leave
-              </Button>
+              <Tile icon={LogOut} label={c.kind === "group" ? "Exit" : "Leave"} disabled={pending} onClick={() => setConfirmLeave(true)} />
             )}
           </section>
         )}
@@ -150,7 +181,7 @@ export function DetailsSheet({
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Members ({active.length})
             </h3>
-            {c.can_manage && c.kind !== "direct" && !c.is_archived && (
+            {canAdd && c.kind !== "direct" && !c.is_archived && (
               <Button size="sm" variant="ghost" onClick={() => setShowAdd((v) => !v)}>
                 <UserPlus className="h-4 w-4" /> Add people
               </Button>
@@ -241,5 +272,39 @@ export function DetailsSheet({
         onCancel={() => setConfirmLeave(false)}
       />
     </Sheet>
+  );
+}
+
+/** One of the header tiles: an icon over its word. `dimmed` greys it but keeps the tap, which explains. */
+function Tile({
+  icon: Icon,
+  label,
+  onClick,
+  disabled,
+  dimmed,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  dimmed?: boolean;
+}) {
+  return (
+    // button-shape: exempt -- an icon tile with its word underneath, WhatsApp's info header
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-disabled={dimmed || undefined}
+      className={cn(
+        "flex w-[4.5rem] flex-col items-center gap-1.5 rounded-xl py-1 text-xs text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+        dimmed && "text-muted-foreground opacity-50",
+      )}
+    >
+      <span className={cn("flex h-11 w-14 items-center justify-center rounded-2xl bg-surface-muted", !dimmed && "hover:bg-border")}>
+        <Icon className="h-5 w-5" aria-hidden />
+      </span>
+      {label}
+    </button>
   );
 }
