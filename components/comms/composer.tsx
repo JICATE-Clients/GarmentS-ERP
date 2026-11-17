@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils";
 import { discardUpload, verifyUpload } from "@/lib/comms/attachment-actions";
 import { ACCEPT_ATTR, ATTACHMENT_TYPES_LABEL } from "@/lib/comms/attachments";
 import { uploadWithProgress } from "@/lib/comms/upload";
-import { EmojiPicker } from "./emoji-picker";
+import { ComposerEmojiPanel } from "./emoji-picker";
 import { fileSize } from "./message-body";
 import { RecordPickerSheet } from "./record-picker-sheet";
 import { AttachMenu, type AttachItem } from "./attach-menu";
@@ -899,15 +899,7 @@ export function Composer({
             </Button>
           )}
           {emojiAt && (
-            <EmojiPicker
-              label="Insert an emoji"
-              anchor={emojiAt}
-              onClose={() => setEmojiAt(null)}
-              onPick={(emoji) => {
-                setEmojiAt(null);
-                insertAtCaret(emoji);
-              }}
-            />
+            <ComposerEmojiPanel anchor={emojiAt} onClose={() => setEmojiAt(null)} onPick={(emoji) => insertAtCaret(emoji)} />
           )}
         </div>
       </div>

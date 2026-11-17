@@ -373,8 +373,21 @@ export function ChannelDetailsSheet({
           )}
           {can.governs && can.role === null && <p className="mt-1 text-xs text-muted-foreground">You manage this public channel as a workspace admin.</p>}
           <div className="mt-4 flex gap-3">
-            {can.add_members && (
-              <RoundAction icon={UserPlus} label="Add" onClick={() => document.getElementById("channel-members")?.scrollIntoView({ behavior: "smooth" })} />
+            {/* 0856: Add stays for everyone, greyed when you cannot add (WhatsApp). */}
+            {!c.is_archived && (
+              <RoundAction
+                icon={UserPlus}
+                label="Add"
+                dimmed={!can.add_members}
+                onClick={() =>
+                  can.add_members
+                    ? document.getElementById("channel-members")?.scrollIntoView({ behavior: "smooth" })
+                    : toast.toast(
+                        `Only ${owners.map((o) => o.full_name ?? "the owner").join(", ") || "the channel owner"} can add people to this channel.`,
+                        "info",
+                      )
+                }
+              />
             )}
             {onSearch && (
               <RoundAction
@@ -1010,16 +1023,33 @@ function InfoRow({
 }
 
 /** WhatsApp's round header buttons (Add · Search · Mute): a pale rounded square, a word under it. */
-function RoundAction({ icon: Icon, label, onClick, disabled }: { icon: LucideIcon; label: string; onClick: () => void; disabled?: boolean }) {
+function RoundAction({
+  icon: Icon,
+  label,
+  onClick,
+  disabled,
+  dimmed,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  /** Greyed like WhatsApp's Add for a member, but the tap still answers (it says who can). */
+  dimmed?: boolean;
+}) {
   return (
     // button-shape: exempt -- an icon tile with its word underneath, the info page's header actions
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex w-[4.5rem] flex-col items-center gap-1.5 rounded-xl py-1 text-xs text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+      aria-disabled={dimmed || undefined}
+      className={cn(
+        "flex w-[4.5rem] flex-col items-center gap-1.5 rounded-xl py-1 text-xs text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+        dimmed && "text-muted-foreground opacity-50",
+      )}
     >
-      <span className="flex h-11 w-14 items-center justify-center rounded-2xl bg-surface-muted hover:bg-border">
+      <span className={cn("flex h-11 w-14 items-center justify-center rounded-2xl bg-surface-muted", !dimmed && "hover:bg-border")}>
         <Icon className="h-5 w-5" aria-hidden />
       </span>
       {label}
