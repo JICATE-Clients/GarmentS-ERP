@@ -50,7 +50,6 @@ const PALETTE = `
 
 const SERIES = [
   { key: "channel", label: "Channels", color: "var(--c-blue)" },
-  { key: "group", label: "Groups", color: "var(--c-orange)" },
   { key: "direct", label: "Direct chats", color: "var(--c-aqua)" },
 ] as const;
 
@@ -61,7 +60,7 @@ const HUES = ["blue", "orange", "aqua", "violet", "magenta", "green"] as const;
 const nf = new Intl.NumberFormat("en-IN");
 const fmtN = (n: number) => nf.format(Math.round(n));
 const shortDay = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
-const total = (d: AnalyticsDay) => d.channel + d.group + d.direct;
+const total = (d: AnalyticsDay) => d.channel + d.direct;
 
 export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
   const router = useRouter();
@@ -222,7 +221,7 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
             </Card>
           </div>
 
-          <Card title="Still waiting on a reply" dot="var(--slow)" sub="@mentions in channels and groups with no reply after 4 working hours. Text is shown only for public channels.">
+          <Card title="Still waiting on a reply" dot="var(--slow)" sub="@mentions in channels with no reply after 4 working hours. Text is shown only for public channels.">
             <Waiting data={data} />
           </Card>
 
@@ -231,7 +230,7 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
             <ul className="list-disc space-y-0.5 pl-4">
               <li>A reply is the first message from someone else after yours, in the same chat or thread. Its time runs from your first unanswered message.</li>
               <li>Reply time counts working hours only (Monday to Saturday, 9:00 to 18:00). The target is {data.target_minutes} minutes.</li>
-              <li>Direct chats and groups are counted, never read. System notes and deleted messages are left out.</li>
+              <li>Channels and direct chats only; groups are not counted. Direct chats are counted, never read. System notes and deleted messages are left out.</li>
               <li>Only workspace owners and admins can open this page.</li>
             </ul>
           </aside>
@@ -364,7 +363,7 @@ function LineChart({ daily }: { daily: AnalyticsDay[] }) {
   const [hover, setHover] = useState<number | null>(null);
   if (daily.every((d) => total(d) === 0)) return <Empty>No messages in this period.</Empty>;
   const W = 760, H = 260, L = 44, R = 10, T = 10, B = 26;
-  const peak = Math.max(1, ...daily.flatMap((d) => [d.channel, d.group, d.direct]));
+  const peak = Math.max(1, ...daily.flatMap((d) => [d.channel, d.direct]));
   const stepBy = peak <= 10 ? 2 : peak <= 50 ? 10 : peak <= 200 ? 50 : peak <= 1000 ? 200 : 500;
   const max = Math.ceil(peak / stepBy) * stepBy;
   const x = (i: number) => L + (i * (W - L - R)) / Math.max(1, daily.length - 1);
@@ -378,7 +377,7 @@ function LineChart({ daily }: { daily: AnalyticsDay[] }) {
         viewBox={`0 0 ${W} ${H}`}
         className="block h-auto w-full overflow-visible"
         role="img"
-        aria-label="Messages per day in channels, groups and direct chats"
+        aria-label="Messages per day in channels and direct chats"
         onPointerMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           const px = ((e.clientX - r.left) * W) / r.width;
@@ -465,7 +464,7 @@ function Donut({ daily }: { daily: AnalyticsDay[] }) {
   });
   return (
     <div className="grid items-center gap-4 sm:grid-cols-[170px_minmax(0,1fr)]">
-      <svg viewBox="0 0 160 160" className="mx-auto block w-[170px]" role="img" aria-label="Share of messages in channels, groups and direct chats">
+      <svg viewBox="0 0 160 160" className="mx-auto block w-[170px]" role="img" aria-label="Share of messages in channels and direct chats">
         {arcs}
         <text x="80" y="80" textAnchor="middle" className="fill-heading text-[22px] font-bold tabular-nums">
           {tot >= 10000 ? `${(tot / 1000).toFixed(1)}k` : fmtN(tot)}
@@ -720,7 +719,7 @@ function Waiting({ data }: { data: PulseAnalytics }) {
           >
             <span aria-hidden className="self-stretch rounded-r-[3px]" style={{ background: slow ? "var(--slow)" : "var(--ok)" }} />
             <div className="min-w-0">
-              <b className="text-[13px]">{w.kind === "channel" ? `# ${w.name}` : (w.name ?? "Group")}</b>{" "}
+              <b className="text-[13px]">{`# ${w.name}`}</b>{" "}
               <small className="text-xs text-muted-foreground">
                 · {w.from ?? "Someone"} → @{w.to ?? "someone"}
               </small>
@@ -749,8 +748,8 @@ function downloadCsv(data: PulseAnalytics) {
   const lines: unknown[][] = [
     ["Pulse Analytics", `${fmtDate(data.from)} to ${fmtDate(data.to)}`, data.department ?? "All departments"],
     [],
-    ["Day", "Channels", "Groups", "Direct chats", "Active people", "Median reply (working min)", "Replied in 1 hour %", "@Mentions answered %"],
-    ...data.daily.map((d) => [fmtDate(d.day), d.channel, d.group, d.direct, d.active, d.median_reply, d.within_hour, d.mentions_answered]),
+    ["Day", "Channels", "Direct chats", "Active people", "Median reply (working min)", "Replied in 1 hour %", "@Mentions answered %"],
+    ...data.daily.map((d) => [fmtDate(d.day), d.channel, d.direct, d.active, d.median_reply, d.within_hour, d.mentions_answered]),
     [],
     ["Department", "Replies", "Median reply (working min)", "Messages"],
     ...data.by_department.map((d) => [d.name, d.replies, d.median_reply, d.messages]),
