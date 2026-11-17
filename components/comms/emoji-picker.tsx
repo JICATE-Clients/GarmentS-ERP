@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Input } from "@/components/ui/input";
 import { COMMON_REACTIONS, EMOJI_CATEGORIES, emojiName, searchEmoji } from "@/lib/comms/emoji";
 import { cn } from "@/lib/utils";
@@ -49,6 +49,27 @@ export function EmojiPicker({
     if (cat === "common") return [...COMMON_REACTIONS];
     return EMOJI_CATEGORIES.find((c) => c.key === cat)?.emojis.map((x) => x.e) ?? [];
   }, [q, cat]);
+
+  // ALWAYS WHOLE (user 2026-11-17, artifact "Pulse Emoji Panel Fit"): it hangs
+  // off its anchor's right end and grows left, which on a short channel
+  // message ran it under the sidebar. If that cuts it off, it flips to grow
+  // RIGHT from the anchor's left end, and is nudged back if it still sticks
+  // out. The bounds are the message row (the pane's width), else the window.
+  // Positioned imperatively, before paint, so there is no flicker.
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const row = box.closest("[id^='msg-']");
+    const b = row ? row.getBoundingClientRect() : { left: 0, right: window.innerWidth };
+    const pad = 8;
+    let r = box.getBoundingClientRect();
+    if (r.left >= b.left + pad) return;
+    box.style.right = "auto";
+    box.style.left = "0";
+    r = box.getBoundingClientRect();
+    const over = r.right - (b.right - pad);
+    if (over > 0) box.style.left = `${-Math.min(over, r.left - (b.left + pad))}px`;
+  }, []);
 
   useEffect(() => {
     searchRef.current?.focus();

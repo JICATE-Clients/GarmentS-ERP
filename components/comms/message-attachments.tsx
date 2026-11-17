@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, ExternalLink, FileText, ImageOff, Loader2, Play } from "lucide-react";
+import { Download, ExternalLink, FileText, ImageOff, Loader2, Maximize2, Play, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
 import { attachmentDownloadUrl, attachmentLinks, type AttachmentLink } from "@/lib/comms/attachment-actions";
 import { fileKind, isAudioMime, isImageMime, isOpenableMime, isVideoMime } from "@/lib/comms/attachments";
 import type { CommAttachment } from "@/lib/comms/types";
+import { cn } from "@/lib/utils";
 import { fileSize } from "./message-body";
 
 // ---------------------------------------------------------------------------
@@ -164,7 +165,7 @@ export function MessageAttachments({
           ) : null
         }
       >
-        {preview && <FullImage attachment={preview} />}
+        {preview && <FullImage key={preview.id} attachment={preview} />}
       </Sheet>
     </div>
   );
@@ -233,10 +234,25 @@ function Thumb({ attachment: a, onOpen }: { attachment: CommAttachment; onOpen: 
   );
 }
 
-/** The original, scaled to fit, aspect ratio kept. */
+/** Zoom steps for the preview: Fit (1) up to 5×. */
+const ZOOMS = [1, 1.5, 2, 3, 4, 5];
+
+/**
+ * The original, scaled to fit, aspect ratio kept — and ZOOMABLE (user
+ * 2026-11-16, a phone screenshot too small to read: "zoom in zoom out aaga
+ * mattikuthu"). − / + / Fit buttons, Ctrl + mouse wheel, double-click to
+ * toggle 2× and Fit, the + / − / 0 keys, and a two-finger pinch on a phone.
+ * Zoomed in, the picture scrolls and can be dragged with the mouse or a finger.
+ */
 function FullImage({ attachment: a }: { attachment: CommAttachment }) {
   const [link, setLink] = useState<AttachmentLink | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  // The picture's width at Fit, measured once it has loaded.
+  const [fitW, setFitW] = useState<number | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   useEffect(() => {
     let live = true;
     void linkFor(a.storage_path).then((l) => live && setLink(l));
@@ -244,6 +260,68 @@ function FullImage({ attachment: a }: { attachment: CommAttachment }) {
       live = false;
     };
   }, [a.storage_path]);
+
+  /** Change the zoom, keeping the middle of what is on screen in the middle. */
+  function zoomTo(next: number) {
+    const z = Math.min(ZOOMS[ZOOMS.length - 1], Math.max(1, next));
+    const box = boxRef.current;
+    if (!box || z === zoom) return;
+    if (fitW === null && imgRef.current) setFitW(imgRef.current.clientWidth);
+    const cx = (box.scrollLeft + box.clientWidth / 2) / box.scrollWidth;
+    const cy = (box.scrollTop + box.clientHeight / 2) / box.scrollHeight;
+    setZoom(z);
+    requestAnimationFrame(() => {
+      box.scrollLeft = cx * box.scrollWidth - box.clientWidth / 2;
+      box.scrollTop = cy * box.scrollHeight - box.clientHeight / 2;
+    });
+  }
+  const stepIn = () => zoomTo(ZOOMS.find((s) => s > zoom) ?? zoom);
+  const stepOut = () => zoomTo([...ZOOMS].reverse().find((s) => s < zoom) ?? 1);
+
+  // Ctrl + wheel zooms (a plain wheel still scrolls). Native listener: React's
+  // wheel handler is passive and cannot stop the browser zooming the page.
+  const zoomRef = useRef({ stepIn, stepOut, zoomTo, zoom });
+  useEffect(() => {
+    zoomRef.current = { stepIn, stepOut, zoomTo, zoom };
+  });
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      if (e.deltaY < 0) zoomRef.current.stepIn();
+      else zoomRef.current.stepOut();
+    };
+    // Two-finger pinch on a phone. Touch events, not pointer events: once the
+    // browser starts a one-finger pan it cancels that pointer, so a pinch begun
+    // a moment after a scroll would never be seen.
+    let pinch: { dist: number; zoom: number } | null = null;
+    const gap = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) pinch = { dist: gap(e.touches), zoom: zoomRef.current.zoom };
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      zoomRef.current.zoomTo(pinch.zoom * (gap(e.touches) / pinch.dist));
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinch = null;
+    };
+    box.addEventListener("wheel", onWheel, { passive: false });
+    box.addEventListener("touchstart", onTouchStart, { passive: true });
+    box.addEventListener("touchmove", onTouchMove, { passive: false });
+    box.addEventListener("touchend", onTouchEnd);
+    box.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      box.removeEventListener("wheel", onWheel);
+      box.removeEventListener("touchstart", onTouchStart);
+      box.removeEventListener("touchmove", onTouchMove);
+      box.removeEventListener("touchend", onTouchEnd);
+      box.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, [link, failed]);
 
   if (link === undefined) {
     return (
@@ -259,9 +337,74 @@ function FullImage({ attachment: a }: { attachment: CommAttachment }) {
       </p>
     );
   }
+  const zoomed = zoom > 1 && fitW !== null;
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed storage link (see Thumb)
-    <img src={link.url} alt={a.file_name} className="mx-auto max-h-[70vh] w-auto max-w-full object-contain" onError={() => setFailed(true)} />
+    <div className="flex flex-col gap-2">
+      <div role="toolbar" aria-label="Zoom" className="flex items-center justify-center gap-1.5">
+        <Button variant="outline" size="icon" onClick={stepOut} disabled={zoom <= 1} aria-label="Zoom out" title="Zoom out (−)">
+          <ZoomOut className="h-4 w-4" />
+        </Button>
+        <span className="w-14 text-center text-sm tabular-nums text-muted-foreground" aria-live="polite">
+          {Math.round(zoom * 100)}%
+        </span>
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={stepIn}
+          disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
+          aria-label="Zoom in"
+          title="Zoom in (+)"
+        >
+          <ZoomIn className="h-4 w-4" />
+        </Button>
+        <Button variant="outline" onClick={() => zoomTo(1)} disabled={zoom === 1} title="Fit to the window (0)">
+          <Maximize2 className="h-4 w-4" /> Fit
+        </Button>
+      </div>
+      <div
+        ref={boxRef}
+        tabIndex={0}
+        aria-label={`${a.file_name}. Plus and minus keys zoom, 0 fits.`}
+        className={cn(
+          "flex max-h-[70vh] touch-pan-x touch-pan-y overflow-auto rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          zoomed ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in",
+        )}
+        onKeyDown={(e) => {
+          if (e.key === "+" || e.key === "=") stepIn();
+          else if (e.key === "-" || e.key === "_") stepOut();
+          else if (e.key === "0") zoomTo(1);
+          else return;
+          e.preventDefault();
+        }}
+        onDoubleClick={() => zoomTo(zoom > 1 ? 1 : 2)}
+        onPointerDown={(e) => {
+          if (!zoomed || e.pointerType === "touch") return; // a finger scrolls natively
+          const box = e.currentTarget;
+          drag.current = { x: e.clientX, y: e.clientY, left: box.scrollLeft, top: box.scrollTop };
+          box.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          e.currentTarget.scrollLeft = d.left - (e.clientX - d.x);
+          e.currentTarget.scrollTop = d.top - (e.clientY - d.y);
+        }}
+        onPointerUp={() => (drag.current = null)}
+        onPointerCancel={() => (drag.current = null)}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- a short-lived signed storage link (see Thumb) */}
+        <img
+          ref={imgRef}
+          src={link.url}
+          alt={a.file_name}
+          draggable={false}
+          onLoad={(e) => setFitW(e.currentTarget.clientWidth)}
+          onError={() => setFailed(true)}
+          className={cn("m-auto select-none object-contain", !zoomed && "max-h-[70vh] w-auto max-w-full")}
+          style={zoomed ? { width: fitW * zoom, maxWidth: "none", maxHeight: "none" } : undefined}
+        />
+      </div>
+    </div>
   );
 }
 
