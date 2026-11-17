@@ -9,6 +9,7 @@ import { issueProcessOrder } from "@/lib/stores/process-actions";
 import { saveProcessDc } from "@/lib/stores/process-dc-actions";
 import { getProcessingCandidates, getProcessingStock, listProcessingProcesses } from "./processing-service";
 import { compoundedLoss, type ProcessingCandidate, type ProcessingDeliveryInput, type ProcessingStock } from "./processing-types";
+import type { ShadeGroup } from "./rate-confirmation-types";
 
 type Fail = { ok: false; error: string };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -278,6 +279,31 @@ export async function closeProcessingOrder(orderId: string, reason: string): Pro
   await writeAudit({ action: "processing_delivery.closed", entityType: "process_order", entityId: orderId, metadata: { written_off_kg: kg, reason: reason.trim() || null } });
   revalidateProcessing(orderId);
   return { ok: true, writtenOff: kg };
+}
+
+/**
+ * SHADE GROUP, REMEMBERED PER COLOUR (user 2026-11-17, "continue to build next step"): the shade group last
+ * saved on a dyeing line for each colour (0861 `process_order_lines.color_name / shade_group`), newest
+ * first. A new dyeing line for that colour starts with it — editable; a colour never dyed before stays
+ * blank, never guessed. Keys are the colour in capitals.
+ */
+export async function loadShadeMemory(): Promise<Record<string, ShadeGroup>> {
+  if (!(await can("stores", "view"))) return {};
+  const s = await createClient();
+  const { data, error } = await s
+    .from("process_order_lines")
+    .select("color_name, shade_group, created_at")
+    .not("shade_group", "is", null)
+    .not("color_name", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(2000);
+  if (error) return {};
+  const out: Record<string, ShadeGroup> = {};
+  for (const r of (data ?? []) as { color_name: string; shade_group: ShadeGroup }[]) {
+    const k = r.color_name.trim().toUpperCase();
+    if (k && !out[k]) out[k] = r.shade_group;
+  }
+  return out;
 }
 
 /** The dyeing line's budget figure: the RE's approved dyeing rate for that colour (0863) — null = none. */

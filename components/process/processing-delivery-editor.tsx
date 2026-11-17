@@ -14,7 +14,7 @@ import { useToast } from "@/components/ui/toast";
 import { DOC_BOTTOM_BAR, DOC_FRAME, DocRemarksLine } from "@/components/purchase/doc-surface";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
-import { loadDyeingBudgetRate, loadProcessingCandidates, saveProcessingDelivery } from "@/lib/process/processing-actions";
+import { loadDyeingBudgetRate, loadProcessingCandidates, loadShadeMemory, saveProcessingDelivery } from "@/lib/process/processing-actions";
 import { loadDyeingConfirmedRates, loadProcessBudgetRate, loadProcessConfirmedRates } from "@/lib/process/rate-confirmation-actions";
 import {
   SHADE_GROUPS,
@@ -41,6 +41,8 @@ type LineState = {
   dia: string;
   /** The RE's approved budget rate; null = none, undefined = not read yet. */
   budget?: number | null;
+  /** The shade group was filled from the colour's last dyeing line — not picked here (yet). */
+  shade_remembered?: boolean;
 };
 const n = (v: string) => {
   const x = Number(v);
@@ -109,6 +111,8 @@ export function ProcessingDeliveryEditor({
   const [lines, setLines] = useState<Record<string, LineState>>({});
   const [shadeRates, setShadeRates] = useState<ShadeConfirmedRate[]>([]);
   const [procRates, setProcRates] = useState<ProcessConfirmedRate[]>([]);
+  /** Colour (capitals) → the shade group last saved for it on a dyeing line. */
+  const [shadeMemory, setShadeMemory] = useState<Record<string, ShadeGroup>>({});
   const keySeq = useRef(0);
 
   const proc = processes.find((p) => p.id === processId) ?? null;
@@ -164,15 +168,27 @@ export function ProcessingDeliveryEditor({
       return;
     }
     startLoad(async () => {
-      const res = await loadProcessingCandidates(nextRes, p.id);
+      const [res, memory] = await Promise.all([loadProcessingCandidates(nextRes, p.id), p.kind === "dyeing" ? loadShadeMemory() : Promise.resolve({} as Record<string, ShadeGroup>)]);
       if (!res.ok) return toastError(res.error);
+      setShadeMemory(memory);
       setCandidates(res.candidates);
       setStock(res.stock);
       setLoadNotes(res.notes);
       setLines((prev) => {
         const next: Record<string, LineState> = {};
         for (const c of res.candidates) {
-          next[c.key] = prev[c.key] ?? { dispatch: "", colour: c.colour ?? "", shade: "", rate: "", rate_auto: false, gsm: "", dia: c.dia ?? "" };
+          // A colour dyed before starts with the shade group it was dyed in last time.
+          const remembered = c.colour ? memory[c.colour.trim().toUpperCase()] : undefined;
+          next[c.key] = prev[c.key] ?? {
+            dispatch: "",
+            colour: c.colour ?? "",
+            shade: remembered ?? "",
+            shade_remembered: !!remembered,
+            rate: "",
+            rate_auto: false,
+            gsm: "",
+            dia: c.dia ?? "",
+          };
         }
         return next;
       });
@@ -524,13 +540,31 @@ export function ProcessingDeliveryEditor({
                                 aria-label="Target colour"
                                 value={l.colour}
                                 onChange={(e) => setLine(c.key, { colour: e.target.value })}
-                                onBlur={() => proc && readBudget(c, l.colour, proc)}
+                                onBlur={() => {
+                                  if (proc) readBudget(c, l.colour, proc);
+                                  // A typed colour dyed before takes its remembered shade — only into an empty pick.
+                                  const remembered = shadeMemory[l.colour.trim().toUpperCase()];
+                                  if (remembered && !l.shade) {
+                                    pickShade(c, remembered);
+                                    setLine(c.key, { shade_remembered: true });
+                                  }
+                                }}
                               />
                             </td>
                           ) : null}
                           {dyeing ? (
                             <td className={TD}>
-                              <Select compact aria-label="Shade group" value={l.shade} onChange={(e) => pickShade(c, e.target.value as ShadeGroup | "")}>
+                              <Select
+                                compact
+                                aria-label="Shade group"
+                                value={l.shade}
+                                title={l.shade_remembered ? "Remembered from this colour's last dyeing — change it if this lot differs" : undefined}
+                                className={l.shade_remembered ? "italic" : undefined}
+                                onChange={(e) => {
+                                  pickShade(c, e.target.value as ShadeGroup | "");
+                                  setLine(c.key, { shade_remembered: false });
+                                }}
+                              >
                                 <option value=""></option>
                                 {SHADE_GROUPS.map((g) => (
                                   <option key={g.value} value={g.value}>
