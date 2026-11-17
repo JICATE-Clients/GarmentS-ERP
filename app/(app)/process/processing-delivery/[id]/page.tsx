@@ -131,6 +131,12 @@ export default async function ProcessingDeliveryPage({ params }: { params: Promi
         actions={
           <span className="flex items-center gap-3">
             <StatusPill tone={sheet.rate_approval === "pending" && sheet.status === "draft" ? "warning" : statusTone(sheet.status, PROC_STATUS_TONE_OVERRIDES)}>{statusWord}</StatusPill>
+            {/* A DRAFT IS CHANGED IN PLACE (0869) — not while the MD decides, never once a DC is raised. */}
+            {canEdit && sheet.status === "draft" && sheet.rate_approval !== "pending" && dcIds.length === 0 ? (
+              <Link href={`/process/processing-delivery/${sheet.id}/edit`} className={buttonClasses({ size: "md", variant: "outline" })}>
+                Edit draft
+              </Link>
+            ) : null}
             <Link href={`/process/processing-analysis/${sheet.id}`} className="text-sm text-primary hover:underline">
               Report
             </Link>
