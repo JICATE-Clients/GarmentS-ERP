@@ -20,13 +20,19 @@ function revalidateProcessing(id?: string) {
   revalidatePath("/process/processing-receipts");
   revalidatePath("/process/processing-analysis");
   revalidatePath("/purchase/dc");
-  if (id) revalidatePath(`/stores/process-orders/${id}`);
+  if (id) {
+    revalidatePath(`/stores/process-orders/${id}`);
+    revalidatePath(`/process/processing-delivery/${id}`);
+    revalidatePath(`/process/processing-analysis/${id}`);
+  }
 }
 
 /** The screen's read for picked REs + process: what each RE needs processed, and the stock it may draw. */
 export async function loadProcessingCandidates(
   reIds: string[],
   processId: string,
+  /** A draft being changed (0869): its own lines are not counted as "on other deliveries". */
+  exceptOrderId: string | null = null,
 ): Promise<{ ok: true; candidates: ProcessingCandidate[]; stock: ProcessingStock[]; notes: string[] } | Fail> {
   if (!(await can("stores", "view"))) return { ok: false, error: "Forbidden" };
   if (!UUID.test(processId)) return { ok: false, error: "Pick the process first" };
@@ -36,7 +42,7 @@ export async function loadProcessingCandidates(
   const candidates: ProcessingCandidate[] = [];
   const notes: string[] = [];
   for (const re of reIds.filter((x) => UUID.test(x))) {
-    const res = await getProcessingCandidates(re, processId);
+    const res = await getProcessingCandidates(re, processId, exceptOrderId && UUID.test(exceptOrderId) ? exceptOrderId : null);
     if (res.ok) candidates.push(...res.candidates);
     else notes.push(res.error);
   }
@@ -58,7 +64,10 @@ export async function saveProcessingDelivery(
   input: ProcessingDeliveryInput,
   deliverNow: boolean,
 ): Promise<{ ok: true; id: string; code: string | null; sentToMd?: boolean; dcId?: string; dcError?: string } | Fail> {
-  if (!(await can("stores", "create"))) return { ok: false, error: "You do not have permission to raise a processing delivery" };
+  const editing = !!input.draft_id;
+  if (editing ? !(await can("stores", "edit")) : !(await can("stores", "create")))
+    return { ok: false, error: editing ? "You do not have permission to change a processing delivery" : "You do not have permission to raise a processing delivery" };
+  if (editing && !UUID.test(input.draft_id!)) return { ok: false, error: "Delivery not found" };
   if (!UUID.test(input.vendor_id)) return { ok: false, error: "Pick the processor" };
   if (!UUID.test(input.process_id)) return { ok: false, error: "Pick the process" };
   const lines = input.lines.filter((l) => l.dispatch_kg > 0);
@@ -96,6 +105,49 @@ export async function saveProcessingDelivery(
   const steps = chain.map((c) => c.loss_pct || 0).filter((x) => x > 0);
   const allowed = input.allowed_loss_pct ?? (steps.length ? compoundedLoss(steps) : null);
   const total = lines.reduce((t, l) => t + l.dispatch_kg * l.rate, 0);
+
+  // A SAVED DRAFT IS REWRITTEN IN PLACE (0869) — header, lines and chain in one transaction, the MD's
+  // previous answer cleared — then Delivery Now runs the same path as a saved delivery's own button.
+  if (editing) {
+    const { data: cur } = await s.from("process_orders").select("id, code, process_id").eq("id", input.draft_id!).maybeSingle();
+    const was = cur as { id: string; code: string | null; process_id: string | null } | null;
+    if (!was) return { ok: false, error: "Delivery not found" };
+    if (was.process_id !== proc.id) return { ok: false, error: "A saved delivery keeps its process — cancel it and raise a new one for another process" };
+    const { error: rErr } = await s.rpc("processing_draft_replace", {
+      p_order_id: was.id,
+      p_header: {
+        vendor_id: input.vendor_id,
+        chain_type: input.chain_type,
+        sales_order_id: reIds[0] ?? null,
+        order_date: input.dc_date || null,
+        expected_date: input.expected_return_date || null,
+        allowed_loss_pct: allowed,
+        gst_rate_pct: input.gst_rate_pct,
+        notes: input.notes ?? null,
+      },
+      p_lines: lines.map((l) => ({
+        item_id: l.item_id,
+        description: l.description,
+        dispatch_kg: r3(l.dispatch_kg),
+        rate: l.rate,
+        color_name: l.color_name ?? null,
+        shade_group: l.shade_group ?? null,
+        re_id: l.re_id,
+        program_kg: l.program_kg,
+        target_gsm: l.target_gsm,
+        target_dia: l.target_dia ?? null,
+      })),
+      p_chain: chain.map((c) => ({ process_id: c.process_id, loss_pct: c.loss_pct || 0 })),
+    });
+    if (rErr) return { ok: false, error: rErr.message };
+    await writeAudit({ action: "processing_delivery.updated", entityType: "process_order", entityId: was.id, metadata: { process: proc.name, lines: lines.length } });
+    revalidateProcessing(was.id);
+    if (!deliverNow) return { ok: true, id: was.id, code: was.code };
+    const sent = await deliverProcessingOrder(was.id, input.dc_date);
+    if (!sent.ok) return { ok: true, id: was.id, code: was.code, dcError: `Saved, but not dispatched: ${sent.error}` };
+    if (sent.sentToMd) return { ok: true, id: was.id, code: was.code, sentToMd: true };
+    return { ok: true, id: was.id, code: was.code, dcId: sent.dcId };
+  }
   const { data: order, error: oErr } = await s
     .from("process_orders")
     .insert({

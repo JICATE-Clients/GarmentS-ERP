@@ -67,6 +67,8 @@ export type ProcessingLineInput = {
 };
 
 export type ProcessingDeliveryInput = {
+  /** Set when a saved DRAFT is being changed (0869) — rewritten in place, never a second delivery. */
+  draft_id?: string | null;
   vendor_id: string;
   process_id: string;
   chain_type: "single" | "multiple";
@@ -79,6 +81,25 @@ export type ProcessingDeliveryInput = {
   allowed_loss_pct: number | null;
   notes: string | null;
   lines: ProcessingLineInput[];
+};
+
+/** A saved draft, as the editor reopens it (0869). */
+export type ProcessingDraft = {
+  id: string;
+  code: string | null;
+  vendor_id: string | null;
+  process_id: string;
+  chain_type: "single" | "multiple";
+  chain: { process_id: string; loss_pct: number }[];
+  dc_date: string | null;
+  expected_return_date: string | null;
+  gst_rate_pct: number | null;
+  allowed_loss_pct: number | null;
+  notes: string | null;
+  re_ids: string[];
+  lines: { re_id: string; item_id: string; dispatch_kg: number; rate: number; color_name: string | null; shade_group: string | null; target_gsm: number | null; target_dia: string | null }[];
+  /** Why it cannot be changed (not a draft, with the MD, a DC raised) — null = it can. */
+  locked: string | null;
 };
 
 /** A processing delivery as the register lists it. */

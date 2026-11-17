@@ -11,6 +11,7 @@ import {
   type ProcessingAnalysisRow,
   type ProcessingCandidate,
   type ProcessingDeliveryRow,
+  type ProcessingDraft,
   type ProcessingProcess,
   type ProcessingStock,
   type StageLabel,
@@ -65,6 +66,69 @@ export async function listProcessingProcesses(): Promise<ProcessingProcess[]> {
     });
 }
 
+/**
+ * A SAVED DRAFT, AS THE EDITOR REOPENS IT (0869). `locked` says why it cannot be changed — the same three
+ * refusals `processing_draft_replace` makes, so the page can say so before the operator types anything.
+ */
+export async function getProcessingDraft(id: string): Promise<ProcessingDraft | null> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("process_orders")
+    .select(
+      "id, code, status, rate_approval, vendor_id, process_id, chain_type, order_date, expected_date, gst_rate_pct, allowed_loss_pct, notes, sales_order_id, " +
+        "chain:process_order_chain_steps(sno, process_id, loss_pct), " +
+        "lines:process_order_lines(item_id, sent_qty, rate, color_name, shade_group, sales_order_id, target_gsm, target_dia, sort_order, dcs:dc_line_items(id))",
+    )
+    .eq("id", id)
+    .maybeSingle();
+  if (error || !data) return null;
+  type L = { item_id: string | null; sent_qty: number | string; rate: number | string | null; color_name: string | null; shade_group: string | null; sales_order_id: string | null; target_gsm: number | string | null; target_dia: string | null; sort_order: number; dcs: { id: string }[] | null };
+  const o = data as unknown as {
+    id: string; code: string | null; status: string; rate_approval: string | null; vendor_id: string | null; process_id: string | null; chain_type: string | null;
+    order_date: string | null; expected_date: string | null; gst_rate_pct: number | string | null; allowed_loss_pct: number | string | null; notes: string | null; sales_order_id: string | null;
+    chain: { sno: number; process_id: string; loss_pct: number | string | null }[] | null;
+    lines: L[] | null;
+  };
+  if (!o.process_id) return null;
+  const lines = [...(o.lines ?? [])].sort((a, b) => a.sort_order - b.sort_order);
+  const locked =
+    o.status !== "draft"
+      ? `${o.code ?? "This delivery"} is ${o.status.replace(/_/g, " ")} — only a draft can be changed.`
+      : o.rate_approval === "pending"
+        ? `${o.code ?? "This delivery"} is with the MD for its rates — it can be changed once the MD answers.`
+        : lines.some((l) => (l.dcs ?? []).length)
+          ? `A DC has been raised on ${o.code ?? "this delivery"} — it can no longer be changed.`
+          : null;
+  const nul = (v: number | string | null) => (v == null || v === "" ? null : Number(v));
+  return {
+    id: o.id,
+    code: o.code,
+    vendor_id: o.vendor_id,
+    process_id: o.process_id,
+    chain_type: o.chain_type === "multiple" ? "multiple" : "single",
+    chain: [...(o.chain ?? [])].sort((a, b) => a.sno - b.sno).map((c) => ({ process_id: c.process_id, loss_pct: Number(c.loss_pct ?? 0) })),
+    dc_date: o.order_date,
+    expected_return_date: o.expected_date,
+    gst_rate_pct: nul(o.gst_rate_pct),
+    allowed_loss_pct: nul(o.allowed_loss_pct),
+    notes: o.notes,
+    re_ids: [...new Set(lines.map((l) => l.sales_order_id ?? o.sales_order_id).filter((x): x is string => !!x))],
+    lines: lines
+      .filter((l) => l.item_id && (l.sales_order_id ?? o.sales_order_id))
+      .map((l) => ({
+        re_id: (l.sales_order_id ?? o.sales_order_id)!,
+        item_id: l.item_id!,
+        dispatch_kg: Number(l.sent_qty ?? 0),
+        rate: Number(l.rate ?? 0),
+        color_name: l.color_name,
+        shade_group: l.shade_group,
+        target_gsm: nul(l.target_gsm),
+        target_dia: l.target_dia,
+      })),
+    locked,
+  };
+}
+
 /** The DC No the next Job Work DC will take (0868) — a peek at the sequence, never consumed. */
 export async function getNextDcCode(): Promise<string | null> {
   const s = await createClient();
@@ -89,6 +153,8 @@ export async function listStageLabels(): Promise<StageLabel[]> {
 export async function getProcessingCandidates(
   reId: string,
   processId: string,
+  /** A draft being changed: its own lines are not "on other deliveries". */
+  exceptOrderId: string | null = null,
 ): Promise<{ ok: true; candidates: ProcessingCandidate[] } | { ok: false; error: string }> {
   const cur = await currentFabricBom(reId);
   if (isFabricSheetRefusal(cur)) return { ok: false, error: cur.refused };
@@ -102,15 +168,15 @@ export async function getProcessingCandidates(
     s.from("sales_orders").select("order_number").eq("id", reId).maybeSingle(),
     s
       .from("process_order_lines")
-      .select("item_id, color_name, sent_qty, sales_order_id, po:process_orders!process_order_id(process_id, status, sales_order_id)")
+      .select("item_id, color_name, sent_qty, sales_order_id, process_order_id, po:process_orders!process_order_id(process_id, status, sales_order_id)")
       .eq("po.process_id", processId),
   ]);
   const reNo = (soRes.data as { order_number: string | null } | null)?.order_number ?? null;
-  type Placed = { item_id: string | null; color_name: string | null; sent_qty: number | string; sales_order_id: string | null; po: { process_id: string | null; status: string; sales_order_id: string | null } | { process_id: string | null; status: string; sales_order_id: string | null }[] | null };
+  type Placed = { item_id: string | null; color_name: string | null; sent_qty: number | string; sales_order_id: string | null; process_order_id: string; po: { process_id: string | null; status: string; sales_order_id: string | null } | { process_id: string | null; status: string; sales_order_id: string | null }[] | null };
   const placed = new Map<string, number>();
   for (const p of (placedRes.data ?? []) as unknown as Placed[]) {
     const po = one(p.po);
-    if (!po || po.process_id !== processId || po.status === "cancelled") continue;
+    if (!po || po.process_id !== processId || po.status === "cancelled" || p.process_order_id === exceptOrderId) continue;
     if ((p.sales_order_id ?? po.sales_order_id) !== reId || !p.item_id) continue;
     const k = `${p.item_id}#${(p.color_name ?? "").toUpperCase()}`;
     placed.set(k, (placed.get(k) ?? 0) + num(p.sent_qty));
@@ -394,7 +460,11 @@ export type ProcessingSheet = {
   id: string;
   code: string | null;
   order_date: string | null;
+  expected_date: string | null;
   status: string;
+  /** 0863 — the MD's answer on rates above the RE budget: null / pending / approved / rejected. */
+  rate_approval: string | null;
+  rate_approval_note: string | null;
   vendor_name: string | null;
   unit: string | null;
   process_name: string | null;
@@ -440,7 +510,7 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
   const { data: o, error } = await s
     .from("process_orders")
     .select(
-      "id, code, order_date, status, allowed_loss_pct, gst_rate_pct, process_id, " +
+      "id, code, order_date, expected_date, status, rate_approval, rate_approval_note, allowed_loss_pct, gst_rate_pct, process_id, " +
         "vendor:master_vendors!vendor_id(name), location:locations!location_id(name), process:processes!process_id(name), " +
         "chain:process_order_chain_steps(sno, loss_pct, process:processes!process_id(name)), " +
         "lines:process_order_lines(id, description, color_name, shade_group, target_gsm, target_dia, program_kg, rate, sort_order, so:sales_orders!sales_order_id(order_number))",
@@ -452,7 +522,8 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
   type N = { name: string | null } | { name: string | null }[] | null;
   const nm = (x: N) => one(x)?.name ?? null;
   const row = o as unknown as {
-    id: string; code: string | null; order_date: string | null; status: string; allowed_loss_pct: number | string | null; gst_rate_pct: number | string | null; process_id: string | null;
+    id: string; code: string | null; order_date: string | null; expected_date: string | null; status: string; rate_approval: string | null; rate_approval_note: string | null;
+    allowed_loss_pct: number | string | null; gst_rate_pct: number | string | null; process_id: string | null;
     vendor: N; location: N; process: N;
     chain: { sno: number; loss_pct: number | string; process: N }[] | null;
     lines: { id: string; description: string | null; color_name: string | null; shade_group: string | null; target_gsm: number | string | null; target_dia: string | null; program_kg: number | string | null; rate: number | string; sort_order: number; so: { order_number: string | null } | { order_number: string | null }[] | null }[] | null;
@@ -518,7 +589,10 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
     id: row.id,
     code: row.code,
     order_date: row.order_date,
+    expected_date: row.expected_date,
     status: row.status,
+    rate_approval: row.rate_approval,
+    rate_approval_note: row.rate_approval_note,
     vendor_name: nm(row.vendor),
     unit: nm(row.location),
     process_name: nm(row.process),

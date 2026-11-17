@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, LayoutGrid, Plus, Store, User, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,14 @@ import {
   type ShadeConfirmedRate,
   type ShadeGroup,
 } from "@/lib/process/rate-confirmation-types";
-import { compoundedLoss, type ProcessingCandidate, type ProcessingProcess, type ProcessingStock, type StageLabel } from "@/lib/process/processing-types";
+import {
+  compoundedLoss,
+  type ProcessingCandidate,
+  type ProcessingDraft,
+  type ProcessingProcess,
+  type ProcessingStock,
+  type StageLabel,
+} from "@/lib/process/processing-types";
 import type { KnitOrderOption } from "@/lib/production/knitting-service";
 
 type Vendors = { all: { id: string; name: string }[]; byMode: { category: string[]; shade: string[]; process: string[] } };
@@ -78,7 +85,10 @@ export function ProcessingDeliveryEditor({
   vendors,
   today,
   nextDcNo = null,
+  draft = null,
 }: {
+  /** A saved draft reopened to change it (0869) — its values fill the editor; Save rewrites it in place. */
+  draft?: ProcessingDraft | null;
   /** The DC No the next Job Work DC will take (0868) — shown in place of "(auto)". */
   nextDcNo?: string | null;
   orders: KnitOrderOption[];
@@ -92,19 +102,23 @@ export function ProcessingDeliveryEditor({
   const [isPending, start] = useTransition();
   const [, startLoad] = useTransition();
 
-  const [processId, setProcessId] = useState("");
-  const [chainType, setChainType] = useState<"single" | "multiple">("single");
-  const [chain, setChain] = useState<{ key: string; process_id: string; loss: string }[]>([]);
-  const [vendorId, setVendorId] = useState("");
-  const [reIds, setReIds] = useState<string[]>([]);
+  const [processId, setProcessId] = useState(draft?.process_id ?? "");
+  const [chainType, setChainType] = useState<"single" | "multiple">(draft?.chain_type ?? "single");
+  const [chain, setChain] = useState<{ key: string; process_id: string; loss: string }[]>(
+    () => draft?.chain.map((c, i) => ({ key: `d${i}`, process_id: c.process_id, loss: c.loss_pct ? String(c.loss_pct) : "" })) ?? [],
+  );
+  const [vendorId, setVendorId] = useState(draft?.vendor_id ?? "");
+  const [reIds, setReIds] = useState<string[]>(draft?.re_ids ?? []);
   const [buyers, setBuyers] = useState<string[]>([]);
   const [kind, setKind] = useState<string[]>([]);
-  const [dcDate, setDcDate] = useState(today);
-  const [expected, setExpected] = useState("");
+  const [dcDate, setDcDate] = useState(draft?.dc_date ?? today);
+  const [expected, setExpected] = useState(draft?.expected_return_date ?? "");
   const [vehicle, setVehicle] = useState("");
-  const [gstPct, setGstPct] = useState("5");
-  const [allowedLoss, setAllowedLoss] = useState("");
-  const [notes, setNotes] = useState("");
+  const [gstPct, setGstPct] = useState(draft?.gst_rate_pct != null ? String(draft.gst_rate_pct) : "5");
+  const [allowedLoss, setAllowedLoss] = useState(draft?.allowed_loss_pct != null ? String(draft.allowed_loss_pct) : "");
+  const [notes, setNotes] = useState(draft?.notes ?? "");
+  /** A reopened draft counts as unsaved only once the operator changes something (AGENTS.md reload guard). */
+  const [touched, setTouched] = useState(false);
   const [candidates, setCandidates] = useState<ProcessingCandidate[]>([]);
   const [stock, setStock] = useState<ProcessingStock[]>([]);
   const [loadNotes, setLoadNotes] = useState<string[]>([]);
@@ -119,7 +133,7 @@ export function ProcessingDeliveryEditor({
   const dyeing = proc?.kind === "dyeing";
   const stageName = useMemo(() => new Map(stages.map((s) => [s.id, s.label])), [stages]);
   const typedAny = Object.values(lines).some((l) => (n(l.dispatch) ?? 0) > 0);
-  useUnsavedGuard(typedAny || isPending);
+  useUnsavedGuard((draft ? touched : typedAny) || isPending);
 
   // ---------- rates: the processor's confirmed card for this kind of process ----------
   function loadRates(vendor: string, p: ProcessingProcess | null, list: ProcessingCandidate[] = candidates) {
@@ -159,7 +173,7 @@ export function ProcessingDeliveryEditor({
   }
 
   // ---------- candidates: what the picked REs need processed, and the stock they may draw ----------
-  function loadCandidates(nextRes: string[], p: ProcessingProcess | null) {
+  function loadCandidates(nextRes: string[], p: ProcessingProcess | null, seed: ProcessingDraft["lines"] | null = null) {
     if (!p || !nextRes.length) {
       setCandidates([]);
       setStock([]);
@@ -168,15 +182,49 @@ export function ProcessingDeliveryEditor({
       return;
     }
     startLoad(async () => {
-      const [res, memory] = await Promise.all([loadProcessingCandidates(nextRes, p.id), p.kind === "dyeing" ? loadShadeMemory() : Promise.resolve({} as Record<string, ShadeGroup>)]);
+      const [res, memory] = await Promise.all([
+        loadProcessingCandidates(nextRes, p.id, draft?.id ?? null),
+        p.kind === "dyeing" ? loadShadeMemory() : Promise.resolve({} as Record<string, ShadeGroup>),
+      ]);
       if (!res.ok) return toastError(res.error);
       setShadeMemory(memory);
       setCandidates(res.candidates);
       setStock(res.stock);
+      // A REOPENED DRAFT'S LINES land on the candidate they were saved from: same RE · fabric and the
+      // plan's colour, else the first of that RE · fabric not yet taken. One the plan no longer has is said.
+      const fromDraft = new Map<string, LineState>();
+      if (seed) {
+        const used = new Set<number>();
+        const take = (c: ProcessingCandidate) => {
+          const plan = (c.colour ?? "").trim().toUpperCase();
+          let i = seed.findIndex((l, j) => !used.has(j) && l.re_id === c.re_id && l.item_id === c.item_id && (l.color_name ?? "").toUpperCase() === plan);
+          if (i < 0) i = seed.findIndex((l, j) => !used.has(j) && l.re_id === c.re_id && l.item_id === c.item_id);
+          if (i < 0) return;
+          used.add(i);
+          const l = seed[i];
+          fromDraft.set(c.key, {
+            dispatch: l.dispatch_kg ? String(l.dispatch_kg) : "",
+            colour: l.color_name ?? c.colour ?? "",
+            shade: (l.shade_group ?? "") as ShadeGroup | "",
+            rate: l.rate ? String(l.rate) : "",
+            rate_auto: false,
+            gsm: l.target_gsm != null ? String(l.target_gsm) : "",
+            dia: l.target_dia ?? c.dia ?? "",
+          });
+        };
+        res.candidates.forEach(take);
+        const lost = seed.length - used.size;
+        if (lost > 0) res.notes.push(`${lost} saved line${lost === 1 ? " is" : "s are"} no longer in the RE's Fabric BOM for this process — saving drops ${lost === 1 ? "it" : "them"}.`);
+      }
       setLoadNotes(res.notes);
       setLines((prev) => {
         const next: Record<string, LineState> = {};
         for (const c of res.candidates) {
+          const saved = fromDraft.get(c.key);
+          if (saved) {
+            next[c.key] = saved;
+            continue;
+          }
           // A colour dyed before starts with the shade group it was dyed in last time.
           const remembered = c.colour ? memory[c.colour.trim().toUpperCase()] : undefined;
           next[c.key] = prev[c.key] ?? {
@@ -228,6 +276,17 @@ export function ProcessingDeliveryEditor({
     const typedOver = !l.rate_auto && (n(l.rate) ?? 0) > 0;
     setLine(c.key, typedOver ? { shade } : r ? { shade, rate: String(r.basic_rate), rate_auto: true } : { shade, rate: l.rate_auto ? "" : l.rate, rate_auto: false });
   }
+
+  // A REOPENED DRAFT loads its REs' lines and the processor's rates once, on open.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!draft || opened.current) return;
+    opened.current = true;
+    const p = processes.find((x) => x.id === draft.process_id) ?? null;
+    loadCandidates(draft.re_ids, p, draft.lines);
+    // loadCandidates is redefined each render; the draft is read once, on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---------- the pill row (Order Type → Buyer → RE No) ----------
   const passes = (o: KnitOrderOption) => (!buyers.length || buyers.includes(o.buyer_id ?? "__none__")) && (!kind.length || kind.includes("re"));
@@ -282,6 +341,7 @@ export function ProcessingDeliveryEditor({
 
   function payload() {
     return {
+      draft_id: draft?.id ?? null,
       vendor_id: vendorId,
       process_id: processId,
       chain_type: chainType,
@@ -318,7 +378,7 @@ export function ProcessingDeliveryEditor({
       else if (res.dcError) toastError(res.dcError);
       else success(deliverNow ? `${res.code ?? "Delivery"} dispatched — the Job Work DC is out` : `${res.code ?? "Delivery"} saved as draft`);
       setLines({});
-      router.push(`/stores/process-orders/${res.id}`);
+      router.push(`/process/processing-delivery/${res.id}`);
     });
   }
 
@@ -329,7 +389,7 @@ export function ProcessingDeliveryEditor({
   const byRe = reIds.map((re) => ({ re, label: orders.find((o) => o.id === re)?.order_number ?? "RE", rows: candidates.filter((c) => c.re_id === re) }));
 
   return (
-    <div className={`${DOC_FRAME} flex min-h-full flex-col`} data-focus-scope>
+    <div className={`${DOC_FRAME} flex min-h-full flex-col`} data-focus-scope onChangeCapture={() => setTouched(true)}>
       <div className="space-y-4 p-4">
         {/* HEADER (spec §7.1) — ONE ROW (user 2026-11-17): each field the narrowest step that holds its
             value. DC No shows the number the next DC takes (0868), not "(auto)"; it is the next one NOW,
@@ -342,7 +402,8 @@ export function ProcessingDeliveryEditor({
             <Input id="pd-date" type="date" required value={dcDate} onChange={(e) => setDcDate(e.target.value)} />
           </Field>
           <Field label="Process" required w="term" htmlFor="pd-process">
-            <Select id="pd-process" required value={processId} onChange={(e) => changeProcess(e.target.value)}>
+            {/* A saved delivery keeps its process — the server refuses a change (0869). */}
+            <Select id="pd-process" required disabled={!!draft} value={processId} onChange={(e) => changeProcess(e.target.value)}>
               <option value=""></option>
               {processes
                 .filter((p) => !p.inactive || p.id === processId)
@@ -639,11 +700,11 @@ export function ProcessingDeliveryEditor({
         ) : null}
         {problems.length ? <span className="text-sm font-medium text-danger">{problems.join(" · ")}</span> : null}
         <div className="ml-auto flex items-center gap-2">
-          <Button type="button" variant="outline" disabled={isPending} onClick={() => router.push("/process/processing-delivery")}>
+          <Button type="button" variant="outline" disabled={isPending} onClick={() => router.push(draft ? `/process/processing-delivery/${draft.id}` : "/process/processing-delivery")}>
             Cancel
           </Button>
           <Button type="button" variant="outline" disabled={isPending || !!problems.length} onClick={() => submit(false)}>
-            Save Draft
+            {draft ? "Save Changes" : "Save Draft"}
           </Button>
           <Button type="button" disabled={isPending || !!problems.length} onClick={() => submit(true)}>
             {isPending ? "Working…" : "Delivery Now"}

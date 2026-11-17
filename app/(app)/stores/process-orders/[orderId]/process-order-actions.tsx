@@ -50,6 +50,7 @@ export function ProcessOrderActions({
       if (!result.ok) toastError(result.error);
       else if (result.sentToMd) success("A Net Rate is above the RE budget — sent to the MD for approval. Issue again once approved.");
       else success("Process order issued.");
+      router.refresh();
     });
   }
 
@@ -80,6 +81,7 @@ export function ProcessOrderActions({
       const result = await cancelProcessOrder(orderId);
       if (result.ok) success("Process order cancelled.");
       else toastError(result.error);
+      router.refresh();
     });
   }
 
@@ -96,7 +98,8 @@ export function ProcessOrderActions({
         </p>
       ) : status === "draft" && rateApproval === "rejected" ? (
         <p className="w-full rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
-          The MD did not approve the rates{rateNote ? `: ${rateNote}` : ""}. Cancel this order and raise it at a rate within budget.
+          The MD did not approve the rates{rateNote ? `: ${rateNote}` : ""}.{" "}
+          {processing ? "Edit the draft to a rate within budget and deliver again." : "Cancel this order and raise it at a rate within budget."}
         </p>
       ) : status === "draft" && rateApproval === "approved" ? (
         <p className="w-full rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success">
