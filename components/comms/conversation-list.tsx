@@ -616,11 +616,13 @@ export function ConversationList({
       ? [
           {
             label: c.visibility === "private" ? "Make public" : "Make private",
-            hint: c.visibility === "private" ? "Add everyone in the company" : "Only members can see it",
+            hint: c.visibility === "private" ? "Add everyone in the company" : "Choose who stays",
             icon: c.visibility === "private" ? Hash : Lock,
             separatorBefore: true,
             disabled: menuBusy,
-            onClick: () => setSwitchingVis(c),
+            // 0854: Make private opens the channel on Channel details ▸ Who can
+            // see it, where you tick who stays (it needs the member list).
+            onClick: () => (c.visibility === "private" ? setSwitchingVis(c) : router.push(`/comms/c/${c.id}?vis=1`)),
           },
         ]
       : []),
@@ -703,17 +705,15 @@ export function ConversationList({
       open={!!switchingVis}
       tone="primary"
       title={
-        switchingVis?.visibility === "private"
-          ? `Make #${switchingVis.title.replace(/^#/, "")} public? Everyone in the company is added and can read its old messages.`
-          : `Make #${(switchingVis?.title ?? "").replace(/^#/, "")} private? All ${switchingVis?.member_count ?? 0} members stay; it is hidden from Browse channels.`
+        `Make #${(switchingVis?.title ?? "").replace(/^#/, "")} public? Everyone in the company is added and can read its old messages.`
       }
-      confirmLabel={switchingVis?.visibility === "private" ? "Make public" : "Make private"}
+      confirmLabel="Make public"
       isPending={menuBusy}
       onCancel={() => setSwitchingVis(null)}
       onConfirm={() => {
         const c = switchingVis;
         if (!c) return;
-        const to = c.visibility === "private" ? "public" : "private";
+        const to = "public";
         runMenu(
           () => setChannelVisibility(c.id, to),
           `#${c.title.replace(/^#/, "")} is now ${to}`,
