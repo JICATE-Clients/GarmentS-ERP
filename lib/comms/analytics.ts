@@ -27,7 +27,6 @@ export interface PeriodKpis {
 export interface AnalyticsDay {
   day: string; // YYYY-MM-DD, India time
   channel: number;
-  group: number;
   direct: number;
   active: number;
   median_reply: number | null;
@@ -53,7 +52,7 @@ export interface PulseAnalytics {
   quickest: { id: string; name: string | null; department: string; replies: number; median_reply: number | null }[];
   waiting: {
     conversation_id: string;
-    kind: "channel" | "group";
+    kind: "channel";
     name: string | null;
     from: string | null;
     to: string | null;
