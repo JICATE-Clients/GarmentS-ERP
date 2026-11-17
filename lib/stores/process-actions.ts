@@ -5,6 +5,8 @@ import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { can, getAppUser } from "@/lib/auth/server";
 import { writeAudit } from "@/lib/audit";
 import { refuseReopenedBudget } from "@/lib/purchase/bom-ceiling-service";
+import { startApproval } from "@/lib/approvals/actions";
+import { WORKFLOWS } from "@/lib/approvals/workflows";
 import {
   processOrderInput,
   processIssueInput,
@@ -88,7 +90,7 @@ export async function createProcessOrder(
   return { ok: true, orderId: order.id };
 }
 
-export async function issueProcessOrder(id: string): Promise<ActionResult> {
+export async function issueProcessOrder(id: string): Promise<{ ok: true; sentToMd?: boolean } | ErrResult> {
   if (!(await can("stores", "edit"))) throw new Error("Forbidden");
 
   const supabase = await createClient();
@@ -97,12 +99,37 @@ export async function issueProcessOrder(id: string): Promise<ActionResult> {
      it. Read off the stored row; a failed read refuses (see the gate). */
   const { data: po, error: poErr } = await supabase
     .from("process_orders")
-    .select("sales_order_id")
+    .select("sales_order_id, code, process_type, total_amount")
     .eq("id", id)
     .maybeSingle();
   if (poErr) return { ok: false, error: `Could not read the process order: ${poErr.message}` };
-  const reopened = await refuseReopenedBudget([{ sales_order_id: (po as { sales_order_id: string | null } | null)?.sales_order_id ?? null }]);
+  const row = po as { sales_order_id: string | null; code: string | null; process_type: string; total_amount: number | null } | null;
+  const reopened = await refuseReopenedBudget([{ sales_order_id: row?.sales_order_id ?? null }]);
   if (reopened) return { ok: false, error: reopened };
+
+  /* OVER BUDGET → THE MD (0863, the KO's rule extended to dyeing and finishing): a line whose Net
+     Rate is above the RE's approved budget rate — or with no budget rate — sends the order to My
+     Approvals instead of issuing. `trg_proc_rate_gate` refuses the status change on its own; this
+     is the friendly door, not the guard. A knitting order never comes here (its own flow, 0845). */
+  if (row && row.process_type !== "knitting") {
+    const { data: needsMd, error: reqErr } = await supabase.rpc("process_rate_request", { p_order_id: id });
+    if (reqErr) return { ok: false, error: reqErr.message };
+    if (needsMd) {
+      const started = await startApproval({
+        workflowKey: WORKFLOWS.process_rate.key,
+        subjectTable: WORKFLOWS.process_rate.subjectTable,
+        subjectId: id,
+        context: { order_code: row.code, process_type: row.process_type, total: `₹ ${Number(row.total_amount ?? 0).toFixed(2)}`, above_budget: true },
+      });
+      if (!started.ok && !/already|open run|one open/i.test(started.error)) {
+        await supabase.rpc("process_rate_request_undo", { p_order_id: id });
+        return { ok: false, error: `Could not send the rates to the MD: ${started.error}` };
+      }
+      await writeAudit({ action: "process_order.rate_sent_to_md", entityType: "process_order", entityId: id });
+      revalidateProcess(`/stores/process-orders/${id}`);
+      return { ok: true, sentToMd: true };
+    }
+  }
 
   const { error } = await supabase
     .from("process_orders")

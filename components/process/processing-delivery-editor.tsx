@@ -1,0 +1,591 @@
+"use client";
+
+import { Fragment, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { FileText, LayoutGrid, Plus, Store, User, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Field, FieldRow } from "@/components/ui/field";
+import { FilterPill, type FilterPillOption } from "@/components/ui/filter-pill";
+import { StatusPill } from "@/components/ui/status-pill";
+import { Truncated } from "@/components/ui/truncated";
+import { useToast } from "@/components/ui/toast";
+import { DOC_BOTTOM_BAR, DOC_FRAME, DocRemarksLine } from "@/components/purchase/doc-surface";
+import { useUnsavedGuard } from "@/lib/reload-guard";
+import { fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
+import { loadDyeingBudgetRate, loadProcessingCandidates, saveProcessingDelivery } from "@/lib/process/processing-actions";
+import { loadDyeingConfirmedRates, loadProcessBudgetRate, loadProcessConfirmedRates } from "@/lib/process/rate-confirmation-actions";
+import {
+  SHADE_GROUPS,
+  confirmedProcessRateFor,
+  confirmedShadeRateFor,
+  netOf,
+  type ProcessConfirmedRate,
+  type ShadeConfirmedRate,
+  type ShadeGroup,
+} from "@/lib/process/rate-confirmation-types";
+import { compoundedLoss, type ProcessingCandidate, type ProcessingProcess, type ProcessingStock, type StageLabel } from "@/lib/process/processing-types";
+import type { KnitOrderOption } from "@/lib/production/knitting-service";
+
+type Vendors = { all: { id: string; name: string }[]; byMode: { category: string[]; shade: string[]; process: string[] } };
+/** What the operator types on a candidate line. */
+type LineState = {
+  dispatch: string;
+  colour: string;
+  shade: ShadeGroup | "";
+  rate: string;
+  /** The rate came from the Rate Confirmation and was not typed over since. */
+  rate_auto: boolean;
+  gsm: string;
+  dia: string;
+  /** The RE's approved budget rate; null = none, undefined = not read yet. */
+  budget?: number | null;
+};
+const n = (v: string) => {
+  const x = Number(v);
+  return v.trim() === "" || !Number.isFinite(x) ? null : x;
+};
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
+const TH = "border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1.5 text-left text-xs font-semibold text-[var(--table-head-fg)]";
+const THR = `${TH} !text-right`;
+const TD = "border border-border p-0 align-middle";
+const CELL = "block px-2 py-1.5 text-sm";
+const CELLR = `${CELL} text-right tabular-nums`;
+
+/**
+ * PROCESS ▸ PROCESSING ▸ PROCESSING DELIVERY (DC) — spec "Dyeing & Processing Delivery Module"
+ * (user 2026-11-17; plan doc/process/processing-delivery-plan.md). The Knitting Order's layout for the
+ * processes after it: header · the pill row (Order Type → Buyer → RE No, several REs) · a block per RE
+ * whose lines are the fabrics its CURRENT Fabric BOM routes through the chosen process · Delivery Now.
+ *
+ *   PROCESS ONLY SHOW (§3) — "Available" counts only the RE's stock at a stage the process runs on
+ *     (0864: Dyeing → Greige; Compacting → Dyed / Wash / Print …). Unstaged stock is counted too.
+ *   SINGLE vs MULTIPLE (§4) — a chain lists its steps; one DC; the GRN receives at the last step.
+ *   COLOUR PLANNING (§5) — a dyeing line takes its Target Colour from the plan and a Shade Group; the
+ *     processor's Colour-wise rate fills Basic Rate (amber once typed over); Net = Basic × (1 + GST).
+ *   STOCK ON HOLD (§6) — Dispatch above Available marks the line red with its shortfall, and Delivery
+ *     Now stays shut; the server refuses it too.
+ *   MD APPROVAL — a Net Rate above the RE's budget sends the delivery to the MD on Delivery Now (0863).
+ */
+export function ProcessingDeliveryEditor({
+  orders,
+  processes,
+  stages,
+  vendors,
+  today,
+}: {
+  orders: KnitOrderOption[];
+  processes: ProcessingProcess[];
+  stages: StageLabel[];
+  vendors: Vendors;
+  today: string;
+}) {
+  const router = useRouter();
+  const { success, error: toastError } = useToast();
+  const [isPending, start] = useTransition();
+  const [, startLoad] = useTransition();
+
+  const [processId, setProcessId] = useState("");
+  const [chainType, setChainType] = useState<"single" | "multiple">("single");
+  const [chain, setChain] = useState<{ key: string; process_id: string; loss: string }[]>([]);
+  const [vendorId, setVendorId] = useState("");
+  const [reIds, setReIds] = useState<string[]>([]);
+  const [buyers, setBuyers] = useState<string[]>([]);
+  const [kind, setKind] = useState<string[]>([]);
+  const [dcDate, setDcDate] = useState(today);
+  const [expected, setExpected] = useState("");
+  const [vehicle, setVehicle] = useState("");
+  const [gstPct, setGstPct] = useState("5");
+  const [allowedLoss, setAllowedLoss] = useState("");
+  const [notes, setNotes] = useState("");
+  const [candidates, setCandidates] = useState<ProcessingCandidate[]>([]);
+  const [stock, setStock] = useState<ProcessingStock[]>([]);
+  const [loadNotes, setLoadNotes] = useState<string[]>([]);
+  const [lines, setLines] = useState<Record<string, LineState>>({});
+  const [shadeRates, setShadeRates] = useState<ShadeConfirmedRate[]>([]);
+  const [procRates, setProcRates] = useState<ProcessConfirmedRate[]>([]);
+  const keySeq = useRef(0);
+
+  const proc = processes.find((p) => p.id === processId) ?? null;
+  const dyeing = proc?.kind === "dyeing";
+  const stageName = useMemo(() => new Map(stages.map((s) => [s.id, s.label])), [stages]);
+  const typedAny = Object.values(lines).some((l) => (n(l.dispatch) ?? 0) > 0);
+  useUnsavedGuard(typedAny || isPending);
+
+  // ---------- rates: the processor's confirmed card for this kind of process ----------
+  function loadRates(vendor: string, p: ProcessingProcess | null, list: ProcessingCandidate[] = candidates) {
+    if (!vendor || !p) {
+      setShadeRates([]);
+      setProcRates([]);
+      return;
+    }
+    startLoad(async () => {
+      if (p.kind === "dyeing") {
+        const r = await loadDyeingConfirmedRates(vendor);
+        setShadeRates(r);
+        setProcRates([]);
+        refillRates(r, [], p, list);
+      } else {
+        const r = await loadProcessConfirmedRates(vendor);
+        setProcRates(r);
+        setShadeRates([]);
+        refillRates([], r, p, list);
+      }
+    });
+  }
+  const confirmedFor = (c: ProcessingCandidate, l: LineState | undefined, sr = shadeRates, pr = procRates, p = proc) =>
+    p?.kind === "dyeing" ? confirmedShadeRateFor(sr, (l?.shade || null) as ShadeGroup | null, c.re_id) : confirmedProcessRateFor(pr, p?.id ?? null, c.re_id);
+  /** Every line whose rate is still the card's (or blank) takes the card's rate. */
+  function refillRates(sr: ShadeConfirmedRate[], pr: ProcessConfirmedRate[], p: ProcessingProcess, list: ProcessingCandidate[]) {
+    setLines((ls) => {
+      const next = { ...ls };
+      for (const c of list) {
+        const l = next[c.key];
+        if (!l || (!l.rate_auto && (n(l.rate) ?? 0) > 0)) continue;
+        const r = confirmedFor(c, l, sr, pr, p);
+        next[c.key] = r ? { ...l, rate: String(r.basic_rate), rate_auto: true } : l.rate_auto ? { ...l, rate: "", rate_auto: false } : l;
+      }
+      return next;
+    });
+  }
+
+  // ---------- candidates: what the picked REs need processed, and the stock they may draw ----------
+  function loadCandidates(nextRes: string[], p: ProcessingProcess | null) {
+    if (!p || !nextRes.length) {
+      setCandidates([]);
+      setStock([]);
+      setLines({});
+      setLoadNotes([]);
+      return;
+    }
+    startLoad(async () => {
+      const res = await loadProcessingCandidates(nextRes, p.id);
+      if (!res.ok) return toastError(res.error);
+      setCandidates(res.candidates);
+      setStock(res.stock);
+      setLoadNotes(res.notes);
+      setLines((prev) => {
+        const next: Record<string, LineState> = {};
+        for (const c of res.candidates) {
+          next[c.key] = prev[c.key] ?? { dispatch: "", colour: c.colour ?? "", shade: "", rate: "", rate_auto: false, gsm: "", dia: c.dia ?? "" };
+        }
+        return next;
+      });
+      // Budgets, line by line.
+      for (const c of res.candidates) readBudget(c, c.colour ?? "", p);
+      // The fresh list, not the closure's (it still holds the previous REs' lines).
+      if (vendorId) loadRates(vendorId, p, res.candidates);
+    });
+  }
+  function readBudget(c: ProcessingCandidate, colour: string, p: ProcessingProcess) {
+    startLoad(async () => {
+      const b = p.kind === "dyeing" ? await loadDyeingBudgetRate(c.re_id, colour, c.item_id) : await loadProcessBudgetRate(c.re_id, p.id, c.item_id);
+      setLines((ls) => (ls[c.key] ? { ...ls, [c.key]: { ...ls[c.key], budget: b } } : ls));
+    });
+  }
+
+  function changeProcess(id: string) {
+    const p = processes.find((x) => x.id === id) ?? null;
+    setProcessId(id);
+    setChain((ch) => (chainType === "multiple" && ch.length === 0 && id ? [{ key: `c${keySeq.current++}`, process_id: id, loss: "" }] : ch));
+    loadCandidates(reIds, p);
+  }
+  function changeVendor(id: string) {
+    setVendorId(id);
+    loadRates(id, proc);
+  }
+  function pickOrders(next: string[]) {
+    setReIds(next);
+    loadCandidates(next, proc);
+  }
+  function setLine(key: string, patch: Partial<LineState>) {
+    setLines((ls) => ({ ...ls, [key]: { ...ls[key], ...patch } }));
+  }
+  function pickShade(c: ProcessingCandidate, shade: ShadeGroup | "") {
+    const l = lines[c.key];
+    const r = confirmedShadeRateFor(shadeRates, (shade || null) as ShadeGroup | null, c.re_id);
+    const typedOver = !l.rate_auto && (n(l.rate) ?? 0) > 0;
+    setLine(c.key, typedOver ? { shade } : r ? { shade, rate: String(r.basic_rate), rate_auto: true } : { shade, rate: l.rate_auto ? "" : l.rate, rate_auto: false });
+  }
+
+  // ---------- the pill row (Order Type → Buyer → RE No) ----------
+  const passes = (o: KnitOrderOption) => (!buyers.length || buyers.includes(o.buyer_id ?? "__none__")) && (!kind.length || kind.includes("re"));
+  const buyerOptions: FilterPillOption[] = [...new Map(orders.map((o) => [o.buyer_id ?? "__none__", o.buyer_name ?? "No buyer"])).entries()].map(([value, label]) => ({
+    value,
+    label,
+    count: orders.filter((o) => (o.buyer_id ?? "__none__") === value).length,
+  }));
+  const orderOptions: FilterPillOption[] = orders
+    .filter((o) => passes(o) || reIds.includes(o.id))
+    .map((o) => ({ value: o.id, label: o.order_number ?? "(no RE No)", sublabel: o.buyer_name ?? undefined }));
+
+  // ---------- the figures each line answers ----------
+  const availOf = (c: ProcessingCandidate) => r3(stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id).reduce((t, b) => t + b.qty, 0));
+  /** Stock is per RE · fabric; two colours of one fabric share it, so the shortfall is cumulative in line order. */
+  const shortOf = useMemo(() => {
+    const out = new Map<string, number>();
+    const used = new Map<string, number>();
+    for (const c of candidates) {
+      const want = n(lines[c.key]?.dispatch ?? "") ?? 0;
+      if (want <= 0) continue;
+      const k = `${c.re_id}#${c.item_id}`;
+      const have = r3(stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id).reduce((t, b) => t + b.qty, 0)) - (used.get(k) ?? 0);
+      used.set(k, (used.get(k) ?? 0) + want);
+      if (want > have + 0.0005) out.set(c.key, r3(want - Math.max(0, have)));
+    }
+    return out;
+  }, [candidates, lines, stock]);
+  const stagesOf = (c: ProcessingCandidate) => {
+    const set = new Set(stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id).map((b) => (b.stage_id ? (stageName.get(b.stage_id) ?? "?") : "Unstaged")));
+    return [...set].join(" · ");
+  };
+  const gst = n(gstPct) ?? 0;
+  const live = candidates.filter((c) => (n(lines[c.key]?.dispatch ?? "") ?? 0) > 0);
+  const problems: string[] = [];
+  if (!processId) problems.push("Pick the process");
+  if (!vendorId) problems.push("Pick the processor");
+  if (!reIds.length) problems.push("Pick the RE No");
+  if (!live.length && reIds.length && processId) problems.push("Enter a Dispatch Weight");
+  if (shortOf.size) problems.push(`Stock On Hold on ${shortOf.size} line${shortOf.size === 1 ? "" : "s"}`);
+  if (dyeing && live.some((c) => !lines[c.key].colour.trim() || !lines[c.key].shade)) problems.push("A dyeing line needs its Target Colour and Shade Group");
+  if (chainType === "multiple" && chain.filter((c) => c.process_id).length < 2) problems.push("A chain needs at least two steps");
+  const overBudget = live.filter((c) => {
+    const l = lines[c.key];
+    return l.budget != null && netOf(n(l.rate) ?? 0, gst) > l.budget + 1e-5;
+  });
+  const chainLoss = compoundedLoss(chain.map((c) => n(c.loss) ?? 0));
+
+  function payload() {
+    return {
+      vendor_id: vendorId,
+      process_id: processId,
+      chain_type: chainType,
+      chain: chain.filter((c) => c.process_id).map((c) => ({ process_id: c.process_id, loss_pct: n(c.loss) ?? 0 })),
+      dc_date: dcDate || today,
+      expected_return_date: expected || null,
+      vehicle_no: vehicle.trim() || null,
+      gst_rate_pct: gst,
+      allowed_loss_pct: n(allowedLoss),
+      notes: notes.trim() || null,
+      lines: live.map((c) => {
+        const l = lines[c.key];
+        return {
+          re_id: c.re_id,
+          item_id: c.item_id,
+          description: `${c.fabric_name}${l.colour.trim() ? ` — ${l.colour.trim()}` : ""}`,
+          program_kg: c.program_kg || null,
+          dispatch_kg: n(l.dispatch) ?? 0,
+          rate: n(l.rate) ?? 0,
+          color_name: l.colour.trim() || null,
+          shade_group: (l.shade || null) as ShadeGroup | null,
+          target_gsm: n(l.gsm),
+          target_dia: l.dia.trim() || null,
+        };
+      }),
+    };
+  }
+  function submit(deliverNow: boolean) {
+    if (problems.length) return;
+    start(async () => {
+      const res = await saveProcessingDelivery(payload(), deliverNow);
+      if (!res.ok) return toastError(res.error);
+      if (res.sentToMd) success(`${res.code ?? "Delivery"} saved — a Net Rate is above the RE budget, sent to the MD. Deliver once approved.`);
+      else if (res.dcError) toastError(res.dcError);
+      else success(deliverNow ? `${res.code ?? "Delivery"} dispatched — the Job Work DC is out` : `${res.code ?? "Delivery"} saved as draft`);
+      setLines({});
+      router.push(`/stores/process-orders/${res.id}`);
+    });
+  }
+
+  const vendorList = (() => {
+    const ids = new Set(proc ? (proc.kind === "dyeing" ? vendors.byMode.shade : vendors.byMode.process) : []);
+    return ids.size ? vendors.all.filter((v) => ids.has(v.id)) : vendors.all;
+  })();
+  const byRe = reIds.map((re) => ({ re, label: orders.find((o) => o.id === re)?.order_number ?? "RE", rows: candidates.filter((c) => c.re_id === re) }));
+
+  return (
+    <div className={`${DOC_FRAME} flex min-h-full flex-col`} data-focus-scope>
+      <div className="space-y-4 p-4">
+        {/* HEADER (spec §7.1). DC No is given when the DC goes out. */}
+        <FieldRow>
+          <Field label="DC No" w="code">
+            <Input readOnly value="(auto)" />
+          </Field>
+          <Field label="DC Date" required w="code" htmlFor="pd-date">
+            <Input id="pd-date" type="date" required value={dcDate} onChange={(e) => setDcDate(e.target.value)} />
+          </Field>
+          <Field label="Process" required w="party" htmlFor="pd-process">
+            <Select id="pd-process" required value={processId} onChange={(e) => changeProcess(e.target.value)}>
+              <option value=""></option>
+              {processes
+                .filter((p) => !p.inactive || p.id === processId)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </Select>
+          </Field>
+          <Field label="Process Chain" w="term" htmlFor="pd-chain">
+            <Select
+              id="pd-chain"
+              value={chainType}
+              onChange={(e) => {
+                const v = e.target.value as "single" | "multiple";
+                setChainType(v);
+                if (v === "multiple" && !chain.length) {
+                  setChain([
+                    { key: `c${keySeq.current++}`, process_id: processId, loss: "" },
+                    { key: `c${keySeq.current++}`, process_id: "", loss: "" },
+                  ]);
+                }
+              }}
+            >
+              <option value="single">Single Process</option>
+              <option value="multiple">Multiple Process</option>
+            </Select>
+          </Field>
+          <Field label="GST %" w="hug" htmlFor="pd-gst">
+            <Input id="pd-gst" type="number" min="0" max="28" step="any" value={gstPct} onChange={(e) => setGstPct(e.target.value)} />
+          </Field>
+          <Field label="Expected Return" w="code" htmlFor="pd-exp">
+            <Input id="pd-exp" type="date" min={dcDate} value={expected} onChange={(e) => setExpected(e.target.value)} />
+          </Field>
+          <Field label="Vehicle No" w="code" htmlFor="pd-veh">
+            <Input id="pd-veh" value={vehicle} onChange={(e) => setVehicle(e.target.value)} />
+          </Field>
+          <Field label="Allowed Loss %" w="range" htmlFor="pd-loss" hint={chainType === "multiple" && chainLoss > 0 && !allowedLoss.trim() ? `Chain: ${fmtNumber(chainLoss)}%` : undefined}>
+            <Input id="pd-loss" type="number" min="0" max="99" step="any" value={allowedLoss} onChange={(e) => setAllowedLoss(e.target.value)} />
+          </Field>
+        </FieldRow>
+
+        {/* MULTIPLE PROCESS (spec §4.2) — the steps in order; the loss compounds. */}
+        {chainType === "multiple" ? (
+          <div className="rounded-lg border border-border bg-muted/30 p-3">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Process steps — one DC, received once after the last step</p>
+            <div className="flex flex-wrap items-end gap-2">
+              {chain.map((c, i) => (
+                <Fragment key={c.key}>
+                  {i > 0 ? <span className="pb-2 text-muted-foreground">→</span> : null}
+                  <div className="flex items-end gap-1">
+                    <Field label={`Step ${i + 1}`} w="party">
+                      <Select aria-label={`Step ${i + 1}`} value={c.process_id} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, process_id: e.target.value } : x)))}>
+                        <option value=""></option>
+                        {processes
+                          .filter((p) => !p.inactive || p.id === c.process_id)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                      </Select>
+                    </Field>
+                    <Field label="Loss %" w="num">
+                      <Input type="number" min="0" max="99" step="any" aria-label={`Step ${i + 1} loss %`} value={c.loss} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, loss: e.target.value } : x)))} />
+                    </Field>
+                    {chain.length > 2 ? (
+                      <button type="button" aria-label={`Remove step ${i + 1}`} data-row-remove className="mb-2 rounded p-1 text-muted-foreground hover:text-danger" onClick={() => setChain((ch) => ch.filter((x) => x.key !== c.key))}>
+                        <X className="h-4 w-4" aria-hidden />
+                      </button>
+                    ) : null}
+                  </div>
+                </Fragment>
+              ))}
+              <Button type="button" variant="outline" data-row-add onClick={() => setChain((ch) => [...ch, { key: `c${keySeq.current++}`, process_id: "", loss: "" }])}>
+                <Plus className="h-4 w-4" aria-hidden /> Add step
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* THE PILL ROW — Order Type → Buyer → RE No (several) · Processor. */}
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-2 rounded-xl border border-[#dde4eb] bg-[#fafbfc] px-3 py-2.5">
+          <FilterPill id="pd-kind" label="Order Type" family="order" icon={LayoutGrid} multiple options={[{ value: "re", label: "RE", count: orders.length }]} value={kind} onChange={setKind} />
+          <FilterPill id="pd-buyer" label="Buyer" family="order" icon={User} wide multiple options={buyerOptions} value={buyers} emptyText="No open order" onChange={setBuyers} />
+          <FilterPill
+            id="pd-re"
+            label="Orders"
+            family="order"
+            icon={FileText}
+            required
+            wide
+            multiple
+            placeholder="Choose the RE No"
+            options={orderOptions}
+            value={reIds}
+            emptyText="No open order is left by the pills before it"
+            onChange={pickOrders}
+          />
+          <span aria-hidden className="mx-0.5 hidden h-5 w-px shrink-0 bg-[#dde4eb] sm:block" />
+          <FilterPill
+            id="pd-vendor"
+            label="Processor"
+            family="vendor"
+            icon={Store}
+            required
+            wide
+            placeholder="Choose the processor"
+            options={vendorList.map((v) => ({ value: v.id, label: v.name }))}
+            value={vendorId}
+            emptyText="No approved vendor"
+            onChange={changeVendor}
+          />
+        </div>
+        {proc ? (
+          <p className="text-xs text-muted-foreground">
+            Process Only Show — stock at{" "}
+            <b>{proc.input_stage_ids.map((id) => stageName.get(id) ?? "?").join(" / ") || "any stage"}</b> (and unstaged stock) is offered for {proc.name}.
+            {proc.output_stage_id ? ` It comes back ${stageName.get(proc.output_stage_id) ?? ""}.` : " It comes back at the stage it was sent."}
+          </p>
+        ) : null}
+        {loadNotes.map((t, i) => (
+          <p key={i} className="text-xs text-warning">
+            {t}
+          </p>
+        ))}
+
+        {/* ONE BLOCK PER RE — its fabrics the Fabric BOM routes through this process. */}
+        {byRe.map(({ re, label, rows }) => (
+          <section key={re} className="rounded-lg border border-border">
+            <div className="flex items-center gap-3 border-b border-border bg-muted/30 px-3 py-2">
+              <span className="font-mono text-sm font-semibold text-primary">{label}</span>
+              <span className="text-xs text-muted-foreground">{rows.length ? `${rows.length} line${rows.length === 1 ? "" : "s"} to ${proc?.name.toLowerCase() ?? "process"}` : proc ? `The Fabric BOM routes no fabric of this RE through ${proc.name}` : "Pick the process"}</span>
+            </div>
+            {rows.length ? (
+              <div className="overflow-x-auto" data-grid-style="sheet" data-grid-cells="flat">
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr>
+                      <th className={TH}>Fabric</th>
+                      <th className={TH}>Category</th>
+                      {dyeing ? <th className={TH}>Target Colour</th> : null}
+                      {dyeing ? <th className={TH}>Shade Group</th> : null}
+                      <th className={THR}>Program (kg)</th>
+                      <th className={THR}>Available (kg)</th>
+                      <th className={THR}>Dispatch (kg)</th>
+                      <th className={THR}>Basic Rate (₹/kg)</th>
+                      <th className={THR}>Net Rate</th>
+                      <th className={THR}>Budget</th>
+                      <th className={THR}>Target GSM</th>
+                      <th className={TH}>Target Dia / Width</th>
+                      <th className={TH}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((c) => {
+                      const l = lines[c.key];
+                      if (!l) return null;
+                      const conf = confirmedFor(c, l);
+                      const overridden = !!conf && l.rate.trim() !== "" && Math.abs((n(l.rate) ?? 0) - conf.basic_rate) > 1e-6;
+                      const net = netOf(n(l.rate) ?? 0, gst);
+                      const over = l.budget != null && net > l.budget + 1e-5;
+                      const want = n(l.dispatch) ?? 0;
+                      const short = shortOf.get(c.key);
+                      return (
+                        <tr key={c.key} data-grid-row>
+                          <td className={TD}>
+                            <Truncated className="block max-w-[16rem] px-2 py-1.5 text-sm font-medium" text={c.fabric_name} />
+                            {c.placed_kg > 0 ? <span className="block px-2 pb-1 text-xs text-muted-foreground">{fmtNumber(c.placed_kg)} kg already on other deliveries</span> : null}
+                          </td>
+                          <td className={TD}>
+                            <span className={CELL}>{c.category_name ?? "—"}</span>
+                          </td>
+                          {dyeing ? (
+                            <td className={`${TD} w-36`}>
+                              <Input
+                                aria-label="Target colour"
+                                value={l.colour}
+                                onChange={(e) => setLine(c.key, { colour: e.target.value })}
+                                onBlur={() => proc && readBudget(c, l.colour, proc)}
+                              />
+                            </td>
+                          ) : null}
+                          {dyeing ? (
+                            <td className={`${TD} w-40`}>
+                              <Select compact aria-label="Shade group" value={l.shade} onChange={(e) => pickShade(c, e.target.value as ShadeGroup | "")}>
+                                <option value=""></option>
+                                {SHADE_GROUPS.map((g) => (
+                                  <option key={g.value} value={g.value}>
+                                    {g.label}
+                                  </option>
+                                ))}
+                              </Select>
+                            </td>
+                          ) : null}
+                          <td className={TD}>
+                            <span className={CELLR}>{fmtNumber(c.program_kg)}</span>
+                          </td>
+                          <td className={TD} title={stagesOf(c) || undefined}>
+                            <span className={`${CELLR} ${availOf(c) > 0 ? "" : "text-danger"}`}>{fmtNumber(availOf(c))}</span>
+                          </td>
+                          <td className={`${TD} w-28 ${short ? "bg-danger/10" : ""}`}>
+                            <Input type="number" min="0" step="any" aria-label="Dispatch weight (kg)" className="text-right" value={l.dispatch} onChange={(e) => setLine(c.key, { dispatch: e.target.value })} />
+                          </td>
+                          <td className={`${TD} w-28`} title={conf ? `Confirmed ₹${fmtFixed(conf.basic_rate, 2)}/kg (${conf.code ?? "rate card"})` : "No confirmed rate"}>
+                            <Input
+                              type="number"
+                              min="0"
+                              step="any"
+                              aria-label="Basic rate per kg"
+                              className={`text-right ${overridden ? "font-semibold text-warning" : ""}`}
+                              value={l.rate}
+                              onChange={(e) => setLine(c.key, { rate: e.target.value, rate_auto: false })}
+                            />
+                          </td>
+                          <td className={`${TD} ${over ? "bg-danger/10" : ""}`}>
+                            <span className={`${CELLR} font-semibold ${over ? "text-danger" : ""}`}>{l.rate ? fmtMoney(net) : "—"}</span>
+                          </td>
+                          <td className={TD}>
+                            <span className={`${CELLR} text-muted-foreground`}>{l.budget === undefined ? "…" : l.budget === null ? "None" : fmtMoney(l.budget)}</span>
+                          </td>
+                          <td className={`${TD} w-24`}>
+                            <Input type="number" min="0" step="any" aria-label="Target GSM" className="text-right" value={l.gsm} onChange={(e) => setLine(c.key, { gsm: e.target.value })} />
+                          </td>
+                          <td className={`${TD} w-32`}>
+                            <Input aria-label="Target dia / width" value={l.dia} onChange={(e) => setLine(c.key, { dia: e.target.value })} />
+                          </td>
+                          <td className={`${TD} whitespace-nowrap px-2`}>
+                            {want <= 0 ? (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            ) : short ? (
+                              <StatusPill tone="danger">{`Stock On Hold · short ${fmtNumber(short)} kg`}</StatusPill>
+                            ) : (
+                              <StatusPill tone="success">Stock Available</StatusPill>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+          </section>
+        ))}
+
+        <DocRemarksLine maxWidthClass="max-w-none" value={notes} onChange={setNotes} />
+      </div>
+
+      <div className={`${DOC_BOTTOM_BAR} mt-auto`} data-focus-region="footer" style={{ paddingRight: "5rem" }}>
+        {overBudget.length && !problems.length ? (
+          <span className="text-sm text-danger">
+            {overBudget.length} line{overBudget.length === 1 ? "" : "s"} above the RE budget — Delivery Now sends it to the MD
+          </span>
+        ) : null}
+        {problems.length ? <span className="text-sm font-medium text-danger">{problems.join(" · ")}</span> : null}
+        <div className="ml-auto flex items-center gap-2">
+          <Button type="button" variant="outline" disabled={isPending} onClick={() => router.push("/process/processing-delivery")}>
+            Cancel
+          </Button>
+          <Button type="button" variant="outline" disabled={isPending || !!problems.length} onClick={() => submit(false)}>
+            Save Draft
+          </Button>
+          <Button type="button" disabled={isPending || !!problems.length} onClick={() => submit(true)}>
+            {isPending ? "Working…" : "Delivery Now"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

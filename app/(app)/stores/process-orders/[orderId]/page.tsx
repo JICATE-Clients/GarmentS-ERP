@@ -46,6 +46,26 @@ export default async function ProcessOrderDetailPage({
     reNo = (data as { order_number: string | null } | null)?.order_number ?? null;
   }
 
+  /* 0864 / 0866 — A PROCESSING DELIVERY (it names its process): has a DC gone out, and how much is
+     still at the processor (sent − returned − written off) — what Delivery Now and Close act on. */
+  const processing = !!(order as { process_id?: string | null }).process_id;
+  let hasSentDc = false;
+  let atProcessorKg = 0;
+  if (processing && order.lines.length) {
+    const sb = await createClient();
+    const { data: dl } = await sb
+      .from("dc_line_items")
+      .select("sent_qty, returned_qty, shortage_qty, dc:delivery_challans!delivery_challan_id(status)")
+      .in("process_order_line_id", order.lines.map((l) => l.id));
+    for (const x of (dl ?? []) as unknown as { sent_qty: number | string; returned_qty: number | string | null; shortage_qty: number | string | null; dc: { status: string } | { status: string }[] | null }[]) {
+      const st = Array.isArray(x.dc) ? x.dc[0]?.status : x.dc?.status;
+      if (!st || st === "draft" || st === "cancelled") continue;
+      hasSentDc = true;
+      atProcessorKg += Number(x.sent_qty) - Number(x.returned_qty ?? 0) - Number(x.shortage_qty ?? 0);
+    }
+    atProcessorKg = Math.max(0, Math.round(atProcessorKg * 1000) / 1000);
+  }
+
   /* 0708 — the work order (an SWO's sample IW) a dyeing order was raised
      from, by its number. */
   let iwoCode: string | null = null;
@@ -187,7 +207,16 @@ export default async function ProcessOrderDetailPage({
       <Card>
         <CardHeader><CardTitle>Actions</CardTitle></CardHeader>
         <CardBody>
-          <ProcessOrderActions orderId={order.id} status={order.status} canEdit={canEdit} />
+          <ProcessOrderActions
+            orderId={order.id}
+            status={order.status}
+            canEdit={canEdit}
+            rateApproval={(order as { rate_approval?: string | null }).rate_approval ?? null}
+            rateNote={(order as { rate_approval_note?: string | null }).rate_approval_note ?? null}
+            processing={processing}
+            hasSentDc={hasSentDc}
+            atProcessorKg={atProcessorKg}
+          />
         </CardBody>
       </Card>
     </div>

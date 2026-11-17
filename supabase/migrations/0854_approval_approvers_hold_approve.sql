@@ -217,6 +217,8 @@ with screens(workflow_key, module, screen_key) as (
     ('pf_promotion', 'hr_payroll', '/hr/performance/promotions'),
     ('pf_review', 'hr_payroll', '/hr/performance/appraisals'),
     ('po_cancellation', 'materials_purchase', '/purchase/po-cancellations'),
+    -- process_rate (0863) joined later; stamped live by 0867 — listed here so check:approve-screens reads one answer.
+    ('process_rate', 'stores', '/process/processing-delivery'),
     ('po_rate_amendment', 'materials_purchase', '/purchase/rate-amendments'),
     ('purchase_indent', 'materials_purchase', '/purchase/indents/approval'),
     ('purchase_order', 'materials_purchase', '/purchase/orders'),

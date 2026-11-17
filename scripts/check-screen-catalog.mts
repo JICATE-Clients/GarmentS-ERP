@@ -63,6 +63,8 @@ function check(cond: boolean, msg: string) {
  * back to its module's grant — say why that is right.
  */
 const UNREGISTERED: Record<string, string> = {
+  // Stores ▸ Processing moved to Process ▸ Processing (user 2026-11-17, decision S2) — check-module-groups REDIRECTED.
+  "/stores/processing": "redirect() to Process ▸ Processing — moved 2026-11-17",
   // Knitting moved to the Process module (user 2026-11-12) — old addresses redirect (check-module-groups REDIRECTED).
   "/production/knitting-hub": "redirect() to Process ▸ Knitting ▸ Knitting Orders — moved 2026-11-12",
   "/production/knitting-hub/new": "redirect() to Process ▸ Knitting ▸ Knitting Orders (new) — moved 2026-11-12",

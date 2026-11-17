@@ -1,0 +1,368 @@
+import "server-only";
+import { createClient } from "@/lib/supabase/server";
+import { withCreators } from "@/lib/created-by";
+import { isInactive } from "@/lib/masters/inactive";
+import { currentFabricBom, isFabricSheetRefusal } from "@/lib/orders/fabric-requirement/service";
+import { yarnFabricRequirementReport } from "@/lib/orders/fabric-bom/reports";
+import { isReportRefusal } from "@/lib/orders/fabric-bom/report-refusal";
+import {
+  compoundedLoss,
+  type ProcessKind,
+  type ProcessingAnalysisRow,
+  type ProcessingCandidate,
+  type ProcessingDeliveryRow,
+  type ProcessingProcess,
+  type ProcessingStock,
+  type StageLabel,
+} from "./processing-types";
+
+const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
+const num = (v: unknown) => (v == null || v === "" ? 0 : Number(v));
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/**
+ * The fabric processes a Processing Delivery can be raised for — active, for fabric, not knitting
+ * (its own Knitting Order) and not a cloth purchase ("… PURCHASE"). Each carries the stages it runs on
+ * (`process_fabric_stages`, the "Process Only Show" filter) and the stage it produces (its base).
+ */
+export async function listProcessingProcesses(): Promise<ProcessingProcess[]> {
+  const s = await createClient();
+  const [pRes, sRes] = await Promise.all([
+    s.from("processes").select("id, name, inactive, is_dyeing, is_print").eq("for_fabric", true).eq("is_knitting", false).order("name"),
+    s.from("process_fabric_stages").select("process_id, stage_id, is_base"),
+  ]);
+  if (pRes.error) throw new Error(`Could not read the processes: ${pRes.error.message}`);
+  if (sRes.error) throw new Error(`Could not read the process stages: ${sRes.error.message}`);
+  const stages = (sRes.data ?? []) as { process_id: string; stage_id: string; is_base: boolean }[];
+  return ((pRes.data ?? []) as { id: string; name: string; inactive: boolean | null; is_dyeing: boolean | null; is_print: boolean | null }[])
+    .filter((p) => !/PURCHASE$/i.test(p.name.trim()))
+    .map((p) => {
+      const kind: ProcessKind = p.is_dyeing ? "dyeing" : p.is_print ? "printing" : /WASH/i.test(p.name) ? "washing" : "finishing";
+      const mine = stages.filter((x) => x.process_id === p.id);
+      return {
+        id: p.id,
+        name: p.name,
+        kind,
+        input_stage_ids: mine.map((x) => x.stage_id),
+        output_stage_id: mine.find((x) => x.is_base)?.stage_id ?? null,
+        inactive: isInactive(p),
+      };
+    });
+}
+
+/** GREIGE / DYED / WASH / PRINT, by id — the stage words the screen prints. */
+export async function listStageLabels(): Promise<StageLabel[]> {
+  const s = await createClient();
+  const { data, error } = await s.from("config_lookups").select("id, name").eq("kind", "fabric_stage").order("name");
+  if (error) throw new Error(`Could not read the fabric stages: ${error.message}`);
+  return ((data ?? []) as { id: string; name: string }[]).map((x) => ({ id: x.id, label: x.name }));
+}
+
+/**
+ * WHAT THIS RE NEEDS PROCESSED — the fabrics its CURRENT Fabric BOM routes through the chosen process,
+ * one per fabric × colour, with the plan's weight into that process (the "Yarn & Fabric Requirement"
+ * report's section for it — the same figures the Budget prices). `placed_kg` = already on another
+ * processing delivery for the same process (not cancelled).
+ */
+export async function getProcessingCandidates(
+  reId: string,
+  processId: string,
+): Promise<{ ok: true; candidates: ProcessingCandidate[] } | { ok: false; error: string }> {
+  const cur = await currentFabricBom(reId);
+  if (isFabricSheetRefusal(cur)) return { ok: false, error: cur.refused };
+  const rep = await yarnFabricRequirementReport(cur.bom.id, { allocation: false });
+  if (isReportRefusal(rep)) return { ok: false, error: rep.refused };
+  const group = rep.stageBreakdown.find((g) => g.processId === processId);
+  if (!group) return { ok: true, candidates: [] };
+
+  const s = await createClient();
+  const [soRes, placedRes] = await Promise.all([
+    s.from("sales_orders").select("order_number").eq("id", reId).maybeSingle(),
+    s
+      .from("process_order_lines")
+      .select("item_id, color_name, sent_qty, sales_order_id, po:process_orders!process_order_id(process_id, status, sales_order_id)")
+      .eq("po.process_id", processId),
+  ]);
+  const reNo = (soRes.data as { order_number: string | null } | null)?.order_number ?? null;
+  type Placed = { item_id: string | null; color_name: string | null; sent_qty: number | string; sales_order_id: string | null; po: { process_id: string | null; status: string; sales_order_id: string | null } | { process_id: string | null; status: string; sales_order_id: string | null }[] | null };
+  const placed = new Map<string, number>();
+  for (const p of (placedRes.data ?? []) as unknown as Placed[]) {
+    const po = one(p.po);
+    if (!po || po.process_id !== processId || po.status === "cancelled") continue;
+    if ((p.sales_order_id ?? po.sales_order_id) !== reId || !p.item_id) continue;
+    const k = `${p.item_id}#${(p.color_name ?? "").toUpperCase()}`;
+    placed.set(k, (placed.get(k) ?? 0) + num(p.sent_qty));
+  }
+
+  const byKey = new Map<string, ProcessingCandidate>();
+  for (const l of group.lines) {
+    if (!l.itemId) continue;
+    const colour = (l.combo ?? l.fabricColour ?? "").trim().toUpperCase() || null;
+    const k = `${l.itemId}#${colour ?? ""}`;
+    const prev = byKey.get(k);
+    if (prev) {
+      prev.program_kg = r3(prev.program_kg + num(l.toOrderedWt));
+      continue;
+    }
+    byKey.set(k, {
+      key: `${reId}#${k}`,
+      re_id: reId,
+      re_no: reNo,
+      item_id: l.itemId,
+      fabric_name: l.fabricName,
+      category_name: null,
+      colour,
+      dia: l.dia,
+      program_kg: r3(num(l.toOrderedWt)),
+      placed_kg: r3(placed.get(k) ?? 0),
+    });
+  }
+  const list = [...byKey.values()];
+  if (list.length) {
+    const { data: items } = await s.from("items").select("id, category:categories!category_id(name)").in("id", [...new Set(list.map((c) => c.item_id))]);
+    const cat = new Map(((items ?? []) as unknown as { id: string; category: { name: string | null } | { name: string | null }[] | null }[]).map((i) => [i.id, one(i.category)?.name ?? null]));
+    for (const c of list) c.category_name = cat.get(c.item_id) ?? null;
+  }
+  return { ok: true, candidates: list };
+}
+
+/**
+ * THE STOCK A PROCESS MAY TAKE — "Process Only Show" (spec §3): fabric OWNED by these REs, at a stage
+ * the process runs on (`process_fabric_stages`), in this unit's holding stores (never Processing or
+ * Transit). Unstaged stock (no stage known — purchased cloth, stock older than 0864) is offered under
+ * every process, never hidden. Lot by lot, oldest first.
+ */
+export async function getProcessingStock(reIds: string[], itemIds: string[], stageIds: string[]): Promise<ProcessingStock[]> {
+  if (!reIds.length || !itemIds.length) return [];
+  const s = await createClient();
+  const { data: goas, error: gErr } = await s.from("garment_order_amendments").select("id, sales_order_id").in("sales_order_id", reIds);
+  if (gErr) throw new Error(`Could not read the orders: ${gErr.message}`);
+  const reOf = new Map(((goas ?? []) as { id: string; sales_order_id: string }[]).map((g) => [g.id, g.sales_order_id]));
+  if (!reOf.size) return [];
+  const [bRes, stRes, binRes] = await Promise.all([
+    s
+      .from("fabric_stage_balances")
+      .select("store_id, bin_id, item_id, lot_no, garment_order_id, fabric_stage_id, qty, first_in")
+      .in("garment_order_id", [...reOf.keys()])
+      .in("item_id", itemIds)
+      .gt("qty", 0),
+    s.from("stores").select("id, name, store_type"),
+    s.from("bins").select("id, code"),
+  ]);
+  if (bRes.error) throw new Error(`Could not read the fabric stock: ${bRes.error.message}`);
+  const stores = new Map(((stRes.data ?? []) as { id: string; name: string; store_type: string }[]).map((x) => [x.id, x]));
+  const bins = new Map(((binRes.data ?? []) as { id: string; code: string }[]).map((x) => [x.id, x.code]));
+  const allowed = new Set(stageIds);
+  type B = { store_id: string; bin_id: string | null; item_id: string; lot_no: string | null; garment_order_id: string; fabric_stage_id: string | null; qty: number | string; first_in: string | null };
+  return ((bRes.data ?? []) as B[])
+    .filter((b) => {
+      const st = stores.get(b.store_id);
+      if (!st || st.store_type === "processing" || st.store_type === "transit") return false;
+      return b.fabric_stage_id == null || allowed.has(b.fabric_stage_id);
+    })
+    .map((b) => ({
+      re_id: reOf.get(b.garment_order_id)!,
+      item_id: b.item_id,
+      store_id: b.store_id,
+      store_name: stores.get(b.store_id)?.name ?? "Store",
+      bin_id: b.bin_id,
+      bin_code: b.bin_id ? (bins.get(b.bin_id) ?? null) : null,
+      lot_no: b.lot_no,
+      stage_id: b.fabric_stage_id,
+      qty: r3(num(b.qty)),
+      first_in: b.first_in,
+    }))
+    .sort((a, b) => ((a.first_in ?? "9999") < (b.first_in ?? "9999") ? -1 : (a.first_in ?? "9999") > (b.first_in ?? "9999") ? 1 : b.qty - a.qty));
+}
+
+type OrderRow = {
+  id: string;
+  code: string | null;
+  status: string;
+  rate_approval: string | null;
+  allowed_loss_pct: number | string | null;
+  created_at: string;
+  created_by: string | null;
+  sales_order_id: string | null;
+  process: { name: string } | { name: string }[] | null;
+  vendor: { name: string } | { name: string }[] | null;
+  chain: { sno: number; loss_pct: number | string; process: { name: string } | { name: string }[] | null }[] | null;
+  lines: { id: string; sales_order_id: string | null; sent_qty: number | string; received_qty: number | string; rate: number | string }[] | null;
+};
+
+/** Processing deliveries — process orders raised with a primary process (0864), newest first. */
+async function readDeliveries(): Promise<{ rows: OrderRow[]; reNo: Map<string, string | null>; dcs: Map<string, { id: string; code: string | null; status: string }[]>; sent: Map<string, number>; used: Map<string, number>; billed: Map<string, number> }> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("process_orders")
+    .select(
+      "id, code, status, rate_approval, allowed_loss_pct, created_at, created_by, sales_order_id, " +
+        "process:processes!process_id(name), vendor:master_vendors!vendor_id(name), " +
+        "chain:process_order_chain_steps(sno, loss_pct, process:processes!process_id(name)), " +
+        "lines:process_order_lines(id, sales_order_id, sent_qty, received_qty, rate)",
+    )
+    .not("process_id", "is", null)
+    .neq("process_type", "knitting")
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(`Could not read the processing deliveries: ${error.message}`);
+  const rows = (data ?? []) as unknown as OrderRow[];
+  const ids = rows.map((r) => r.id);
+  const reIds = [...new Set(rows.flatMap((r) => [r.sales_order_id, ...(r.lines ?? []).map((l) => l.sales_order_id)]).filter((x): x is string => !!x))];
+  const lineIds = rows.flatMap((r) => (r.lines ?? []).map((l) => l.id));
+  const [soRes, dcRes, dlRes, rlRes, payRes] = await Promise.all([
+    reIds.length ? s.from("sales_orders").select("id, order_number").in("id", reIds) : Promise.resolve({ data: [], error: null }),
+    ids.length ? s.from("delivery_challans").select("id, code, status, process_order_id").in("process_order_id", ids) : Promise.resolve({ data: [], error: null }),
+    lineIds.length ? s.from("dc_line_items").select("process_order_line_id, sent_qty, dc:delivery_challans!delivery_challan_id(status)").in("process_order_line_id", lineIds) : Promise.resolve({ data: [], error: null }),
+    lineIds.length ? s.from("dc_receipt_lines").select("process_order_line_id, input_used_qty").in("process_order_line_id", lineIds) : Promise.resolve({ data: [], error: null }),
+    ids.length ? s.from("dc_receipts").select("process_order_id, payable:payables!payable_id(total_amount)").in("process_order_id", ids) : Promise.resolve({ data: [], error: null }),
+  ]);
+  const reNo = new Map(((soRes.data ?? []) as { id: string; order_number: string | null }[]).map((x) => [x.id, x.order_number]));
+  const dcs = new Map<string, { id: string; code: string | null; status: string }[]>();
+  for (const d of (dcRes.data ?? []) as { id: string; code: string | null; status: string; process_order_id: string }[]) {
+    dcs.set(d.process_order_id, [...(dcs.get(d.process_order_id) ?? []), { id: d.id, code: d.code, status: d.status }]);
+  }
+  const orderOfLine = new Map(rows.flatMap((r) => (r.lines ?? []).map((l) => [l.id, r.id] as const)));
+  const sent = new Map<string, number>();
+  for (const d of (dlRes.data ?? []) as unknown as { process_order_line_id: string; sent_qty: number | string; dc: { status: string } | { status: string }[] | null }[]) {
+    const st = one(d.dc)?.status;
+    if (!st || st === "draft" || st === "cancelled") continue;
+    const o = orderOfLine.get(d.process_order_line_id);
+    if (o) sent.set(o, r3((sent.get(o) ?? 0) + num(d.sent_qty)));
+  }
+  const used = new Map<string, number>();
+  for (const r of (rlRes.data ?? []) as { process_order_line_id: string; input_used_qty: number | string }[]) {
+    const o = orderOfLine.get(r.process_order_line_id);
+    if (o) used.set(o, r3((used.get(o) ?? 0) + num(r.input_used_qty)));
+  }
+  const billed = new Map<string, number>();
+  for (const p of (payRes.data ?? []) as unknown as { process_order_id: string; payable: { total_amount: number | string } | { total_amount: number | string }[] | null }[]) {
+    billed.set(p.process_order_id, (billed.get(p.process_order_id) ?? 0) + num(one(p.payable)?.total_amount));
+  }
+  return { rows, reNo, dcs, sent, used, billed };
+}
+
+const chainOf = (r: OrderRow) =>
+  (r.chain ?? []).sort((a, b) => a.sno - b.sno).map((c) => one(c.process)?.name ?? "Step");
+const reNosOf = (r: OrderRow, reNo: Map<string, string | null>) =>
+  [...new Set([r.sales_order_id, ...(r.lines ?? []).map((l) => l.sales_order_id)].filter((x): x is string => !!x))].map((id) => reNo.get(id) ?? "RE");
+
+export async function listProcessingDeliveries(): Promise<ProcessingDeliveryRow[]> {
+  const { rows, reNo, dcs, sent } = await readDeliveries();
+  return withCreators(
+    rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      status: r.status,
+      rate_approval: r.rate_approval,
+      process_name: one(r.process)?.name ?? null,
+      chain: chainOf(r),
+      vendor_name: one(r.vendor)?.name ?? null,
+      re_nos: reNosOf(r, reNo),
+      sent_kg: sent.get(r.id) ?? 0,
+      received_kg: r3((r.lines ?? []).reduce((t, l) => t + num(l.received_qty), 0)),
+      dc_codes: dcs.get(r.id) ?? [],
+      created_at: r.created_at,
+      created_by: r.created_by,
+    })),
+  );
+}
+
+/**
+ * PROCESSING ANALYSIS — per delivery: kg sent on its DCs, kg the processor used (received back as
+ * fabric + its loss), kg received, still at the vendor, loss and loss % against the allowed % — the
+ * order's own, or a chain's steps COMPOUNDED. Red past it.
+ */
+export async function getProcessingAnalysis(): Promise<ProcessingAnalysisRow[]> {
+  const { rows, reNo, sent, used, billed } = await readDeliveries();
+  return rows
+    .filter((r) => r.status !== "cancelled" && r.status !== "draft")
+    .map((r) => {
+      const s = sent.get(r.id) ?? 0;
+      const u = used.get(r.id) ?? 0;
+      const rec = r3((r.lines ?? []).reduce((t, l) => t + num(l.received_qty), 0));
+      const loss = r3(Math.max(0, u - rec));
+      const lossPct = u > 0 ? Math.round((loss / u) * 100 * 1000) / 1000 : null;
+      const steps = (r.chain ?? []).map((c) => num(c.loss_pct)).filter((x) => x > 0);
+      const allowed = steps.length ? compoundedLoss(steps) : r.allowed_loss_pct == null ? null : num(r.allowed_loss_pct);
+      return {
+        id: r.id,
+        code: r.code,
+        process_name: one(r.process)?.name ?? null,
+        chain: chainOf(r),
+        vendor_name: one(r.vendor)?.name ?? null,
+        re_nos: reNosOf(r, reNo),
+        sent_kg: s,
+        used_kg: u,
+        received_kg: rec,
+        at_vendor_kg: r3(Math.max(0, s - u)),
+        loss_kg: loss,
+        loss_pct: lossPct,
+        allowed_pct: allowed,
+        over: lossPct != null && allowed != null && lossPct > allowed + 0.0005,
+        billed: Math.round((billed.get(r.id) ?? 0) * 100) / 100,
+        status: r.status,
+      };
+    });
+}
+
+/** The DCs of processing deliveries still waiting for fabric back — the GRN's "receive" list. */
+export async function listProcessingDcsToReceive(): Promise<{ id: string; code: string | null; status: string; order_code: string | null; vendor_name: string | null; process_name: string | null; dc_date: string | null }[]> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("delivery_challans")
+    .select("id, code, status, dc_date, po:process_orders!process_order_id(code, process_id, process_type, process:processes!process_id(name), vendor:master_vendors!vendor_id(name))")
+    .eq("dc_kind", "process")
+    .in("status", ["issued", "partially_returned"])
+    .order("dc_date", { ascending: false });
+  if (error) throw new Error(`Could not read the DCs: ${error.message}`);
+  type D = { id: string; code: string | null; status: string; dc_date: string | null; po: { code: string | null; process_id: string | null; process_type: string; process: { name: string } | { name: string }[] | null; vendor: { name: string } | { name: string }[] | null } | { code: string | null; process_id: string | null; process_type: string; process: unknown; vendor: unknown }[] | null };
+  return ((data ?? []) as unknown as D[])
+    .map((d) => ({ d, po: one(d.po as never) as { code: string | null; process_id: string | null; process_type: string; process: { name: string } | { name: string }[] | null; vendor: { name: string } | { name: string }[] | null } | null }))
+    .filter(({ po }) => !!po && !!po.process_id && po.process_type !== "knitting")
+    .map(({ d, po }) => ({
+      id: d.id,
+      code: d.code,
+      status: d.status,
+      dc_date: d.dc_date,
+      order_code: po!.code,
+      vendor_name: one(po!.vendor)?.name ?? null,
+      process_name: one(po!.process)?.name ?? null,
+    }));
+}
+
+/** Fabric receipts posted against processing deliveries, newest first. */
+export async function listProcessingReceipts(): Promise<{ id: string; code: string | null; receipt_date: string | null; dc_code: string | null; order_code: string | null; vendor_name: string | null; process_name: string | null; received_kg: number; loss_kg: number; created_at: string; created_by: string | null }[]> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("dc_receipts")
+    .select(
+      "id, code, receipt_date, created_at, created_by, dc:delivery_challans!delivery_challan_id(code), " +
+        "po:process_orders!process_order_id(code, process_id, process_type, process:processes!process_id(name), vendor:master_vendors!vendor_id(name)), " +
+        "lines:dc_receipt_lines(received_qty, loss_qty)",
+    )
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(`Could not read the receipts: ${error.message}`);
+  type R = {
+    id: string; code: string | null; receipt_date: string | null; created_at: string; created_by: string | null;
+    dc: { code: string | null } | { code: string | null }[] | null;
+    po: { code: string | null; process_id: string | null; process_type: string; process: { name: string } | { name: string }[] | null; vendor: { name: string } | { name: string }[] | null } | null;
+    lines: { received_qty: number | string; loss_qty: number | string | null }[] | null;
+  };
+  const rows = ((data ?? []) as unknown as R[])
+    .map((r) => ({ r, po: one(r.po as never) as R["po"] }))
+    .filter(({ po }) => !!po && !!po.process_id && po.process_type !== "knitting")
+    .map(({ r, po }) => ({
+      id: r.id,
+      code: r.code,
+      receipt_date: r.receipt_date,
+      dc_code: one(r.dc)?.code ?? null,
+      order_code: po!.code,
+      vendor_name: one(po!.vendor)?.name ?? null,
+      process_name: one(po!.process)?.name ?? null,
+      received_kg: r3((r.lines ?? []).reduce((t, l) => t + num(l.received_qty), 0)),
+      loss_kg: r3((r.lines ?? []).reduce((t, l) => t + num(l.loss_qty), 0)),
+      created_at: r.created_at,
+      created_by: r.created_by,
+    }));
+  return withCreators(rows);
+}
