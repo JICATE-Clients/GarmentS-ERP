@@ -47,8 +47,20 @@ export function permissionAllows(
   if (facts.moduleMode.has(key)) return true; // some role grants it module-wide
   // Only screen-mode roles grant it. Narrow on this module's own screens only.
   if (!screen || screen.module !== module) return true;
+  if (action === "view" && OPEN_VIEW_SCREENS.has(screen.key)) return true;
   return facts.screenGrants.has(screenGrantKey(screen.key, action));
 }
+
+/**
+ * Screens EVERY login of their module may VIEW, whatever screens they were
+ * given (user 2026-11-17: "whatever should show to employees should show,
+ * whatever should not means should not"). The company Calendar is the
+ * holidays and week offs — the same for everyone, nothing about anyone — so a
+ * staff member on self-service (Leave / Permission / My Profile only) sees it.
+ * VIEW only: marking a holiday still needs the screen's Edit, and a person
+ * blocked from the screen (0840, checked before this) stays blocked.
+ */
+export const OPEN_VIEW_SCREENS: ReadonlySet<string> = new Set(["/hr/time-off/calendar"]);
 
 // ---------------------------------------------------------------------------
 // The editable tree

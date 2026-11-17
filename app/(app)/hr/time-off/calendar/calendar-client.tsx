@@ -127,6 +127,9 @@ export function CalendarGrid({
           const date = c.date;
           const h = holidayOn(date);
           const sunday = i % 7 === 6;
+          // SUNDAY WINS (user 2026-11-16): a holiday on a Sunday is still WO —
+          // the same answer Attendance Correction counts. Its name still shows.
+          const hl = !!h && !sunday;
           return (
             <div
               key={date}
@@ -142,33 +145,33 @@ export function CalendarGrid({
               }}
               className={cn(
                 "min-h-12 min-w-0 border-b border-r border-border p-1 md:min-h-24 md:p-1.5",
-                sunday && !h && "bg-success/10",
-                h && "bg-danger/10",
+                sunday && "bg-success/10",
+                hl && "bg-danger/10",
                 canEdit && "cursor-pointer hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-primary",
                 date === today && "ring-2 ring-inset ring-primary/40",
               )}
             >
               <div className="flex items-baseline justify-between gap-1">
-                <span className={cn("text-xs font-semibold tabular-nums", date === today && "text-primary", h && "text-danger")}>
+                <span className={cn("text-xs font-semibold tabular-nums", date === today && "text-primary", hl && "text-danger")}>
                   {Number(date.slice(8))}
                 </span>
                 {h && (
-                  <span className="hidden truncate text-[10px] font-semibold text-danger md:inline" title={h.name}>
+                  <span className={cn("hidden truncate text-[10px] font-semibold md:inline", hl ? "text-danger" : "text-success")} title={h.name}>
                     {h.name}
                   </span>
                 )}
               </div>
-              {!h && sunday && (
+              {sunday && (
                 <span className="mt-1 inline-block rounded bg-success/15 px-1 text-[10px] font-bold text-success md:text-xs">WO</span>
               )}
-              {h && <span className="mt-1 inline-block rounded bg-danger/15 px-1 text-[10px] font-bold text-danger md:text-xs">HL</span>}
+              {hl && <span className="mt-1 inline-block rounded bg-danger/15 px-1 text-[10px] font-bold text-danger md:text-xs">HL</span>}
             </div>
           );
         })}
       </div>
       <p className="text-xs text-muted-foreground">
         <span className="mr-1 inline-block size-2.5 rounded-sm bg-danger/30 align-middle" /> HL holiday (paid)
-        <span className="ml-3 mr-1 inline-block size-2.5 rounded-sm bg-success/30 align-middle" /> WO week off (Sunday)
+        <span className="ml-3 mr-1 inline-block size-2.5 rounded-sm bg-success/30 align-middle" /> WO week off (Sunday — a holiday on a Sunday stays WO)
         {canEdit && " · Click a day to mark it a holiday, or to change or remove one."}
       </p>
 
