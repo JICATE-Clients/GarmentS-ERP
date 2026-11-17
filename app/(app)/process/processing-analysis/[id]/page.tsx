@@ -53,7 +53,7 @@ export default async function ProcessingAnalysisSheetPage({ params }: { params: 
             {d.dc_date ? <span className="ml-1 text-xs text-muted-foreground">{fmtDate(d.dc_date)}</span> : null}
           </Link>
         ))}
-        <Link href={`/stores/process-orders/${sheet.id}`} className="rounded-control border border-border px-3 py-1.5 font-medium text-primary hover:bg-muted">
+        <Link href={`/process/processing-delivery/${sheet.id}`} className="rounded-control border border-border px-3 py-1.5 font-medium text-primary hover:bg-muted">
           Open the delivery
         </Link>
       </nav>

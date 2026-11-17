@@ -394,7 +394,11 @@ export type ProcessingSheet = {
   id: string;
   code: string | null;
   order_date: string | null;
+  expected_date: string | null;
   status: string;
+  /** 0863 — the MD's answer on rates above the RE budget: null / pending / approved / rejected. */
+  rate_approval: string | null;
+  rate_approval_note: string | null;
   vendor_name: string | null;
   unit: string | null;
   process_name: string | null;
@@ -440,7 +444,7 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
   const { data: o, error } = await s
     .from("process_orders")
     .select(
-      "id, code, order_date, status, allowed_loss_pct, gst_rate_pct, process_id, " +
+      "id, code, order_date, expected_date, status, rate_approval, rate_approval_note, allowed_loss_pct, gst_rate_pct, process_id, " +
         "vendor:master_vendors!vendor_id(name), location:locations!location_id(name), process:processes!process_id(name), " +
         "chain:process_order_chain_steps(sno, loss_pct, process:processes!process_id(name)), " +
         "lines:process_order_lines(id, description, color_name, shade_group, target_gsm, target_dia, program_kg, rate, sort_order, so:sales_orders!sales_order_id(order_number))",
@@ -452,7 +456,8 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
   type N = { name: string | null } | { name: string | null }[] | null;
   const nm = (x: N) => one(x)?.name ?? null;
   const row = o as unknown as {
-    id: string; code: string | null; order_date: string | null; status: string; allowed_loss_pct: number | string | null; gst_rate_pct: number | string | null; process_id: string | null;
+    id: string; code: string | null; order_date: string | null; expected_date: string | null; status: string; rate_approval: string | null; rate_approval_note: string | null;
+    allowed_loss_pct: number | string | null; gst_rate_pct: number | string | null; process_id: string | null;
     vendor: N; location: N; process: N;
     chain: { sno: number; loss_pct: number | string; process: N }[] | null;
     lines: { id: string; description: string | null; color_name: string | null; shade_group: string | null; target_gsm: number | string | null; target_dia: string | null; program_kg: number | string | null; rate: number | string; sort_order: number; so: { order_number: string | null } | { order_number: string | null }[] | null }[] | null;
@@ -518,7 +523,10 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
     id: row.id,
     code: row.code,
     order_date: row.order_date,
+    expected_date: row.expected_date,
     status: row.status,
+    rate_approval: row.rate_approval,
+    rate_approval_note: row.rate_approval_note,
     vendor_name: nm(row.vendor),
     unit: nm(row.location),
     process_name: nm(row.process),

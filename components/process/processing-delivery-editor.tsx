@@ -318,7 +318,7 @@ export function ProcessingDeliveryEditor({
       else if (res.dcError) toastError(res.dcError);
       else success(deliverNow ? `${res.code ?? "Delivery"} dispatched — the Job Work DC is out` : `${res.code ?? "Delivery"} saved as draft`);
       setLines({});
-      router.push(`/stores/process-orders/${res.id}`);
+      router.push(`/process/processing-delivery/${res.id}`);
     });
   }
 

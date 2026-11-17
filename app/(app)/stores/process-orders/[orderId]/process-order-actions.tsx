@@ -50,6 +50,7 @@ export function ProcessOrderActions({
       if (!result.ok) toastError(result.error);
       else if (result.sentToMd) success("A Net Rate is above the RE budget — sent to the MD for approval. Issue again once approved.");
       else success("Process order issued.");
+      router.refresh();
     });
   }
 
@@ -80,6 +81,7 @@ export function ProcessOrderActions({
       const result = await cancelProcessOrder(orderId);
       if (result.ok) success("Process order cancelled.");
       else toastError(result.error);
+      router.refresh();
     });
   }
 

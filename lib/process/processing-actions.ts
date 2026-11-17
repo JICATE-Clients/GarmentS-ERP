@@ -20,7 +20,11 @@ function revalidateProcessing(id?: string) {
   revalidatePath("/process/processing-receipts");
   revalidatePath("/process/processing-analysis");
   revalidatePath("/purchase/dc");
-  if (id) revalidatePath(`/stores/process-orders/${id}`);
+  if (id) {
+    revalidatePath(`/stores/process-orders/${id}`);
+    revalidatePath(`/process/processing-delivery/${id}`);
+    revalidatePath(`/process/processing-analysis/${id}`);
+  }
 }
 
 /** The screen's read for picked REs + process: what each RE needs processed, and the stock it may draw. */
