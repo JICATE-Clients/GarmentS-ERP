@@ -1737,14 +1737,22 @@ function tagged(c: ConversationSummary, activeId: string | null | undefined): bo
 }
 
 /**
- * Channels that mention you first (latest activity first among them), then
- * every other channel in the order it already had — a plain message never
- * reorders the list.
+ * Pinned channels first (as they came), then channels that mention you
+ * (latest activity first among them), then every other channel A to Z.
+ *
+ * A TO Z, NOT NEWEST FIRST (user 2026-11-17, artifact "Pulse Channel Order"):
+ * the rest used to keep the server's newest-message-first order, so a plain
+ * message still pushed its channel to the top. Only an @mention moves one now.
  */
 function liftMentioned(list: ConversationSummary[], activeId: string | null | undefined): ConversationSummary[] {
   const time = (c: ConversationSummary) => (c.last_message_at ? Date.parse(c.last_message_at) : 0);
-  const up = list.filter((c) => tagged(c, activeId)).sort((a, b) => time(b) - time(a));
-  return up.length === 0 ? list : [...up, ...list.filter((c) => !tagged(c, activeId))];
+  const pinned = list.filter((c) => c.pinned);
+  const loose = list.filter((c) => !c.pinned);
+  const up = loose.filter((c) => tagged(c, activeId)).sort((a, b) => time(b) - time(a));
+  const rest = loose
+    .filter((c) => !tagged(c, activeId))
+    .sort((a, b) => a.title.replace(/^#/, "").localeCompare(b.title.replace(/^#/, ""), undefined, { sensitivity: "base", numeric: true }));
+  return [...pinned, ...up, ...rest];
 }
 
 function Row({
