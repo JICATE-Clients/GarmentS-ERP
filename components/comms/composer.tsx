@@ -786,6 +786,11 @@ export function Composer({
           </div>
         )}
         {/* caps-input: exempt -- a chat message is prose, not a stored value (lib/comms/types.ts) */}
+        {/* 16px ON A PHONE (user 2026-11-18, iPhone screenshots: the Send button
+            "visible aagala"). iOS zooms the page in when a box under 16px takes
+            focus, and the zoomed page pushed Send off the right edge. The rule
+            every field already follows (globals.css, "Form controls change at
+            md+ only"); this box is a contenteditable, so it never inherited it. */}
         {/* The live-formatting box (Tiptap). The ProseMirror area inside takes
             the keys; this wrapper only draws the pill / the plain box. */}
         <EditorContent
@@ -793,8 +798,8 @@ export function Composer({
           onClick={() => editor?.commands.focus()}
           className={
             chat
-              ? "order-3 max-h-32 min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[84px] text-sm focus-within:border-primary focus-within:bg-surface dark:bg-surface-muted max-md:max-h-28"
-              : "max-h-48 min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-sm max-md:max-h-28"
+              ? "order-3 max-h-32 min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[84px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-28"
+              : "max-h-48 min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-28 md:text-sm"
           }
         />
         <div className={cn(chat ? "contents" : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1")}>
