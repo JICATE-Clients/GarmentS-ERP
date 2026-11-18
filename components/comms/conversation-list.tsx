@@ -1644,10 +1644,14 @@ function Shortcut({
     // icon in the 20px column, full word, count at the right — never cut.
     // COMPACT ON A PHONE TOO (user 2026-11-14, screenshot 123339: "compacted"):
     // the three tall cards became one-line chips — icon, word, badge — 36px high.
-    "flex h-[30px] w-full items-center gap-1.5 rounded-lg border px-2 text-left text-[13px] transition-colors md:gap-2.5 md:rounded-md md:border-0 md:text-[15px] max-md:h-9 max-md:gap-1.5 max-md:px-2.5 max-md:text-[14px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    // NO BOX ON A LAPTOP, WHITE ONLY ON HOVER (user 2026-11-18, laptop
+    // screenshot: "white background remove, mouse hover panna thaan white").
+    // The phone chip's border and fill are written max-md: only, so on a
+    // laptop there is nothing for an md: override to lose against.
+    "flex h-[30px] w-full items-center gap-1.5 rounded-md px-2 text-left text-[13px] transition-colors md:gap-2.5 md:text-[15px] max-md:h-9 max-md:gap-1.5 max-md:rounded-lg max-md:border max-md:px-2.5 max-md:text-[14px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
     on
-      ? "border-primary bg-primary-soft font-bold max-md:text-primary md:bg-primary md:text-primary-foreground"
-      : "border-border bg-surface text-foreground hover:bg-surface-muted md:bg-transparent",
+      ? "font-bold max-md:border-primary max-md:bg-primary-soft max-md:text-primary md:bg-primary md:text-primary-foreground"
+      : "bg-transparent text-foreground max-md:border-border max-md:bg-surface max-md:hover:bg-surface-muted md:hover:bg-white dark:md:hover:bg-surface-muted",
   );
   const body = (
     <>
