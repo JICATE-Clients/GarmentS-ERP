@@ -12,6 +12,7 @@ import { ConversationList } from "./conversation-list";
 import { NewChatPanel, type NewChatMode } from "./new-chat-panel";
 import { NewConversationSheet } from "./new-conversation-sheet";
 import { PhotosProvider } from "./person-photo";
+import { READ_SYNC_EVENT } from "./read-sync";
 import type { MyFavorite } from "@/lib/favorites/service";
 
 /**
@@ -124,10 +125,14 @@ export function CommsShell({
       if (document.visibilityState === "visible") refresh();
     };
     window.addEventListener("online", refresh);
+    // 0871: a chat read (or marked unread) on ANOTHER device of this person —
+    // the list's counts and the Pulse badge follow (components/comms/read-sync.tsx).
+    window.addEventListener(READ_SYNC_EVENT, refresh);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("online", refresh);
+      window.removeEventListener(READ_SYNC_EVENT, refresh);
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };

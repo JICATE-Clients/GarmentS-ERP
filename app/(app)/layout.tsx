@@ -20,6 +20,7 @@ import { getMyStaffPhotoUrl } from "@/lib/hr/my-profile";
 import { getMyShownKeys } from "@/lib/favorites/service";
 import { FavoritesProvider } from "@/components/favorites/favorites-provider";
 import { PresenceProvider } from "@/components/comms/presence";
+import { CommsReadSync } from "@/components/comms/read-sync";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const user = await requireUser();
@@ -57,6 +58,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     <PermissionProvider user={user}>
       {/* Who is online (user 2026-11-12): any open ERP screen counts, not only Pulse. */}
       <PresenceProvider userId={user.id}>
+      {/* 0871: a chat read on another device of this person clears here too. */}
+      <CommsReadSync userId={user.id} />
       <FavoritesProvider initial={favoriteKeys}>
       <LocationProvider value={{ current: location, allowed, source }}>
         <SearchProvider>
