@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { isNoStaffMatch } from "@/lib/hr/no-staff-match";
 
 /**
  * WHO RAISED AN ALERT (0814, user 2026-11-06: "make it customised — their
@@ -49,13 +50,15 @@ export async function resolveActor(userId: string | null | undefined): Promise<N
 
     type StaffFace = { name: string | null; photo_url: string | null };
     let staff: StaffFace | null = null;
-    if (email) {
+    // A login matched to someone else's Staff row wears initials (lib/hr/no-staff-match.ts).
+    const skip = isNoStaffMatch(prof?.full_name);
+    if (email && !skip) {
       // `ilike` for the case-fold, wildcards ESCAPED (an email may hold `_`).
       const exact = email.replace(/[\\%_]/g, (c) => `\\${c}`);
       const { data } = await admin.from("staff").select("name, photo_url").ilike("email", exact).limit(1).maybeSingle();
       staff = (data as StaffFace | null) ?? null;
     }
-    if (!staff && code) {
+    if (!staff && code && !skip) {
       const { data } = await admin.from("staff").select("name, photo_url").eq("code", code).limit(1).maybeSingle();
       staff = (data as StaffFace | null) ?? null;
     }
