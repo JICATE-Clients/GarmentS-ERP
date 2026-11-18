@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { isNoStaffMatch } from "@/lib/hr/no-staff-match";
 
 /**
  * HR PHOTOS IN PULSE (user 2026-11-03: "fetch HR module profile image to Pulse").
@@ -41,15 +42,6 @@ const PAGE = 1000;
 type StaffRow = { code: string | null; email: string | null; photo_url: string | null };
 type ProfileRow = { id: string; email: string | null; employee_code: string | null; full_name: string | null };
 
-/**
- * LOGINS THAT NEVER TAKE AN HR PHOTO IN PULSE (user 2026-11-13, artifact "Sripriya
- * Without Photo", option B). The email / code rule above matched these logins to a
- * Staff record that is someone else's, so Pulse showed the wrong face. Listed by the
- * login's full name, case-folded; they show their initials instead. A per-person
- * stop-gap: the general cure is a safer match rule (option A, not applied).
- */
-const NO_HR_PHOTO = new Set(["SRIPRIYA JICATE"]);
-
 async function readAll<T>(read: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += PAGE) {
@@ -82,7 +74,8 @@ export const getUserPhotos = cache(async (): Promise<Record<string, string>> => 
 
     const out: Record<string, string> = {};
     for (const p of profiles) {
-      if (NO_HR_PHOTO.has((p.full_name ?? "").trim().replace(/\s+/g, " ").toUpperCase())) continue;
+      // Logins matched to someone else's Staff row show initials (lib/hr/no-staff-match.ts).
+      if (isNoStaffMatch(p.full_name)) continue;
       const email = p.email?.trim().toLowerCase();
       const code = p.employee_code?.trim();
       const row = (email && byEmail.get(email)) || (code && byCode.get(code)) || null;

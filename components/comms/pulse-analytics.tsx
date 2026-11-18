@@ -87,7 +87,10 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
 
       {/* THE COLOUR BAND */}
       <div className="bg-[linear-gradient(120deg,var(--band-a),var(--band-b))] text-white">
-        <div className="mx-auto flex max-w-[1240px] flex-wrap items-end justify-between gap-3 px-4 pb-[70px] pt-5">
+        {/* FULL WIDTH (user 2026-11-18, artifact "Pulse Analytics Width", option B):
+            no 1240px cap. The band keeps px-4 so its title and filters do not
+            sit on the pane's edge; the cards below run edge to edge. */}
+        <div className="flex flex-wrap items-end justify-between gap-3 px-4 pb-[70px] pt-5">
           <div>
             <p className="text-xs text-white/80">
               <Link href="/comms" className="hover:underline">
@@ -128,7 +131,8 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
         </div>
       </div>
 
-      <div className="mx-auto max-w-[1240px] px-4">
+      {/* Option B: no side space at all — the cards reach both edges of the pane. */}
+      <div>
         {/* SIX CARDS over the band */}
         <section aria-label="Summary" className="-mt-[50px] grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
           <Kpi icon={MessageCircle} hue="blue" label="Messages sent" value={fmtN(cur.messages)} change={pctChange(cur.messages, prev.messages)} vs={vs} spark={daily.map(total)} />
