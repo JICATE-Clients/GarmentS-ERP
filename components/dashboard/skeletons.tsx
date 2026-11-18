@@ -1,7 +1,7 @@
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { GLASS } from "./glass";
+import { TILE } from "./tile";
 
 /**
  * Loading shapes for each dashboard section.
@@ -16,7 +16,7 @@ import { GLASS } from "./glass";
  */
 
 function Tile({ className }: { className?: string }) {
-  return <Card className={cn(GLASS, className)} />;
+  return <Card className={cn(TILE, className)} />;
 }
 
 export function KpiRowSkeleton() {
@@ -77,7 +77,7 @@ export function ActivitySkeleton() {
 /** The right column's calendar: month grid, legend and the day's list. */
 export function CalendarSkeleton() {
   return (
-    <Card className={cn(GLASS, "p-4")}>
+    <Card className={cn(TILE, "p-4")}>
       <Skeleton className="h-4 w-24" />
       <Skeleton className="mt-3 h-14 w-full" />
       <Skeleton className="mt-3 h-3 w-1/2" />

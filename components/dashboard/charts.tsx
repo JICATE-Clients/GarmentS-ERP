@@ -3,7 +3,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import type { DashboardTone, TrendPoint } from "@/lib/dashboard/types";
 import { toneBg, toneVar } from "./tone";
-import { GLASS } from "./glass";
+import { TILE } from "./tile";
 import { CardTitle } from "./card-title";
 
 /**
@@ -69,7 +69,7 @@ export function ChartFrame({
   footer?: ReactNode;
 }) {
   return (
-    <Card className={cn(GLASS, "flex min-w-0 flex-col", className)}>
+    <Card className={cn(TILE, "flex min-w-0 flex-col", className)}>
       <CardHeader className="items-center border-[var(--glass-edge)]">
         <CardTitle title={title} subtitle={subtitle} icon={icon} tone={tone} />
         {aside}

@@ -15,7 +15,7 @@ import {
 } from "@/lib/dashboard/types";
 import { AutoRefresh } from "./auto-refresh";
 import { CustomRangeForm } from "./custom-range-form";
-import { GLASS } from "./glass";
+import { TILE } from "./tile";
 
 /** Query values a link must carry so it changes ONE thing — see RangeTabs. */
 export type Carry = Record<string, string | undefined>;
@@ -163,7 +163,7 @@ export function DashboardToolbar({
   );
 
   return (
-    <Card className={cn(GLASS, "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5")}>
+    <Card className={cn(TILE, "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5")}>
       {label && <span className="pr-1 text-xs font-bold uppercase tracking-[0.08em] text-heading">{label}</span>}
       <RangeTabs current={filters.range} carry={carry} />
       {custom && <CustomRangeForm from={filters.from} to={filters.to} hidden={hidden} />}

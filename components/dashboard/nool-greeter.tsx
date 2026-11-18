@@ -308,7 +308,11 @@ export function NoolGreeter({
   });
 
   return (
-    <section ref={cardRef} aria-label="Your day" className={cn("relative isolate overflow-hidden rounded-2xl border border-border bg-surface px-4 py-2 shadow-[0_12px_32px_-22px_rgba(4,147,219,0.45)]", compact && "flex items-center px-3 py-1.5")}>
+    <section ref={cardRef} aria-label="Your day" className={cn(
+      "relative isolate overflow-hidden rounded-2xl border border-border bg-surface px-4 py-2 shadow-[0_12px_32px_-22px_rgba(4,147,219,0.45)]",
+      // THE DESKTOP BENTO (user 2026-11-18): a plain tile like its neighbours, no edge, no glow.
+      compact && "flex items-center rounded-[20px] border-0 px-3 py-1.5 shadow-none",
+    )}>
       <style href="nool-greeter" precedence="medium">{NOOL_CSS}</style>
       <canvas ref={sparkRef} aria-hidden className="pointer-events-none absolute inset-0 z-[2] size-full" />
 
@@ -332,6 +336,8 @@ export function NoolGreeter({
           className={cn(
             "relative mt-1 min-w-0 max-w-[36rem] flex-1 self-start rounded-2xl border border-border bg-surface px-3.5 pb-2 pt-1.5 shadow-[0_10px_24px_-16px_rgba(4,147,219,0.55)]",
             "before:absolute before:-left-[7px] before:top-4 before:size-3 before:rotate-45 before:border-b before:border-l before:border-border before:bg-surface before:content-['']",
+            // On the bento the bubble is a soft fill, not a second card inside the card (4250).
+            compact && "border-0 bg-surface-muted shadow-none before:border-0 before:bg-surface-muted",
             bubble ? "ng-pop" : "invisible",
           )}
         >

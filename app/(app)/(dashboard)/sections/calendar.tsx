@@ -5,7 +5,7 @@ import { SEG_IDLE, SEG_ITEM, SEG_LIT, SEG_TRACK } from "@/components/ui/segmente
 import { Tooltip } from "@/components/ui/tooltip";
 import { CardTitle } from "@/components/dashboard/card-title";
 import { WeekGlance } from "@/components/dashboard/week-glance";
-import { GLASS } from "@/components/dashboard/glass";
+import { TILE } from "@/components/dashboard/tile";
 import { dashHref, type Carry } from "@/components/dashboard/hero";
 import { addDays } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
@@ -57,7 +57,7 @@ export async function CalendarSection({
   const thisWeek = days.includes(t);
 
   return (
-    <Card className={cn(GLASS, "flex min-w-0 flex-col gap-2 overflow-hidden px-4 pb-3 pt-2.5")}>
+    <Card className={cn(TILE, "flex min-w-0 flex-col gap-2 overflow-hidden px-4 pb-3 pt-2.5")}>
       {/* ONE HEADER LINE (user 2026-11-03, screenshot 141715: "This week / 2 Nov – 8 Nov, fix
           this section"). The title and its dates each wrapped onto two lines because the
           Mine/Team switch and both arrows shared the row. Now the arrows sit either side of
