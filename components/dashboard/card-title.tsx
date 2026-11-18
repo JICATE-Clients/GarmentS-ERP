@@ -32,8 +32,9 @@ export function CardTitle({
         // THE GRADIENT WELL (option A "Glass", user 2026-11-03): the card's colour lives here,
         // a white glyph on its tone's gradient — never a rail down the card's edge (10-29).
         <span
-          className="grid size-8 shrink-0 place-items-center rounded-[10px] text-white shadow-[0_6px_14px_-8px_var(--well-glow),inset_0_1px_0_rgba(255,255,255,0.35)]"
-          style={{ background: toneGrad(tone), ["--well-glow" as string]: tone === "muted" ? "transparent" : `var(--${tone})` }}
+          // No glow under the well since the bento (user 2026-11-18): a shadow is a second edge.
+          className="grid size-8 shrink-0 place-items-center rounded-[10px] text-white"
+          style={{ background: toneGrad(tone) }}
           aria-hidden
         >
           <Icon name={icon} className="size-4" />

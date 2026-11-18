@@ -8,12 +8,14 @@ import { fmtDate } from "@/lib/format";
  * Every rule here is also a rule in SQL; these only let the screen say it first.
  */
 
-export const REQUEST_CATEGORIES = ["leave", "short_time_off", "compensatory_off"] as const;
+export const REQUEST_CATEGORIES = ["leave", "short_time_off", "compensatory_off", "regularisation"] as const;
 export type RequestCategory = (typeof REQUEST_CATEGORIES)[number];
 export const CATEGORY_LABELS: Record<RequestCategory, string> = {
   leave: "Leave",
   short_time_off: "Permission (hours)",
   compensatory_off: "Compensatory Off",
+  // A late / early / missing punch explained after the day (0852).
+  regularisation: "Regularise",
 };
 
 export const DAY_PARTS = ["full", "first_half", "second_half", "hourly"] as const;

@@ -322,9 +322,15 @@
   --glass-disc: rgba(255, 255, 255, 0.7);
   --glass-disc-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 8px 24px -12px rgba(11, 111, 179, 0.35);
   --glass-track: rgba(22, 32, 43, 0.07);
+
+  /* THE HOME BENTO (user 2026-11-18): the ground the tiles sit on, and the one dark tile. */
+  --dash-canvas: #eef1f5;
+  --dash-deep: #0b3a5a;
 }
 
 .dark {
+  --dash-canvas: #0d1117;
+  --dash-deep: #0c3a58;
   /* The soft blue header at night: the same hue as a deep tint, pale ink. */
   --table-head-bg: #1a2c3b;
   --table-head-fg: #c3dcee;
@@ -3525,4 +3531,16 @@ table td.text-muted-foreground {
 }
 [data-comms-frame] :is(.font-bold, .font-extrabold) {
   font-weight: 700;
+}
+
+/* HOME BENTO, SCOPED (user 2026-11-18, screenshot 4250: "much boxed boxed"). Inside the
+   dashboard only: every card edge and every rule inside a card (header / footer lines, all
+   drawn in --glass-edge) goes transparent, so the tile's ground and the gap separate things
+   instead of lines. Scoped because the budget ring, BvA and the cost sheet keep their glass.
+   A tile's tint carries its pills' contrast: a chip on a tinted tile sits on white. */
+[data-dash="bento"] {
+  --glass: var(--surface);
+  --glass-row: var(--surface-muted);
+  --glass-edge: transparent;
+  --glass-shadow: none;
 }

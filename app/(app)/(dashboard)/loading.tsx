@@ -7,7 +7,6 @@ import {
   KpiRowSkeleton,
   MiniStripSkeleton,
 } from "@/components/dashboard/skeletons";
-import { GlassBackdrop } from "@/components/dashboard/glass";
 
 /**
  * Scoped to the (dashboard) route group on purpose.
@@ -28,16 +27,15 @@ import { GlassBackdrop } from "@/components/dashboard/glass";
  */
 export default function DashboardLoading() {
   return (
-    <div className="relative isolate mx-auto max-w-[1440px] space-y-4">
-      <GlassBackdrop />
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        <div className="min-w-0 space-y-4 xl:col-span-8">
+    <div data-dash="bento" className="mx-auto max-w-[1440px] space-y-3 rounded-[24px] bg-[var(--dash-canvas)] p-3">
+      <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
+        <div className="min-w-0 space-y-3 xl:col-span-8">
           <HeroSkeleton />
           <KpiRowSkeleton />
           <MiniStripSkeleton />
           <ChartRowSkeleton />
         </div>
-        <div className="min-w-0 space-y-4 xl:col-span-4">
+        <div className="min-w-0 space-y-3 xl:col-span-4">
           <ApprovalsSkeleton />
           <CalendarSkeleton />
           <ActivitySkeleton />

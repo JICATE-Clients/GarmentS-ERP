@@ -7,6 +7,7 @@ import {
   Ship,
   Stamp,
   UserCog,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import { MODULE_HUE } from "@/components/navigation/module-hue";
@@ -46,6 +47,7 @@ const MODULES: Record<ModuleKey, { label: string; railHref: string; icon: Lucide
   admin: { label: "Administration", railHref: "/admin", icon: UserCog },
   resolve: { label: "Help & Repairs", railHref: "/resolve", icon: Headset },
   logistics: { label: "Logistics", railHref: "/logistics", icon: Ship },
+  hr: { label: "HR", railHref: "/hr", icon: Users },
 };
 
 export const NOTIFICATION_MODULE_KEYS = Object.keys(MODULES) as ModuleKey[];

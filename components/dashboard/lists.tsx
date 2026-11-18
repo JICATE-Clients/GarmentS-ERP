@@ -5,7 +5,7 @@ import { fmtAgo } from "@/lib/dashboard/format";
 import type { ActivityItem, DashboardTone } from "@/lib/dashboard/types";
 import { CardTitle } from "./card-title";
 import { toneBg, toneSoft } from "./tone";
-import { GLASS } from "./glass";
+import { TILE } from "./tile";
 
 /**
  * Recent activity, one row per KIND of event (user 2026-10-29: five lines that
@@ -99,7 +99,7 @@ export function PanelCard({
   className?: string;
 }) {
   return (
-    <Card className={cn(GLASS, "flex min-w-0 flex-col overflow-hidden", className)}>
+    <Card className={cn(TILE, "flex min-w-0 flex-col overflow-hidden", className)}>
       <div className="flex items-center justify-between gap-2 border-b border-[var(--glass-edge)] px-4 py-3">
         <CardTitle title={title} subtitle={subtitle} icon={icon} tone={tone} />
         {aside}

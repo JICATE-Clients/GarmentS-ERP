@@ -160,9 +160,10 @@ export async function issueKnittingOrder(id: string): Promise<{ ok: true; sentTo
   if (reqErr) return { ok: false, error: reqErr.message };
   if (needsMd) {
     const { data: lines } = await s.rpc("knitting_rate_lines", { p_order_id: id });
-    const over = ((lines ?? []) as { fabric_name: string | null; rate_per_kg: number; budget_rate: number | null; over_budget: boolean }[])
+    // 0857: the MD is shown the NET rate (basic + GST) — the figure the budget is compared with.
+    const over = ((lines ?? []) as { fabric_name: string | null; rate_per_kg: number; net_rate: number; budget_rate: number | null; over_budget: boolean }[])
       .filter((l) => l.over_budget)
-      .map((l) => `${l.fabric_name ?? "Fabric"}: ₹${Number(l.rate_per_kg).toFixed(2)}/kg vs ${l.budget_rate == null ? "no approved budget" : `budget ₹${Number(l.budget_rate).toFixed(2)}/kg`}`);
+      .map((l) => `${l.fabric_name ?? "Fabric"}: net ₹${Number(l.net_rate).toFixed(2)}/kg (basic ₹${Number(l.rate_per_kg).toFixed(2)}) vs ${l.budget_rate == null ? "no approved budget" : `budget ₹${Number(l.budget_rate).toFixed(2)}/kg`}`);
     const started = await startApproval({
       workflowKey: WORKFLOWS.knitting_rate.key,
       subjectTable: WORKFLOWS.knitting_rate.subjectTable,
@@ -181,8 +182,9 @@ export async function issueKnittingOrder(id: string): Promise<{ ok: true; sentTo
     return { ok: true, sentToMd: true };
   }
 
-  /* BY VENDOR (0845): the knitter uses their own yarn — nothing to send, so the order goes
-     straight to In Knitting, the state a fabric receipt needs. */
+  /* BY VENDOR (0845 → 0857 per yarn): every yarn is the knitter's own — nothing to send, so the
+     order goes straight to In Knitting, the state a fabric receipt needs. `is_by_vendor` is now
+     derived by the save from the yarn lines. */
   const next = row.is_by_vendor ? "in_process" : "issued";
   const { error } = await s.from("process_orders").update({ status: next }).eq("id", id).eq("status", "draft");
   if (error) return { ok: false, error: error.message };
@@ -378,6 +380,25 @@ export async function closeKnittingOrder(orderId: string, reason: string): Promi
 }
 
 /**
+ * REOPEN (user 2026-11-17, 0856) — the close undone: its write-off back at the knitter (stock,
+ * DC shortage, written-off rows), the order to In Process / Partly Received. Receipts stay
+ * posted, so a wrong one can now be deleted and the order received and closed again. Same right
+ * as Close (`stores:edit`); a reason is asked, it is written on the reversal and the audit row.
+ */
+export async function reopenKnittingOrder(orderId: string, reason: string): Promise<{ ok: true } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "You do not have permission to reopen a knitting order" };
+  if (!reason.trim()) return { ok: false, error: "Say why the knitting order is reopened" };
+  const s = await createClient();
+  const { error } = await s.rpc("knitting_order_reopen", { p_order_id: orderId, p_reason: reason.trim() });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "knitting_order.reopened", entityType: "process_order", entityId: orderId, metadata: { reason: reason.trim() } });
+  revalidateKnitting(orderId);
+  revalidatePath("/purchase/dc");
+  revalidatePath("/process/knitting-receipts");
+  return { ok: true };
+}
+
+/**
  * Yarn already at the knitter on another Knitting Order, put on this one — no transport DC
  * (client 2026-11-11, 0833). One database call: the kg comes off the other order's DC lines and
  * a paper DC on this order carries it, so this order's cap, receipts and close work unchanged.
@@ -422,6 +443,7 @@ export async function dispatchKnittingYarn(orderId: string, dcDate: string, send
   for (const x of live) {
     const y = doc.fabrics[x.fabric_index]?.yarns[x.yarn_index];
     if (!y?.process_order_line_id) return { ok: false, error: "A yarn line is not on this order — reload and try again" };
+    if (y.by_vendor) return { ok: false, error: `${y.yarn_name}: the knitter supplies it (By Vendor) — no DC is sent for it` };
     if (!x.store_id) return { ok: false, error: `${y.yarn_name}: pick the store it goes from` };
     lines.push({
       process_order_line_id: y.process_order_line_id,

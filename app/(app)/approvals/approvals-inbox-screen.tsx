@@ -39,6 +39,8 @@ import {
 import { quoteViewOf } from "@/lib/approvals/quote-view";
 import type { OrderApprovalCard as OrderCardData } from "@/lib/approvals/order-approval-cards";
 import type { PoApprovalCard, PoChangeCard } from "@/lib/approvals/po-approval-cards";
+import type { KnitRateCard } from "@/lib/approvals/knitting-rate-cards";
+import { KnitRateSheet } from "@/components/approvals/knit-rate-sheet";
 import { approvePo, declinePo } from "@/lib/purchase/po-actions";
 import { forwardTimeoff, hrNextStage } from "@/lib/hr/timeoff-actions";
 import { ClipboardCheck } from "lucide-react";
@@ -58,6 +60,8 @@ const PAGE_NAME: Record<string, string> = {
   po_rate_amendment: "Rate Amendment Approval",
   po_cancellation: "PO Cancellation Approval",
   hr_fine: "Staff Fine Approval",
+  knitting_rate: "Knitting Rate Approval",
+  process_rate: "Process Rate Approval",
 };
 
 /** A request I raised (0807), with the name of whoever made its latest decision. */
@@ -142,6 +146,7 @@ export function ApprovalsInboxScreen({
   budgets,
   pos = {},
   poChanges = {},
+  knitRates = {},
   verdicts,
   viewToggle,
   allOpen = false,
@@ -176,6 +181,8 @@ export function ApprovalsInboxScreen({
   pos?: Record<string, PoApprovalCard>;
   /** PO rate amendments and PO cancellations (0785), keyed by `subject_id`. */
   poChanges?: Record<string, PoChangeCard>;
+  /** Knitting Orders over budget (0858), keyed by `subject_id` — rates, variance, RE margin. */
+  knitRates?: Record<string, KnitRateCard>;
   /** Keyed by `run_id`, and present ONLY where the server said yes. */
   verdicts: Record<string, CanActVerdict>;
 }) {
@@ -272,6 +279,7 @@ export function ApprovalsInboxScreen({
   const decideCard = decideRow ? budgets[decideRow.subject_id] : undefined;
   const decidePo = decideRow ? pos[decideRow.subject_id] : undefined;
   const decideChange = decideRow ? poChanges[decideRow.subject_id] : undefined;
+  const decideKnit = decideRow ? knitRates[decideRow.subject_id] : undefined;
   const decideRevision = decideCard?.revision ?? null;
 
   const filtered = useMemo(() => {
@@ -311,7 +319,7 @@ export function ApprovalsInboxScreen({
       header: "Document",
       className: "max-w-0 w-full",
       cell: (r) => {
-        const face = faceOf(r, pos[r.subject_id], poChanges[r.subject_id], budgets[r.subject_id], codes[r.subject_id]);
+        const face = faceOf(r, pos[r.subject_id], poChanges[r.subject_id], budgets[r.subject_id], codes[r.subject_id], knitRates[r.subject_id]);
         const fam = FAMILY[familyOf(r.workflow_key)];
         const Icon = fam.icon;
         return (
@@ -622,6 +630,7 @@ export function ApprovalsInboxScreen({
           budgets={budgets}
           pos={pos}
           poChanges={poChanges}
+          knitRates={knitRates}
           codes={codes}
           faces={faces}
           requests={allOpen ? [] : requests}
@@ -655,6 +664,7 @@ export function ApprovalsInboxScreen({
             const page = PAGE_NAME[decideRow.workflow_key] ?? `${workflowLabel(decideRow.workflow_key)} Approval`;
             const no =
               decidePo?.code ??
+              decideKnit?.code ??
               (decideRevision ? `${reOf(decideCard) ?? "Revision"}${decideRevision.revNo ? ` · Rev #${decideRevision.revNo}` : ""}` : null) ??
               reOf(decideCard) ??
               (decideChange ? changeTitle(decideChange) : null) ??
@@ -922,6 +932,31 @@ export function ApprovalsInboxScreen({
                   </p>,
                 );
               }
+            } else if (decideKnit) {
+              /* KNITTING ORDER OVER BUDGET (0858, spec Phase 1): the KO, then per fabric the budget and
+                 requested NET rate and the cost variance, then each RE's margin before and after. */
+              left.push(
+                <SheetIdentity
+                  key="id"
+                  tile={initialsOf(decideKnit.vendor ?? "KO")}
+                  number={decideKnit.code ?? (decideKnit.kind === "process" ? "Process Order" : "Knitting Order")}
+                  sub={[decideKnit.vendor, decideRow.created_by_name ? `from ${decideRow.created_by_name}` : null].filter(Boolean).join(" · ")}
+                  pills={
+                    <>
+                      <StatusPill tone="neutral">{`${decideKnit.lines.length} ${decideKnit.kind === "process" ? "line" : "fabric"}${decideKnit.lines.length === 1 ? "" : "s"}`}</StatusPill>
+                      {statePill("Pending Rate Approval")}
+                    </>
+                  }
+                />,
+                <FactGrid
+                  key="facts"
+                  facts={[
+                    { label: "Raised on", value: fmtDateTime(decideRow.started_at) },
+                    { label: "GST on the KO", value: `${fmtNumber(decideKnit.gstPct)}%` },
+                  ]}
+                />,
+              );
+              mid.push(<KnitRateSheet key="knit" card={decideKnit} />);
             } else if (!decideCard) {
               /* EVERY OTHER WORKFLOW — who asked and when; the trail says where it stands. */
               left.push(

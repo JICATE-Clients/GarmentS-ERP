@@ -81,12 +81,14 @@ import {
  * for whom.
  */
 
-type Mode = "leave" | "permission" | "on_duty";
+type Mode = "leave" | "permission" | "on_duty" | "regularise";
 
 const WORDS: Record<Mode, { noun: string; button: string; title: string; typeLabel: string; pick: string; path: string }> = {
   leave: { noun: "leave", button: "+ Apply Leave", title: "Apply for leave", typeLabel: "Leave Type", pick: "Pick the leave type", path: "/hr/time-off/leave" },
   permission: { noun: "permission", button: "+ Apply Permission", title: "Apply for permission", typeLabel: "Permission Type", pick: "Pick the permission type", path: "/hr/time-off/permission" },
   on_duty: { noun: "on duty", button: "+ Apply On Duty", title: "Apply for on duty", typeLabel: "On Duty Type", pick: "Pick the on duty type", path: "/hr/time-off/on-duty" },
+  // REGULARISE (0852) — a day already worked, late / early / a missing punch, explained after.
+  regularise: { noun: "regularise", button: "+ Regularise", title: "Regularise a day", typeLabel: "Type", pick: "Pick the type", path: "/hr/time-off/regularise" },
 };
 
 type Props = {
@@ -104,6 +106,8 @@ type Props = {
   myBalances?: BalanceRow[];
   /** Each person's working day (Permission only) — From / To stay inside it. */
   workHours?: WorkHours;
+  /** Open the form at once for this date (?date= from a Pending day — Regularise / Permission). */
+  initialDate?: string | null;
 };
 
 type Draft = {
@@ -120,7 +124,7 @@ type Draft = {
 type Closing = { row: TimeoffRequest; mode: "withdraw" | "cancel" | "revoke" };
 type Panel = Awaited<ReturnType<typeof loadTimeoffPanel>> & { id: string };
 
-export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRevoke, myBalances = [], workHours }: Props) {
+export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRevoke, myBalances = [], workHours, initialDate = null }: Props) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
@@ -131,9 +135,13 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
       types.filter(
         (t) =>
           t.is_active &&
-          (mode === "permission"
-            ? t.request_category === "short_time_off"
-            : t.request_category !== "short_time_off" && (mode === "on_duty") === isOnDuty(t.code, t.name)),
+          (mode === "regularise"
+            ? t.request_category === "regularisation"
+            : t.request_category === "regularisation"
+              ? false
+              : mode === "permission"
+                ? t.request_category === "short_time_off"
+                : t.request_category !== "short_time_off" && (mode === "on_duty") === isOnDuty(t.code, t.name)),
       ),
     [types, mode],
   );
@@ -162,8 +170,10 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
   }, [rows, scope, status, t0]);
 
   // ── apply sheet ──
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<Draft>(blank);
+  // From a Pending day's link (?date=): the form starts open on that date.
+  const linked = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : null;
+  const [open, setOpen] = useState(!!linked);
+  const [draft, setDraft] = useState<Draft>(() => (linked ? { ...blank(), start_date: linked, end_date: linked } : blank()));
   const [dirty, setDirty] = useState(false);
   // On Duty only (user 2026-11-14: "in od req give a option to attach a file").
   const [file, setFile] = useState<File | null>(null);
@@ -179,7 +189,6 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
     setOpen(true);
   }
   useCreateIntent(() => openApply());
-
   // The person's live balance, re-read when the person changes.
   const [balances, setBalances] = useState<{ person: string; rows: BalanceRow[] } | null>(null);
   useEffect(() => {
@@ -248,12 +257,14 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
     // Time off is applied in advance (0798; user 2026-11-03: "all the time off
     // things happening in Raagam are beforehand") — the database refuses a
     // past From date too; this says so before Save rather than after.
-    if (draft.start_date < t0) return "Time off is applied in advance — the date cannot be before today";
+    if (mode === "regularise") {
+      if (draft.start_date > t0) return "A regularise is for a day already worked — the date cannot be after today";
+    } else if (draft.start_date < t0) return "Time off is applied in advance — the date cannot be before today";
     if (mode === "permission") {
       if (isPco && coAvail === 0) return "No comp-off hours to use on this date — claim the extra hours on Compensatory Off first";
       if (!draft.start_time || !draft.end_time) return "Enter the From and To time";
       if (draft.end_time <= draft.start_time) return "To must be after From";
-    } else if (!draft.end_date || draft.end_date < draft.start_date) return "The To date cannot be before the From date";
+    } else if (mode !== "regularise" && (!draft.end_date || draft.end_date < draft.start_date)) return "The To date cannot be before the From date";
     if (!draft.reason.trim()) return "The reason is mandatory";
     return null;
   })();
@@ -283,7 +294,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
         person: draft.person,
         leave_type_id: draft.leave_type_id,
         start_date: draft.start_date,
-        end_date: mode === "permission" || isHalf ? draft.start_date : draft.end_date,
+        end_date: mode === "permission" || mode === "regularise" || isHalf ? draft.start_date : draft.end_date,
         day_part: mode === "permission" ? "hourly" : draft.day_part,
         start_time: mode === "permission" ? draft.start_time : null,
         end_time: mode === "permission" ? draft.end_time : null,
@@ -535,6 +546,12 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
                 </Field>
               </div>
             </FieldRow>
+          ) : mode === "regularise" ? (
+            <FieldRow>
+              <Field label="Date" w="code" required>
+                <Input type="date" max={t0} value={draft.start_date} onChange={(e) => set("start_date", e.target.value)} />
+              </Field>
+            </FieldRow>
           ) : (
             <FieldRow>
               {/* From and To share ONE line on a phone (user 2026-11-14: "make from and to
@@ -580,7 +597,13 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
             </FieldRow>
           )}
 
-          {type && mode !== "permission" && (
+          {mode === "regularise" && (
+            <p className="text-xs text-muted-foreground">
+              Explain why the punch was late, early or missing on that day. Once your HOD and HR approve it, the day counts as present. A day left pending when the month closes counts
+              as absent.
+            </p>
+          )}
+          {type && mode !== "permission" && mode !== "regularise" && (
             <p className="text-xs text-muted-foreground">
               {type.request_category === "compensatory_off"
                 ? "Books approved comp-off credits worked before these dates, earliest expiry first."

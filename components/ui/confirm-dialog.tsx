@@ -56,6 +56,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   tone = "danger",
   isPending = false,
+  disabled = false,
   onConfirm,
   onCancel,
 }: {
@@ -69,6 +70,8 @@ export function ConfirmDialog({
   tone?: "danger" | "primary";
   /** Disables Confirm while the action is in flight. */
   isPending?: boolean;
+  /** Disables Confirm without the "…" — a required field in the body is still blank. */
+  disabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -128,7 +131,7 @@ export function ConfirmDialog({
           <Button
             variant={tone === "danger" ? "danger" : "primary"}
             size="md"
-            disabled={isPending}
+            disabled={isPending || disabled}
             onClick={onConfirm}
             className={cn(isPending && "opacity-70")}
           >

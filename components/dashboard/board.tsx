@@ -7,7 +7,7 @@ import { fmtCompactInr } from "@/lib/dashboard/format";
 import { monthLabel } from "@/lib/dashboard/range";
 import type { DashboardTone } from "@/lib/dashboard/types";
 import { ChartEmpty, ChartFrame } from "./charts";
-import { GLASS } from "./glass";
+import { TILE } from "./tile";
 import { CardFooter } from "./card-footer";
 import { toneGrad, toneText } from "./tone";
 
@@ -195,7 +195,7 @@ export function LateAgeing({
   // The moment an order is late it is the full ageing picture again.
   if (late === 0) {
     return (
-      <Card data-all-clear="" className={cn(GLASS, "flex min-w-0 flex-col items-center justify-center gap-2 px-3 py-4 text-center")}>
+      <Card data-all-clear="" className={cn(TILE, "flex min-w-0 flex-col items-center justify-center gap-2 px-3 py-4 text-center")}>
         <span className="grid size-10 place-items-center rounded-full text-lg font-bold text-white shadow-[0_8px_18px_-10px_var(--success)]" style={{ background: toneGrad("success") }} aria-hidden>
           ✓
         </span>
@@ -342,7 +342,7 @@ export function InsightStrip({ items }: { items: Insight[] }) {
   // (screenshot 3859: one "Coming up 0 orders" card) — not worth a row.
   if (items.length < 3) return null;
   return (
-    <Card className={cn(GLASS, "grid grid-cols-2 gap-y-3 p-3.5 md:grid-cols-3 xl:grid-cols-5")}>
+    <Card className={cn(TILE, "grid grid-cols-2 gap-y-3 p-3.5 md:grid-cols-3 xl:grid-cols-5")}>
       {items.map((it, i) => {
         const inner: ReactNode = (
           <>

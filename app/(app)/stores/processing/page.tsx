@@ -1,7 +1,6 @@
-import { GroupHub } from "@/components/shell/group-hub";
+import { redirect } from "next/navigation";
 
-// Sub-module hub — cards and permission come from lib/nav/module-groups.ts,
-// the same registry the sidebar reads.
+// Stores ▸ Processing MOVED to Process ▸ Processing (user 2026-11-17, decision S2).
 export default function Page() {
-  return <GroupHub moduleHref="/stores" slug="processing" />;
+  redirect("/process/processing");
 }

@@ -185,11 +185,22 @@ export function KnittingReceiptPanel({
    * Returned and moved yarn are never loss.
    */
   const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  /* BY VENDOR YARN (0857): a fabric knitted 95 % from our cotton and 5 % from the knitter's own
+     Lycra weighs 5 % more than our yarn could make — so only OUR share of each fabric's kg is set
+     against the yarn we issued. A fabric with no By Vendor yarn counts whole, as before. */
+  const ourShare = (knitFabricId: string) => {
+    const f = doc.fabrics.find((x) => x.id === knitFabricId);
+    if (!f || !f.yarns.some((y) => y.by_vendor)) return 1;
+    return f.yarns.filter((y) => !y.by_vendor).reduce((t, y) => t + y.blend_pct, 0) / 100;
+  };
   const live = (() => {
     const issued = r3(a.yarn_sent_kg - partyYarn.reduce((t, y) => t + n(y.kg), 0));
     const fabric = r3(a.fabric_received_kg + typedFabric.reduce((t, f) => t + n(f.net), 0));
+    const fabricOurs = r3(
+      doc.fabrics.reduce((t, f) => t + f.received_kg * ourShare(f.id), 0) + typedFabric.reduce((t, f) => t + n(f.net) * ourShare(f.knit_fabric_id), 0),
+    );
     const returned = r3(a.yarn_returned_kg + ownYarn.reduce((t, y) => t + n(y.kg), 0));
-    const loss = r3(issued - fabric - returned);
+    const loss = r3(issued - fabricOurs - returned);
     const pct = issued > 0 ? r3((loss / issued) * 100) : null;
     const over = pct != null && a.allowed_loss_pct != null && pct > a.allowed_loss_pct + 0.0005;
     return { issued, fabric, returned, consumed: r3(issued - returned), loss, pct, over };

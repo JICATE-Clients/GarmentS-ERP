@@ -117,6 +117,12 @@ export interface ProcessMaterialReceiptLine {
 
 export const processOrderLineInput = z.object({
   item_id: z.string().uuid().optional().nullable(),
+  /** 0861 — dyeing: the planned colour (Fabric BOM) this line is dyed to … */
+  color_name: z.string().trim().max(120).optional().nullable(),
+  /** … and the shade group picked for it — which finds the dyer's Colour-wise rate. */
+  shade_group: z.enum(["white_bleach", "light_pastels", "medium_brights", "dark_extra_dark", "special_melange"]).optional().nullable(),
+  /** 0862 — finishing: the operation this line is (compacting, stentering …); finds the Process-wise rate. */
+  process_id: z.string().uuid().optional().nullable(),
   description: z.string().min(1),
   sent_qty: z.coerce.number().nonnegative().default(0),
   uom_id: z.string().uuid().optional().nullable(),
@@ -137,6 +143,8 @@ export const processOrderInput = z.object({
   expected_date: z.string().optional().nullable(),
   /** 0786 — the usual weight loss for this process; a receipt past it is flagged. */
   allowed_loss_pct: z.coerce.number().min(0).max(99).optional().nullable(),
+  /** 0863 — GST % on the job-work charge: Net Rate = line rate × (1 + this), compared with the RE budget. */
+  gst_rate_pct: z.coerce.number().min(0).max(28).optional().nullable(),
   currency_code: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
   lines: z.array(processOrderLineInput).default([]),

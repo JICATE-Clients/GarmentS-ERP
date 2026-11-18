@@ -20,7 +20,7 @@
 
 export type NotificationEventDef = {
   /** Groups the catalog on the admin screen. */
-  module: "approvals" | "orders" | "cad" | "ta" | "comms" | "admin" | "resolve" | "logistics";
+  module: "approvals" | "orders" | "cad" | "ta" | "comms" | "admin" | "resolve" | "logistics" | "hr";
   label: string;
   /**
    * Who the CODE sends it to, in the operator's words. The admin can ADD
@@ -461,6 +461,20 @@ export const NOTIFICATION_EVENTS = {
     fallbackToAdmins: false,
   },
 
+  // ---- HR -------------------------------------------------------------------
+  // Raised each morning by /api/cron/attendance-pending (0852): a day of yours
+  // is PENDING — late, early or a missing punch with nothing applied. Not
+  // mandatory: nothing waits in a queue on it; the month-end rule is the stake.
+  "attendance.pending": {
+    module: "hr",
+    label: "Your attendance is pending",
+    audience: "The staff member whose punch was late, early or missing",
+    staticAudience: null,
+    mandatory: false,
+    push: true,
+    fallbackToAdmins: false,
+  },
+
   // ---- Administration -------------------------------------------------------
   "admin.test": {
     module: "admin",
@@ -499,4 +513,5 @@ export const EVENT_MODULE_LABEL: Record<NotificationEventDef["module"], string> 
   admin: "Administration",
   resolve: "Help & Repairs",
   logistics: "Logistics",
+  hr: "HR",
 };

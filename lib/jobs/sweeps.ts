@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { sweepSla } from "@/lib/approvals/sla";
 import { sweepWorkFlow } from "@/lib/orders/work-flow/sweep";
 import { sweepOrderRisk } from "@/lib/orders/progress/sweep";
+import { sweepAttendancePending } from "@/lib/hr/attendance-pending-sweep";
 import { sweepApprovalLinks } from "@/lib/ta/approval-links-sweep";
 import { drainOutbox } from "@/lib/resolve/outbox";
 import { sweepResolveEscalation } from "@/lib/resolve/escalation";
@@ -50,6 +51,7 @@ export async function runHousekeeping(): Promise<Record<string, unknown> & { err
 export const JOB_SWEEPS: Record<JobKey, () => Promise<{ error?: string } & Record<string, unknown>>> = {
   "approval-sla": () => sweepSla(),
   "work-flow": sweepWorkFlow,
+  "attendance-pending": sweepAttendancePending,
   "order-risk": sweepOrderRisk,
   "approval-links": sweepApprovalLinks,
   housekeeping: runHousekeeping,

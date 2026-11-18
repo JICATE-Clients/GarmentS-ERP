@@ -6,7 +6,6 @@ import type { DashboardFilters } from "@/lib/dashboard/types";
 import { isCalendarDate, today } from "@/lib/calendar";
 import { DeniedBanner, type Carry } from "@/components/dashboard/hero";
 import { AutoRefresh } from "@/components/dashboard/auto-refresh";
-import { GlassBackdrop } from "@/components/dashboard/glass";
 import {
   ApprovalsSkeleton,
   CalendarSkeleton,
@@ -128,10 +127,11 @@ export default async function DashboardPage({
     )}
 
     {/* THE DESKTOP DASHBOARD — from md up only. */}
-    {/* `isolate` so the backdrop's -z-10 stays inside this page, behind the
-        cards, instead of slipping under the shell's own panel. */}
-    <div className="relative isolate mx-auto hidden max-w-[1440px] flex-col gap-3 md:flex xl:min-h-[600px] xl:flex-1">
-      <GlassBackdrop />
+    {/* THE BENTO GROUND (user 2026-11-18, plan https://claude.ai/artifact/6qVzXupnwjXHCxKj1BdnQs,
+        option A): one soft ground, white borderless tiles on it, the gap doing the separating.
+        `data-dash="bento"` scopes the token overrides in globals.css (no card edges, no rules
+        inside a card) to this page alone. The glass blooms are gone with the glass. */}
+    <div data-dash="bento" className="mx-auto hidden max-w-[1440px] flex-col gap-3 rounded-[24px] bg-[var(--dash-canvas)] p-3 md:flex xl:min-h-[600px] xl:flex-1">
       <h1 className="sr-only">Operations Dashboard</h1>
 
       {sp.denied && <DeniedBanner module={sp.denied} />}
