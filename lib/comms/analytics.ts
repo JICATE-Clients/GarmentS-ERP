@@ -22,6 +22,9 @@ export interface PeriodKpis {
   replies: number;
   mentions: number;
   mentions_answered: number | null;
+  /** 0870: working minutes to a person's first reaction; absent before 0870. */
+  median_react?: number | null;
+  reactions?: number;
 }
 
 export interface AnalyticsDay {
@@ -49,6 +52,8 @@ export interface PulseAnalytics {
   heat: { dow: number; hour: number; n: number }[];
   by_department: { name: string; replies: number; median_reply: number | null; messages: number }[];
   top_channels: { id: string; name: string; messages: number; people: number; median_reply: number | null }[];
+  /** 0870: one row per person active in the period, most messages first. Absent before 0870. */
+  people?: AnalyticsPerson[];
   quickest: { id: string; name: string | null; department: string; replies: number; median_reply: number | null }[];
   waiting: {
     conversation_id: string;
@@ -60,6 +65,22 @@ export interface PulseAnalytics {
     work_minutes: number;
     excerpt: string | null;
   }[];
+}
+
+export interface AnalyticsPerson {
+  id: string;
+  name: string | null;
+  department: string;
+  sent_channel: number;
+  sent_direct: number;
+  replies: number;
+  median_reply: number | null;
+  fastest_reply: number | null;
+  slowest_reply: number | null;
+  reactions: number;
+  median_react: number | null;
+  /** @mentions still waiting on this person after 4 working hours. */
+  waiting: number;
 }
 
 /** Fast ≤ 10 min, on target ≤ 15, slow beyond — the page's three colours. */

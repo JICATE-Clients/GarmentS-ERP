@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { Fragment, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { AtSign, Clock, Download, Hourglass, Loader2, MessageCircle, Users, Zap, type LucideIcon } from "lucide-react";
+import { AtSign, ChevronDown, Clock, Download, Hourglass, Loader2, MessageCircle, ThumbsUp, Users, Zap, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { ToggleGroup } from "@/components/ui/segmented";
@@ -18,6 +18,7 @@ import {
   pctChange,
   speedClass,
   type AnalyticsDay,
+  type AnalyticsPerson,
   type PulseAnalytics,
 } from "@/lib/comms/analytics";
 import { initials } from "./message-body";
@@ -26,8 +27,14 @@ import { initials } from "./message-body";
  * Pulse ▸ Analytics (0857, user 2026-11-17: "neat aa colourful aa venum", the
  * artifact "Pulse Analytics" v2). A colour band holds the title and filters; six
  * colour-coded cards overlap it; then messages per day beside where people
- * talk, reply speed, busiest hours beside reply time per department, the two
- * rankings and the @mentions still waiting.
+ * talk, reply speed, EACH PERSON (0870, user 2026-11-18, artifact "Pulse
+ * Analytics – Response Time": messages sent, usual reply and react time),
+ * busiest hours beside reply time per department, the most active channels
+ * beside the @mentions still waiting.
+ *
+ * "USUAL", NEVER "MEDIAN" (same artifact: "median reply kku padhila vera"):
+ * the number is still the median — the middle reply, half faster and half
+ * slower — but the operator reads the plain word. The footnote says so.
  *
  * Each metric owns one hue from the dataviz reference palette (blue, orange,
  * aqua, violet, magenta, green), with its own dark-mode step. Green / amber /
@@ -36,13 +43,13 @@ import { initials } from "./message-body";
  */
 
 const PALETTE = `
-.pulse-an{--c-blue:#2a78d6;--c-orange:#eb6834;--c-aqua:#1baf7a;--c-violet:#6250d6;--c-magenta:#d9578a;--c-green:#008300;
---t-blue:#e9f1fc;--t-orange:#fdeee7;--t-aqua:#e3f6ef;--t-violet:#eeecfb;--t-magenta:#fbeaf1;--t-green:#e3f3e3;
+.pulse-an{--c-blue:#2a78d6;--c-orange:#eb6834;--c-aqua:#1baf7a;--c-violet:#6250d6;--c-magenta:#d9578a;--c-green:#008300;--c-teal:#0e7490;
+--t-blue:#e9f1fc;--t-orange:#fdeee7;--t-aqua:#e3f6ef;--t-violet:#eeecfb;--t-magenta:#fbeaf1;--t-green:#e3f3e3;--t-teal:#e0f2f7;
 --v1:#f1effc;--v2:#d6d0f6;--v3:#ab9fee;--v4:#7a68e0;--v5:#4b37b8;--v0:#f4f5f9;
 --fast:#0f8a57;--ok:#b87a00;--slow:#d4462f;--fast-soft:#e2f4ea;--ok-soft:#fdf2db;--slow-soft:#fde8e4;
 --band-a:#2459d6;--band-b:#6250d6;--grid:#eef1f6;--tip-bg:#0f172a;--tip-fg:#f8fafc}
-.dark .pulse-an{--c-blue:#3987e5;--c-orange:#d95926;--c-aqua:#199e70;--c-violet:#9085e9;--c-magenta:#d55181;--c-green:#0ca30c;
---t-blue:#16263d;--t-orange:#34201a;--t-aqua:#12302a;--t-violet:#221f3d;--t-magenta:#331a27;--t-green:#142c14;
+.dark .pulse-an{--c-blue:#3987e5;--c-orange:#d95926;--c-aqua:#199e70;--c-violet:#9085e9;--c-magenta:#d55181;--c-green:#0ca30c;--c-teal:#2aa7c7;
+--t-blue:#16263d;--t-orange:#34201a;--t-aqua:#12302a;--t-violet:#221f3d;--t-magenta:#331a27;--t-green:#142c14;--t-teal:#0f2a33;
 --v1:#1c1a30;--v2:#2c2657;--v3:#483d91;--v4:#6e60d4;--v5:#a99ff3;--v0:#1a1f29;
 --fast:#4cc28c;--ok:#f2bd63;--slow:#f08b80;--fast-soft:#173326;--ok-soft:#3a2c10;--slow-soft:#3a1c1a;
 --band-a:#1d3f99;--band-b:#3d2f94;--grid:#202835;--tip-bg:#eef2f7;--tip-fg:#0f172a}
@@ -55,7 +62,7 @@ const SERIES = [
 
 const SPEED_COLOR = { fast: "var(--fast)", ok: "var(--ok)", slow: "var(--slow)", none: "var(--muted-foreground)" } as const;
 const SPEED_SOFT = { fast: "var(--fast-soft)", ok: "var(--ok-soft)", slow: "var(--slow-soft)", none: "var(--grid)" } as const;
-const HUES = ["blue", "orange", "aqua", "violet", "magenta", "green"] as const;
+const HUES = ["blue", "orange", "aqua", "violet", "magenta", "green", "teal"] as const;
 
 const nf = new Intl.NumberFormat("en-IN");
 const fmtN = (n: number) => nf.format(Math.round(n));
@@ -149,13 +156,23 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
           <Kpi
             icon={Clock}
             hue="aqua"
-            label="Median reply"
+            label="Usual reply time"
             value={cur.median_reply == null ? "—" : fmtMinutes(cur.median_reply).replace(/ min$/, "")}
             unit={cur.median_reply != null && cur.median_reply < 60 && cur.median_reply >= 1 ? "min" : undefined}
             change={pctChange(cur.median_reply, prev.median_reply)}
             lowerIsBetter
             vs={vs}
             spark={daily.map((d) => d.median_reply)}
+          />
+          <Kpi
+            icon={ThumbsUp}
+            hue="teal"
+            label="Usual react time"
+            value={cur.median_react == null ? "—" : fmtMinutes(cur.median_react).replace(/ min$/, "")}
+            unit={cur.median_react != null && cur.median_react < 60 && cur.median_react >= 1 ? "min" : undefined}
+            change={pctChange(cur.median_react ?? null, prev.median_react ?? null)}
+            lowerIsBetter
+            vs={vs}
           />
           <Kpi
             icon={Zap}
@@ -194,6 +211,14 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
             <Speed data={data} />
           </Card>
 
+          <Card
+            title="Each person"
+            dot="var(--c-violet)"
+            sub="Messages each person sent, how fast they usually reply, and how fast they react (👍, Noted…). Open a row for more."
+          >
+            <People data={data} />
+          </Card>
+
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <Card
               title="Busiest hours"
@@ -211,29 +236,31 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
             >
               <Heatmap heat={data.heat} />
             </Card>
-            <Card title="Reply time by department" dot="var(--c-magenta)" sub={`Median working minutes to the first reply. The marker is the ${data.target_minutes}-minute target.`}>
+            <Card title="Reply time by department" dot="var(--c-magenta)" sub={`Usual working minutes to the first reply. The marker is the ${data.target_minutes}-minute target.`}>
               <Departments data={data} />
             </Card>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <Card title="Most active channels" dot="var(--c-blue)" sub="Messages, with each channel's median reply time.">
+            <Card title="Most active channels" dot="var(--c-blue)" sub="Messages, with each channel's usual reply time.">
               <Channels data={data} />
             </Card>
-            <Card title="Quickest to reply" dot="var(--c-aqua)" sub="People with 5 or more replies, fastest median reply first.">
-              <Quickest data={data} />
+            {/* "Quickest to reply" is gone: Each person ▸ Fastest reply is the same ranking. */}
+            <Card title="Still waiting on a reply" dot="var(--slow)" sub="@mentions in channels with no reply after 4 working hours. Text is shown only for public channels.">
+              <Waiting data={data} />
             </Card>
           </div>
-
-          <Card title="Still waiting on a reply" dot="var(--slow)" sub="@mentions in channels with no reply after 4 working hours. Text is shown only for public channels.">
-            <Waiting data={data} />
-          </Card>
 
           <aside aria-label="How the numbers are counted" className="rounded-2xl border border-dashed border-border bg-surface px-4 py-3.5 text-[12.5px] leading-relaxed text-muted-foreground">
             <h3 className="mb-1 text-[13px] font-semibold text-foreground">How these numbers are counted</h3>
             <ul className="list-disc space-y-0.5 pl-4">
               <li>A reply is the first message from someone else after yours, in the same chat or thread. Its time runs from your first unanswered message.</li>
-              <li>Reply time counts working hours only (Monday to Saturday, 9:00 to 18:00). The target is {data.target_minutes} minutes.</li>
+              <li>
+                <b className="text-foreground">Usual time</b> is the middle one of all replies (or reactions): half came faster, half slower, so one very late
+                reply does not spoil it.
+              </li>
+              <li>React time runs from a message to a person&apos;s first emoji reaction on it (👍, ✅ …), the quick &ldquo;seen, noted&rdquo;.</li>
+              <li>Reply and react time count working hours only (Monday to Saturday, 9:00 to 18:00). The target is {data.target_minutes} minutes.</li>
               <li>Channels and direct chats only; groups are not counted. Direct chats are counted, never read. System notes and deleted messages are left out.</li>
               <li>Only workspace owners and admins can open this page.</li>
             </ul>
@@ -515,7 +542,7 @@ function Speed({ data }: { data: PulseAnalytics }) {
           {Math.round(inTarget)}%
         </span>
         <span className="text-[13px] text-muted-foreground">
-          got a reply within <b className="text-foreground">{data.target_minutes} minutes</b> · median{" "}
+          got a reply within <b className="text-foreground">{data.target_minutes} minutes</b> · usually{" "}
           <b className="text-foreground">{fmtMinutes(data.kpis.cur.median_reply)}</b> · {fmtN(n)} replies
           {b.over240 > 0 && ` · ${Math.round(pct(b.over240))}% waited over 4 hours`}
         </span>
@@ -686,26 +713,161 @@ function Channels({ data }: { data: PulseAnalytics }) {
   );
 }
 
-function Quickest({ data }: { data: PulseAnalytics }) {
-  const rows = data.quickest;
-  if (!rows.length) return <Empty>Nobody has 5 replies in this period yet.</Empty>;
+type PeopleSort = "sent" | "reply" | "react";
+const SPEED_WORD = { fast: "Fast", ok: "OK", slow: "Slow", none: "" } as const;
+const PEOPLE_FIRST = 12;
+const sentOf = (p: AnalyticsPerson) => p.sent_channel + p.sent_direct;
+
+/** A time with its word: "3 min · Fast". */
+function TimePill({ min, target }: { min: number | null; target: number }) {
+  const cls = speedClass(min, target);
   return (
-    <ol className="grid gap-0.5">
-      {rows.map((p, i) => (
-        <li key={p.id} className="grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-[10px] px-1.5 py-2 hover:bg-surface-muted">
-          <span aria-hidden className="grid h-7 w-7 place-items-center rounded-full text-[11px] font-bold text-white" style={{ background: `var(--c-${HUES[i % HUES.length]})` }}>
-            {initials(p.name ?? "?")}
-          </span>
-          <span className="grid min-w-0 gap-px">
-            <Truncated className="font-semibold" text={p.name ?? "Former user"} />
-            <small className="text-xs text-muted-foreground">
-              {p.department} · {fmtN(p.replies)} replies
-            </small>
-          </span>
-          <Pill min={p.median_reply} target={data.target_minutes} />
-        </li>
-      ))}
-    </ol>
+    <span className="whitespace-nowrap rounded-full px-2.5 py-1 text-[12.5px] font-semibold tabular-nums" style={{ background: SPEED_SOFT[cls], color: SPEED_COLOR[cls] }}>
+      {fmtMinutes(min)}
+      {cls !== "none" && ` · ${SPEED_WORD[cls]}`}
+    </span>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div>
+      <div className="text-muted-foreground">{label}</div>
+      <div className="text-[15px] font-bold tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+/**
+ * Each person (0870): messages sent, usual reply and react time, and the
+ * @mentions waiting on them. The first 12 show; the rest are one click away.
+ */
+function People({ data }: { data: PulseAnalytics }) {
+  const [sort, setSort] = useState<PeopleSort>("sent");
+  const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const rows = data.people;
+  if (!rows) return <Empty>Each person shows here once the 0870 database update is applied.</Empty>;
+  if (!rows.length) return <Empty>Nobody sent, replied or reacted in this period.</Empty>;
+  const by = (k: "median_reply" | "median_react") => (a: AnalyticsPerson, b: AnalyticsPerson) =>
+    (a[k] ?? Number.POSITIVE_INFINITY) - (b[k] ?? Number.POSITIVE_INFINITY) || sentOf(b) - sentOf(a);
+  const sorted = [...rows].sort(sort === "sent" ? (a, b) => sentOf(b) - sentOf(a) : by(sort === "reply" ? "median_reply" : "median_react"));
+  const shown = all ? sorted : sorted.slice(0, PEOPLE_FIRST);
+  const max = Math.max(1, ...rows.map(sentOf));
+  const t = data.target_minutes;
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5 text-xs font-semibold">
+          {(["fast", "ok", "slow"] as const).map((c) => (
+            <span key={c} className="rounded-full px-2.5 py-0.5" style={{ background: SPEED_SOFT[c], color: SPEED_COLOR[c] }}>
+              {SPEED_WORD[c]} · {c === "fast" ? "10 min or less" : c === "ok" ? `up to ${t} min` : `over ${t} min`}
+            </span>
+          ))}
+        </div>
+        <ToggleGroup
+          label="Sort people"
+          value={sort}
+          onChange={setSort}
+          options={[
+            { value: "sent", label: "Most messages" },
+            { value: "reply", label: "Fastest reply" },
+            { value: "react", label: "Fastest react" },
+          ]}
+        />
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-border">
+        <table className="w-full min-w-[820px] border-collapse text-[13.5px]">
+          <thead>
+            <tr className="bg-[var(--table-head-bg)] text-left text-[var(--table-head-fg)]">
+              <th className="px-3 py-2.5 font-semibold">Person</th>
+              <th className="px-3 py-2.5 font-semibold">Messages sent</th>
+              <th className="px-3 py-2.5 font-semibold">Usual reply time</th>
+              <th className="px-3 py-2.5 font-semibold">Usual react time</th>
+              <th className="px-3 py-2.5 text-right font-semibold">Waiting on them</th>
+              <th className="w-12 px-2 py-2.5">
+                <span className="sr-only">Details</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((p) => {
+              const isOpen = open === p.id;
+              const sent = sentOf(p);
+              const name = p.name ?? "Former user";
+              return (
+                <Fragment key={p.id}>
+                  <tr className="border-t border-border">
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          aria-hidden
+                          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white"
+                          style={{ background: `var(--c-${HUES[rows.indexOf(p) % HUES.length]})` }}
+                        >
+                          {initials(name)}
+                        </span>
+                        <div className="min-w-0">
+                          <Truncated className="font-semibold" text={name} />
+                          <div className="text-xs text-muted-foreground">{p.department}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-10 text-right font-bold tabular-nums">{fmtN(sent)}</span>
+                        <span aria-hidden className="h-2 min-w-[90px] flex-1 overflow-hidden rounded-full" style={{ background: "var(--grid)" }}>
+                          <span className="block h-full rounded-full" style={{ width: `${(sent / max) * 100}%`, background: "var(--c-blue)" }} />
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <TimePill min={p.median_reply} target={t} />
+                    </td>
+                    <td className="px-3 py-2">
+                      <TimePill min={p.median_react} target={t} />
+                    </td>
+                    <td className={cn("px-3 py-2 text-right tabular-nums", p.waiting > 0 ? "font-bold text-[var(--slow)]" : "text-muted-foreground")}>{fmtN(p.waiting)}</td>
+                    <td className="px-2 py-2 text-center">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-expanded={isOpen}
+                        aria-label={`${isOpen ? "Hide" : "Show"} details for ${name}`}
+                        onClick={() => setOpen(isOpen ? null : p.id)}
+                      >
+                        <ChevronDown className={cn("transition-transform", isOpen && "rotate-180")} aria-hidden />
+                      </Button>
+                    </td>
+                  </tr>
+                  {isOpen && (
+                    <tr className="bg-surface-muted">
+                      <td colSpan={6} className="px-3 pb-3 pt-1 sm:pl-[54px]">
+                        <div className="flex flex-wrap gap-x-7 gap-y-2 text-[13px]">
+                          <Fact label="In channels" value={fmtN(p.sent_channel)} />
+                          <Fact label="In direct chats" value={fmtN(p.sent_direct)} />
+                          <Fact label="Replies" value={fmtN(p.replies)} />
+                          <Fact label="Quickest reply" value={fmtMinutes(p.fastest_reply)} />
+                          <Fact label="Slowest reply" value={fmtMinutes(p.slowest_reply)} />
+                          <Fact label="Reactions given" value={fmtN(p.reactions)} />
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > PEOPLE_FIRST && (
+        <div>
+          <Button variant="ghost" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${fmtN(rows.length)} people`}
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -760,6 +922,9 @@ function downloadCsv(data: PulseAnalytics) {
     [],
     ["Channel", "Messages", "People", "Median reply (working min)"],
     ...data.top_channels.map((c) => [`#${c.name}`, c.messages, c.people, c.median_reply]),
+    [],
+    ["Person", "Department", "Sent in channels", "Sent in direct chats", "Replies", "Usual reply (working min)", "Reactions", "Usual react (working min)", "Waiting on them"],
+    ...(data.people ?? []).map((p) => [p.name, p.department, p.sent_channel, p.sent_direct, p.replies, p.median_reply, p.reactions, p.median_react, p.waiting]),
   ];
   const csv = lines.map((r) => r.map(esc).join(",")).join("\r\n");
   downloadBlob(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }), `pulse-analytics-${data.days}d.csv`);
