@@ -113,13 +113,6 @@ export const NAV: NavItem[] = [
     children: moduleNavChildren("/orders"),
   },
   {
-    href: "/planning",
-    label: "Planning",
-    module: "planning",
-    icon: ChartGantt,
-    children: moduleNavChildren("/planning"),
-  },
-  {
     href: "/purchase",
     label: "Purchase",
     module: "materials_purchase",
@@ -134,6 +127,16 @@ export const NAV: NavItem[] = [
     module: "stores",
     icon: Workflow,
     children: moduleNavChildren("/process"),
+  },
+  // PLANNING directly UNDER Process (user 2026-11-18: "move the planing module under
+  // the process module in side bar menu"), the same shape as Process under Purchase.
+  // Only the row's position moved: routes, the `planning` permission and its groups stay.
+  {
+    href: "/planning",
+    label: "Planning",
+    module: "planning",
+    icon: ChartGantt,
+    children: moduleNavChildren("/planning"),
   },
   {
     href: "/stores",
