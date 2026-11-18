@@ -55,6 +55,8 @@ interface ParsedOptions {
   placeholder?: string;
   /** true when an explicit empty-value ("") option exists → clearing is allowed. */
   hasEmpty: boolean;
+  /** true when that empty option is an "All …" row — the list itself is the way back to it. */
+  allRow: boolean;
 }
 
 /**
@@ -67,6 +69,7 @@ function parseOptions(children: ReactNode): ParsedOptions {
   const options: ComboboxOption[] = [];
   let placeholder: string | undefined;
   let hasEmpty = false;
+  let allRow = false;
 
   // An <optgroup>'s options are options too — flattened in order. Skipping the
   // group dropped every option inside it on desktop (Time Off Setup's HOD
@@ -90,6 +93,19 @@ function parseOptions(children: ReactNode): ParsedOptions {
 
     if (value === "") {
       hasEmpty = true;
+      // "ALL …" IS A CHOICE, NOT A PROMPT (user 2026-11-18, artifact "Blank
+      // 'All' Filters", option A). A filter's `<option value="">All
+      // departments</option>` used to become the placeholder, and placeholders
+      // are hidden app-wide (lib/ui/placeholders.ts), so ~86 filters opened as
+      // an empty box. It is now a real row: the closed box READS "All …" in
+      // normal text, and it stays in the list as the way back from a pick.
+      // Only the "All" wording is promoted; every other blank option is still
+      // a placeholder, so the 2026-10-15 "no placeholder text" rule stands.
+      if (ALL_LABEL.test(label)) {
+        options.push({ value, label, disabled: props.disabled || undefined });
+        allRow = true;
+        continue;
+      }
       // `label` IS KEPT WHEN IT IS EMPTY — `<option value="" />` is a
       // deliberately blank placeholder, and `|| undefined` used to erase that
       // distinction so the field fell through to "Select…" below. In a grid cell
@@ -111,8 +127,11 @@ function parseOptions(children: ReactNode): ParsedOptions {
     options.push({ value, label, disabled: props.disabled || undefined, person: props["data-person"] });
   }
 
-  return { options, placeholder, hasEmpty };
+  return { options, placeholder, hasEmpty, allRow };
 }
+
+/** A blank option worded "All …" (All, All departments, All Status …). */
+const ALL_LABEL = /^\s*all\b/i;
 
 /** True on a real mouse/desktop (fine pointer + hover). Touch stays on native. */
 function useEnhance(nativeOnly: boolean): boolean {
@@ -196,7 +215,7 @@ export const Select = forwardRef<
   // desktop upgrades to the listbox after mount.
   if (!enhance) return native;
 
-  const { options, placeholder, hasEmpty } = parseOptions(children);
+  const { options, placeholder, hasEmpty, allRow } = parseOptions(children);
   /**
    * Defensive: nothing PARSEABLE → fall back to the native element.
    *
@@ -248,7 +267,8 @@ export const Select = forwardRef<
         // choice, not an empty state. Same default as the picker and the
         // Combobox; see data-picker.tsx.
         placeholder={hint(placeholder) ?? ""}
-        clearable={hasEmpty}
+        // An "All …" row is the reset, so no ✕ — it would sit on "All" itself.
+        clearable={hasEmpty && !allRow}
         disabled={disabled}
         // Carry the mandatory declaration across the native → listbox swap, or a
         // `<Select required>` would hold on touch and not on a mouse.
