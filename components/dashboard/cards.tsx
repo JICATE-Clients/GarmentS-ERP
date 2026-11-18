@@ -15,7 +15,7 @@ import type {
 import { Sparkline, ProgressBar } from "./charts";
 import { Icon } from "./icon";
 import { toneBg, toneSoft, toStatusTone } from "./tone";
-import { GLASS, GLASS_TILE } from "./glass";
+import { TILE, TILE_SOFT } from "./tile";
 
 /* ------------------------------------------------------------------ *
  * The honest empty state
@@ -124,7 +124,7 @@ function DeltaChip({ delta, up }: { delta: string; up: boolean }) {
 export function KpiCard({ kpi }: { kpi: HeroKpi }) {
   const tone = kpi.up ? "primary" : "warning";
   return (
-    <Card interactive className={cn(GLASS, "relative min-w-0 animate-rise overflow-hidden p-4")}>
+    <Card interactive className={cn(TILE, "relative min-w-0 animate-rise overflow-hidden p-4")}>
       {/* A 3px rule along the top in the card's own tone (colour pass
           2026-10-16). It carries the SAME meaning as the icon well — blue when
           the figure is moving the right way, amber when it is not — so it adds
@@ -193,11 +193,11 @@ export function MiniStat({ stat }: { stat: MiniStatRow }) {
 
   if (!stat.href) {
     return (
-      <Card className={cn(GLASS_TILE, "min-w-0 px-3.5 py-3")}>{body}</Card>
+      <Card className={cn(TILE_SOFT, "min-w-0 px-3.5 py-3")}>{body}</Card>
     );
   }
   return (
-    <Card interactive className={cn(GLASS_TILE, "min-w-0")}>
+    <Card interactive className={cn(TILE_SOFT, "min-w-0")}>
       <Link href={stat.href} className="block px-3.5 py-3">
         {body}
       </Link>
@@ -257,7 +257,7 @@ export function LeaderboardCard({
   rows: Cell<LeaderRow[]>;
 }) {
   return (
-    <Card className={cn(GLASS, "flex min-w-0 flex-col")}>
+    <Card className={cn(TILE, "flex min-w-0 flex-col")}>
       <div className="flex items-center justify-between gap-2 border-b border-[var(--glass-edge)] px-4 py-3">
         <h3 className="text-sm font-semibold text-heading">{title}</h3>
         <span className="shrink-0 text-[11px] text-muted-foreground">{note}</span>

@@ -6,7 +6,7 @@ import { ToggleGroup } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import type { DashboardTone } from "@/lib/dashboard/types";
 import { CardTitle } from "./card-title";
-import { GLASS } from "./glass";
+import { TILE } from "./tile";
 
 export interface CardTab {
   key: string;
@@ -48,7 +48,7 @@ export function TabbedCard({
   const cur = tabs.find((t) => t.key === open) ?? tabs[0];
   if (!cur) return null;
   return (
-    <Card className={cn(GLASS, "flex min-w-0 flex-col", className)}>
+    <Card className={cn(TILE, "flex min-w-0 flex-col", className)}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--glass-edge)] px-4 py-2">
         <CardTitle title={cur.title ?? cur.label} subtitle={cur.subtitle} icon={icon} tone={tone} className="mr-auto" />
         {cur.aside}

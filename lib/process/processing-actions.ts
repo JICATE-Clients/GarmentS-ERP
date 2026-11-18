@@ -143,7 +143,7 @@ export async function saveProcessingDelivery(
     await writeAudit({ action: "processing_delivery.updated", entityType: "process_order", entityId: was.id, metadata: { process: proc.name, lines: lines.length } });
     revalidateProcessing(was.id);
     if (!deliverNow) return { ok: true, id: was.id, code: was.code };
-    const sent = await deliverProcessingOrder(was.id, input.dc_date);
+    const sent = await deliverProcessingOrder(was.id, input.dc_date, input.vehicle_no);
     if (!sent.ok) return { ok: true, id: was.id, code: was.code, dcError: `Saved, but not dispatched: ${sent.error}` };
     if (sent.sentToMd) return { ok: true, id: was.id, code: was.code, sentToMd: true };
     return { ok: true, id: was.id, code: was.code, dcId: sent.dcId };
@@ -268,7 +268,12 @@ async function dispatchFromStock(
  * approved — is issued (the MD first when over budget, 0863) and its DC dispatched from the RE's stock at
  * the right stage, exactly as Delivery Now on a new one. Refused once a DC has gone out on it.
  */
-export async function deliverProcessingOrder(orderId: string, dcDate: string): Promise<{ ok: true; sentToMd?: boolean; dcId?: string } | Fail> {
+export async function deliverProcessingOrder(
+  orderId: string,
+  dcDate: string,
+  /** Printed on the DC — passed by an edited draft's Delivery Now; the delivery page's button has none to give. */
+  vehicleNo: string | null = null,
+): Promise<{ ok: true; sentToMd?: boolean; dcId?: string } | Fail> {
   if (!(await can("stores", "edit"))) return { ok: false, error: "You do not have permission to send a processing delivery" };
   if (!UUID.test(orderId)) return { ok: false, error: "Delivery not found" };
   const s = await createClient();
@@ -312,7 +317,7 @@ export async function deliverProcessingOrder(orderId: string, dcDate: string): P
     .map((l) => ({ id: l.id, re_id: (l.sales_order_id ?? o.sales_order_id)!, item_id: l.item_id!, description: (l.description ?? "").toUpperCase(), kg: Number(l.sent_qty) }));
   if (lines.some((l) => !l.re_id)) return { ok: false, error: "A line names no RE — its stock cannot be found" };
   const stock = await getProcessingStock([...new Set(lines.map((l) => l.re_id))], [...new Set(lines.map((l) => l.item_id))], first?.input_stage_ids ?? []);
-  const dc = await dispatchFromStock(orderId, lines, stock, { dc_date: dcDate, expected_return_date: o.expected_date, vehicle_no: null });
+  const dc = await dispatchFromStock(orderId, lines, stock, { dc_date: dcDate, expected_return_date: o.expected_date, vehicle_no: vehicleNo?.trim() ? vehicleNo.trim().toUpperCase() : null });
   revalidateProcessing(orderId);
   if (!dc.ok) return { ok: false, error: `Issued, but the DC was not dispatched: ${dc.error}` };
   return { ok: true, dcId: dc.id };

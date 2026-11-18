@@ -3,16 +3,21 @@
 import { useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { requestPasswordReset } from "@/lib/auth/password-reset";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardBody } from "@/components/ui/card";
 
 /**
- * FORGOT PASSWORD — emails a recovery link. The link comes back through
- * `/auth/callback` (which exchanges the code for a session) and lands on
- * `/set-password?reset=1`, the same screen a first sign-in uses to replace its
- * temporary password, so there is one place a password is chosen.
+ * FORGOT PASSWORD — emails a recovery link that lands on `/set-password?reset=1`, the
+ * same screen a first sign-in uses to replace its temporary password, so there is one
+ * place a password is chosen.
+ *
+ * Since 2026-11-18 the APP writes and sends that link (`requestPasswordReset`): Supabase's
+ * own mail fell back to localhost for any address missing from its Redirect URLs list.
+ * Supabase's mail (through `/auth/callback`) is now only the fallback for an environment
+ * with no Resend key.
  */
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -24,6 +29,16 @@ export default function ForgotPasswordPage() {
     e.preventDefault();
     setLoading(true);
     setError(null);
+    const res = await requestPasswordReset(email).catch(() => ({ ok: false as const, error: "Something went wrong. Please try again." }));
+    if (res.ok) {
+      setLoading(false);
+      return setSent(true);
+    }
+    if (!("fallback" in res)) {
+      setLoading(false);
+      return setError(res.error);
+    }
+    // No Resend in this environment: Supabase's own reset mail, as before.
     const next = encodeURIComponent("/set-password?reset=1");
     const { error } = await createClient().auth.resetPasswordForEmail(email.trim(), {
       redirectTo: `${window.location.origin}/auth/callback?next=${next}`,

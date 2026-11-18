@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { safeNext } from "@/lib/auth/safe-next";
 
 /**
  * Handles the email-confirmation / magic-link redirect by exchanging the auth
@@ -8,7 +9,8 @@ import { createClient } from "@/lib/supabase/server";
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/start";
+  // Only a page of this app (2026-11-18): `next` is written into a URL anyone can edit.
+  const next = safeNext(searchParams.get("next"));
 
   if (code) {
     const supabase = await createClient();
