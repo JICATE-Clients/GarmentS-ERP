@@ -18,7 +18,8 @@ import type {
   PersonOption,
   QueueItem,
   RequestCategory,
-  StageRoles,
+  StagePeople,
+  StageApprover,
   TimeoffRequest,
 } from "./timeoff-types";
 import { CATEGORY_LABELS, fmtDays, fmtMinutes, hhmm, personKey } from "./timeoff-types";
@@ -224,39 +225,45 @@ export async function listDepartmentHeads(): Promise<DepartmentHead[]> {
  * holders are read with the service role: `user_roles` / `profiles` let a user
  * see only their own rows, and HR needs to see who a stage would reach.
  */
-export async function getStageRoles(): Promise<StageRoles | null> {
+export async function getStagePeople(): Promise<StagePeople | null> {
   if (!(await can("hr_payroll", "view"))) return null;
   const s = await createClient();
-  const set = await s.from("hr_approval_settings").select("hr_role_id, ed_role_id").maybeSingle();
-  // 0842 not applied yet — the screen says so instead of offering a picker.
-  if (set.error?.code === "PGRST205" || set.error?.code === "42P01") return null;
+  const set = await s.from("hr_approval_settings").select("hr_staff_ids, ed_staff_ids").maybeSingle();
+  // 0847 not applied yet — the screen says so instead of offering a picker.
+  if (set.error && ["PGRST205", "42P01", "42703", "PGRST204"].includes(set.error.code ?? "")) return null;
   if (set.error) throw new Error(set.error.message);
+  // Admin client: a self-service login cannot read the staff list, and
+  // profiles_read_own hides every login but the caller's (AGENTS.md).
   const admin = createAdminClient();
-  const [roles, held, people] = await Promise.all([
-    admin.from("roles").select("id, name").order("name"),
-    admin.from("user_roles").select("role_id, user_id"),
-    admin.from("profiles").select("id, full_name, email, is_active"),
+  const row = set.data as { hr_staff_ids: string[] | null; ed_staff_ids: string[] | null } | null;
+  const ids = [...new Set([...(row?.hr_staff_ids ?? []), ...(row?.ed_staff_ids ?? [])])];
+  if (!ids.length) return { hr: [], ed: [] };
+  const [staff, people] = await Promise.all([
+    admin.from("staff").select("id, name, email, is_active, designation:designations!designation_id(name)").in("id", ids),
+    admin.from("profiles").select("email, is_active"),
   ]);
-  for (const r of [roles, held, people]) if (r.error) throw new Error(r.error.message);
-  const nameOf = new Map(
-    ((people.data ?? []) as { id: string; full_name: string | null; email: string | null; is_active: boolean | null }[])
-      .filter((p) => p.is_active !== false)
-      .map((p) => [p.id, p.full_name || p.email || "—"]),
+  for (const r of [staff, people]) if (r.error) throw new Error(r.error.message);
+  // A staff record reaches its login by email — the same link timeoff_my_staff_id() uses.
+  const logins = new Set(
+    ((people.data ?? []) as { email: string | null; is_active: boolean | null }[])
+      .filter((p) => p.is_active !== false && p.email)
+      .map((p) => (p.email as string).trim().toLowerCase()),
   );
-  const heldBy = new Map<string, string[]>();
-  for (const h of (held.data ?? []) as { role_id: string; user_id: string }[]) {
-    const n = nameOf.get(h.user_id);
-    if (n) heldBy.set(h.role_id, [...(heldBy.get(h.role_id) ?? []), n]);
-  }
-  return {
-    hr_role_id: (set.data as { hr_role_id: string | null } | null)?.hr_role_id ?? null,
-    ed_role_id: (set.data as { ed_role_id: string | null } | null)?.ed_role_id ?? null,
-    roles: ((roles.data ?? []) as { id: string; name: string }[]).map((r) => ({
+  type Row = { id: string; name: string; email: string | null; is_active: boolean | null; designation: { name: string } | null };
+  const byId = new Map<string, StageApprover>();
+  for (const r of (staff.data ?? []) as unknown as Row[]) {
+    byId.set(r.id, {
       id: r.id,
       name: r.name,
-      holders: (heldBy.get(r.id) ?? []).sort(),
-    })),
-  };
+      designation: r.designation?.name ?? null,
+      login: !!r.email && logins.has(r.email.trim().toLowerCase()),
+      inactive: r.is_active === false,
+    });
+  }
+  // A staff row deleted since being named simply drops out of the list.
+  const pick = (list: string[] | null) =>
+    (list ?? []).flatMap((id) => byId.get(id) ?? []).sort((x, y) => x.name.localeCompare(y.name));
+  return { hr: pick(row?.hr_staff_ids ?? null), ed: pick(row?.ed_staff_ids ?? null) };
 }
 
 /** Active staff, for the HOD picker. */
@@ -324,15 +331,27 @@ export async function listApprovedBetween(from: string, to: string): Promise<Tim
 
 // ─── Comp-off credits ──────────────────────────────────────────────────────
 
+/** A claim of extra HOURS (0849) reads as such in the approvals queue. */
+const claimWhat = (minutes?: number | null) => (minutes ? "Comp-off hours claim" : "Comp-off claim");
+const claimWhen = (date: string, from?: string | null, to?: string | null) =>
+  `Worked ${fmtDate(date)}${from && to ? ` ${hhmm(from)}–${hhmm(to)}` : ""}`;
+const claimAmount = (days: number, minutes?: number | null) =>
+  minutes ? `${fmtMinutes(minutes)} extra` : `${fmtDays(num(days))} day credit`;
+
 export async function listCredits(): Promise<CompOffCredit[]> {
   const s = await createClient();
-  const { data, error } = await s
-    .from("timeoff_comp_off_credits")
-    .select(
-      "id, code, staff_id, worker_id, worked_date, credit_days, reason, had_punch, status, expires_on, consumed_by, " +
-        "decision_remark, created_by, created_at, staff:staff!staff_id(name, code), worker:workers!worker_id(name, code)",
-    )
-    .order("created_at", { ascending: true });
+  const read = (hours: boolean) =>
+    s
+      .from("timeoff_comp_off_credits")
+      .select(
+        "id, code, staff_id, worker_id, worked_date, credit_days, reason, had_punch, status, expires_on, consumed_by, " +
+          (hours ? "credit_minutes, used_minutes, extra_from, extra_to, " : "") +
+          "decision_remark, created_by, created_at, staff:staff!staff_id(name, code), worker:workers!worker_id(name, code)",
+      )
+      .order("created_at", { ascending: true });
+  // Until 0849 is run the hour columns do not exist; day credits still list.
+  let { data, error } = await read(true);
+  if (error?.code === "42703") ({ data, error } = await read(false));
   if (error) throw new Error(error.message);
   const t = today();
   type Raw = Omit<CompOffCredit, "person_name" | "person_code" | "expired"> & { staff: PersonEmbed; worker: PersonEmbed };
@@ -341,6 +360,10 @@ export async function listCredits(): Promise<CompOffCredit[]> {
       ...c,
       ...personOf({ staff, worker }),
       credit_days: num(c.credit_days),
+      credit_minutes: c.credit_minutes ?? null,
+      used_minutes: c.used_minutes ?? 0,
+      extra_from: c.extra_from ?? null,
+      extra_to: c.extra_to ?? null,
       expired: c.status === "approved" && c.expires_on < t,
     })),
   );
@@ -481,7 +504,9 @@ export async function getTimeoffQueue(): Promise<QueueItem[]> {
       .order("created_at"),
     s
       .from("timeoff_comp_off_credits")
-      .select("id, code, staff_id, worker_id, worked_date, credit_days, reason, had_punch, created_at, staff:staff!staff_id(name, code), worker:workers!worker_id(name, code)")
+      // `*`, not a column list: it carries credit_minutes once 0849 is run and
+      // still reads before it.
+      .select("*, staff:staff!staff_id(name, code), worker:workers!worker_id(name, code)")
       .eq("status", "pending")
       .order("created_at"),
     s.rpc("approval_my_queue", { p_workflow_key: null, p_tenant_id: null, p_limit: 500, p_offset: 0 }),
@@ -562,6 +587,9 @@ export async function getTimeoffQueue(): Promise<QueueItem[]> {
     worker_id: string | null;
     worked_date: string;
     credit_days: number;
+    credit_minutes?: number | null;
+    extra_from?: string | null;
+    extra_to?: string | null;
     reason: string;
     had_punch: boolean;
     created_at: string;
@@ -581,9 +609,9 @@ export async function getTimeoffQueue(): Promise<QueueItem[]> {
       id: c.id,
       code: c.code,
       person_name: named === "—" ? (st?.person ?? "—") : named,
-      what: `Comp-off claim${c.had_punch ? " · punch found" : " · no punch that day"}`,
-      when: `Worked ${fmtDate(c.worked_date)}`,
-      amount: `${fmtDays(num(c.credit_days))} day credit`,
+      what: `${claimWhat(c.credit_minutes)}${c.had_punch ? " · punch found" : " · no punch that day"}`,
+      when: claimWhen(c.worked_date, c.extra_from, c.extra_to),
+      amount: claimAmount(c.credit_days, c.credit_minutes),
       reason: c.reason,
       created_at: c.created_at,
       can_act: st ? onMyStep.has(c.id) : isHrEditor,
@@ -626,10 +654,7 @@ async function decidedItems(): Promise<QueueItem[]> {
       .limit(150),
     s
       .from("timeoff_comp_off_credits")
-      .select(
-        "id, code, staff_id, worker_id, status, worked_date, credit_days, reason, had_punch, created_at, decided_at, decided_by, " +
-          "staff:staff!staff_id(name, code), worker:workers!worker_id(name, code)",
-      )
+      .select("*, staff:staff!staff_id(name, code), worker:workers!worker_id(name, code)")
       .in("status", ["approved", "rejected", "consumed"])
       .gte("decided_at", since)
       .order("decided_at", { ascending: false })
@@ -649,6 +674,9 @@ async function decidedItems(): Promise<QueueItem[]> {
     status: string;
     worked_date: string;
     credit_days: number;
+    credit_minutes?: number | null;
+    extra_from?: string | null;
+    extra_to?: string | null;
     reason: string;
     had_punch: boolean;
     created_at: string;
@@ -718,9 +746,9 @@ async function decidedItems(): Promise<QueueItem[]> {
       id: c.id,
       code: c.code,
       person_name: personOf(c).person_name,
-      what: `Comp-off claim${c.had_punch ? " · punch found" : " · no punch that day"}`,
-      when: `Worked ${fmtDate(c.worked_date)}`,
-      amount: `${fmtDays(num(c.credit_days))} day credit`,
+      what: `${claimWhat(c.credit_minutes)}${c.had_punch ? " · punch found" : " · no punch that day"}`,
+      when: claimWhen(c.worked_date, c.extra_from, c.extra_to),
+      amount: claimAmount(c.credit_days, c.credit_minutes),
       reason: c.reason,
       created_at: c.created_at,
       can_act: false,

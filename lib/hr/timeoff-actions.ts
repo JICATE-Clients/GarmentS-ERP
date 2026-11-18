@@ -276,6 +276,62 @@ export async function claimCompOff(person: string, dates: string[], credit: numb
   return { ok: true, count: Number(data ?? 0) };
 }
 
+/**
+ * Claim extra HOURS worked (0849) — spent later on a PERMISSION COMP-OFF.
+ * Same run and approvers as a day claim.
+ */
+export async function claimCompOffHours(
+  person: string,
+  dates: string[],
+  from: string,
+  to: string,
+  reason: string,
+): Promise<R> {
+  if (!person) return bad("Pick the person");
+  if (dates.length === 0) return bad("Pick at least one worked date");
+  if (!from || !to || to <= from) return bad("Enter when the extra time was worked — To must be after From");
+  if (!reason.trim()) return bad("Say what the work was");
+  const who = splitPersonKey(person);
+  const s = await createClient();
+  const { data, error } = await s.rpc("timeoff_claim_comp_off_hours", {
+    p_staff_id: who.staff_id,
+    p_worker_id: who.worker_id,
+    p_dates: dates,
+    p_from: from,
+    p_to: to,
+    p_reason: reason,
+  });
+  if (error) {
+    if (error.code === "PGRST202") return bad("Comp-off hours need migration 0849 — ask the admin to run it");
+    return bad(dbMessage(error, "Could not claim"));
+  }
+  const { data: made } = await s
+    .from("timeoff_comp_off_credits")
+    .select("id")
+    .eq(who.staff_id ? "staff_id" : "worker_id", (who.staff_id ?? who.worker_id) as string)
+    .in("worked_date", dates)
+    .not("credit_minutes", "is", null)
+    .eq("status", "pending");
+  for (const c of (made ?? []) as { id: string }[]) notifyStarted(subjectTableOf("claim"), c.id);
+  revalidateTimeoff();
+  return { ok: true, count: Number(data ?? 0) };
+}
+
+/** Comp-off hours a person can spend on a permission on `date` (0849); null before the migration. */
+export async function loadCompOffMinutes(person: string, date: string): Promise<number | null> {
+  if (!person || !date) return null;
+  const who = splitPersonKey(person);
+  const s = await createClient();
+  const { data, error } = await s.rpc("timeoff_comp_off_minutes_available", {
+    p_staff: who.staff_id,
+    p_worker: who.worker_id,
+    p_date: date,
+    p_exclude: null,
+  });
+  if (error) return null;
+  return Math.max(0, Number(data ?? 0));
+}
+
 export async function withdrawCompOff(id: string): Promise<R> {
   const s = await createClient();
   const { error } = await s.rpc("timeoff_decide_comp_off", { p_ids: [id], p_decision: "withdrawn", p_remark: null });
@@ -379,17 +435,21 @@ export async function saveDepartmentHead(departmentId: string, staffId: string |
 }
 
 /** Which role answers the HR Manager stage or the ED stage (0842); null = not set. */
-export async function saveStageRole(stage: "hr" | "ed", roleId: string | null): Promise<R> {
+/** Name the designations whose staff answer the HR Manager or ED stage (0846). */
+/** The staff who answer the HR Manager or ED stage — the whole list, replaced (0847). */
+export async function saveStagePeople(stage: "hr" | "ed", staffIds: string[]): Promise<R> {
   if (!(await can("hr_payroll", "edit"))) return bad("Forbidden");
+  const ids = [...new Set(staffIds)];
+  if (ids.some((id) => !/^[0-9a-f-]{36}$/i.test(id))) return bad("Pick a staff member");
   const s = await createClient();
   const { data, error } = await s
     .from("hr_approval_settings")
-    .update(stage === "hr" ? { hr_role_id: roleId } : { ed_role_id: roleId })
+    .update(stage === "hr" ? { hr_staff_ids: ids } : { ed_staff_ids: ids })
     .eq("id", true)
     .select("id");
   if (error) return bad(dbMessage(error, "Could not save the stage"));
   // RLS turns a refused UPDATE into 0 rows, not an error.
-  if (!data?.length) return bad("Could not save the stage — run migration 0842 first.");
+  if (!data?.length) return bad("Could not save the stage — run migration 0847 first.");
   revalidateTimeoff();
   return { ok: true };
 }

@@ -9,6 +9,7 @@ import {
   Bell,
   BellOff,
   Bookmark,
+  Globe,
   Camera,
   Building2,
   Check,
@@ -39,9 +40,11 @@ import { Sheet } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { Toggle } from "@/components/ui/toggle";
 import { useToast } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { addMembers, leaveConversation, openDirect, removeMember, setMemberRole, syncDepartmentMembers } from "@/lib/comms/actions";
-import { setChannelArchived, setChannelPhoto, setConversationPrefs, transferChannelOwnership, updateChannel } from "@/lib/comms/channel-actions";
+import { keepOnlyChannelMembers, setChannelArchived, setChannelPhoto, setChannelVisibility, setConversationPrefs, transferChannelOwnership, updateChannel } from "@/lib/comms/channel-actions";
+import { Segmented } from "@/components/ui/segmented";
 import {
   CHANNEL_DESC_MAX,
   CHANNEL_NAME_MAX,
@@ -91,6 +94,7 @@ export function ChannelDetailsSheet({
   onClose,
   onSearch,
   onPinned,
+  startPanel,
 }: {
   open: boolean;
   conversation: ConversationDetail;
@@ -101,6 +105,8 @@ export function ChannelDetailsSheet({
   onSearch?: () => void;
   /** Opens the chat's pinned messages. */
   onPinned?: () => void;
+  /** Open straight on a panel — the list's ⌄ ▸ Make private lands on "Who can see it". */
+  startPanel?: "visibility";
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -116,7 +122,25 @@ export function ChannelDetailsSheet({
   const [stepDown, setStepDown] = useState<"admin" | "member">("admin");
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   // Which small sheet a row opened (artifact "Compact Channel Info"), and whether every member shows.
-  const [panel, setPanel] = useState<"notify" | "edit" | "owner" | null>(null);
+  const [panel, setPanel] = useState<"notify" | "edit" | "owner" | "visibility" | null>(null);
+  // 0851: the choice inside "Who can see it", before it is confirmed.
+  const [visPick, setVisPick] = useState<"public" | "private">(c.visibility === "public" ? "public" : "private");
+  // 0854 (user 2026-11-17, artifact "Pulse Private Who Stays"): making it
+  // private keeps only the people ticked here. Only you to start.
+  const [keepIds, setKeepIds] = useState<Set<string>>(() => new Set());
+  const [keepQuery, setKeepQuery] = useState("");
+  // The list's ⌄ ▸ Make private opens the sheet on that panel. Adjusted
+  // during render (React's "storing information from previous renders").
+  const [seenStart, setSeenStart] = useState<"visibility" | undefined>(undefined);
+  if (startPanel !== seenStart) {
+    setSeenStart(startPanel);
+    if (startPanel === "visibility") {
+      setVisPick(c.visibility === "public" ? "private" : "public");
+      setKeepIds(new Set());
+      setKeepQuery("");
+      setPanel("visibility");
+    }
+  }
   const [showAllMembers, setShowAllMembers] = useState(false);
   const [findingMember, setFindingMember] = useState(false);
   const [memberQuery, setMemberQuery] = useState("");
@@ -143,7 +167,17 @@ export function ChannelDetailsSheet({
   }, [open, c.id]);
 
   const active = c.members.filter((m) => !m.removed_at);
+  // Who can be kept when it goes private: every active member but me.
+  const keepPool = active.filter((m) => m.user_id !== meId);
+  const keepCount = keepPool.filter((m) => keepIds.has(m.user_id)).length + 1;
+  const keepOut = keepPool.length + 1 - keepCount;
+  const keepShown = keepQuery.trim()
+    ? keepPool.filter((m) => (m.full_name ?? "").toLowerCase().includes(keepQuery.trim().toLowerCase()))
+    : keepPool;
   const owners = active.filter((m) => m.role === "owner");
+  // No Add in a PUBLIC channel (user 2026-11-17, artifact "Public Channel Add").
+  const isPublic = c.visibility === "public";
+  const canAddHere = can.add_members && !isPublic;
   const slug = normalizeChannelName(name);
   const nameProblem = can.rename ? channelNameProblem(slug) : null;
   const dirty =
@@ -204,6 +238,77 @@ export function ChannelDetailsSheet({
   const canTransfer = can.transfer && transferCandidates.length > 0;
   const creator = c.members.find((m) => m.added_by === m.user_id) ?? owners[0];
   const muted = c.me?.notify_level === "none";
+  // 0855: on a channel that is already private, the same sheet is "Who stays".
+  const trimming = c.visibility === "private" && visPick === "private";
+
+  // 0854 / 0855: the "who stays" checklist — when making a channel private,
+  // and on one that already is. Only you are ticked to start.
+  const keepPicker = (
+      <div className="space-y-2">
+        <p className="text-sm text-muted-foreground">
+          Only the people ticked below stay in #{c.name}. You stay as an owner.
+        </p>
+        {/* caps-input: exempt -- a search box; the query is not a stored value */}
+        <Input
+          type="search"
+          uppercase={false}
+          value={keepQuery}
+          onChange={(e) => setKeepQuery(e.target.value)}
+          placeholder="Search people"
+          aria-label="Search people"
+        />
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>
+            {keepCount} of {keepPool.length + 1} stay
+          </span>
+          <span className="flex gap-3">
+            <button type="button" className="font-semibold text-primary hover:underline" onClick={() => setKeepIds(new Set(keepPool.map((m) => m.user_id)))}>
+              Keep everyone
+            </button>
+            <button type="button" className="font-semibold text-primary hover:underline" onClick={() => setKeepIds(new Set())}>
+              Clear
+            </button>
+          </span>
+        </div>
+        <ul className="max-h-64 divide-y divide-border overflow-y-auto rounded-lg border border-border" aria-label="Who stays">
+          {!keepQuery.trim() && (
+            <li className="flex items-center gap-2.5 bg-primary-soft px-3 py-2 text-sm">
+              <input type="checkbox" checked disabled className="h-4 w-4 accent-[var(--primary)]" aria-label="You stay" />
+              <span className="min-w-0 flex-1">You</span>
+              <span className="text-[11.5px] text-muted-foreground">Owner · always stays</span>
+            </li>
+          )}
+          {keepShown.map((m) => (
+            <li key={m.user_id}>
+              <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[var(--primary)]"
+                  checked={keepIds.has(m.user_id)}
+                  onChange={(e) =>
+                    setKeepIds((cur) => {
+                      const next = new Set(cur);
+                      if (e.target.checked) next.add(m.user_id);
+                      else next.delete(m.user_id);
+                      return next;
+                    })
+                  }
+                />
+                <span className="min-w-0 flex-1 truncate">{m.full_name ?? "—"}</span>
+              </label>
+            </li>
+          ))}
+          {keepShown.length === 0 && keepQuery.trim() && (
+            <li className="px-3 py-4 text-center text-sm text-muted-foreground">No member matches “{keepQuery.trim()}”.</li>
+          )}
+        </ul>
+        <p className={cn("rounded-lg px-3 py-2 text-sm", keepOut ? "bg-danger/10 text-danger" : "bg-warning/10 text-foreground")}>
+          {keepOut
+            ? `${keepOut} ${keepOut === 1 ? "person" : "people"} will be taken out of #${c.name} and won't see it or its messages any more.`
+            : "Everyone stays. It is hidden from Browse channels, and new people join only when the owner adds them."}
+        </p>
+      </div>
+  );
 
   return (
     <Sheet open={open} onClose={onClose} title="Channel info" size="sm" alignToPane>
@@ -272,8 +377,23 @@ export function ChannelDetailsSheet({
           )}
           {can.governs && can.role === null && <p className="mt-1 text-xs text-muted-foreground">You manage this public channel as a workspace admin.</p>}
           <div className="mt-4 flex gap-3">
-            {can.add_members && (
-              <RoundAction icon={UserPlus} label="Add" onClick={() => document.getElementById("channel-members")?.scrollIntoView({ behavior: "smooth" })} />
+            {/* 0856: Add stays for everyone, greyed when you cannot add (WhatsApp).
+                Never in a PUBLIC channel (user 2026-11-17, artifact "Public Channel
+                Add"): everyone is in it, or joins it from Browse channels. */}
+            {!c.is_archived && !isPublic && (
+              <RoundAction
+                icon={UserPlus}
+                label="Add"
+                dimmed={!can.add_members}
+                onClick={() =>
+                  can.add_members
+                    ? document.getElementById("channel-members")?.scrollIntoView({ behavior: "smooth" })
+                    : toast.toast(
+                        `Only ${owners.map((o) => o.full_name ?? "the owner").join(", ") || "the channel owner"} can add people to this channel.`,
+                        "info",
+                      )
+                }
+              />
             )}
             {onSearch && (
               <RoundAction
@@ -359,6 +479,36 @@ export function ChannelDetailsSheet({
               }}
             />
           )}
+          {/* ON EVERY CHANNEL (user 2026-11-16, "intha field ella channel kum
+              venum"): it used to sit inside the members-only block, so a
+              channel you had not joined showed no "Who can see it" at all. */}
+          <InfoRow
+            icon={c.visibility === "private" ? Lock : Hash}
+            label="Who can see it"
+            hint={c.visibility === "private" ? `Private · ${active.length} members` : "Public · everyone in the company"}
+            disabled={!can.rename || c.is_archived}
+            onClick={() => {
+              setVisPick(c.visibility === "public" ? "private" : "public");
+              setKeepIds(new Set());
+              setKeepQuery("");
+              setPanel("visibility");
+            }}
+          />
+          {/* 0855 (user 2026-11-17, artifact "Pulse Private Cleanup"): a channel
+              made private before 0854 kept everyone; the owner clears it out here. */}
+          {c.visibility === "private" && can.rename && !c.is_archived && (
+            <InfoRow
+              icon={UserMinus}
+              label="Choose who stays"
+              hint="Take out everyone you don't tick"
+              onClick={() => {
+                setVisPick("private");
+                setKeepIds(new Set());
+                setKeepQuery("");
+                setPanel("visibility");
+              }}
+            />
+          )}
           {can.preferences && c.me && (
             <>
               <InfoRow icon={Bell} label="Notification settings" hint={NOTIFY_LABEL[c.me.notify_level]} onClick={() => setPanel("notify")} />
@@ -397,6 +547,67 @@ export function ChannelDetailsSheet({
             )}
           </section>
         )}
+
+        <Sheet
+          open={panel === "visibility"}
+          onClose={() => setPanel(null)}
+          title={trimming ? `Who stays in #${c.name}` : "Who can see it"}
+          size="sm"
+          alignToPane
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setPanel(null)} disabled={pending}>
+                Cancel
+              </Button>
+              <Button
+                disabled={pending || (trimming ? keepOut === 0 : visPick === c.visibility)}
+                onClick={() =>
+                  trimming
+                    ? run(
+                        () => keepOnlyChannelMembers(c.id, [...keepIds]),
+                        `${keepOut} ${keepOut === 1 ? "person" : "people"} taken out of #${c.name}.`,
+                        () => setPanel(null),
+                      )
+                    : run(
+                        () => setChannelVisibility(c.id, visPick, visPick === "private" ? [...keepIds] : undefined),
+                        visPick === "public" ? "The channel is now public." : "The channel is now private.",
+                        () => setPanel(null),
+                      )
+                }
+              >
+                {pending && <Loader2 className="h-4 w-4 animate-spin" />}{" "}
+                {trimming ? `Keep ${keepCount}, take out ${keepOut}` : visPick === "public" ? "Make public" : `Make private · keep ${keepCount}`}
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <Field label="This channel is">
+              <Segmented
+                name="channel-visibility-change"
+                value={visPick}
+                onChange={setVisPick}
+                options={[
+                  { value: "public", label: "Public" },
+                  { value: "private", label: "Private" },
+                ]}
+              />
+            </Field>
+            {trimming ? (
+              keepPicker
+            ) : visPick === c.visibility ? (
+              <p className="text-sm text-muted-foreground">Pick the other option to change who can see this channel.</p>
+            ) : visPick === "public" ? (
+              <ul className="list-disc space-y-1 rounded-lg bg-success/10 py-3 pl-8 pr-4 text-sm text-foreground">
+                <li>Everyone in the company is added.</li>
+                <li>They can read the messages already in it.</li>
+                <li>It shows under Browse channels.</li>
+              </ul>
+            ) : (
+              keepPicker
+            )}
+          </div>
+        </Sheet>
 
         <Sheet open={panel === "notify"} onClose={() => setPanel(null)} title="Notifications" size="sm" alignToPane>
           {c.me && (
@@ -461,7 +672,7 @@ export function ChannelDetailsSheet({
               required={can.rename}
               hint={can.rename ? (nameProblem ?? (slug !== c.name ? `Will be renamed to #${slug}.` : undefined)) : "Only owners can rename the channel."}
             >
-              {/* caps-input: exempt -- a channel name is stored lowercase by rule (0751); capitals would be refused */}
+              {/* caps-input: exempt -- a channel name is saved in the case it was typed (0852) */}
               <Input uppercase={false} value={name} maxLength={CHANNEL_NAME_MAX + 20} onChange={(e) => setName(e.target.value)} readOnly={!can.rename} aria-invalid={!!nameProblem} />
             </Field>
             <Field label="Topic">
@@ -548,19 +759,27 @@ export function ChannelDetailsSheet({
               {findingMember ? <X className="h-5 w-5" /> : <Search className="h-5 w-5" />}
             </IconButton>
           </div>
-          {can.add_members && (
+          {isPublic && !c.is_archived && (
+            <p className="mx-5 mb-2 flex items-start gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
+              <Globe className="mt-px h-4 w-4 shrink-0" aria-hidden />
+              <span>
+                This is a public channel. Everyone can join it from <b className="text-foreground">Browse channels</b>, so there is no Add here.
+              </span>
+            </p>
+          )}
+          {canAddHere && (
             <MemberActionRow icon={UserPlus} label="Add people" onClick={() => setShowAdd((v) => !v)} expanded={showAdd} />
           )}
           {/* OWNER ONLY ADDS (user 2026-11-12, artifact "Channel Add — Owner Only", option B):
               a moderator or member sees no add control, and this one line says why, so the
               missing button does not read as a fault. 0836 refuses the add in the database. */}
-          {!can.add_members && !c.is_archived && (
+          {!can.add_members && !c.is_archived && !isPublic && (
             <p className="mx-5 mb-2 flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
               <Lock className="h-4 w-4 shrink-0" aria-hidden />
               Only the channel owner can add people.
             </p>
           )}
-          {showAdd && (
+          {showAdd && canAddHere && (
             <div className="mx-5 mb-2 space-y-2 rounded-lg border border-border p-2">
               <div className="h-64">
                 <PeoplePicker selected={adding} onChange={setAdding} exclude={active.map((m) => m.user_id)} autoFocus />
@@ -583,7 +802,7 @@ export function ChannelDetailsSheet({
               </Button>
             </div>
           )}
-          {can.add_members && c.department_id && (
+          {canAddHere && c.department_id && (
             <MemberActionRow
               icon={Building2}
               label={`Add ${c.department_name ?? "department"} members`}
@@ -818,16 +1037,33 @@ function InfoRow({
 }
 
 /** WhatsApp's round header buttons (Add · Search · Mute): a pale rounded square, a word under it. */
-function RoundAction({ icon: Icon, label, onClick, disabled }: { icon: LucideIcon; label: string; onClick: () => void; disabled?: boolean }) {
+function RoundAction({
+  icon: Icon,
+  label,
+  onClick,
+  disabled,
+  dimmed,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  /** Greyed like WhatsApp's Add for a member, but the tap still answers (it says who can). */
+  dimmed?: boolean;
+}) {
   return (
     // button-shape: exempt -- an icon tile with its word underneath, the info page's header actions
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex w-[4.5rem] flex-col items-center gap-1.5 rounded-xl py-1 text-xs text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+      aria-disabled={dimmed || undefined}
+      className={cn(
+        "flex w-[4.5rem] flex-col items-center gap-1.5 rounded-xl py-1 text-xs text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+        dimmed && "text-muted-foreground opacity-50",
+      )}
     >
-      <span className="flex h-11 w-14 items-center justify-center rounded-2xl bg-surface-muted hover:bg-border">
+      <span className={cn("flex h-11 w-14 items-center justify-center rounded-2xl bg-surface-muted", !dimmed && "hover:bg-border")}>
         <Icon className="h-5 w-5" aria-hidden />
       </span>
       {label}

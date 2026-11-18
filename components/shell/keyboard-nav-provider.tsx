@@ -20,6 +20,7 @@ import {
 } from "@/lib/focus";
 import { useShortcuts } from "@/lib/shortcuts";
 import { confirmDiscard, hasOpenModalInDom } from "@/lib/reload-guard";
+import { escapeTarget } from "./escape-target";
 
 /**
  * The ONE place field navigation is wired up.
@@ -571,12 +572,23 @@ export function KeyboardNavProvider({ children }: { children: ReactNode }) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       // Belt-and-braces for an overlay that forgot to preventDefault.
       if (hasOpenModalInDom()) return;
-      // Nothing to go back to (a directly-opened tab): stay put rather than
-      // dumping the operator outside the app.
-      if (window.history.length <= 1) return;
+      /* UP ONE LEVEL, not the browser's Back (user 2026-11-16): Back returned
+         to whatever page came before — always Time Off Setup after a while
+         there. `escapeTarget` answers from the menu: leaf → its sub-module,
+         sub-module → its module, a module root stays put. */
+      const target = escapeTarget(window.location.pathname);
+      if (target === null) return;
+      if (target === undefined) {
+        // Outside every module: keep the old Back, but never out of the app.
+        if (window.history.length <= 1) return;
+        if (!confirmDiscard()) return;
+        e.preventDefault();
+        router.back();
+        return;
+      }
       if (!confirmDiscard()) return;
       e.preventDefault();
-      router.back();
+      router.push(target);
     }
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);

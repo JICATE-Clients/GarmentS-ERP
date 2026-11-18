@@ -20,7 +20,7 @@ import {
   useState,
   useTransition,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTabResume } from "@/lib/workspace-tabs";
 import {
   Shirt,
@@ -187,6 +187,7 @@ import { addDays } from "@/lib/calendar";
 import { seasonChoice } from "@/lib/masters/season-options";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useEditorPresence } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { useCreateIntent } from "@/lib/use-create-intent";
@@ -3170,9 +3171,28 @@ export function GarmentOrderScreen({
      Amendment Entry page's "Open order"). ABOVE THE `if (mode === "list")`
      RETURN, like every hook in this file — the rule its own comments record
      five times. An id not in `rows` opens nothing. */
+  /* LAND IN THE ORDER, NOT ON THE LIST (user 2026-11-17, artifact "Order
+     Entry Direct Open": "direct aa order entry kulla poganum"). A `?open=` link
+     — the Orders menu resuming this tab, Fabric Plan, a pasted link — used to
+     paint the LIST with the sidebar menu beside it first, and only then swap
+     in the editor, because `useOpenIntent` opens from an effect. While the
+     order is on its way the list draws nothing and the sidebar is held down
+     (`useEditorPresence`, the same counter the editor itself uses), so the
+     editor is the first thing on screen. The server half is
+     `OPENS_FULL_EDITOR` in lib/editor-presence.ts. Cleared in the SAME
+     render that opens the editor, whose own registration takes over in the
+     same commit — so the sidebar never comes back in between. An id not in
+     `rows` never sets it: that link still lands on the list. */
+  const openParams = useSearchParams();
+  const [landing, setLanding] = useState(() => {
+    const id = openParams.get("open");
+    return !embed && !!id && rows.some((x) => x.id === id);
+  });
+  useEditorPresence(landing);
   useOpenIntent((orderId) => {
     const r = rows.find((x) => x.id === orderId);
     if (r) openEdit(r);
+    setLanding(false);
   });
   /* THE TOP-NAVIGATION TAB REMEMBERS THE OPEN ORDER (user 2026-10-09: "order
      entry no 1 la irunthu veliya poita … thirumba vandha anga tha poganum").
@@ -5834,6 +5854,8 @@ export function GarmentOrderScreen({
         />
       );
     }
+    /* An order is opening from a link — draw nothing, not the list. */
+    if (landing) return <div aria-busy="true" className="min-h-[40vh]" />;
     /* THE SAME QUESTIONS THE BOM QUEUE ANSWERS, ASKED OF THE SAME ORDERS.
        `BomQueue` searches RE No, PO and customer and counts its Status facet;
        this list had neither, so the one screen an order is raised on was the

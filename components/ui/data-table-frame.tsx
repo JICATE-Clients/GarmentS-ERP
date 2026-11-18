@@ -133,8 +133,15 @@ export function DataTableFrame({
         ref={bodyRef}
         className={cn(
           "min-h-0 flex-1 overflow-x-auto",
-          paging && (nearFit ? "md:overflow-y-hidden" : "md:overflow-y-auto"),
-          paging &&
+          /* KEYED ON THE CARD BEING SIZED (`fill`), NOT ON A SECOND PAGE (user
+             2026-11-16, Attendance Correction: "if we select any dept and go to
+             see the last person … I can't see the header"). A main listing that
+             fits ONE page is still sized to the pane, so its body scrolls inside
+             the card just the same — and with this keyed on `paging` it scrolled
+             with no sticky header: filter a list down to one page and the
+             header was lost. */
+          fill && (nearFit ? "md:overflow-y-hidden" : "md:overflow-y-auto"),
+          fill &&
             "[&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-[var(--table-head-bg)] [&_thead_th]:shadow-[inset_0_-1px_0_var(--table-head-border)]",
         )}
       >

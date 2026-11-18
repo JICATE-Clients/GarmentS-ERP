@@ -59,8 +59,11 @@ export function CommsShell({
   photos,
   channelPhotos,
   favorites,
+  analytics = false,
 }: {
   children: ReactNode;
+  /** 0857: a workspace owner / admin — the list shows the Analytics shortcut. */
+  analytics?: boolean;
   top?: ReactNode;
   /** The person's Home Favourites, for the strip atop Pulse's list. */
   favorites?: MyFavorite[];
@@ -200,6 +203,7 @@ export function CommsShell({
               activeFileId={fileId}
               onNewChat={setNewChat}
               favorites={favorites}
+              analytics={analytics}
             />
             </div>
             {newChat === null && (

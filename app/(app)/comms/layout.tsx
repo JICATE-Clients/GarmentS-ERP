@@ -3,7 +3,7 @@ import { requirePermission } from "@/lib/auth/server";
 import { isCommsMissing, listMyConversations } from "@/lib/comms/service";
 import { getWorkspace } from "@/lib/comms/workspace-service";
 import { listMyCommunities } from "@/lib/comms/community-service";
-import type { Workspace } from "@/lib/comms/workspace";
+import { isAdminRole, type Workspace } from "@/lib/comms/workspace";
 import { getChannelPhotos, getUserPhotos } from "@/lib/comms/photos";
 import { CommsShell } from "@/components/comms/comms-shell";
 import { getMyFavorites } from "@/lib/favorites/service";
@@ -55,7 +55,7 @@ export default async function CommsLayout({ children }: { children: ReactNode })
   // The workspace name bar is hidden (user 2026-11-02: remove the "RAAGAM"
   // strip); it only shows while the workspace is suspended, to carry the Paused pill.
   return (
-    <CommsShell top={workspace?.status === "suspended" ? <WorkspaceBar workspace={workspace} /> : null} chats={chats} communities={communities} photos={photos} channelPhotos={channelPhotos} favorites={favorites}>
+    <CommsShell top={workspace?.status === "suspended" ? <WorkspaceBar workspace={workspace} /> : null} chats={chats} communities={communities} photos={photos} channelPhotos={channelPhotos} favorites={favorites} analytics={isAdminRole(workspace?.my_role)}>
       {children}
     </CommsShell>
   );

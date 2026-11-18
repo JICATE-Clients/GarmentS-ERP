@@ -332,12 +332,12 @@ function CreateChannelSheet({
             required
             hint={
               problem ??
-              (visibility === "private" ? "Only people you add · can't go public later" : slug ? "You own this channel." : undefined)
+              (visibility === "private" ? "Only people you add · the owner can make it public later" : slug ? "You own this channel." : undefined)
             }
           >
             {/* No "#" in front of the name (user 2026-11-12, WhatsApp style). */}
             <span className="relative block">
-              {/* caps-input: exempt -- a channel name is stored lowercase by rule (0751); capitals would be refused */}
+              {/* caps-input: exempt -- a channel name is saved in the case it was typed (0852) */}
               <Input
                 uppercase={false}
                 value={name}
@@ -380,11 +380,17 @@ function CreateChannelSheet({
             className="max-h-24 min-h-8 resize-none py-1.5 [field-sizing:content]"
           />
         </Field>
-        <Field label="Add people (optional)">
-          <div className="h-56">
-            <PeoplePicker selected={members} onChange={setMembers} boxed />
-          </div>
-        </Field>
+        {/* A PUBLIC CHANNEL ADDS EVERYONE (user 2026-11-16, 0850): the RPC makes
+            every active login a member, so there is nobody left to pick. */}
+        {visibility === "private" ? (
+          <Field label="Add people (optional)">
+            <div className="h-56">
+              <PeoplePicker selected={members} onChange={setMembers} boxed />
+            </div>
+          </Field>
+        ) : (
+          <p className="text-sm text-muted-foreground">Everyone in the company is added to a public channel.</p>
+        )}
         {error && (
           <p className="text-sm text-danger" role="alert">
             {error}

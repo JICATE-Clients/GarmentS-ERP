@@ -36,7 +36,7 @@ import { OverrideBanner, useOverrideCommit, type OverrideSaveRequest } from "@/c
 import { areaOverride } from "@/lib/orders/overrides/override-modules";
 import type { OverrideEditState } from "@/lib/orders/overrides/types";
 import { useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTabResume } from "@/lib/workspace-tabs";
 import {
   Coins,
@@ -82,6 +82,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useEditorPresence } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { LockScope } from "@/components/ui/field";
@@ -794,10 +795,47 @@ export function BudgetScreen({
   useUnsavedGuard(dirty || isPending);
   /* OPEN ONE BUDGET FROM A LINK — `?open=<budget id>` (0616, the Amendment
      Entry page's "Open budget"). Above every early return, like every hook. */
-  useOpenIntent((budgetId) => openExisting(budgetId));
-  // The top-navigation tab reopens THIS budget, not the list (user 2026-10-09).
+  /* LAND IN THE RECORD, NOT ON THE LIST (user 2026-11-17, same fix as Order
+     Entry — see `landing` in garment-order-screen.tsx). A `?open=` link painted
+     the list and the sidebar menu first, because `useOpenIntent` opens from an
+     effect. While the record is on its way the list is hidden and the sidebar
+     held down; cleared in the same render that opens the editor, whose own
+     `useEditorPresence` takes over in that commit. Server half:
+     `OPENS_FULL_EDITOR` in lib/editor-presence.ts. */
+  const openParams = useSearchParams();
+  /* `?open=order:<garment order id>` is a budget STARTED for that order and
+     not saved yet ("Start budget" on a card). Without it the tab could only
+     remember a saved budget, so leaving a new one and coming back through the
+     menu showed the list (user 2026-11-17, "order entry reference eduthu …
+     budgeting"). It re-runs the same Start budget — the lines are pulled from
+     the BOMs again, which is what Start budget does anyway. */
+  const ORDER_PREFIX = "order:";
+  const canOpen = (id: string) =>
+    id.startsWith(ORDER_PREFIX)
+      ? data.orders.some((o) => o.id === id.slice(ORDER_PREFIX.length))
+      : budgets.some((x) => x.id === id);
+  const [landing, setLanding] = useState(() => {
+    const id = openParams.get("open");
+    return !embed && !!id && canOpen(id);
+  });
+  useEditorPresence(landing);
+  useOpenIntent((id) => {
+    if (id.startsWith(ORDER_PREFIX)) {
+      const o = data.orders.find((x) => x.id === id.slice(ORDER_PREFIX.length));
+      if (o) openForOrder(o);
+    } else {
+      openExisting(id);
+    }
+    setLanding(false);
+  });
+  // The top-navigation tab reopens THIS budget, not the list (user 2026-10-09)
+  // — a saved one by its id, a new one by the order it was started for.
   const tabPath = usePathname();
-  useTabResume(tabPath, mode === "edit" && editId ? `?open=${editId}` : null);
+  const startedFor = orders.length === 1 ? orders[0].garment_order_id : null;
+  useTabResume(
+    tabPath,
+    mode !== "edit" ? null : editId ? `?open=${editId}` : startedFor ? `?open=${ORDER_PREFIX}${startedFor}` : null,
+  );
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23) — with the Manual Entry
      Needed jump (`openLine` / `openField`) landed after the rows arrive. */
   useEmbeddedEditor({
@@ -4676,7 +4714,7 @@ export function BudgetScreen({
       {embed && mode === "list" && (
         <EmbeddedEditorWait found={budgets.some((b) => b.id === embed.id)} returnHref={embed.returnHref} what="budget" />
       )}
-      <div className="space-y-4" hidden={!!embed}>
+      <div className="space-y-4" hidden={!!embed || landing}>
         {/* ONE LIST — the orders, as cards (user 2026-09-20, screenshot 2964:
             the page "listing two type, hold the card type listing, remove the
             budget … section"). The Budgets table and its search box are gone:

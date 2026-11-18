@@ -34,6 +34,7 @@ import {
   Heart,
   HeartOff,
   House,
+  ChartColumn,
   LogOut,
   Megaphone,
   Pin,
@@ -42,6 +43,7 @@ import {
   Loader2,
   Lock,
   MessageCircle,
+  MessageCirclePlus,
   Plus,
   Search,
   Star,
@@ -60,7 +62,7 @@ import { useToast } from "@/components/ui/toast";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { hasPermission } from "@/lib/auth/types";
 import { deleteChatForMe, joinChannel, leaveConversation, markRead, markUnread, setBlocked, setChatFlags, setMuted } from "@/lib/comms/actions";
-import { setConversationPrefs } from "@/lib/comms/channel-actions";
+import { setChannelVisibility, setConversationPrefs } from "@/lib/comms/channel-actions";
 import { loadChannelsToFind, loadPulseFiles } from "@/lib/comms/pulse-actions";
 import type { FileKind, PulseFile } from "@/lib/comms/files-service";
 import { messageHref } from "@/lib/comms/search";
@@ -183,7 +185,10 @@ export function ConversationList({
   activeFileId = null,
   onNewChat,
   favorites,
+  analytics = false,
 }: {
+  /** 0857: a workspace owner / admin — adds the Analytics shortcut. */
+  analytics?: boolean;
   conversations: ConversationSummary[];
   /** The person's Home Favourites (lib/favorites/service.ts), drawn as a strip
    *  above the shortcuts. Absent = no strip. */
@@ -316,6 +321,8 @@ export function ConversationList({
   const [notifyFor, setNotifyFor] = useState<ConversationSummary | null>(null);
   const [moveFor, setMoveFor] = useState<ConversationSummary | null>(null);
   const [blocking, setBlocking] = useState<ConversationSummary | null>(null);
+  // 0851: the owner's channel waiting on "Make public / Make private?" (artifact "Channel List Visibility").
+  const [switchingVis, setSwitchingVis] = useState<ConversationSummary | null>(null);
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null);
   const seq = useRef(0);
 
@@ -419,24 +426,32 @@ export function ConversationList({
     // groups field"). Group chats, announcements and community groups now sit
     // with the person chats under Direct messages, in the same newest-first
     // order — the heading went, the chats did not.
+    // CHANNELS FIRST, DIRECT MESSAGES NEXT (user 2026-11-16, artifact "Pulse
+    // Sidebar Order"): only the order of the two headings changed.
+    // A TAG LIFTS A CHANNEL, A MESSAGE DOES NOT (user 2026-11-17, artifact
+    // "Channel Unread Rules"): a channel where someone @mentioned you jumps to
+    // the top of Channels, newest mention first; a channel with only plain
+    // unread messages keeps its place and just turns bold with a grey count.
+    // Opening it clears the mention, so it drops back to where it was.
+    { key: "channel", title: "Channels", items: liftMentioned(loose.filter((c) => c.kind === "channel"), activeId) },
     { key: "direct", title: "Direct messages", items: loose.filter((c) => c.kind !== "channel") },
-    { key: "channel", title: "Channels", items: loose.filter((c) => c.kind === "channel") },
   ];
   const takenNames = new Set(["DIRECT MESSAGES", "GROUPS", "CHANNELS", ...mySections.map((ms) => ms.name.toUpperCase())]);
   const newName = sectionName.trim();
   const nameProblem = newName && takenNames.has(newName.toUpperCase()) ? "A section with this name already exists." : null;
   // The heading's ⋮ (user 2026-11-05, artifact "section ⋮ menu"): two items —
   // the way to start one of THIS kind, and Create new section.
-  const sectionMenu = (s: (typeof sections)[number]): DropdownItem[] => [
+  // DIRECT MESSAGES ⋮ IS JUST "NEW CHAT" (user 2026-11-17, artifact "Pulse
+  // Direct Messages Menu"): Start direct message, New group and Create new
+  // section left it. New group is still at the top of the New chat panel.
+  const sectionMenu = (s: (typeof sections)[number]): DropdownItem[] =>
+    s.key === "direct" && !s.mine
+      ? [{ label: "New chat", icon: MessageCirclePlus, onClick: () => (onNewChat ? onNewChat("direct") : router.push("/comms?new=1")) }]
+      : sectionMenuOf(s);
+  const sectionMenuOf = (s: (typeof sections)[number]): DropdownItem[] => [
     ...(s.mine
       ? [{ label: "Delete section", icon: Trash2, danger: true, onClick: () => saveSections(mySections.filter((x) => x.id !== s.mine?.id)) }]
-      : s.key === "direct"
-        ? [
-            { label: "Start direct message", icon: MessageCircle, onClick: () => (onNewChat ? onNewChat("direct") : router.push("/comms?new=1")) },
-            // New group moved here with the group chats when Groups lost its heading.
-            { label: "New group", icon: Users, onClick: () => (onNewChat ? onNewChat("group") : router.push("/comms?new=1&a=group")) },
-          ]
-        : // Channels ⋮ (user 2026-11-05, artifact "Channels ⋮ menu"): Create a
+      : // Channels ⋮ (user 2026-11-05, artifact "Channels ⋮ menu"): Create a
             // channel · Create new section. Browse channels was removed the same
             // day at the user's request; the heading's 🔍 ＋ icons left it too.
             [
@@ -600,6 +615,23 @@ export function ConversationList({
       .filter((ms) => placed.get(c.id) !== ms.id)
       .map((ms, i) => ({ label: `Move to ${ms.name}`, icon: FolderInput, separatorBefore: i === 0, onClick: () => moveTo(c.id, ms.id) })),
     ...(placed.has(c.id) ? [{ label: "Remove from section", icon: FolderMinus, onClick: () => moveTo(c.id, null) }] : []),
+    // PUBLIC ⇄ PRIVATE FROM THE LIST (user 2026-11-16, artifact "Channel List
+    // Visibility"): only on a channel you OWN, the same switch as Channel info ▸
+    // Who can see it, and the same RPC (0851) refuses anyone else. Asks first.
+    ...(c.kind === "channel" && c.my_role === "owner" && !c.is_archived && !c.is_announcement
+      ? [
+          {
+            label: c.visibility === "private" ? "Make public" : "Make private",
+            hint: c.visibility === "private" ? "Add everyone in the company" : "Choose who stays",
+            icon: c.visibility === "private" ? Hash : Lock,
+            separatorBefore: true,
+            disabled: menuBusy,
+            // 0854: Make private opens the channel on Channel details ▸ Who can
+            // see it, where you tick who stays (it needs the member list).
+            onClick: () => (c.visibility === "private" ? setSwitchingVis(c) : router.push(`/comms/c/${c.id}?vis=1`)),
+          },
+        ]
+      : []),
     ...(c.kind !== "direct" && !c.is_announcement
       ? [
           {
@@ -673,6 +705,29 @@ export function ConversationList({
           if (placed.has(c.id)) moveTo(c.id, null);
           if (c.id === activeId) router.push("/comms");
         });
+      }}
+    />
+    <PulseConfirm
+      open={!!switchingVis}
+      tone="primary"
+      title={
+        `Make #${(switchingVis?.title ?? "").replace(/^#/, "")} public? Everyone in the company is added and can read its old messages.`
+      }
+      confirmLabel="Make public"
+      isPending={menuBusy}
+      onCancel={() => setSwitchingVis(null)}
+      onConfirm={() => {
+        const c = switchingVis;
+        if (!c) return;
+        const to = "public";
+        runMenu(
+          () => setChannelVisibility(c.id, to),
+          `#${c.title.replace(/^#/, "")} is now ${to}`,
+          () => {
+            setSwitchingVis(null);
+            window.dispatchEvent(new Event(CHANNELS_CHANGED));
+          },
+        );
       }}
     />
     <Sheet open={!!notifyFor} onClose={() => setNotifyFor(null)} title="Notifications" size="sm" alignToPane>
@@ -981,6 +1036,9 @@ export function ConversationList({
                   removed from the card, Starred added. Saved messages stay
                   reachable from the open chat's menu. */}
               <Shortcut onClick={() => setFilter("favorites")} icon={Star} label="Starred" count={countOf("favorites")} />
+              {/* Pulse ▸ Analytics (0857, user 2026-11-17): workspace owners and
+                  admins only; the page and the database refuse everyone else. */}
+              {analytics && <Shortcut href="/comms/analytics" icon={ChartColumn} label="Analytics" />}
               {/* No "Channels" shortcut (user 2026-11-13, artifact "Shortcuts Without
                   Channels"): it was added the same day and removed on request. */}
             </ul>
@@ -1071,14 +1129,22 @@ export function ConversationList({
                       const shut = !searching && !!folded[s.key];
                       const long = !searching && !shut && items.length > SECTION_PEEK;
                       const open = !!expanded[s.key];
-                      let visible = shut ? [] : long && !open ? items.slice(0, SECTION_PEEK) : items;
-                      const current = items.find((c) => c.id === activeId);
-                      if (current && !visible.includes(current)) visible = [...visible, current];
+                      // The open chat joins the peek IN ITS OWN PLACE (user 2026-11-16,
+                      // screenshot: General was tacked on under "developers", out of
+                      // order). And "Show all" is drawn only while it would show
+                      // something more — with 4 rows and the 4th open, all 4 were
+                      // already on screen and the button opened nothing.
+                      const visible = shut
+                        ? items.filter((c) => c.id === activeId)
+                        : long && !open
+                          ? items.filter((c, i) => i < SECTION_PEEK || c.id === activeId)
+                          : items;
                       if (visible.length === 0) return null;
+                      const hidden = items.length - visible.length;
                       return (
                         <>
                           <ul>{visible.map((c) => row(c, true))}</ul>
-                          {long && (
+                          {long && (open || hidden > 0) && (
                             // button-shape: exempt -- a list row ("Show all"), drawn like the chat rows above it
                             <button
                               type="button"
@@ -1091,7 +1157,7 @@ export function ConversationList({
                               ) : (
                                 <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                               )}
-                              {open ? "Show fewer" : "Show all"}
+                              {open ? "Show fewer" : `Show all (${hidden} more)`}
                             </button>
                           )}
                         </>
@@ -1674,6 +1740,30 @@ export function ChatAvatar({ c, size }: { c: ConversationSummary; size: "row" | 
  * message, the star and the unread count. No star / archive buttons on the
  * row (user 2026-11-02) — favourite and archive live in the open chat's menu.
  */
+/** A channel that @mentions you, while it is not the open one. */
+function tagged(c: ConversationSummary, activeId: string | null | undefined): boolean {
+  return c.kind === "channel" && c.id !== activeId && c.mention_count > 0;
+}
+
+/**
+ * Pinned channels first (as they came), then channels that mention you
+ * (latest activity first among them), then every other channel A to Z.
+ *
+ * A TO Z, NOT NEWEST FIRST (user 2026-11-17, artifact "Pulse Channel Order"):
+ * the rest used to keep the server's newest-message-first order, so a plain
+ * message still pushed its channel to the top. Only an @mention moves one now.
+ */
+function liftMentioned(list: ConversationSummary[], activeId: string | null | undefined): ConversationSummary[] {
+  const time = (c: ConversationSummary) => (c.last_message_at ? Date.parse(c.last_message_at) : 0);
+  const pinned = list.filter((c) => c.pinned);
+  const loose = list.filter((c) => !c.pinned);
+  const up = loose.filter((c) => tagged(c, activeId)).sort((a, b) => time(b) - time(a));
+  const rest = loose
+    .filter((c) => !tagged(c, activeId))
+    .sort((a, b) => a.title.replace(/^#/, "").localeCompare(b.title.replace(/^#/, ""), undefined, { sensitivity: "base", numeric: true }));
+  return [...pinned, ...up, ...rest];
+}
+
 function Row({
   c,
   when,
@@ -1693,6 +1783,10 @@ function Row({
   menu: DropdownItem[];
 }) {
   const unread = active || c.muted ? 0 : c.unread_count;
+  // A channel's count says WHY it is lit (artifact "Channel Unread Rules"): a
+  // red "@ n" for mentions of you, a grey count for plain unread messages.
+  // Person and group chats keep the one theme-coloured count.
+  const mentions = c.kind === "channel" && !active ? c.mention_count : 0;
   const label = c.kind === "direct" ? nameCase(c.title) : c.title.replace(/^#/, "");
   const tag = c.is_announcement
     ? "Announcements"
@@ -1707,7 +1801,7 @@ function Row({
             : null;
   return (
     // data-unread: what the "↓ N more unread" pill counts (ConversationList).
-    <li data-unread={unread > 0 ? "" : undefined} className="group/row relative flex items-center">
+    <li data-unread={unread > 0 || mentions > 0 ? "" : undefined} className="group/row relative flex items-center">
       <Link
         href={`/comms/c/${c.id}`}
         aria-current={active ? "page" : undefined}
@@ -1733,9 +1827,9 @@ function Row({
         {c.kind === "channel" && !c.is_announcement ? (
           <span className="flex h-5 w-5 shrink-0 items-center justify-center max-md:h-[22px] max-md:w-[22px]">
             {c.visibility === "private" ? (
-              <Lock className={cn("h-4 w-4 max-md:h-5 max-md:w-5", active ? "text-foreground md:text-primary-foreground" : unread > 0 ? "text-foreground [&>rect]:fill-current" : "text-muted-foreground")} strokeWidth={unread > 0 && !active ? 2.4 : 2} aria-label="Private" />
+              <Lock className={cn("h-4 w-4 max-md:h-5 max-md:w-5", active ? "text-foreground md:text-primary-foreground" : (unread > 0 || mentions > 0) ? "text-foreground [&>rect]:fill-current" : "text-muted-foreground")} strokeWidth={(unread > 0 || mentions > 0) && !active ? 2.4 : 2} aria-label="Private" />
             ) : (
-              <Hash className={cn("h-[17px] w-[17px] max-md:h-[21px] max-md:w-[21px]", active ? "text-foreground md:text-primary-foreground" : unread > 0 ? "text-foreground" : "text-muted-foreground")} strokeWidth={unread > 0 && !active ? 2.6 : 2} aria-hidden />
+              <Hash className={cn("h-[17px] w-[17px] max-md:h-[21px] max-md:w-[21px]", active ? "text-foreground md:text-primary-foreground" : (unread > 0 || mentions > 0) ? "text-foreground" : "text-muted-foreground")} strokeWidth={(unread > 0 || mentions > 0) && !active ? 2.6 : 2} aria-hidden />
             )}
           </span>
         ) : (
@@ -1747,7 +1841,7 @@ function Row({
             // SLACK-STYLE LETTERS, COMPACT (user 2026-11-14, artifact "Pulse Type and Spacing", compact row):
             // 15px / 20px, regular when read, bold when unread.
             "min-w-0 flex-1 text-[15px] leading-5 max-md:text-[16px] max-md:leading-5",
-            active ? "font-bold max-md:text-primary md:text-primary-foreground" : unread > 0 ? "font-extrabold text-heading" : "font-normal text-foreground",
+            active ? "font-bold max-md:text-primary md:text-primary-foreground" : unread > 0 || mentions > 0 ? "font-extrabold text-heading" : "font-normal text-foreground",
           )}
         />
         {tag && (
@@ -1765,7 +1859,7 @@ function Row({
             )}
           />
         )}
-        {c.mention_count > 0 && !active && (
+        {c.kind !== "channel" && c.mention_count > 0 && !active && (
           <span className={cn("shrink-0 text-xs font-extrabold", UNREAD_TEXT)} aria-hidden>
             @
           </span>
@@ -1795,12 +1889,20 @@ function Row({
             {when}
           </span>
           <span className="flex h-4 items-center gap-0.5 md:h-[18px] max-md:h-5">
-            {unread > 0 && (
+            {/* A CHANNEL COUNTS ONLY MENTIONS (user 2026-11-17, artifact
+                "Channel Mention Count": "normal message count visible aaga
+                koodathu, mention mattum count"). A plain unread channel is
+                bold and nothing more; the grey count it had is withdrawn.
+                Direct messages and groups keep their unread count. */}
+            {(mentions > 0 || (unread > 0 && c.kind !== "channel")) && (
               <span
-                className={cn("flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-extrabold tabular-nums md:h-[18px] md:min-w-[18px] md:px-1.5 md:text-[11px] max-md:h-5 max-md:min-w-5 max-md:px-1.5 max-md:text-[11px]", UNREAD_FILL)}
+                className={cn(
+                  "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-extrabold tabular-nums md:h-[18px] md:min-w-[18px] md:px-1.5 md:text-[11px] max-md:h-5 max-md:min-w-5 max-md:px-1.5 max-md:text-[11px]",
+                  mentions > 0 ? "bg-danger-solid text-white" : UNREAD_FILL,
+                )}
                 aria-hidden
               >
-                {unread > 99 ? "99+" : unread}
+                {mentions > 0 ? `@ ${mentions > 99 ? "99+" : mentions}` : unread > 99 ? "99+" : unread}
               </span>
             )}
             {/* The ⌄'s slot: zero wide at rest, 20px while the row is hovered,

@@ -1,18 +1,21 @@
 import { z } from "zod";
 import type { StatusTone } from "@/lib/ui/status-tone";
 import { statusTone } from "@/lib/ui/status-tone";
+import { fmtDate } from "@/lib/format";
 
 /**
  * HR ▸ Time Off (0770) — the MyJKKN Time Off port. Shared shapes and words.
  * Every rule here is also a rule in SQL; these only let the screen say it first.
  */
 
-export const REQUEST_CATEGORIES = ["leave", "short_time_off", "compensatory_off"] as const;
+export const REQUEST_CATEGORIES = ["leave", "short_time_off", "compensatory_off", "regularisation"] as const;
 export type RequestCategory = (typeof REQUEST_CATEGORIES)[number];
 export const CATEGORY_LABELS: Record<RequestCategory, string> = {
   leave: "Leave",
   short_time_off: "Permission (hours)",
   compensatory_off: "Compensatory Off",
+  // A late / early / missing punch explained after the day (0852).
+  regularisation: "Regularise",
 };
 
 export const DAY_PARTS = ["full", "first_half", "second_half", "hourly"] as const;
@@ -174,6 +177,13 @@ export type CompOffCredit = {
   person_code: string | null;
   worked_date: string;
   credit_days: number;
+  /** An HOUR credit (0849) — extra time worked, spent on PERMISSION COMP-OFF. null = a day credit. */
+  credit_minutes: number | null;
+  /** Of an hour credit, the minutes already spent. */
+  used_minutes: number;
+  /** When the extra time was worked ("19:00:00"), for an hour credit. */
+  extra_from: string | null;
+  extra_to: string | null;
   reason: string;
   had_punch: boolean;
   status: CreditStatus;
@@ -274,16 +284,19 @@ export type DepartmentHead = {
   hod_staff_id: string | null;
 };
 
-/**
- * Which role answers the HR Manager stage and the ED stage (0842). A role id,
- * not a name, so a renamed role keeps its stage; `null` = not set.
- */
-export type StageRoles = {
-  hr_role_id: string | null;
-  ed_role_id: string | null;
-  /** Every role, with the names of the logins holding it. */
-  roles: { id: string; name: string; holders: string[] }[];
+/** A staff member named on the HR Manager or ED stage (0847). */
+export type StageApprover = {
+  id: string;
+  name: string;
+  designation: string | null;
+  /** Their staff email matches an active login — without one they cannot approve. */
+  login: boolean;
+  /** Switched off on People ▸ Staff since being named — the stage skips them. */
+  inactive: boolean;
 };
+
+/** Who answers the HR Manager and ED stages: staff named by hand, any number (0847). */
+export type StagePeople = { hr: StageApprover[]; ed: StageApprover[] };
 
 /** A staff member who can be named HOD. */
 export type HodOption = { id: string; name: string; code: string | null; department_id: string | null };
@@ -401,6 +414,17 @@ export function fmtMinutes(m: number | null): string {
 /** "09:30:00" → "09:30". */
 export function hhmm(t: string | null): string {
   return t ? t.slice(0, 5) : "";
+}
+
+/** "12/11/2026", "12/11/2026 (1st half)", "12/11/2026 10:00–11:30", "12/11 → 14/11/2026". Server-safe. */
+export function whenOf(r: Pick<TimeoffRequest, "start_date" | "end_date" | "day_part" | "start_time" | "end_time">): string {
+  if (r.day_part === "hourly") return `${fmtDate(r.start_date)} ${hhmm(r.start_time)}–${hhmm(r.end_time)}`;
+  if (r.start_date === r.end_date) {
+    if (r.day_part === "first_half") return `${fmtDate(r.start_date)} (1st half)`;
+    if (r.day_part === "second_half") return `${fmtDate(r.start_date)} (2nd half)`;
+    return fmtDate(r.start_date);
+  }
+  return `${fmtDate(r.start_date)} → ${fmtDate(r.end_date)}`;
 }
 
 /** A file attached to a request (0843) — private bucket, one file, 5 MB. */

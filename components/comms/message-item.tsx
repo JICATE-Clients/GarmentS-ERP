@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Bookmark,
   BookmarkCheck,
@@ -26,7 +26,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { MESSAGE_MAX, mentionToken, plainText, type CommAttachment, type CommMessage } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
-import { MessageBody, clockTime, initials } from "./message-body";
+import { MessageBody, clockTime, editedTimeLabel, initials } from "./message-body";
+import { Tooltip } from "@/components/ui/tooltip";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
 import { EmojiPicker } from "./emoji-picker";
 import { MessageAttachments } from "./message-attachments";
@@ -126,8 +127,12 @@ export function MessageItem({
     setSeenRequest(editRequest);
     if (editRequest > 0) setEditing(true);
   }
-  const [reacting, setReacting] = useState(false);
+  // WHATSAPP'S BAR FIRST (user 2026-11-17, artifact "Pulse Quick Reactions"):
+  // React opens the six quick emoji and ＋; only ＋ opens the full picker.
+  const [reacting, setReacting] = useState<false | "quick" | "full">(false);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLSpanElement | null>(null);
+  // A channel row's ☺ · ↩ · ⌄ group: its quick bar opens beside it.
+  const [toolsEl, setToolsEl] = useState<HTMLSpanElement | null>(null);
   // WhatsApp's smiley beside the bubble on hover: its own picker, anchored to it.
   const authorPhoto = useUserPhoto(m.author_id);
   const [hoverReact, setHoverReact] = useState<HTMLButtonElement | null>(null);
@@ -199,7 +204,7 @@ export function MessageItem({
             : []),
           ...(m.body ? [{ label: "Copy", icon: Copy, onClick: copy }] : []),
           ...(canForward ? [{ label: "Forward", icon: Forward, onClick: () => actions.onForward!(m) }] : []),
-          ...(canAct && actions.onReact ? [{ label: "React", icon: SmilePlus, onClick: () => setReacting(true) }] : []),
+          ...(canAct && actions.onReact ? [{ label: "React", icon: SmilePlus, onClick: () => setReacting("quick") }] : []),
           ...(canAct && actions.onPin
             ? [{ label: m.pinned ? "Unpin" : "Pin", icon: m.pinned ? PinOff : Pin, onClick: () => actions.onPin!(m) }]
             : []),
@@ -238,7 +243,20 @@ export function MessageItem({
           compact
           menuWidth={156}
         />
-        {reacting && actions.onReact && (
+        {/* A channel row draws its bar beside the ☺ instead (channelTools). */}
+        {reacting === "quick" && actions.onReact && bubble && (
+          <QuickReactBar
+            anchor={pickerAnchor}
+            worn={m.reactions.filter((r) => r.mine).map((r) => r.emoji)}
+            onClose={() => setReacting(false)}
+            onMore={() => setReacting("full")}
+            onPick={(e, on) => {
+              setReacting(false);
+              actions.onReact!(m, e, on);
+            }}
+          />
+        )}
+        {reacting === "full" && actions.onReact && (
           <EmojiPicker
             anchor={pickerAnchor?.querySelector("button") ?? null}
             onClose={() => setReacting(false)}
@@ -269,7 +287,7 @@ export function MessageItem({
       >
         {m.pinned && <Pin className="h-3 w-3" aria-label="Pinned" />}
         {m.saved && <BookmarkCheck className="h-3 w-3" aria-label="Saved" />}
-        {m.edited_at && <span>Edited</span>}
+        {m.edited_at && <EditedMark at={m.edited_at}>Edited</EditedMark>}
         <time dateTime={m.created_at}>{clockTime(m.created_at)}</time>
         {/* WhatsApp's ticks, on messages I sent: one grey = sent, two blue = everyone has read it. */}
         {bubble && mine && !deleted && (
@@ -314,10 +332,15 @@ export function MessageItem({
   const channelTools =
     bubble || !menu ? null : (
       <span
+        ref={setToolsEl}
         className={cn(
-          "ml-1.5 inline-flex items-center gap-0.5 align-middle -my-[3px] whitespace-nowrap",
-          "md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100",
-          reacting && "md:opacity-100",
+          "relative ml-1.5 inline-flex items-center gap-0.5 align-middle -my-[3px] whitespace-nowrap",
+          // HOVER AT EVERY WIDTH (user 2026-11-17, artifact "Mobile Message
+          // Actions"): a narrow window driven by a mouse hides the chips until
+          // the row is hovered, exactly as the laptop does. Only a touch screen
+          // (no hover) keeps its ⌄ always visible.
+          "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100",
+          reacting && "opacity-100",
         )}
       >
         {canAct && actions.onReact && !deleted && !editing && (
@@ -326,8 +349,9 @@ export function MessageItem({
             type="button"
             aria-label="React"
             title="React"
-            onClick={() => setReacting(true)}
-            className="hidden h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground md:inline-flex"
+            aria-expanded={!!reacting}
+            onClick={() => setReacting((r) => (r ? false : "quick"))}
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [@media(hover:none)]:hidden"
           >
             <Smile className="h-[15px] w-[15px]" strokeWidth={1.8} aria-hidden />
           </button>
@@ -339,12 +363,25 @@ export function MessageItem({
             aria-label="Reply in thread"
             title="Reply in thread"
             onClick={() => actions.onReply!(m)}
-            className="hidden h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground md:inline-flex"
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [@media(hover:none)]:hidden"
           >
             <MessageSquareReply className="h-[14px] w-[14px]" strokeWidth={1.8} aria-hidden />
           </button>
         )}
         <span className="inline-flex h-[22px] w-5 items-center justify-center">{menu}</span>
+        {reacting === "quick" && actions.onReact && (
+          <QuickReactBar
+            anchor={toolsEl}
+            inline
+            worn={m.reactions.filter((r) => r.mine).map((r) => r.emoji)}
+            onClose={() => setReacting(false)}
+            onMore={() => setReacting("full")}
+            onPick={(e, on) => {
+              setReacting(false);
+              actions.onReact!(m, e, on);
+            }}
+          />
+        )}
       </span>
     );
 
@@ -388,7 +425,11 @@ export function MessageItem({
             m.body && <MessageBody body={m.body} names={names} meId={meId} trailer={timeInText ? metaLine(true) : toolsInText ? channelTools : undefined} />
           )}
           {/* A bubble shows Edited and Saved beside its time instead (metaLine). */}
-          {!bubble && m.edited_at && <span className="text-[11px] text-muted-foreground">(edited)</span>}
+          {!bubble && m.edited_at && (
+            <EditedMark at={m.edited_at} className="text-[11px] text-muted-foreground">
+              (edited)
+            </EditedMark>
+          )}
           {/* Your own bookmark, always visible — `saved` is read per person (0737), never anyone else's. */}
           {!bubble && m.saved && (
             <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary">
@@ -906,6 +947,145 @@ function EditBox({
         </Button>
         <span className="text-[11px] text-muted-foreground">Enter to save · Esc to cancel</span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * "(edited)" / "Edited" with the last edit's date and time on hover, focus or
+ * press-and-hold (user 2026-11-16, artifact "Edited Time Tooltip"). The app's
+ * one black `Tooltip`; the bubble is decorative, so the word itself carries
+ * the same text as its accessible name.
+ */
+function EditedMark({ at, className, children }: { at: string; className?: string; children: ReactNode }) {
+  const label = editedTimeLabel(at);
+  if (!label) return <span className={className}>{children}</span>;
+  return (
+    <Tooltip label={label} touch className="inline">
+      <span tabIndex={0} aria-label={`Edited ${label}`} className={cn("cursor-default rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
+        {children}
+      </span>
+    </Tooltip>
+  );
+}
+
+/**
+ * WhatsApp's reaction bar for the ⌄ menu's React and a channel row's ☺ (user
+ * 2026-11-17, artifact "Pulse Quick Reactions"): the six everyday emoji and ＋.
+ * A worn emoji is lit and a second tap takes it off; ＋ hands over to the full
+ * `EmojiPicker`. ← → walk it, Escape or a click outside closes it.
+ *
+ * WHERE (user 2026-11-17, artifact "Pulse Reaction Bar Place"): it never
+ * covers a name or a message's words. In a channel row (`inline`) it opens on
+ * the ☺'s own line, in the empty space after the text; when that line is too
+ * full it drops just under it, in the reaction-chip gap. On a bubble it keeps
+ * the picker's place, above the bubble unless that is the top of the pane.
+ */
+function QuickReactBar({
+  anchor,
+  inline = false,
+  worn,
+  onPick,
+  onMore,
+  onClose,
+}: {
+  anchor: HTMLElement | null;
+  /** A channel row: `anchor` is the ☺ · ↩ · ⌄ group, and the bar sits beside it. */
+  inline?: boolean;
+  worn: string[];
+  onPick: (emoji: string, on: boolean) => void;
+  onMore: () => void;
+  onClose: () => void;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [down] = useState(() => !!anchor && anchor.getBoundingClientRect().top < 120);
+  // Inline: beside when the bar fits between the group and the row's edge;
+  // otherwise under the line, running left or right into whichever side has
+  // room. BAR_W is the bar's drawn width (6 × 36 + the ＋ + padding).
+  const [at] = useState<"beside" | "under-left" | "under-right">(() => {
+    if (!inline || !anchor) return "beside";
+    const BAR_W = 270;
+    const a = anchor.getBoundingClientRect();
+    const row = (anchor.closest("[id^='msg-']") ?? document.body).getBoundingClientRect();
+    if (row.right - a.right - 8 >= BAR_W) return "beside";
+    return a.right - row.left >= BAR_W ? "under-right" : "under-left";
+  });
+  useEffect(() => {
+    boxRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    // The ☺ / ⌄ beside the message toggles the bar itself, so a press there
+    // is not "outside". In a channel row the ☺ sits two spans up from the ⌄'s.
+    const home = inline ? anchor : (anchor?.parentElement?.parentElement ?? anchor);
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (boxRef.current?.contains(t) || home?.contains(t)) return;
+      onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [anchor, inline, onClose]);
+
+  function onKey(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+      anchor?.querySelector("button")?.focus();
+      return;
+    }
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const list = Array.from(boxRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    list[(at + step + list.length) % list.length]?.focus();
+  }
+
+  return (
+    <div
+      ref={boxRef}
+      role="menu"
+      aria-label="Quick reactions"
+      onKeyDown={onKey}
+      className={cn(
+        "absolute z-30 flex items-center gap-0.5 rounded-full border border-border bg-surface px-1.5 py-1 shadow-lg",
+        !inline
+          ? cn("right-0", down ? "top-full mt-1" : "bottom-full mb-1")
+          : at === "beside"
+            ? "left-full top-1/2 ml-1.5 -translate-y-1/2"
+            : cn("top-full mt-1", at === "under-right" ? "right-0" : "left-0"),
+      )}
+    >
+      {QUICK_REACTIONS.map((e) => {
+        const wearing = worn.includes(e);
+        return (
+          // button-shape: exempt -- one emoji in WhatsApp's quick-reaction bar, a glyph in a circle
+          <button
+            key={e}
+            type="button"
+            role="menuitem"
+            aria-label={`${wearing ? "Remove" : "React with"} ${emojiName(e)}`}
+            title={emojiName(e)}
+            onClick={() => onPick(e, !wearing)}
+            className={cn(
+              "flex h-9 w-9 items-center justify-center rounded-full text-[22px] transition-transform hover:-translate-y-0.5 hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:transform-none",
+              wearing && "bg-primary-soft",
+            )}
+          >
+            {e}
+          </button>
+        );
+      })}
+      {/* button-shape: exempt -- the ＋ that opens the full emoji list from the quick bar */}
+      <button
+        type="button"
+        role="menuitem"
+        aria-label="More emoji"
+        title="More emoji"
+        onClick={onMore}
+        className="ml-0.5 flex h-8 w-8 items-center justify-center rounded-full bg-surface-muted text-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        +
+      </button>
     </div>
   );
 }
