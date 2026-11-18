@@ -1749,23 +1749,32 @@ function tagged(c: ConversationSummary, activeId: string | null | undefined): bo
   return c.kind === "channel" && c.id !== activeId && c.mention_count > 0;
 }
 
+/** A channel with an unread message of any kind, while it is not the open one (a muted one never lifts). */
+function unreadChannel(c: ConversationSummary, activeId: string | null | undefined): boolean {
+  return c.kind === "channel" && c.id !== activeId && !c.muted && c.unread_count > 0;
+}
+
 /**
- * Pinned channels first (as they came), then channels that mention you
- * (latest activity first among them), then every other channel A to Z.
+ * Pinned channels first (as they came), then channels that mention you, then
+ * channels with any other unread message (latest activity first within each),
+ * then every read channel A to Z.
  *
- * A TO Z, NOT NEWEST FIRST (user 2026-11-17, artifact "Pulse Channel Order"):
- * the rest used to keep the server's newest-message-first order, so a plain
- * message still pushed its channel to the top. Only an @mention moves one now.
+ * A NORMAL MESSAGE LIFTS TOO (user 2026-11-18, screenshot: "normal msg pannalum
+ * bold and top la varanum"). 2026-11-17 ("Pulse Channel Order") had made only
+ * an @mention move a channel, so a bold unread channel such as Test3 stayed
+ * down in its A-to-Z place. Read channels keep A to Z, so the list still does
+ * not reshuffle on every message you have already seen.
  */
 function liftMentioned(list: ConversationSummary[], activeId: string | null | undefined): ConversationSummary[] {
   const time = (c: ConversationSummary) => (c.last_message_at ? Date.parse(c.last_message_at) : 0);
   const pinned = list.filter((c) => c.pinned);
   const loose = list.filter((c) => !c.pinned);
   const up = loose.filter((c) => tagged(c, activeId)).sort((a, b) => time(b) - time(a));
+  const unread = loose.filter((c) => !tagged(c, activeId) && unreadChannel(c, activeId)).sort((a, b) => time(b) - time(a));
   const rest = loose
-    .filter((c) => !tagged(c, activeId))
+    .filter((c) => !tagged(c, activeId) && !unreadChannel(c, activeId))
     .sort((a, b) => a.title.replace(/^#/, "").localeCompare(b.title.replace(/^#/, ""), undefined, { sensitivity: "base", numeric: true }));
-  return [...pinned, ...up, ...rest];
+  return [...pinned, ...up, ...unread, ...rest];
 }
 
 function Row({
