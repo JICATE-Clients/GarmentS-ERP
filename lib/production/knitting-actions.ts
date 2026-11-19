@@ -10,6 +10,7 @@ import { saveProcessDc } from "@/lib/stores/process-dc-actions";
 import { startApproval } from "@/lib/approvals/actions";
 import { WORKFLOWS } from "@/lib/approvals/workflows";
 import { knitSourceKey } from "./knitting-types";
+import { knitPlacedKg, knitReceivedKg, knitYarnBackKg, type KnitReceivedRow } from "./knit-placed";
 import type { KnitCandidatesResult, KnitGrnInput, KnitReceiptInput, KnitSendLine, KnittingOrderInput } from "./knitting-types";
 import type { KnitGrnFabricInput } from "./knitting-qc-types";
 
@@ -261,12 +262,90 @@ export async function undoKnittingDc(orderId: string, dcId: string): Promise<{ o
  * and refuses, with its own sentence, once that stock has moved on, the bill left draft, or the
  * Knitting Order closed.
  */
+/**
+ * A YARN RETURN'S DELETE MUST NOT DOUBLE-ALLOCATE THE RE (2026-11-19). A posted return lowers its
+ * Knitting Order's placed kg (knitPlacedKg: open = program − yarn returned), which REOPENS that much
+ * of the RE's To Program balance — and another Knitting Order may since have taken it. Deleting the
+ * return puts the yarn back at the knitter and the placed kg back on this order; if the RE no longer
+ * has that balance, the fabric would be programmed twice. The balance is assembled in TypeScript
+ * (getKnitCandidates), as the KO save's own guard (knitBalanceProblem) is — so the check lives here,
+ * in front of the RPC. The RPC still refuses a closed order and yarn already issued out of the store.
+ * Null = fine.
+ */
+async function yarnReturnDeleteProblem(receiptId: string, receiptCode: string | null, orderId: string): Promise<string | null> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("process_order_knit_fabrics")
+    .select(
+      "sales_order_id, source_key, fabric_item_id, finished_dia, width_form, programmed_kg, po:process_orders!inner(status), " +
+        "yarns:process_order_knit_yarns(required_kg, back:knitting_receipt_yarns(kind, qty_kg, receipt_id)), rf:knitting_receipt_fabrics(net_kg, qc_status)",
+    )
+    .eq("process_order_id", orderId);
+  if (error) return `Could not read the knitting order's fabric lines: ${error.message}`;
+  type Back = { kind: string; qty_kg: number | string | null; receipt_id: string };
+  type Line = {
+    sales_order_id: string | null;
+    source_key: string | null;
+    fabric_item_id: string;
+    finished_dia: string | null;
+    width_form: string | null;
+    programmed_kg: number | string;
+    po: { status: string } | { status: string }[];
+    yarns: { required_kg: number | string | null; back: Back[] | null }[] | null;
+    rf: KnitReceivedRow[] | null;
+  };
+  // What each RE slice of THIS order would hold once the return is gone — and how much more than now.
+  const after = new Map<string, Map<string, { kg: number; grew: number }>>();
+  for (const l of (data ?? []) as unknown as Line[]) {
+    if (!l.sales_order_id) continue;
+    const status = (Array.isArray(l.po) ? l.po[0] : l.po)?.status ?? "";
+    const base = {
+      status,
+      programmed_kg: Number(l.programmed_kg || 0),
+      yarn_required_kg: (l.yarns ?? []).reduce((t, y) => t + Number(y.required_kg ?? 0), 0),
+      fabric_received_kg: knitReceivedKg(l.rf),
+    };
+    const nowKg = knitPlacedKg({ ...base, yarn_back_kg: (l.yarns ?? []).reduce((t, y) => t + knitYarnBackKg(y.back), 0) });
+    const thenKg = knitPlacedKg({
+      ...base,
+      yarn_back_kg: (l.yarns ?? []).reduce((t, y) => t + knitYarnBackKg((y.back ?? []).filter((b) => b.receipt_id !== receiptId)), 0),
+    });
+    const key = l.source_key || knitSourceKey(l.fabric_item_id, l.finished_dia, l.width_form);
+    const re = after.get(l.sales_order_id) ?? new Map<string, { kg: number; grew: number }>();
+    const cur = re.get(key) ?? { kg: 0, grew: 0 };
+    re.set(key, { kg: cur.kg + thenKg, grew: cur.grew + (thenKg - nowKg) });
+    after.set(l.sales_order_id, re);
+  }
+  const touched = [...after].filter(([, slices]) => [...slices.values()].some((x) => x.grew > 0.0005));
+  // Every OTHER order's placed kg on the RE — this order left out, exactly as the KO save asks it.
+  const reads = await Promise.all(touched.map(async ([re, slices]) => [await getKnitCandidates(re, orderId), slices] as const));
+  for (const [cand, slices] of reads) {
+    if (!cand.ok) continue; // no current Fabric BOM — nothing to measure the balance against
+    const bySlice = new Map(cand.candidates.map((c) => [c.key, c]));
+    for (const [key, x] of slices) {
+      const c = bySlice.get(key);
+      if (!c || x.grew <= 0.0005) continue;
+      const room = Math.round((c.bom_kg - c.placed_kg - (c.short_closed?.kg ?? 0)) * 1000) / 1000;
+      if (x.kg > room + 0.0005) {
+        const fabric = `${c.fabric_name}${c.finish_dia ? ` (Fin Dia ${c.finish_dia})` : ""}`;
+        const by = c.placed_on ? ` — ${c.placed_on} has taken the balance it reopened` : "";
+        return `Cannot delete ${receiptCode ?? "this Yarn Return"}: it would put ${fabric} back on this Knitting Order as ${Math.round(x.kg * 1000) / 1000} kg, but ${c.re_no ?? "the RE"} has only ${Math.max(0, room)} kg left for it${by}. Reduce or cancel that order first.`;
+      }
+    }
+  }
+  return null;
+}
+
 export async function deleteKnittingReceipt(id: string): Promise<{ ok: true } | Fail> {
   if (!(await can("stores", "delete"))) return { ok: false, error: "You do not have permission to delete a knitting receipt" };
   const s = await createClient();
   const { data: k } = await s.from("knitting_receipts").select("code, kind, process_order_id").eq("id", id).maybeSingle();
   const row = k as { code: string | null; kind: string; process_order_id: string } | null;
   if (!row) return { ok: false, error: "Receipt not found" };
+  if (row.kind === "yarn_return") {
+    const problem = await yarnReturnDeleteProblem(id, row.code, row.process_order_id);
+    if (problem) return { ok: false, error: problem };
+  }
   const { error } = await s.rpc("knitting_receipt_delete", { p_receipt_id: id });
   if (error) return { ok: false, error: error.message };
   await writeAudit({ action: "knitting_receipt.deleted", entityType: "knitting_receipt", entityId: id, metadata: { code: row.code, kind: row.kind } });

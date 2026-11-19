@@ -5,17 +5,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Select } from "@/components/ui/select";
-import { Combobox } from "@/components/ui/combobox";
-import { MultiSelect } from "@/components/ui/multi-select";
+import { FilterPill, type FilterPillOption } from "@/components/ui/filter-pill";
+import { FileText, Layers, LayoutGrid, Store, Tag, User } from "lucide-react";
 import { Toggle } from "@/components/ui/toggle";
 import { Field, FieldRow, FIELD_WIDTH_CSS } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
-import { DENSE, DOC_BOTTOM_BAR, DOC_FRAME, GRID_HEAD } from "@/components/purchase/doc-surface";
+import { DENSE, DOC_BOTTOM_BAR, DOC_FRAME, DocRemarksLine, GRID_HEAD } from "@/components/purchase/doc-surface";
 import { fmtNumber } from "@/lib/format";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { dupFieldProps } from "@/lib/masters/use-duplicate-check";
@@ -298,6 +297,39 @@ export function KnitFabricGrn({
       }
       return next;
     });
+
+  /* THE KNITTING ORDER'S PILL ROW (user 2026-11-19, screenshots 4263 → 4264: "like knitting order
+     detail section and filter"). Same FilterPill row, families and colours as the Knitting Order
+     header. Knitter leads here, not trails: a GRN is ONE knitter's DC, and it scopes every order
+     offered. A choice's count is the knitter's orders it would leave under the pills before it. */
+  const facetPill = (k: FacetKey): FilterPillOption[] => {
+    const i = FACET_ORDER.indexOf(k);
+    const scope = ofKnitter.filter((o) => FACET_ORDER.slice(0, i).every((u) => facetMatches(o, u, facets[u])));
+    return facetOptions(ofKnitter, facets, i).map(([value, label]) => ({
+      value,
+      label,
+      count: scope.filter((o) => facetMatches(o, k, value)).length,
+    }));
+  };
+  const facetScope = (k: FacetKey) => {
+    const i = FACET_ORDER.indexOf(k);
+    return ofKnitter.filter((o) => FACET_ORDER.slice(0, i).every((u) => facetMatches(o, u, facets[u]))).length;
+  };
+  const knitterPill: FilterPillOption[] = knitters.map(([value, label]) => ({
+    value,
+    label,
+    count: orders.filter((o) => o.vendor_id === value).length,
+  }));
+  // An edit's knitter may have no other open order — still name it on the pill.
+  if (vendorId && !knitterPill.some((k) => k.value === vendorId) && docs[0]?.vendor_name)
+    knitterPill.push({ value: vendorId, label: docs[0].vendor_name });
+  const orderPill: FilterPillOption[] = orderOptions.map((o) => ({ value: o.id, label: o.label, searchOnly: o.label }));
+  if (edit) for (const d of docs) if (!orderPill.some((o) => o.value === d.id)) orderPill.push({ value: d.id, label: d.code ?? "(no number)" });
+
+  /* THE ORDER RAIL — one Knitting Order on screen at a time, as the Knitting Order's RE rail. What is
+     typed is keyed by fabric line, so a folded order keeps its weights and Save still posts them all. */
+  const [openKo, setOpenKo] = useState<string | null>(null);
+  const shownKo = openKo && chosenIds.includes(openKo) ? openKo : (chosenIds[0] ?? null);
 
   const pickOrders = (ids: string[]) => router.replace(ids.length ? `${BASE}?orders=${ids.join(",")}` : BASE, { scroll: false });
   const pickKnitter = (v: string) => {
@@ -750,10 +782,11 @@ export function KnitFabricGrn({
         <fieldset disabled={editLocked} className="m-0 min-w-0 border-0 p-0">
         <div className="space-y-3 p-4">
           {/*
-            THE GRN HEADER — GRN No 144 · GRN Date 144 · Knitter 200 · Knitter DC No 144 · Knitter DC Date
-            144 = 776. The GRN No is given on Save (the PRC series — one register with every receipt).
-            EDIT (0884): the receipt's own number; the knitter is the order's and cannot change; in a
-            GRN shared with other orders, date / Knitter DC / vehicle are the GRN's and stay as posted.
+            THE GRN HEADER — the Knitting Order's shape (user 2026-11-19, screenshot 4264): the document's
+            own facts in one row, the pills under it. GRN No 144 · GRN Date 144 · Knitter DC No 144 ·
+            Knitter DC Date 144 · Vehicle No 144 = 720. The GRN No is given on Save (PRC series).
+            EDIT (0884): the receipt's own number; in a GRN shared with other orders, date / Knitter DC /
+            vehicle are the GRN's and stay as posted.
           */}
           <FieldRow>
             {/* GRN No (spec 2026-11-14): read-only, shown before Save so the header reads as the
@@ -764,21 +797,14 @@ export function KnitFabricGrn({
             <Field label="GRN Date" required w="code">
               <Input type="date" value={date} max={today || undefined} onChange={(e) => setDate(e.target.value)} required readOnly={headerShared} />
             </Field>
-            <Field label="Knitter" required w="party">
-              <Combobox
-                options={knitters.map(([id, name]) => ({ value: id, label: name }))}
-                value={vendorId}
-                onChange={pickKnitter}
-                placeholder={knitters.length ? "" : "No knitter has yarn out"}
-                required
-                disabled={!!edit}
-              />
-            </Field>
             <Field label="Knitter DC No" required w="code">
               <Input value={dcNo} onChange={(e) => setDcNo(e.target.value)} required readOnly={headerShared} />
             </Field>
             <Field label="Knitter DC Date" required w="code">
               <Input type="date" value={dcDate} max={today || undefined} onChange={(e) => setDcDate(e.target.value)} required readOnly={headerShared} />
+            </Field>
+            <Field label="Vehicle No" w="code">
+              <Input value={vehicle} onChange={(e) => setVehicle(e.target.value)} readOnly={headerShared} />
             </Field>
           </FieldRow>
           {headerShared ? (
@@ -786,50 +812,94 @@ export function KnitFabricGrn({
               This GRN also holds other Knitting Orders&apos; receipts — its date, Knitter DC and vehicle stay as posted. Fabric lines and remarks can change.
             </p>
           ) : null}
-          {/*
-            FIND THE ORDERS (client 2026-11-19) — Group Type 144 · Order Type 144 · Category 176 · Buyer 200 ·
-            Knitting Orders 288 = 952. Each filter narrows the one after it and the Knitting Orders; the
-            orders picked are what the GRN saves. Category also narrows the fabric lines below.
-            Not in an EDIT (0884): a receipt is one order's, and an edit cannot add or drop one.
-          */}
-          {edit ? null : (
-          <FieldRow>
-            {(
-              [
-                ["group", "Group Type", "code"],
-                ["type", "Order Type", "code"],
-                ["category", "Category", "term"],
-                ["buyer", "Buyer", "party"],
-              ] as const
-            ).map(([k, label, w]) => (
-              <Field key={k} label={label} w={w}>
-                <Select value={facets[k]} onChange={(e) => setFacet(k, e.target.value)} disabled={!vendorId}>
-                  <option value="">All</option>
-                  {facetOptions(ofKnitter, facets, FACET_ORDER.indexOf(k)).map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            ))}
-            <Field label="Knitting Orders" required w="name">
-              <MultiSelect
-                compact
-                label="Knitting Orders"
-                options={orderOptions}
-                values={chosenIds}
-                onChange={pickOrders}
+
+          {/* THE PILL ROW — the Knitting Order header's FilterPill row. Knitter and Knitting Orders are
+              required pills (amber until chosen); Group Type → Order Type → Buyer narrow the orders
+              offered, and Category also narrows the fabric lines. An EDIT (0884) is one order's
+              receipt: the knitter and the order are fixed, the finders are not shown. */}
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-2 rounded-xl border border-[#dde4eb] bg-[#fafbfc] px-3 py-2.5">
+            <FilterPill
+              id="grn-knitter"
+              label="Knitter"
+              family="vendor"
+              icon={Store}
+              required
+              wide
+              disabled={!!edit}
+              placeholder="Choose the knitter"
+              options={knitterPill}
+              value={vendorId}
+              emptyText="No knitter has yarn out"
+              onChange={pickKnitter}
+            />
+            {edit ? null : (
+              <>
+                <span aria-hidden className="mx-0.5 hidden h-5 w-px shrink-0 bg-[#dde4eb] sm:block" />
+                <FilterPill
+                  label="Group Type"
+                  family="order"
+                  icon={Layers}
+                  disabled={!vendorId}
+                  options={facetPill("group")}
+                  anyCount={facetScope("group")}
+                  value={facets.group}
+                  emptyText="Choose the knitter first"
+                  onChange={(v) => setFacet("group", v)}
+                />
+                <FilterPill
+                  label="Order Type"
+                  family="order"
+                  icon={LayoutGrid}
+                  disabled={!vendorId}
+                  options={facetPill("type")}
+                  anyCount={facetScope("type")}
+                  value={facets.type}
+                  emptyText="Choose the knitter first"
+                  onChange={(v) => setFacet("type", v)}
+                />
+                <FilterPill
+                  label="Buyer"
+                  family="order"
+                  icon={User}
+                  wide
+                  disabled={!vendorId}
+                  options={facetPill("buyer")}
+                  anyCount={facetScope("buyer")}
+                  value={facets.buyer}
+                  emptyText="Choose the knitter first"
+                  onChange={(v) => setFacet("buyer", v)}
+                />
+              </>
+            )}
+            <FilterPill
+              id="grn-orders"
+              label="Knitting Orders"
+              family="order"
+              icon={FileText}
+              required
+              wide
+              multiple
+              disabled={!vendorId || !!edit}
+              placeholder={vendorId ? "Choose the orders" : "Choose the knitter first"}
+              options={orderPill}
+              value={chosenIds}
+              emptyText={vendorId ? "No open order of this knitter matches the pills" : "Choose the knitter first"}
+              onChange={pickOrders}
+            />
+            {edit ? null : (
+              <FilterPill
+                label="Category"
+                family="item"
+                icon={Tag}
                 disabled={!vendorId}
-                placeholder={vendorId ? "" : "Pick the knitter first"}
-                emptyLabel={vendorId ? "No open order of this knitter matches the filters" : "Pick the knitter first"}
-                summarizeLabels
-                summaryNoun="orders"
-                required
+                options={facetPill("category")}
+                anyCount={facetScope("category")}
+                value={facets.category}
+                emptyText="Choose the knitter first"
+                onChange={(v) => setFacet("category", v)}
               />
-            </Field>
-          </FieldRow>
-          )}
+            )}
+          </div>
 
           {orders.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -852,53 +922,85 @@ export function KnitFabricGrn({
             </p>
           ) : null}
 
-          {blocks.map((b) => (
-            // default-row: exempt -- one row per fabric on the knitting order, derived
-            <section key={b.doc.id} className={`${DENSE} space-y-1.5`}>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                <Link href={`/process/knitting-hub/${b.doc.id}`} className="font-semibold text-primary hover:underline">
-                  {b.doc.code ?? "(no number)"}
-                </Link>
-                {/* The REs are on each line's chip now — the joined list here wrapped onto lines of its own. */}
-                {b.doc.order_number ? null : <span className="text-muted-foreground">{NO_RE_LABEL}</span>}
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {`Yarn issued ${fmtNumber(b.a.yarn_sent_kg)} kg · fabric ${fmtNumber(b.fabric)} of ${fmtNumber(b.a.programmed_kg)} kg`}
-                </span>
-                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${tone(b)}`}>
-                  {`Balance ${fmtNumber(b.left)} kg · ${b.left < 0 ? "gain" : "loss"} ${b.pct == null ? "—" : `${fmtNumber(Math.abs(b.pct))} %`}${b.a.allowed_loss_pct == null ? "" : ` · allowed ${fmtNumber(b.a.allowed_loss_pct)} %`}`}
-                </span>
-              </div>
-              {b.rows.length ? (
-                <ChildGrid<Row>
-                  columns={grnFabricColumns}
-                  rows={b.rows}
-                  tableFrom="5xl"
-                  flatRows
-                  headerClassName={GRID_HEAD}
-                  totalsLabel="Total"
-                  hideAdd
-                  hideRemove
-                  keepOne={false}
-                  onAdd={() => false}
-                  onRemove={() => {}}
-                />
-              ) : (
-                <p className="text-sm text-muted-foreground">No fabric of this category on this order.</p>
-              )}
-            </section>
-          ))}
+          {/* THE ORDER STRIP (user 2026-11-19, screenshots 4264 → 4265). First built as the Knitting
+              Order's side rail — but this grid is 12 columns / 1152px and the rail's 10.5rem pushed its
+              container under the 5xl switch, so every line fell to stacked cards. The same rail rows,
+              laid ACROSS the top: KO No + its RE · buyer + the kg typed so far; one order's lines below
+              at the full width. */}
+          {blocks.length ? (
+            <div className="space-y-3">
+              <nav aria-label="Knitting Orders on this GRN" className="flex flex-wrap items-stretch overflow-hidden rounded-lg border border-border">
+                <div className="flex items-center bg-[var(--table-head-bg)] px-2 py-1 text-[10.5px] font-bold uppercase tracking-wide text-[var(--table-head-fg)]">
+                  Knitting Order
+                </div>
+                {blocks.map((b) => {
+                  const on = b.doc.id === shownKo;
+                  const listRow = orders.find((o) => o.id === b.doc.id);
+                  const sub = listRow ? reInfosOf(listRow).map((i) => [i.re_no, i.buyer].filter(Boolean).join(" · ")).join(", ") : "";
+                  return (
+                    // button-shape: exempt -- a rail row, styled as the Knitting Order's RE rail
+                    <button
+                      key={b.doc.id}
+                      type="button"
+                      tabIndex={-1}
+                      aria-current={on ? "true" : undefined}
+                      onClick={() => setOpenKo(b.doc.id)}
+                      className={`block w-60 max-w-full border-b-[3px] border-l border-l-border px-2 py-1.5 text-left ${on ? "border-b-primary bg-primary/10" : "border-b-transparent bg-muted/50 hover:bg-muted"}`}
+                    >
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className={`font-mono text-xs font-bold ${on ? "text-primary" : "text-foreground"}`}>{b.doc.code ?? "(no number)"}</span>
+                        {b.now > 0 ? <span className="text-[11.5px] font-semibold tabular-nums text-success">{`${fmtNumber(r3(b.now))} kg now`}</span> : null}
+                      </span>
+                      <Truncated className="block text-[11.5px] text-muted-foreground" text={sub || (b.doc.order_number ? "" : NO_RE_LABEL)} />
+                    </button>
+                  );
+                })}
+              </nav>
 
-          {/* Vehicle No 144 · Remarks 288 (client 2026-11-19: at the foot of the entry). Remarks go on
-              every receipt the GRN writes (knitting_receipts.notes, via the header). */}
-          <FieldRow>
-            <Field label="Vehicle No" w="code">
-              <Input value={vehicle} onChange={(e) => setVehicle(e.target.value)} readOnly={headerShared} />
-            </Field>
-            <Field label="Remarks" w="name">
-              {/* spell-suggest: exempt -- free-text remarks, not a name */}
-              <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
-            </Field>
-          </FieldRow>
+              <div className="min-w-0 space-y-3">
+                {blocks
+                  .filter((b) => b.doc.id === shownKo)
+                  .map((b) => (
+                    // default-row: exempt -- one row per fabric on the knitting order, derived
+                    <section key={b.doc.id} className={`${DENSE} space-y-1.5`}>
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b-2 border-primary/60 pb-1 text-sm">
+                        <Link href={`/process/knitting-hub/${b.doc.id}`} className="font-mono font-bold text-primary hover:underline">
+                          {b.doc.code ?? "(no number)"}
+                        </Link>
+                        {b.doc.order_number ? null : <span className="text-muted-foreground">{NO_RE_LABEL}</span>}
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {`Yarn issued ${fmtNumber(b.a.yarn_sent_kg)} kg · fabric ${fmtNumber(b.fabric)} of ${fmtNumber(b.a.programmed_kg)} kg`}
+                        </span>
+                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${tone(b)}`}>
+                          {`Balance ${fmtNumber(b.left)} kg · ${b.left < 0 ? "gain" : "loss"} ${b.pct == null ? "—" : `${fmtNumber(Math.abs(b.pct))} %`}${b.a.allowed_loss_pct == null ? "" : ` · allowed ${fmtNumber(b.a.allowed_loss_pct)} %`}`}
+                        </span>
+                      </div>
+                      {b.rows.length ? (
+                        <ChildGrid<Row>
+                          columns={grnFabricColumns}
+                          rows={b.rows}
+                          tableFrom="5xl"
+                          flatRows
+                          headerClassName={GRID_HEAD}
+                          totalsLabel="Total"
+                          hideAdd
+                          hideRemove
+                          keepOne={false}
+                          onAdd={() => false}
+                          onRemove={() => {}}
+                        />
+                      ) : (
+                        <p className="text-sm text-muted-foreground">No fabric of this category on this order.</p>
+                      )}
+                    </section>
+                  ))}
+              </div>
+            </div>
+          ) : null}
+
+          {/* Remarks — one line at the foot, as on the Knitting Order. They go on every receipt the GRN
+              writes (knitting_receipts.notes, via the header). */}
+          <DocRemarksLine maxWidthClass="max-w-none" value={notes} onChange={setNotes} />
 
           {closing ? (
             <FieldRow>
