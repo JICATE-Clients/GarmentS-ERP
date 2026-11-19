@@ -5,4 +5,6 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("raagamDesktop", {
   /** `png` is a data:image/png URL of the red circle; null clears it. */
   setBadge: (count, png) => ipcRenderer.send("raagam:badge", { count, png }),
+  /** `png` is the WHOLE app icon with the count on its top-right; null restores it. */
+  setIcon: (count, png) => ipcRenderer.send("raagam:icon", { count, png }),
 });

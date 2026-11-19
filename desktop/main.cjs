@@ -33,6 +33,7 @@ function readUrl() {
 
 const START_URL = readUrl();
 let win = null;
+let plainIcon = null; // the icon with no count, to go back to at 0
 
 app.setAppUserModelId("in.raagam.erp.desktop");
 
@@ -49,6 +50,7 @@ if (!app.requestSingleInstanceLock()) {
     const iconPath = app.isPackaged
       ? path.join(process.resourcesPath, "icon.png")
       : path.join(__dirname, "..", "public", "icons", "icon-512x512.png");
+    plainIcon = nativeImage.createFromPath(iconPath);
 
     win = new BrowserWindow({
       width: 1366,
@@ -115,6 +117,17 @@ if (!app.requestSingleInstanceLock()) {
     const img = nativeImage.createFromDataURL(String(msg.png));
     if (img.isEmpty()) return;
     win.setOverlayIcon(img, `${count} unread message${count === 1 ? "" : "s"}`);
+  });
+
+  // The count ON TOP of the icon (user 2026-11-19). Windows fixes an overlay at
+  // the bottom-right, so the page sends the whole icon with the red count drawn
+  // on its top-right corner and the window's own icon is swapped for it.
+  ipcMain.on("raagam:icon", (e, msg) => {
+    if (!win || e.sender !== win.webContents) return;
+    win.setOverlayIcon(null, "");
+    const count = Number(msg && msg.count) || 0;
+    const img = count > 0 && msg.png ? nativeImage.createFromDataURL(String(msg.png)) : null;
+    win.setIcon(img && !img.isEmpty() ? img : plainIcon);
   });
 
   app.on("window-all-closed", () => app.quit());
