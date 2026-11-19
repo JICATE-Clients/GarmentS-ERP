@@ -147,6 +147,10 @@ export function MessageItem({
   // PHONE TAP (user 2026-11-04, the Pulse hover-react board): a short tap on a
   // bubble shows its ⌄ and smiley, the touch stand-in for hover; a tap anywhere
   // else hides them again. Press and hold still opens the sheet.
+  // A CHANNEL ROW TOO (user 2026-11-19, artifact "Pulse Mobile Reactions"): a
+  // touch on the row is its hover — ☺ ↩ ⌄ show on that one row only, and a
+  // touch elsewhere or a scroll of the pane hides them. At rest a phone shows
+  // no icon on any row (the always-visible ⌄ is gone).
   const [tapped, setTapped] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -154,8 +158,16 @@ export function MessageItem({
     const onDown = (e: PointerEvent) => {
       if (!rowRef.current?.contains(e.target as Node)) setTapped(false);
     };
+    // A scroll inside the row (the emoji picker's list) is not leaving it.
+    const onScroll = (e: Event) => {
+      if (!rowRef.current?.contains(e.target as Node)) setTapped(false);
+    };
     document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
+    document.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("scroll", onScroll, true);
+    };
   }, [tapped]);
   useModalGuard(sheet);
   useEffect(() => {
@@ -227,10 +239,10 @@ export function MessageItem({
         ref={setPickerAnchor}
         className={cn(
           "inline-flex shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100",
-          // A channel row keeps its ⌄ always visible on touch; a bubble shows it
-          // only once tapped (the touch stand-in for hover).
+          // On touch, a bubble and a channel row both show it only once
+          // tapped (the touch stand-in for hover; user 2026-11-19).
           "has-[[aria-expanded=true]]:opacity-100",
-          bubble ? tapped && "opacity-100" : "[@media(hover:none)]:opacity-100",
+          tapped && "opacity-100",
           reacting && "opacity-100",
         )}
       >
@@ -309,7 +321,7 @@ export function MessageItem({
             title="Edit message"
             className={cn(
               "inline-flex h-[18px] w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-focus-within:opacity-100 group-hover:opacity-100",
-              bubble ? tapped && "opacity-100" : "[@media(hover:none)]:opacity-100",
+              tapped && "opacity-100",
             )}
           >
             <Pencil className="h-3.5 w-3.5" aria-hidden />
@@ -337,10 +349,11 @@ export function MessageItem({
           "relative ml-1.5 inline-flex items-center gap-0.5 align-middle -my-[3px] whitespace-nowrap",
           // HOVER AT EVERY WIDTH (user 2026-11-17, artifact "Mobile Message
           // Actions"): a narrow window driven by a mouse hides the chips until
-          // the row is hovered, exactly as the laptop does. Only a touch screen
-          // (no hover) keeps its ⌄ always visible.
-          "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100",
-          reacting && "opacity-100",
+          // the row is hovered, exactly as the laptop does.
+          // A TOUCH IS THE HOVER (user 2026-11-19): on a phone the group shows
+          // only on the row that was touched (`tapped`), never at rest.
+          "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100",
+          (reacting || tapped) && "opacity-100",
         )}
       >
         {canAct && actions.onReact && !deleted && !editing && (
@@ -351,7 +364,7 @@ export function MessageItem({
             title="React"
             aria-expanded={!!reacting}
             onClick={() => setReacting((r) => (r ? false : "quick"))}
-            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [@media(hover:none)]:hidden"
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground"
           >
             <Smile className="h-[15px] w-[15px]" strokeWidth={1.8} aria-hidden />
           </button>
@@ -363,7 +376,7 @@ export function MessageItem({
             aria-label="Reply in thread"
             title="Reply in thread"
             onClick={() => actions.onReply!(m)}
-            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [@media(hover:none)]:hidden"
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground"
           >
             <MessageSquareReply className="h-[14px] w-[14px]" strokeWidth={1.8} aria-hidden />
           </button>
@@ -378,6 +391,7 @@ export function MessageItem({
             onMore={() => setReacting("full")}
             onPick={(e, on) => {
               setReacting(false);
+              setTapped(false);
               actions.onReact!(m, e, on);
             }}
           />
@@ -805,16 +819,21 @@ export function MessageItem({
   // 30px avatar in the person's own colour (their photo when they have one),
   // a 13px name, 13.5px text and 9px between them. On a laptop React, Reply in
   // thread and the ⌄ float as a small toolbar over the row under the mouse; on
-  // a touch screen the ⌄ stays at the row's end, as before.
+  // a touch screen a touch on the row shows them instead (`tapped`, 2026-11-19).
   return (
     <div
       id={`msg-${m.id}`}
+      ref={rowRef}
+      onPointerUp={(e) => {
+        if (e.pointerType === "touch" && !deleted) setTapped(true);
+      }}
       className={cn(
         // SLACK SPACING, COMPACT (user 2026-11-14, artifact "Pulse Type and
         // Spacing"): a 34px avatar, 10px to the words, 12px sides, a gap above
         // each new author. (Was 30px / 9px / 13.5px — the 2026-11-04 board.)
         "group relative flex scroll-mt-16 gap-2.5 px-3 hover:bg-surface-muted/60 focus-within:bg-surface-muted/60",
         grouped ? "py-px" : "pb-px pt-2.5",
+        tapped && "bg-surface-muted/60",
         highlight && "bg-warning-soft ring-2 ring-warning/60 transition-colors",
       )}
     >
