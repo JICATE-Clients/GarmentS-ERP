@@ -9,6 +9,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // The Electron shell: plain CommonJS for Node, its own package.json.
+    "desktop/**",
     /* THE ALTERNATE DIST DIRS TOO. `.gitignore` names three of these and
        records why each was added; ESLint 9's flat config does NOT read
        .gitignore, so a build run with NEXT_DIST_DIR — which is how this repo
