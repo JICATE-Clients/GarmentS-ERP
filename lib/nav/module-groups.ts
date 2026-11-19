@@ -1375,9 +1375,35 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         children: [
           { href: "/process/knitting-hub", label: "Knitting Orders", description: "Program, yarn DC, fabric receipt and yarn return — one order per RE" },
           { href: "/process/knitting-receipts", label: "Fabric Receipts", description: "Knitted fabric received from the knitters" },
+          /* PENDING QC (user 2026-11-19): fabric lines received with QC = Pending — in no stock
+             until passed into bins or failed back on a Rejection / Replacement DC. Its own
+             route, not under /knitting-receipts, so it is not a row beneath another row. */
+          { href: "/process/knitting-qc-pending", label: "Pending QC", description: "Knitted fabric waiting for inspection — pass into bins or send back" },
           { href: "/process/knitting-returns", label: "Yarn Returns", description: "Unknitted yarn the knitters sent back" },
-          // Client spec "Knitting Report Module" (2026-11-19): nine read-only views behind one filter toolbar.
-          { href: "/process/knitting-reports", label: "Knitting Reports", description: "Pending receipt, register, cancellation, loss analysis and yarn at knitters with value" },
+        ],
+      },
+      /* KNITTING REPORTS (client spec "Knitting Report Module", 2026-11-19) — its own sub-module after
+         Knitting, each report its own row (user 2026-11-19: "separate submodule … separate child", not
+         one screen with a dropdown). All nine read one fabric-line source and share one filter toolbar
+         (components/process/knitting-reports.tsx); the hub at /process/knitting-reports lists them.
+         SHORT ROW LABELS (user 2026-11-19: the long names were cut off in the sidebar) — the page
+         title keeps the full name (KNIT_REPORTS in knitting-report-types.ts). */
+      {
+        kind: "group",
+        slug: "knitting-reports",
+        label: "Knitting Reports",
+        icon: ChartColumn,
+        description: "Pending receipt, order register, cancellation, loss analysis and the yarn at knitters with its value",
+        children: [
+          { href: "/process/knitting-reports/pending-receipt", label: "Pending Receipt", description: "Fabric still to come back from the knitters, with days overdue" },
+          { href: "/process/knitting-reports/register", label: "KO Register", description: "Every Knitting Order — knitter, order, fabric, dia, programmed kg and status" },
+          { href: "/process/knitting-reports/cancellation", label: "Cancellations", description: "Cancelled orders — kg cancelled, yarn back, who and why" },
+          { href: "/process/knitting-reports/pending-ko", label: "Pending KO", description: "Open orders owing fabric — programmed, delivered, pending, fulfilment %" },
+          { href: "/process/knitting-reports/analysis-detailed", label: "Analysis Detail", description: "Per fabric line — dia, gauge, loop, yarn DCs, GRNs, yarn back, loss / gain" },
+          { href: "/process/knitting-reports/analysis-summary", label: "Analysis Summary", description: "One row per order — yarn issued, fabric received, yarn back, variance" },
+          { href: "/process/knitting-reports/abstract", label: "Analysis Abstract", description: "Per knitter — orders, kg, loss % and on-time %" },
+          { href: "/process/knitting-reports/yarn-value-vendor", label: "Yarn Value by Knitter", description: "Our yarn lying at each knitter and what it is worth" },
+          { href: "/process/knitting-reports/yarn-value-ko", label: "Yarn Value by KO", description: "Our yarn lying at the knitters, order by order, and its value" },
         ],
       },
       /* PROCESSING (user 2026-11-17, spec "Dyeing & Processing Delivery Module" §2.1): the processes
@@ -1929,6 +1955,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
             description: "The automatic jobs — when each last ran, whether it is late, and Run now",
           },
           { href: "/admin/audit", label: "Audit Log", description: "Who changed what, and when" },
+          // 0881 (client 2026-11-19): app-wide limits — the knitting Max Allowed Fabric Gain %.
+          { href: "/admin/master-rules", label: "Master Rules", description: "App-wide limits the screens enforce — fabric gain % on knitting receipts" },
           // 0812 (user 2026-11-05): the tiles each role starts with on Home — "Everyone"
           // first, because self-service staff sign in with no role at all.
           { href: "/admin/home-favourites", label: "Home Favourites", description: "The tiles each role starts with on Home" },

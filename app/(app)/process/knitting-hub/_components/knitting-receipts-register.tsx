@@ -12,8 +12,8 @@ const BASE = "/process/knitting-hub";
 
 /**
  * The register of Fabric Receipts, or of Yarn Returns (client 2026-11-11, 0831: "distinct
- * screens/menus"). Server-rendered; a posted document cannot change — it can only be deleted,
- * which reverses its posting (0839). "+ New" opens the entry
+ * screens/menus"). Server-rendered; a posted document is deleted, which reverses its posting
+ * (0839), or — a Fabric Receipt only — edited in one reversal + re-post (0884). "+ New" opens the entry
  * screen (pick the Knitting Order, post) — since 2026-11-12 these are no longer tabs of the order.
  */
 export function KnittingReceiptsRegister({
@@ -56,7 +56,8 @@ export function KnittingReceiptsRegister({
     {
       header: "",
       align: "right",
-      cell: (r) => <KnitReceiptRowActions id={r.id} code={r.code} orderStatus={r.order_status} canDelete={canDelete} />,
+      // Edit (0884, D2) — Fabric Receipts only; a Yarn Return is deleted and posted again.
+      cell: (r) => <KnitReceiptRowActions id={r.id} code={r.code} orderStatus={r.order_status} canDelete={canDelete} canEdit={fabric && canCreate} />,
     },
   ];
   return (

@@ -1,10 +1,10 @@
 # Knitting Reports — plan and what was built (2026-11-19)
 
-Spec: client "Ultra-Pro Knitting Report Module". Screen: **Process ▸ Knitting ▸ Knitting Reports**
-(`/process/knitting-reports?r=<view>`), permission `stores:view`. Read-only — no migration.
+Spec: client "Ultra-Pro Knitting Report Module". Sub-module: **Process ▸ Knitting Reports**, each report its own child (user 2026-11-19)
+— `/process/knitting-reports/<view>`, hub at `/process/knitting-reports`, permission `stores:view`. Read-only — no migration.
 
 ## Decisions
-- **One screen, nine views, one filter toolbar.** Every view is a projection of one grain — the
+- **Nine screens, one filter toolbar.** Every view is a projection of one grain — the
   Knitting Order FABRIC LINE (`process_order_knit_fabrics`) — so a filter narrows every report alike
   and a KO's Summary row always equals its Detailed lines.
 - **The spec's SQL view is not used.** It named tables this app never had (knitting_programs,
@@ -33,7 +33,7 @@ from the shared `ReportView` (export gated by `reports:export`).
 
 ## Files
 `lib/process/knitting-report-types.ts`, `lib/process/knitting-report-service.ts`,
-`components/process/knitting-reports.tsx`, `app/(app)/process/knitting-reports/page.tsx`, one row in
+`components/process/knitting-reports.tsx`, `components/process/knitting-report-page.tsx`, `app/(app)/process/knitting-reports/**` (hub + 9 one-line pages), one group in
 `lib/nav/module-groups.ts`.
 
 ## Not done / open

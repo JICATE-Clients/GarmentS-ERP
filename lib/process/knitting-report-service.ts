@@ -78,7 +78,7 @@ export async function getKnittingReportLines(): Promise<KnitReportLine[]> {
         "fabrics:process_order_knit_fabrics(id, sno, knit_dia, finished_dia, loop_length, programmed_kg, " +
         "so:sales_orders!sales_order_id(id, order_number, buyer:buyers!buyer_id(name)), " +
         "fabric:items!fabric_item_id(name, category:categories!category_id(name)), gauge:config_lookups!gauge_id(name), " +
-        "yarns:process_order_knit_yarns(id, process_order_line_id, by_vendor))",
+        "yarns:process_order_knit_yarns(id, process_order_line_id, by_vendor, required_kg))",
     )
     .eq("process_type", "knitting")
     // LISTED IN ENTRY ORDER (user 2026-09-22).
@@ -86,7 +86,7 @@ export async function getKnittingReportLines(): Promise<KnitReportLine[]> {
   if (error) throw new Error(`Knitting reports — could not read the knitting orders: ${error.message}`);
 
   type So = { id: string; order_number: string | null; buyer: unknown } | null;
-  type Yarn = { id: string; process_order_line_id: string | null; by_vendor: boolean | null };
+  type Yarn = { id: string; process_order_line_id: string | null; by_vendor: boolean | null; required_kg: number | null };
   type Fabric = {
     id: string; sno: number | null; knit_dia: string | null; finished_dia: string | null; loop_length: number | null; programmed_kg: number;
     so: unknown; fabric: unknown; gauge: unknown; yarns: Yarn[] | null;
@@ -103,7 +103,7 @@ export async function getKnittingReportLines(): Promise<KnitReportLine[]> {
 
   type DcLine = { process_order_line_id: string; item_id: string; sent_qty: number; delivery_challan_id: string; dc: unknown };
   type RecvYarn = { knit_yarn_id: string | null; kind: string; qty_kg: number };
-  type Receipt = { code: string | null; receipt_date: string | null; process_order_id: string; fabrics: { knit_fabric_id: string | null; net_kg: number }[] | null };
+  type Receipt = { code: string | null; receipt_date: string | null; process_order_id: string; fabrics: { knit_fabric_id: string | null; net_kg: number; qc_status: string | null }[] | null };
   const [dcLines, recvYarns, receipts, party, names] = await Promise.all([
     inChunks<DcLine>(
       lineIds,
@@ -121,7 +121,7 @@ export async function getKnittingReportLines(): Promise<KnitReportLine[]> {
       (c) =>
         s
           .from("knitting_receipts")
-          .select("code, receipt_date, process_order_id, fabrics:knitting_receipt_fabrics!receipt_id(knit_fabric_id, net_kg)")
+          .select("code, receipt_date, process_order_id, fabrics:knitting_receipt_fabrics!receipt_id(knit_fabric_id, net_kg, qc_status)")
           .in("process_order_id", c)
           .eq("kind", "fabric"),
       "the fabric receipts",
@@ -177,7 +177,8 @@ export async function getKnittingReportLines(): Promise<KnitReportLine[]> {
   const fabricByLine = new Map<string, { kg: number; grns: Set<string>; last: string | null }>();
   for (const rc of receipts) {
     for (const f of rc.fabrics ?? []) {
-      if (!f.knit_fabric_id) continue;
+      // 0882: failed-QC fabric went back to the knitter — never received (passed + pending count).
+      if (!f.knit_fabric_id || f.qc_status === "failed") continue;
       const t = fabricByLine.get(f.knit_fabric_id) ?? { kg: 0, grns: new Set<string>(), last: null };
       t.kg += num(f.net_kg);
       if (rc.code) t.grns.add(rc.code);
@@ -196,6 +197,10 @@ export async function getKnittingReportLines(): Promise<KnitReportLine[]> {
     // Same words as the Knitting Orders list's Group / Order Type facets.
     const orderType: KnitReportOrderType | null = anyRe ? "re" : k.iwo_id ? (iwo?.is_sample ? "sample" : "iwo") : null;
     const group: KnitReportGroupType = orderType === "re" ? "bulk" : orderType === "sample" ? "sample" : "general";
+    /* ONE YARN LINE PER FABRIC (0895): the dias of a fabric share an order line — its sent kg and
+       value are split over their rows by required kg, so each dia line carries its share, not all. */
+    const reqOfLine = new Map<string, number>();
+    for (const f of fabrics) for (const y of f.yarns ?? []) if (y.process_order_line_id && !y.by_vendor) reqOfLine.set(y.process_order_line_id, (reqOfLine.get(y.process_order_line_id) ?? 0) + num(y.required_kg));
     for (const f of fabrics) {
       const so = one(f.so as So) ?? headerSo;
       const item = one(f.fabric as { name: string | null; category: unknown } | null);
@@ -206,9 +211,11 @@ export async function getKnittingReportLines(): Promise<KnitReportLine[]> {
         if (y.by_vendor) continue;
         const sl = y.process_order_line_id ? sentByLine.get(y.process_order_line_id) : undefined;
         if (sl) {
-          sent += sl.kg;
-          ratedKg += sl.ratedKg;
-          value += sl.value;
+          const lineReq = reqOfLine.get(y.process_order_line_id as string) ?? 0;
+          const share = lineReq > 0 ? num(y.required_kg) / lineReq : 1;
+          sent += sl.kg * share;
+          ratedKg += sl.ratedKg * share;
+          value += sl.value * share;
           sl.dcs.forEach((d) => ydcs.add(d));
         }
         const b = backByYarn.get(y.id) ?? {};

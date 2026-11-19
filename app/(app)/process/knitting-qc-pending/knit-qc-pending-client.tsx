@@ -1,0 +1,236 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { CircleCheck, CircleX } from "lucide-react";
+import { DataTable, type Column } from "@/components/ui/data-table";
+import { withCreatedColumns } from "@/components/ui/created-columns";
+import { RowIconAction } from "@/components/ui/row-actions";
+import { Sheet } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
+import { Field } from "@/components/ui/field";
+import { Truncated } from "@/components/ui/truncated";
+import { useToast } from "@/components/ui/toast";
+import { KnitBinRows } from "@/components/process/knit-bin-split";
+import { KnitQcFailedSheet } from "@/components/process/knit-qc-failed";
+import { failKnitQc, passKnitQc } from "@/lib/production/knitting-qc-actions";
+import { knitBinRowsFrom, knitBinsProblem, knitBinValues, reshapeKnitBins, type KnitBinRow } from "@/lib/production/knit-bin-split";
+import type { KnitPendingQcLine } from "@/lib/production/knitting-qc-service";
+import type { GrnBinOption, GrnStoreOption } from "@/lib/purchase/grn-service";
+import { fmtDate, fmtNumber } from "@/lib/format";
+import { useUnsavedGuard } from "@/lib/reload-guard";
+
+type Open = { kind: "pass" | "fail"; line: KnitPendingQcLine; seq: number } | null;
+
+const describe = (r: KnitPendingQcLine) => `${r.fabric_name}${r.dia ? ` · ${r.dia} dia` : ""}`;
+
+export function KnitQcPendingClient({
+  lines,
+  stores,
+  bins,
+  defaultStoreId,
+  canDecide,
+  canCreateBin = false,
+}: {
+  lines: KnitPendingQcLine[];
+  stores: GrnStoreOption[];
+  bins: GrnBinOption[];
+  defaultStoreId: string | null;
+  canDecide: boolean;
+  /** May "+ Add" a bin from a bin box (masters:create). */
+  canCreateBin?: boolean;
+}) {
+  const router = useRouter();
+  const { success, error: toastError } = useToast();
+  const [open, setOpen] = useState<Open>(null);
+  const [seq, setSeq] = useState(0);
+  const [isPending, startTransition] = useTransition();
+  // A reload mid-Fail would lose whether the DC was raised.
+  useUnsavedGuard(isPending);
+  const noRight = canDecide ? null : "You do not have permission to decide QC";
+  const show = (kind: "pass" | "fail", line: KnitPendingQcLine) => {
+    setSeq((n) => n + 1);
+    setOpen({ kind, line, seq: seq + 1 });
+  };
+
+  const columns: Column<KnitPendingQcLine>[] = [
+    { header: "Receipt No", cell: (r) => <span className="font-mono text-xs font-medium">{r.receipt_code ?? "—"}</span> },
+    { header: "Receipt Date", cell: (r) => <span className="text-sm">{fmtDate(r.receipt_date)}</span> },
+    { header: "KO No", cell: (r) => <span className="font-mono text-xs">{r.order_code ?? "—"}</span> },
+    { header: "RE No", cell: (r) => <span className="font-mono text-xs">{r.re_no ?? "—"}</span> },
+    { header: "Knitter", cell: (r) => <Truncated>{r.knitter ?? "—"}</Truncated> },
+    { header: "Fabric", cell: (r) => <Truncated>{r.fabric_name}</Truncated> },
+    { header: "Dia", cell: (r) => <span className="text-sm">{r.dia ?? "—"}</span> },
+    { header: "Rolls", align: "right", cell: (r) => <span className="tabular-nums text-sm">{r.rolls ?? "—"}</span> },
+    { header: "Kg", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.net_kg)}</span> },
+    {
+      header: "",
+      align: "right",
+      cell: (r) => (
+        <div className="flex items-center justify-end gap-1">
+          <RowIconAction label="Pass" name={describe(r)} icon={CircleCheck} disabledReason={noRight} onClick={() => show("pass", r)} />
+          <RowIconAction label="Fail" name={describe(r)} icon={CircleX} danger disabledReason={noRight} onClick={() => show("fail", r)} />
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <DataTable
+        columns={withCreatedColumns(columns, lines)}
+        rows={lines}
+        getKey={(r) => r.id}
+        empty="Nothing is waiting for QC — every knitted fabric line has been inspected."
+      />
+      {open?.kind === "pass" ? (
+        <PassSheet
+          key={open.seq}
+          line={open.line}
+          stores={stores}
+          bins={bins}
+          defaultStoreId={open.line.store_id ?? defaultStoreId}
+          canCreateBin={canCreateBin}
+          onClose={() => setOpen(null)}
+        />
+      ) : null}
+      {open?.kind === "fail" ? (
+        <KnitQcFailedSheet
+          key={open.seq}
+          description={describe(open.line)}
+          rolls={open.line.rolls}
+          kg={open.line.net_kg}
+          busy={isPending}
+          onClose={() => setOpen(null)}
+          onConfirm={(c) =>
+            startTransition(async () => {
+              const res = await failKnitQc(open.line.id, c);
+              if (res.ok) {
+                success(`QC failed — ${fmtNumber(open.line.net_kg)} kg to the ${c.action === "rejection" ? "Rejection" : "Replacement"} DC`);
+                setOpen(null);
+                router.refresh();
+              } else {
+                toastError(res.error);
+              }
+            })
+          }
+        />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * PASS ONE LINE: the whole line goes into stock, in one bin or split across several that
+ * must hold its rolls and kg exactly (lib/production/knit-bin-split.ts). The bin is chosen
+ * HERE — a Pending line was received with none (0882).
+ */
+function PassSheet({
+  line,
+  stores,
+  bins,
+  defaultStoreId,
+  canCreateBin,
+  onClose,
+}: {
+  line: KnitPendingQcLine;
+  stores: GrnStoreOption[];
+  bins: GrnBinOption[];
+  defaultStoreId: string | null;
+  canCreateBin: boolean;
+  onClose: () => void;
+}) {
+  const router = useRouter();
+  const { success, error: toastError } = useToast();
+  const [isPending, startTransition] = useTransition();
+  const [storeId, setStoreId] = useState(defaultStoreId ?? stores[0]?.id ?? "");
+  const [rows, setRows] = useState<KnitBinRow[]>(() => reshapeKnitBins(knitBinRowsFrom(null), line.net_kg, line.rolls));
+  const [added, setAdded] = useState<GrnBinOption[]>([]);
+  const [dirty, setDirty] = useState(false);
+  useUnsavedGuard(dirty || isPending);
+
+  const problem = !storeId ? "Pick the store" : knitBinsProblem(rows, line.net_kg, line.rolls);
+  const canSave = !isPending && !problem;
+
+  function save() {
+    if (!canSave) return;
+    const picked = knitBinValues(rows);
+    startTransition(async () => {
+      const res = await passKnitQc(line.id, { store_id: storeId, bins: picked });
+      if (res.ok) {
+        setDirty(false);
+        success(`QC passed — ${fmtNumber(line.net_kg)} kg into ${picked.length > 1 ? `${picked.length} bins` : "stock"}`);
+        onClose();
+        router.refresh();
+      } else {
+        toastError(res.error);
+      }
+    });
+  }
+
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      size="sm"
+      alignToPane
+      title={`QC · ${line.receipt_code ?? "Fabric Receipt"}`}
+      footer={
+        <div data-focus-region="footer" className="flex items-center justify-end gap-2">
+          <Button variant="outline" onClick={onClose} disabled={isPending}>
+            Cancel
+          </Button>
+          <Button onClick={save} disabled={!canSave}>
+            {isPending ? "Saving…" : "Pass"}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <div className="text-sm">
+          <div className="font-medium">{describe(line)}</div>
+          <div className="text-xs text-muted-foreground">
+            {line.knitter ?? "—"} · {line.order_code ?? "—"}
+            {line.re_no ? ` · ${line.re_no}` : ""}
+            {line.lot_no ? ` · Lot ${line.lot_no}` : ""} · {line.rolls != null ? `${line.rolls} rolls · ` : ""}
+            <span className="tabular-nums">{fmtNumber(line.net_kg)}</span> kg
+          </div>
+        </div>
+        <Field label="Store" required htmlFor="knit-qc-store">
+          <Select
+            id="knit-qc-store"
+            value={storeId}
+            onChange={(e) => {
+              setDirty(true);
+              setStoreId(e.target.value);
+              // The bins follow the store (0800) — a new store starts the split again.
+              setRows(reshapeKnitBins(knitBinRowsFrom(null), line.net_kg, line.rolls));
+            }}
+          >
+            {stores.length === 0 ? <option value="">No store in this unit</option> : null}
+            {stores.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <KnitBinRows
+          description={describe(line)}
+          storeId={storeId}
+          bins={[...bins, ...added]}
+          rows={rows}
+          onRows={(next) => {
+            setDirty(true);
+            setRows(next);
+          }}
+          kg={line.net_kg}
+          rolls={line.rolls}
+          canCreateBin={canCreateBin}
+          onBinCreated={(nb) => setAdded((xs) => [...xs, { id: nb.id, code: nb.code, description: null, store_id: nb.store_id }])}
+        />
+      </div>
+    </Sheet>
+  );
+}

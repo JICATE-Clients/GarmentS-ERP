@@ -55,6 +55,10 @@ export type FilterPillOption = {
   count?: number;
   /** "danger" draws the count red — Late. */
   tone?: "danger";
+  /** What the search box matches INSTEAD of label + sublabel (not Combobox's `search`, which adds
+   *  to the label) — Knitting's Orders pill matches
+   *  the RE No only (client 2026-11-19). "" never answers a typed query. */
+  searchOnly?: string;
 };
 
 /**
@@ -206,7 +210,7 @@ export function FilterPill(props: FilterPillProps) {
   // a `zeroPickable` pill keeps every choice because there a 0 still picks.
   const q = searchable ? query.trim().toLowerCase() : "";
   const visible = (zeroPickable ? options : options.filter((o) => o.count !== 0 || picked.includes(o.value))).filter(
-    (o) => !q || picked.includes(o.value) || `${o.label} ${o.sublabel ?? ""}`.toLowerCase().includes(q),
+    (o) => !q || picked.includes(o.value) || (o.searchOnly ?? `${o.label} ${o.sublabel ?? ""}`).toLowerCase().includes(q),
   );
   // The list: "Any" first on an optional pill, then the options.
   const items: (FilterPillOption & { any?: boolean })[] = required
@@ -284,7 +288,7 @@ export function FilterPill(props: FilterPillProps) {
     setQuery(next);
     const nq = next.trim().toLowerCase();
     const left = (zeroPickable ? options : options.filter((o) => o.count !== 0 || picked.includes(o.value))).filter(
-      (o) => !nq || picked.includes(o.value) || `${o.label} ${o.sublabel ?? ""}`.toLowerCase().includes(nq),
+      (o) => !nq || picked.includes(o.value) || (o.searchOnly ?? `${o.label} ${o.sublabel ?? ""}`).toLowerCase().includes(nq),
     );
     const first = left.findIndex((o) => zeroPickable || o.count !== 0 || picked.includes(o.value));
     setHi(first < 0 ? 0 : first + (required ? 0 : 1));

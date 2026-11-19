@@ -6,7 +6,6 @@ import { ReportView } from "@/components/reports/report-view";
 import { StatStrip } from "@/components/reports/stat-strip";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
-import { Select } from "@/components/ui/select";
 import { fmtDate, fmtMoney, fmtNumber } from "@/lib/format";
 import type { ReportColumn, ReportConfig } from "@/lib/reports/types";
 import { KNIT_STATUS_LABELS, type KnittingOrderStatus } from "@/lib/production/knitting-types";
@@ -21,7 +20,9 @@ import {
 /**
  * KNITTING REPORTS (client spec "Knitting Report Module", 2026-11-19).
  *
- * One screen, nine views, ONE filter toolbar. Every view is a projection of the same filtered
+ * Nine reports, each its own screen under Process ▸ Knitting Reports (user 2026-11-19: "separate
+ * submodule … separate child", replacing one screen with a report dropdown), and ONE filter toolbar
+ * they all draw. Every view is a projection of the same filtered
  * fabric lines (see knitting-report-types.ts), so picking a knitter or an RE narrows every report
  * alike and a KO's Summary row always equals the sum of its Detailed lines. Each view is a
  * `ReportConfig`, so the shared `ReportView` gives it Excel / PDF / Print with the same columns.
@@ -404,8 +405,7 @@ function facetGroups(lines: KnitReportLine[], buyer: string): FacetGroup<KnitRep
   ];
 }
 
-export function KnittingReports({ lines, initial }: { lines: KnitReportLine[]; initial: KnitReportKey }) {
-  const [report, setReport] = useState<KnitReportKey>(initial);
+export function KnittingReports({ lines, report }: { lines: KnitReportLine[]; report: KnitReportKey }) {
   const [search, setSearch] = useState("");
   // Every hook above any branch (AGENTS.md "Hooks above every early return").
   const [buyerScope, setBuyerScope] = useState("");
@@ -424,15 +424,6 @@ export function KnittingReports({ lines, initial }: { lines: KnitReportLine[]; i
     (l) => facets.matches(l) && (!q || [l.ko_no, l.re_no, l.iwo_code, l.knitter, l.buyer, l.fabric].some((x) => x?.toLowerCase().includes(q))),
   );
   const built = buildReport(report, filtered);
-  const meta = KNIT_REPORTS.find((r) => r.key === report);
-
-  const pick = (k: KnitReportKey) => {
-    setReport(k);
-    // The URL names the report, so a link or a refresh lands on the same one.
-    const url = new URL(window.location.href);
-    url.searchParams.set("r", k);
-    window.history.replaceState(null, "", url);
-  };
 
   const placed = filtered.filter((l) => l.status !== "draft" && l.status !== "cancelled");
   const unrated = placed.filter((l) => l.yarn_at_knitter_kg > EPS && l.yarn_rate == null).length;
@@ -465,7 +456,6 @@ export function KnittingReports({ lines, initial }: { lines: KnitReportLine[]; i
         ]}
       />
       <ReportView
-        key={report}
         config={built.config}
         getKey={built.getKey}
         empty={lines.length ? `${built.empty} (or nothing matches the filters)` : "No Knitting Order has been raised yet."}
@@ -477,21 +467,9 @@ export function KnittingReports({ lines, initial }: { lines: KnitReportLine[]; i
             activeCount={facets.activeCount}
             onReset={facets.activeCount ? facets.reset : undefined}
             panel={facets.panel}
-            leading={
-              <div className="w-72">
-                <Select aria-label="Report" value={report} onChange={(e) => pick(e.target.value as KnitReportKey)}>
-                  {KNIT_REPORTS.map((r) => (
-                    <option key={r.key} value={r.key}>
-                      {`${r.group} · ${r.label}`}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            }
           />
         }
       />
-      {meta ? <p className="text-xs text-muted-foreground print:hidden">{meta.description}</p> : null}
     </div>
   );
 }

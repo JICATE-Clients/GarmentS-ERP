@@ -11,6 +11,7 @@ import { startApproval } from "@/lib/approvals/actions";
 import { WORKFLOWS } from "@/lib/approvals/workflows";
 import { knitSourceKey } from "./knitting-types";
 import type { KnitCandidatesResult, KnitGrnInput, KnitReceiptInput, KnitSendLine, KnittingOrderInput } from "./knitting-types";
+import type { KnitGrnFabricInput } from "./knitting-qc-types";
 
 /**
  * KNITTING HUB writes (DB 0825). The save is ONE call to `knitting_order_save`, which writes
@@ -54,8 +55,10 @@ async function knitBalanceProblem(
     if (!l.sales_order_id) continue;
     byRe.set(l.sales_order_id, [...(byRe.get(l.sales_order_id) ?? []), l]);
   }
-  for (const [re, reLines] of byRe) {
-    const cand = await getKnitCandidates(re, orderId);
+  // placed_kg is knitPlacedKg per line (0884: open = program − yarn returned, ended = fabric received).
+  // One read per RE, in parallel.
+  const reads = await Promise.all([...byRe].map(async ([re, reLines]) => [await getKnitCandidates(re, orderId), reLines] as const));
+  for (const [cand, reLines] of reads) {
     if (!cand.ok) continue; // the save's own checks speak for an RE with no current Fabric BOM
     const bySlice = new Map(cand.candidates.map((c) => [c.key, c]));
     const asked = new Map<string, number>();
@@ -196,7 +199,10 @@ export async function issueKnittingOrder(id: string): Promise<{ ok: true; sentTo
 /**
  * Cancel (Session 4, 0844) — also with yarn out: every sent yarn DC is undone in SQL (yarn back to
  * the store · bin · lot it left) and the order goes to Cancelled with a reason, which is what
- * frees its fabric slices for a new Knitting Order. Refused once anything has come back.
+ * frees its fabric slices for a new Knitting Order. Since 0884 (D3, client 2026-11-19) a PARTLY
+ * RECEIVED order cancels too: the fabric received is kept (and stays placed), the rest of the
+ * program goes back to the RE. The database refuses while yarn is still at the knitter ("post a
+ * Yarn Return first") — that sentence is the message, so nothing is pre-checked here.
  */
 export async function cancelKnittingOrder(id: string, reason: string): Promise<{ ok: true } | Fail> {
   if (!(await can("stores", "edit"))) return { ok: false, error: "Forbidden" };
@@ -269,6 +275,50 @@ export async function deleteKnittingReceipt(id: string): Promise<{ ok: true } | 
   revalidatePath("/purchase/dc");
   revalidatePath("/finance/payables");
   return { ok: true };
+}
+
+/**
+ * WHY A FABRIC RECEIPT CANNOT BE EDITED (0884, D2) — null when it can. `knitting_receipt_edit_block`
+ * runs the edit's own reversal and rolls it back, so the reason is the edit's own sentence (the
+ * Processing DC to reverse first, a bill out of draft …). It writes-and-rolls-back: one receipt, on
+ * demand, never per row of a list.
+ */
+export async function knitReceiptEditBlock(id: string): Promise<{ ok: true; block: string | null } | Fail> {
+  if (!(await can("stores", "view"))) return { ok: false, error: "Forbidden" };
+  const s = await createClient();
+  const { data, error } = await s.rpc("knitting_receipt_edit_block", { p_receipt_id: id });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, block: (data as string | null) ?? null };
+}
+
+/**
+ * EDIT A FABRIC RECEIPT (0884, D2 "a real Edit"): ONE call — the delete's downstream test, the
+ * reversal, and the current posting rules (gain cap, QC, bins) re-run under the SAME id and code.
+ * In a GRN shared with other orders the header's date / Knitter DC / vehicle stay as stored (SQL).
+ */
+export async function editKnittingReceipt(
+  id: string,
+  /** Each element in knitting_receipt_post's 0882 shape — QC and bins carried exactly as stored. */
+  input: { header: KnitReceiptInput["header"]; fabrics: KnitGrnFabricInput[] },
+): Promise<{ ok: true; id: string } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "You do not have permission to edit a fabric receipt" };
+  const fabrics = input.fabrics.filter((f) => f.net_kg > 0);
+  if (!fabrics.length) return { ok: false, error: "Enter the weight received for at least one fabric — to take the whole receipt back, delete it instead" };
+  if (!input.header.receipt_date) return { ok: false, error: "Pick the GRN date" };
+  if (!input.header.vendor_dc_no?.trim() || !input.header.vendor_dc_date)
+    return { ok: false, error: "Enter the Knitter DC No and Knitter DC Date the fabric came with" };
+  const s = await createClient();
+  const { data: k } = await s.from("knitting_receipts").select("code, process_order_id").eq("id", id).maybeSingle();
+  const row = k as { code: string | null; process_order_id: string } | null;
+  if (!row) return { ok: false, error: "Receipt not found" };
+  const { error } = await s.rpc("knitting_receipt_edit", { p_receipt_id: id, p_header: input.header, p_fabrics: fabrics });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "knitting_receipt.edited", entityType: "knitting_receipt", entityId: id, metadata: { code: row.code } });
+  revalidateKnitting(row.process_order_id);
+  revalidatePath("/process/knitting-receipts");
+  revalidatePath("/purchase/dc");
+  revalidatePath("/finance/payables");
+  return { ok: true, id };
 }
 
 // ---------------------------------------------------------------------------

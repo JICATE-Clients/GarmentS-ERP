@@ -36,11 +36,18 @@ export async function listBinStock(): Promise<Record<string, BinStock>> {
     .not("bin_id", "is", null)
     .gt("quantity", 0);
   if (error) return {};
+  // 0890: the view splits an item by fabric dia, so a bin's item can be several rows — count
+  // ITEMS, not rows, or one fabric at two dias reads as two items on the rack.
   const out: Record<string, BinStock> = {};
-  for (const r of (data ?? []) as { bin_id: string; quantity: number }[]) {
+  const seen = new Set<string>();
+  for (const r of (data ?? []) as { bin_id: string; item_id: string; quantity: number }[]) {
     const cur = (out[r.bin_id] ??= { qty: 0, items: 0 });
     cur.qty += Number(r.quantity);
-    cur.items += 1;
+    const k = `${r.bin_id}|${r.item_id}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      cur.items += 1;
+    }
   }
   return out;
 }

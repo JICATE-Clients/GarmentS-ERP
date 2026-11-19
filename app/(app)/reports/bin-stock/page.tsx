@@ -23,7 +23,16 @@ export default async function BinStockPage() {
   const columns: Column<BinStockRow>[] = [
     { header: "Store", cell: (r) => <span className="text-sm">{r.store}</span> },
     { header: "Bin", cell: (r) => <span className="font-mono text-xs">{r.bin ?? "no bin"}</span> },
-    { header: "Item", cell: (r) => <span className="text-sm font-medium">{r.item}</span> },
+    {
+      header: "Item",
+      cell: (r) => (
+        <span className="text-sm leading-tight">
+          <span className="block font-medium">{r.item}</span>
+          {/* 0890: a knitted fabric's dia — two dias of one fabric are two rows. */}
+          {r.dia ? <span className="block text-xs text-muted-foreground">{r.dia}</span> : null}
+        </span>
+      ),
+    },
     { header: "Lot No", cell: (r) => <span className="text-sm">{r.lot ?? "—"}</span> },
     {
       header: "Qty",
