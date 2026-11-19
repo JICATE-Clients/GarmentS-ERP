@@ -89,9 +89,11 @@ const withSerwist = withSerwistInit({
  * `config.js` throws when `deploymentId` disagrees with `NEXT_DEPLOYMENT_ID`.
  */
 const nextConfig: NextConfig = {
-  // The dev-only "N" badge defaults to bottom-left, exactly where the sidebar
-  // dock's unit badge sits (2026-10-01) — it covered the badge on every page.
-  devIndicators: { position: "bottom-right" },
+  // The dev-only "N" badge is off (user 2026-11-19, screenshot 4267: a black
+  // circle that never takes the theme colour). It once sat bottom-left over the
+  // sidebar dock's unit badge (2026-10-01), then bottom-right over the pages.
+  // Compile and runtime errors still surface in dev with it off.
+  devIndicators: false,
   // Where the build output goes. Overridable so a VERIFICATION build can be sent
   // somewhere the running dev server isn't reading from.
   //
