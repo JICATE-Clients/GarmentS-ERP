@@ -60,8 +60,14 @@ export function partsLabel(parts: DayPart[]): string {
 /**
  * Attendance is counted FROM this date (user 2026-11-16: "i want the real data
  * from the nov 1 2026"). Days before it count as nothing.
+ *
+ * TEMPORARILY 1 OCTOBER (user 2026-11-18): October is opened to test EDP with
+ * dummy punches (device DUMMY-TEST, 1-22 Oct). The machines started on 23 Oct,
+ * so everyone else reads A for 1-22 Oct. Set back to "2026-11-01" once testing
+ * is done, and remove the dummy data (device DUMMY-TEST and the 01/10/2026 row in
+ * hr_category_timings).
  */
-export const ATTENDANCE_START = "2026-11-01";
+export const ATTENDANCE_START = "2026-10-01";
 
 export type PersonKind = "staff" | "worker";
 
@@ -82,6 +88,10 @@ export interface AttDay {
   lateMin: number;
   /** Minutes before Punch Out they left (0 when they stayed). */
   earlyMin: number;
+  /** First In to last Out, in minutes (0 with no Out punch). */
+  workedMin: number;
+  /** The length of their shift that day, in minutes (null with no shift set). */
+  shiftMin: number | null;
   /** What made the day irregular — set whenever they punched improperly, even once covered. */
   issues: PunchIssue[];
   /** What answered the issues, if anything ("permission", "on duty", "regularised", "leave"). */
@@ -149,4 +159,19 @@ export interface AttendanceSheet {
   capped: boolean;
   /** A card number on more than one record — its punches go to the first name only. */
   sharedCards: { card: string; names: string[] }[];
+}
+
+/**
+ * A SHORT DAY — they were there for less than half their shift: came in after
+ * the middle of it, left before the middle of it, or First In to last Out is
+ * under half (user 2026-11-18: "they punch in at afternoon but they didn't
+ * request leave … if HR marks it present it will be a full day"). HR's Mark
+ * present suggests Half day for it; nothing is decided automatically.
+ */
+export function isShortDay(d: Pick<AttDay, "shiftMin" | "workedMin" | "lateMin" | "earlyMin" | "firstIn" | "lastOut">): boolean {
+  // ONE PUNCH IS NOT A SHORT DAY: a lone 7:30 pm punch is nearly always a
+  // forgotten morning punch, not an arrival at 7:30 (2026-11-18). Too little to tell.
+  if (!d.shiftMin || !d.firstIn || !d.lastOut) return false;
+  const half = d.shiftMin / 2;
+  return d.lateMin >= half || d.earlyMin >= half || (d.workedMin > 0 && d.workedMin < half);
 }
