@@ -1376,6 +1376,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/process/knitting-hub", label: "Knitting Orders", description: "Program, yarn DC, fabric receipt and yarn return — one order per RE" },
           { href: "/process/knitting-receipts", label: "Fabric Receipts", description: "Knitted fabric received from the knitters" },
           { href: "/process/knitting-returns", label: "Yarn Returns", description: "Unknitted yarn the knitters sent back" },
+          // Client spec "Knitting Report Module" (2026-11-19): nine read-only views behind one filter toolbar.
+          { href: "/process/knitting-reports", label: "Knitting Reports", description: "Pending receipt, register, cancellation, loss analysis and yarn at knitters with value" },
         ],
       },
       /* PROCESSING (user 2026-11-17, spec "Dyeing & Processing Delivery Module" §2.1): the processes
