@@ -23,6 +23,7 @@ import { setLoginActive } from "@/lib/users/actions";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { Truncated } from "@/components/ui/truncated";
 import type { AccessLocation, AccessUser } from "@/lib/permissions/service";
+import { unpackBlocks, type PackedBlocks } from "@/lib/permissions/block-pack";
 import type { PermissionTree as PermissionTreeT } from "@/lib/permissions/effective";
 import { EXCEPTION_LIMIT, changesInWords, nearEmails, personChanges, type PersonChanges } from "@/lib/permissions/levels";
 import type { Action, Module } from "@/lib/auth/types";
@@ -105,7 +106,10 @@ export default function UsersClient({
   meId: string;
   /** Each person's units and extra screens, keyed by email (2026-11-13 merge). */
   access: {
+    /** Arrive with `blocks: []` — the real ones are in `blocks` below, packed. */
     users: AccessUser[];
+    /** Everyone's screen blocks, packed for the wire (block-pack.ts). */
+    blocks: PackedBlocks;
     locations: AccessLocation[];
     offered: Partial<Record<Module, Action[]>>;
     /** Each role's tree by role id — the editor's "Can open" summary. */
@@ -153,7 +157,11 @@ export default function UsersClient({
   /** A person's email access — as stored, or blank when it was never set up
    *  (the same shape `loadAccessControl` gives an access-only row). Null when
    *  HR holds no email: units and extra screens are keyed on it. */
-  const accessByEmail = useMemo(() => new Map(access.users.map((u) => [u.email, u])), [access.users]);
+  // Unpacked once per data change into the shape every reader below expects.
+  const accessByEmail = useMemo(
+    () => new Map(access.users.map((u) => [u.email, { ...u, blocks: unpackBlocks(access.blocks, u.email) }])),
+    [access.users, access.blocks],
+  );
   function accessOf(r: UserRow): AccessUser | null {
     const email = r.email?.trim().toLowerCase();
     if (!email) return null;
