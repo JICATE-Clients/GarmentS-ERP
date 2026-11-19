@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { useToast } from "@/components/ui/toast";
-import { deleteKnittingOrder, reopenKnittingOrder } from "@/lib/production/knitting-actions";
+import { deleteKnittingOrder, reopenKnittingOrder, undoCancelKnittingOrder } from "@/lib/production/knitting-actions";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -208,10 +208,27 @@ export function KnittingOrdersList({
     });
   /* REOPEN (user 2026-11-17, 0856): a closed order's write-off is reversed and it takes receipts
      again — so a wrong receipt can be deleted and the order closed afresh. A reason is asked. */
+  /* UNDO CANCEL (0912, QA 2026-11-19 #5): the same dialog brings a CANCELLED order back — to Draft
+     when nothing came back before the cancel, else open, so its receipts and returns can be corrected.
+     Which one is the row's own status, never a second state. */
   const [reopening, setReopening] = useState<KnittingOrderListRow | null>(null);
   const [reopenReason, setReopenReason] = useState("");
+  const uncancel = reopening?.status === "cancelled";
   const reopen = (r: KnittingOrderListRow) =>
     startTransition(async () => {
+      if (r.status === "cancelled") {
+        const res = await undoCancelKnittingOrder(r.id, reopenReason);
+        if (!res.ok) return toastError(res.error);
+        success(
+          res.status === "draft"
+            ? `${r.code ?? "Knitting order"} is back as a draft — issue it and send its yarn again`
+            : `${r.code ?? "Knitting order"} is open again — its receipts and yarn returns can be corrected`,
+        );
+        setReopening(null);
+        setReopenReason("");
+        router.refresh();
+        return;
+      }
       const res = await reopenKnittingOrder(r.id, reopenReason);
       if (res.ok) {
         success(`${r.code ?? "Knitting order"} reopened — its write-off is back at the knitter`);
@@ -331,6 +348,9 @@ export function KnittingOrdersList({
               {canEdit && r.status === "closed" ? (
                 <RowIconAction label="Reopen" name={r.code} icon={RotateCcw} onClick={() => setReopening(r)} />
               ) : null}
+              {canEdit && r.status === "cancelled" ? (
+                <RowIconAction label="Undo cancel" name={r.code} icon={RotateCcw} onClick={() => setReopening(r)} />
+              ) : null}
               <RowIconAction label="Knitting Analysis" name={r.code} icon={FileText} onClick={() => router.push(`${BASE}/${r.id}/report`)} />
             </>
           }
@@ -428,18 +448,20 @@ export function KnittingOrdersList({
       )}
       <ConfirmDialog
         open={!!reopening}
-        title={`Reopen ${reopening?.code ?? "this knitting order"}?`}
+        title={`${uncancel ? "Undo the cancel of" : "Reopen"} ${reopening?.code ?? "this knitting order"}?`}
         body={
           <div className="space-y-2">
             <p>
-              The yarn written off at close goes back to the knitter and the order takes receipts again. Posted receipts stay as they are.
+              {uncancel
+                ? "The order comes back as it was before the cancel: a draft if nothing came back from the knitter (issue it and send yarn again), otherwise open, so its receipts and yarn returns can be corrected. Refused if another order has taken the RE balance since."
+                : "The yarn written off at close goes back to the knitter and the order takes receipts again. Posted receipts stay as they are."}
             </p>
             <Field label="Reason" required>
               <Input value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
             </Field>
           </div>
         }
-        confirmLabel="Reopen"
+        confirmLabel={uncancel ? "Undo cancel" : "Reopen"}
         tone="primary"
         isPending={reopenPending}
         disabled={!reopenReason.trim()}

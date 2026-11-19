@@ -336,6 +336,96 @@ async function yarnReturnDeleteProblem(receiptId: string, receiptCode: string | 
   return null;
 }
 
+/**
+ * UNDO CANCEL (0912, QA 2026-11-19 #5; user approved). A cancelled order holds only the fabric it
+ * received; brought back OPEN it holds its programme less the yarn returned (knitPlacedKg), so it can
+ * take RE balance another Knitting Order placed since the cancel. Checked here, before the RPC — the
+ * balance is assembled in TypeScript, as the KO save's own guard is (decision #3 = A, 2026-11-19).
+ * An order that comes back as a DRAFT (nothing came back before the cancel) holds no balance: Issue
+ * checks it again later. Null = fine.
+ */
+async function undoCancelBalanceProblem(orderId: string, orderCode: string | null): Promise<string | null> {
+  const s = await createClient();
+  const [{ data, error }, { count: receipts }, { count: returns }] = await Promise.all([
+    s
+      .from("process_order_knit_fabrics")
+      .select(
+        "sales_order_id, source_key, fabric_item_id, finished_dia, width_form, programmed_kg, " +
+          "yarns:process_order_knit_yarns(required_kg, back:knitting_receipt_yarns(kind, qty_kg)), rf:knitting_receipt_fabrics(net_kg, qc_status)",
+      )
+      .eq("process_order_id", orderId),
+    s.from("knitting_receipts").select("id", { count: "exact", head: true }).eq("process_order_id", orderId),
+    s.from("knitting_receipt_yarns").select("id", { count: "exact", head: true }).eq("process_order_id", orderId),
+  ]);
+  if (error) return `Could not read the knitting order's fabric lines: ${error.message}`;
+  // Comes back as a draft — no balance held, nothing to check.
+  if (!receipts && !returns) return null;
+  type Line = {
+    sales_order_id: string | null;
+    source_key: string | null;
+    fabric_item_id: string;
+    finished_dia: string | null;
+    width_form: string | null;
+    programmed_kg: number | string;
+    yarns: { required_kg: number | string | null; back: { kind: string; qty_kg: number | string | null }[] | null }[] | null;
+    rf: KnitReceivedRow[] | null;
+  };
+  const want = new Map<string, Map<string, number>>();
+  for (const l of (data ?? []) as unknown as Line[]) {
+    if (!l.sales_order_id) continue;
+    const kg = knitPlacedKg({
+      status: "in_process",
+      programmed_kg: Number(l.programmed_kg || 0),
+      yarn_required_kg: (l.yarns ?? []).reduce((t, y) => t + Number(y.required_kg ?? 0), 0),
+      yarn_back_kg: (l.yarns ?? []).reduce((t, y) => t + knitYarnBackKg(y.back), 0),
+      fabric_received_kg: knitReceivedKg(l.rf),
+    });
+    const key = l.source_key || knitSourceKey(l.fabric_item_id, l.finished_dia, l.width_form);
+    const re = want.get(l.sales_order_id) ?? new Map<string, number>();
+    re.set(key, (re.get(key) ?? 0) + kg);
+    want.set(l.sales_order_id, re);
+  }
+  const reads = await Promise.all([...want].map(async ([re, slices]) => [await getKnitCandidates(re, orderId), slices] as const));
+  for (const [cand, slices] of reads) {
+    if (!cand.ok) continue;
+    const bySlice = new Map(cand.candidates.map((c) => [c.key, c]));
+    for (const [key, kg] of slices) {
+      const c = bySlice.get(key);
+      if (!c) continue;
+      const room = Math.round((c.bom_kg - c.placed_kg - (c.short_closed?.kg ?? 0)) * 1000) / 1000;
+      if (kg > room + 0.0005) {
+        const fabric = `${c.fabric_name}${c.finish_dia ? ` (Fin Dia ${c.finish_dia})` : ""}`;
+        const by = c.placed_on ? ` — ${c.placed_on} has taken the balance since the cancel` : "";
+        return `Cannot undo the cancel of ${orderCode ?? "this Knitting Order"}: it would hold ${fabric} as ${Math.round(kg * 1000) / 1000} kg again, but ${c.re_no ?? "the RE"} has only ${Math.max(0, room)} kg left for it${by}. Reduce or cancel that order first.`;
+      }
+    }
+  }
+  return null;
+}
+
+export async function undoCancelKnittingOrder(orderId: string, reason: string): Promise<{ ok: true; status: string } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "You do not have permission to undo a cancelled knitting order" };
+  if (!reason.trim()) return { ok: false, error: "Say why the cancel is undone" };
+  const s = await createClient();
+  const { data: o } = await s.from("process_orders").select("code, status, cancel_reason").eq("id", orderId).maybeSingle();
+  const order = o as { code: string | null; status: string; cancel_reason: string | null } | null;
+  if (!order) return { ok: false, error: "Knitting order not found" };
+  const problem = await undoCancelBalanceProblem(orderId, order.code);
+  if (problem) return { ok: false, error: problem };
+  const { data, error } = await s.rpc("knitting_order_uncancel", { p_order_id: orderId, p_reason: reason.trim() });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({
+    action: "knitting_order.uncancelled",
+    entityType: "process_order",
+    entityId: orderId,
+    metadata: { reason: reason.trim(), was_cancelled_for: order.cancel_reason, status: data },
+  });
+  revalidateKnitting(orderId);
+  revalidatePath("/process/knitting-receipts");
+  revalidatePath("/process/knitting-returns");
+  return { ok: true, status: String(data) };
+}
+
 export async function deleteKnittingReceipt(id: string): Promise<{ ok: true } | Fail> {
   if (!(await can("stores", "delete"))) return { ok: false, error: "You do not have permission to delete a knitting receipt" };
   const s = await createClient();
