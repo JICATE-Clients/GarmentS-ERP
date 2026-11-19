@@ -16,10 +16,32 @@
   "build": {
     "appId": "in.raagam.erp.desktop",
     "productName": "Raagam ERP",
-    "directories": { "output": "dist" },
-    "files": ["main.cjs", "preload.cjs", "raagam.config.json"],
-    "extraResources": [{ "from": "../public/icons/icon-512x512.png", "to": "icon.png" }],
-    "win": { "target": "nsis", "icon": "../public/icons/icon-512x512.png" },
-    "nsis": { "oneClick": true, "perMachine": false, "createDesktopShortcut": true, "shortcutName": "Raagam ERP" }
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "raagam.config.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../public/icons/icon-512x512.png",
+        "to": "icon.png"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "../public/icons/icon-512x512.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "Raagam ERP"
+    }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
   }
 }

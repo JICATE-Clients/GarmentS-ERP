@@ -31,6 +31,7 @@ import { MessageBody, clockTime, editedTimeLabel, initials } from "./message-bod
 import { Tooltip } from "@/components/ui/tooltip";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
 import { EmojiPicker } from "./emoji-picker";
+import { ReactionsPanel } from "./reactions-panel";
 import { MessageAttachments } from "./message-attachments";
 import { ContactCard, EventCard, PollCard } from "./message-cards";
 import { cardKind, contactOf } from "@/lib/comms/cards";
@@ -136,6 +137,8 @@ export function MessageItem({
   // WHATSAPP'S BAR FIRST (user 2026-11-17, artifact "Pulse Quick Reactions"):
   // React opens the six quick emoji and ＋; only ＋ opens the full picker.
   const [reacting, setReacting] = useState<false | "quick" | "full">(false);
+  // The chip whose "who reacted" panel is open (reactions-panel.tsx).
+  const [whoAt, setWhoAt] = useState<HTMLElement | null>(null);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLSpanElement | null>(null);
   // A channel row's ☺ · ↩ · ⌄ group: its quick bar opens beside it.
   const [toolsEl, setToolsEl] = useState<HTMLSpanElement | null>(null);
@@ -518,23 +521,49 @@ export function MessageItem({
       {!deleted && m.reactions.length > 0 && (
         <ul
           className={cn(
-            bubble ? "absolute -bottom-3.5 z-10 flex gap-0.5" : "mt-1 flex flex-wrap gap-1",
+            bubble ? "absolute -bottom-3.5 z-10 flex gap-0.5" : "relative mt-1 flex flex-wrap gap-1",
             bubble && (mine ? "right-1.5" : "left-1.5"),
+            whoAt && "z-30",
           )}
           aria-label="Reactions"
         >
+          {whoAt && (
+            <ReactionsPanel
+              reactions={m.reactions}
+              names={names}
+              meId={meId}
+              anchor={whoAt}
+              alignRight={!!bubble && mine}
+              canAct={canAct && !!actions.onReact}
+              onRemove={(emoji) => actions.onReact?.(m, emoji, false)}
+              onAdd={
+                actions.onReact
+                  ? () => {
+                      setWhoAt(null);
+                      setReacting("full");
+                    }
+                  : null
+              }
+              onClose={() => setWhoAt(null)}
+            />
+          )}
           {m.reactions.map((r) => {
             const who = reactorNames(r.users, names, meId);
             return (
             <li key={r.emoji}>
-              {/* button-shape: exempt -- a reaction chip: one emoji you toggle on or off, a pill not a worded button; there is no group of choices for ToggleGroup to hold */}
+              {/* button-shape: exempt -- a reaction chip: a pill that opens "who reacted", not a worded button; there is no group of choices for ToggleGroup to hold */}
+              {/* WHATSAPP'S WAY (user 2026-11-19, artifact "Pulse – Who reacted"):
+                  a click shows who reacted; your own is removed from that panel. */}
               <button
                 type="button"
-                disabled={!canAct || !actions.onReact}
-                onClick={() => actions.onReact?.(m, r.emoji, !r.mine)}
-                aria-pressed={r.mine}
+                onClick={(e) => {
+                  const chip = e.currentTarget;
+                  setWhoAt((cur) => (cur ? null : chip));
+                }}
+                aria-haspopup="dialog"
+                aria-expanded={!!whoAt}
                 title={`${who} reacted with ${emojiName(r.emoji)}`}
-                aria-label={`${emojiName(r.emoji)}, ${r.count} ${r.count === 1 ? "reaction" : "reactions"}: ${who}${r.mine ? ". Press to remove yours" : ""}`}
+                aria-label={`${emojiName(r.emoji)}, ${r.count} ${r.count === 1 ? "reaction" : "reactions"}: ${who}. Press to see who reacted`}
                 className={cn(
                   "flex items-center gap-1 rounded-full border text-xs",
                   // A bubble's chip: 22px, one line, a soft shadow and no thick ring
