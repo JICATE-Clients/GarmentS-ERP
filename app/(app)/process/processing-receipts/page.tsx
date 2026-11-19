@@ -14,11 +14,16 @@ import { ProcessingReceiptsScreen } from "@/components/process/processing-receip
  */
 export default async function ProcessingReceiptsPage() {
   await requirePermission("stores", "view");
-  const [open, receipts, canEdit] = await Promise.all([listProcessingDcsToReceive(), listProcessingReceipts(), can("stores", "edit")]);
+  const [open, receipts, canEdit, canDelete] = await Promise.all([
+    listProcessingDcsToReceive(),
+    listProcessingReceipts(),
+    can("stores", "edit"),
+    can("stores", "delete"),
+  ]);
   return (
     <div className="space-y-4">
       <PageHeader title="Fabric Receipt (GRN)" description="Processed fabric back from the processor — stocked at the stage the process produces" />
-      <ProcessingReceiptsScreen open={open} receipts={receipts} canEdit={canEdit} />
+      <ProcessingReceiptsScreen open={open} receipts={receipts} canEdit={canEdit} canDelete={canDelete} />
     </div>
   );
 }

@@ -1,7 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { RowActions } from "@/components/ui/row-actions";
+import { useToast } from "@/components/ui/toast";
+import { deleteProcessingDelivery } from "@/lib/process/processing-actions";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -26,7 +30,10 @@ const viewOf = (r: ProcessingDeliveryRow): Exclude<View, "all"> =>
  * All · Draft (incl. waiting for the MD) · At Processor (issued, in process, partly received) · Done
  * (received, closed) · Cancelled — each with its count. Delivery No opens the delivery's own page.
  */
-export function ProcessingDeliveryList({ rows }: { rows: ProcessingDeliveryRow[] }) {
+export function ProcessingDeliveryList({ rows, canDelete = false }: { rows: ProcessingDeliveryRow[]; canDelete?: boolean }) {
+  const router = useRouter();
+  const { success, error: toastError } = useToast();
+  const [deleting, startDelete] = useTransition();
   const [search, setSearch] = useState("");
   const [view, setView] = useState<View>("all");
   const q = search.trim().toLowerCase();
@@ -38,6 +45,31 @@ export function ProcessingDeliveryList({ rows }: { rows: ProcessingDeliveryRow[]
   const searched = rows.filter(matches);
   const shown = view === "all" ? searched : searched.filter((r) => viewOf(r) === view);
   const count = (v: Exclude<View, "all">) => searched.filter((r) => viewOf(r) === v).length;
+
+  /* DELETE — STRICT LIFO (user 2026-11-19, 0873). A sent delivery can be deleted too: its DC is undone
+     and the greige goes back to the bin. Only a later stage blocks it — a Processing GRN on it, a close
+     that wrote its balance off, or the MD still deciding its rate. Those rows keep the bin GREYED with
+     the reason (AGENTS.md "Row actions": hiding is for missing permission only). The server re-checks. */
+  const deleteBlocked = (r: ProcessingDeliveryRow): string | null =>
+    r.has_grn
+      ? "Processing GRN is linked — delete the GRN first"
+      : r.status === "closed"
+        ? "Closed — its balance was written off"
+        : r.status === "draft" && r.rate_approval === "pending"
+          ? "Waiting for the MD's rate approval"
+          : null;
+  const remove = (r: ProcessingDeliveryRow) =>
+    startDelete(async () => {
+      const res = await deleteProcessingDelivery(r.id);
+      if (res.ok) {
+        success(
+          r.dc_codes.some((d) => d.status !== "draft" && d.status !== "cancelled")
+            ? `${res.code ?? "Processing delivery"} deleted — its DC is undone and the fabric is back in its bin`
+            : `${res.code ?? "Processing delivery"} deleted`,
+        );
+        router.refresh();
+      } else toastError(res.error);
+    });
 
   const columns: Column<ProcessingDeliveryRow>[] = [
     {
@@ -88,6 +120,20 @@ export function ProcessingDeliveryList({ rows }: { rows: ProcessingDeliveryRow[]
         ) : (
           <StatusPill tone={statusTone(r.status, PROC_STATUS_TONE_OVERRIDES)}>{PROC_STATUS_LABELS[r.status as ProcStatus] ?? r.status}</StatusPill>
         ),
+    },
+    {
+      header: "",
+      align: "right",
+      cell: (r) => (
+        <RowActions
+          label={r.code}
+          view={false}
+          canDelete={canDelete}
+          onDelete={() => remove(r)}
+          deleteDisabledReason={deleteBlocked(r)}
+          isPending={deleting}
+        />
+      ),
     },
   ];
 

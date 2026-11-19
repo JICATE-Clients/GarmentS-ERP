@@ -14,7 +14,9 @@ import { useToast } from "@/components/ui/toast";
 import { DOC_BOTTOM_BAR, DOC_FRAME, DocRemarksLine } from "@/components/purchase/doc-surface";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
-import { loadDyeingBudgetRate, loadProcessingCandidates, loadShadeMemory, saveProcessingDelivery } from "@/lib/process/processing-actions";
+import { loadDyeingBudgetRate, loadProcessingCandidates, loadProcessingReIds, loadShadeMemory, saveProcessingDelivery } from "@/lib/process/processing-actions";
+import type { DyeShadeOption } from "@/lib/masters/dye-shade-types";
+import { ShadePicker } from "@/components/process/shade-picker";
 import { loadDyeingConfirmedRates, loadProcessBudgetRate, loadProcessConfirmedRates } from "@/lib/process/rate-confirmation-actions";
 import {
   SHADE_GROUPS,
@@ -40,6 +42,8 @@ type Vendors = { all: { id: string; name: string }[]; byMode: { category: string
 type LineState = {
   dispatch: string;
   colour: string;
+  /** The line's Shade No (0874) — its group fills `shade`, which prices the line. */
+  shade_id: string;
   shade: ShadeGroup | "";
   rate: string;
   /** The rate came from the Rate Confirmation and was not typed over since. */
@@ -86,7 +90,13 @@ export function ProcessingDeliveryEditor({
   today,
   nextDcNo = null,
   draft = null,
+  shades,
+  canAddShade = false,
 }: {
+  /** The Shade master (0874) — every dyeing line names a Shade No. */
+  shades: DyeShadeOption[];
+  /** May add a shade from the line ("+ Add Shade" — masters:create). */
+  canAddShade?: boolean;
   /** A saved draft reopened to change it (0869) — its values fill the editor; Save rewrites it in place. */
   draft?: ProcessingDraft | null;
   /** The DC No the next Job Work DC will take (0868) — shown in place of "(auto)". */
@@ -103,9 +113,15 @@ export function ProcessingDeliveryEditor({
   const [, startLoad] = useTransition();
 
   const [processId, setProcessId] = useState(draft?.process_id ?? "");
+  /** Sub Process (0874) — optional (user D2); "" = the plain process. */
+  const [subId, setSubId] = useState(draft?.sub_category_id ?? "");
+  /** The REs whose current Fabric BOM routes this process + sub-process; null = not read yet. */
+  const [reAllowed, setReAllowed] = useState<Set<string> | null>(null);
+  /** The Shade master as this screen holds it — a shade added from one line is offered on every line. */
+  const [shadeList, setShadeList] = useState<DyeShadeOption[]>(shades);
   const [chainType, setChainType] = useState<"single" | "multiple">(draft?.chain_type ?? "single");
-  const [chain, setChain] = useState<{ key: string; process_id: string; loss: string }[]>(
-    () => draft?.chain.map((c, i) => ({ key: `d${i}`, process_id: c.process_id, loss: c.loss_pct ? String(c.loss_pct) : "" })) ?? [],
+  const [chain, setChain] = useState<{ key: string; process_id: string; sub: string; loss: string }[]>(
+    () => draft?.chain.map((c, i) => ({ key: `d${i}`, process_id: c.process_id, sub: c.sub_category_id ?? "", loss: c.loss_pct ? String(c.loss_pct) : "" })) ?? [],
   );
   const [vendorId, setVendorId] = useState(draft?.vendor_id ?? "");
   const [reIds, setReIds] = useState<string[]>(draft?.re_ids ?? []);
@@ -130,6 +146,9 @@ export function ProcessingDeliveryEditor({
   const keySeq = useRef(0);
 
   const proc = processes.find((p) => p.id === processId) ?? null;
+  const subName = proc?.sub_categories.find((x) => x.id === subId)?.name ?? null;
+  /** "DYEING [WITH BIOWASH]" — the way the Fabric BOM prints a route step. */
+  const procLabel = proc ? (subName ? `${proc.name} [${subName}]` : proc.name) : "";
   const dyeing = proc?.kind === "dyeing";
   const stageName = useMemo(() => new Map(stages.map((s) => [s.id, s.label])), [stages]);
   const typedAny = Object.values(lines).some((l) => (n(l.dispatch) ?? 0) > 0);
@@ -173,7 +192,7 @@ export function ProcessingDeliveryEditor({
   }
 
   // ---------- candidates: what the picked REs need processed, and the stock they may draw ----------
-  function loadCandidates(nextRes: string[], p: ProcessingProcess | null, seed: ProcessingDraft["lines"] | null = null) {
+  function loadCandidates(nextRes: string[], p: ProcessingProcess | null, seed: ProcessingDraft["lines"] | null = null, sub: string = subId) {
     if (!p || !nextRes.length) {
       setCandidates([]);
       setStock([]);
@@ -183,7 +202,7 @@ export function ProcessingDeliveryEditor({
     }
     startLoad(async () => {
       const [res, memory] = await Promise.all([
-        loadProcessingCandidates(nextRes, p.id, draft?.id ?? null),
+        loadProcessingCandidates(nextRes, p.id, draft?.id ?? null, sub || null),
         p.kind === "dyeing" ? loadShadeMemory() : Promise.resolve({} as Record<string, ShadeGroup>),
       ]);
       if (!res.ok) return toastError(res.error);
@@ -205,6 +224,7 @@ export function ProcessingDeliveryEditor({
           fromDraft.set(c.key, {
             dispatch: l.dispatch_kg ? String(l.dispatch_kg) : "",
             colour: l.color_name ?? c.colour ?? "",
+            shade_id: l.shade_id ?? "",
             shade: (l.shade_group ?? "") as ShadeGroup | "",
             rate: l.rate ? String(l.rate) : "",
             rate_auto: false,
@@ -230,6 +250,7 @@ export function ProcessingDeliveryEditor({
           next[c.key] = prev[c.key] ?? {
             dispatch: "",
             colour: c.colour ?? "",
+            shade_id: "",
             shade: remembered ?? "",
             shade_remembered: !!remembered,
             rate: "",
@@ -253,11 +274,29 @@ export function ProcessingDeliveryEditor({
     });
   }
 
+  /** RE No narrows to the REs whose current Fabric BOM routes this process + sub-process (0874). */
+  function loadReAllowed(pid: string, sub: string) {
+    if (!pid) return setReAllowed(null);
+    startLoad(async () => {
+      const res = await loadProcessingReIds(pid, sub || null);
+      if (!res.ok) return toastError(res.error);
+      setReAllowed(new Set(res.ids));
+    });
+  }
   function changeProcess(id: string) {
     const p = processes.find((x) => x.id === id) ?? null;
     setProcessId(id);
-    setChain((ch) => (chainType === "multiple" && ch.length === 0 && id ? [{ key: `c${keySeq.current++}`, process_id: id, loss: "" }] : ch));
-    loadCandidates(reIds, p);
+    setSubId("");
+    setChain((ch) => (chainType === "multiple" && ch.length === 0 && id ? [{ key: `c${keySeq.current++}`, process_id: id, sub: "", loss: "" }] : ch));
+    loadReAllowed(id, "");
+    loadCandidates(reIds, p, null, "");
+  }
+  function changeSub(id: string) {
+    setSubId(id);
+    // Step 1 of a chain is the primary process — it carries the same sub-process.
+    setChain((ch) => ch.map((x, i) => (i === 0 && x.process_id === processId ? { ...x, sub: id } : x)));
+    loadReAllowed(processId, id);
+    loadCandidates(reIds, proc, null, id);
   }
   function changeVendor(id: string) {
     setVendorId(id);
@@ -269,6 +308,14 @@ export function ProcessingDeliveryEditor({
   }
   function setLine(key: string, patch: Partial<LineState>) {
     setLines((ls) => ({ ...ls, [key]: { ...ls[key], ...patch } }));
+  }
+  /** A Shade No fills its group from the Shade master, and through it the confirmed rate (0874, D1). */
+  function pickShadeNo(c: ProcessingCandidate, x: DyeShadeOption | null) {
+    setLine(c.key, { shade_id: x?.id ?? "" });
+    if (x) {
+      pickShade(c, x.shade_group);
+      setLine(c.key, { shade_remembered: false });
+    }
   }
   function pickShade(c: ProcessingCandidate, shade: ShadeGroup | "") {
     const l = lines[c.key];
@@ -283,7 +330,8 @@ export function ProcessingDeliveryEditor({
     if (!draft || opened.current) return;
     opened.current = true;
     const p = processes.find((x) => x.id === draft.process_id) ?? null;
-    loadCandidates(draft.re_ids, p, draft.lines);
+    loadReAllowed(draft.process_id, draft.sub_category_id ?? "");
+    loadCandidates(draft.re_ids, p, draft.lines, draft.sub_category_id ?? "");
     // loadCandidates is redefined each render; the draft is read once, on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -295,9 +343,16 @@ export function ProcessingDeliveryEditor({
     label,
     count: orders.filter((o) => (o.buyer_id ?? "__none__") === value).length,
   }));
+  // ROUTED REs ONLY (0874): with a process picked, an RE is offered only when its current Fabric BOM
+  // routes fabric through that process + sub-process. One already picked that falls out stays, said.
+  const routed = (o: KnitOrderOption) => !reAllowed || reAllowed.has(o.id);
   const orderOptions: FilterPillOption[] = orders
-    .filter((o) => passes(o) || reIds.includes(o.id))
-    .map((o) => ({ value: o.id, label: o.order_number ?? "(no RE No)", sublabel: o.buyer_name ?? undefined }));
+    .filter((o) => (passes(o) && routed(o)) || reIds.includes(o.id))
+    .map((o) => ({
+      value: o.id,
+      label: o.order_number ?? "(no RE No)",
+      sublabel: routed(o) ? (o.buyer_name ?? undefined) : `Not routed through ${procLabel || "this process"}`,
+    }));
 
   // ---------- the figures each line answers ----------
   const availOf = (c: ProcessingCandidate) => r3(stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id).reduce((t, b) => t + b.qty, 0));
@@ -331,7 +386,7 @@ export function ProcessingDeliveryEditor({
   if (!reIds.length) problems.push("Pick the RE No");
   if (!live.length && reIds.length && processId) problems.push("Enter a Dispatch Weight");
   if (shortOf.size) problems.push(`Stock On Hold on ${shortOf.size} line${shortOf.size === 1 ? "" : "s"}`);
-  if (dyeing && live.some((c) => !lines[c.key].colour.trim() || !lines[c.key].shade)) problems.push("A dyeing line needs its Target Colour and Shade Group");
+  if (dyeing && live.some((c) => !lines[c.key].colour.trim() || !lines[c.key].shade_id || !lines[c.key].shade)) problems.push("A dyeing line needs its Target Colour, Shade No and Shade Group");
   if (chainType === "multiple" && chain.filter((c) => c.process_id).length < 2) problems.push("A chain needs at least two steps");
   const overBudget = live.filter((c) => {
     const l = lines[c.key];
@@ -344,8 +399,9 @@ export function ProcessingDeliveryEditor({
       draft_id: draft?.id ?? null,
       vendor_id: vendorId,
       process_id: processId,
+      sub_category_id: subId || null,
       chain_type: chainType,
-      chain: chain.filter((c) => c.process_id).map((c) => ({ process_id: c.process_id, loss_pct: n(c.loss) ?? 0 })),
+      chain: chain.filter((c) => c.process_id).map((c) => ({ process_id: c.process_id, sub_category_id: c.sub || null, loss_pct: n(c.loss) ?? 0 })),
       dc_date: dcDate || today,
       expected_return_date: expected || null,
       vehicle_no: vehicle.trim() || null,
@@ -363,6 +419,7 @@ export function ProcessingDeliveryEditor({
           rate: n(l.rate) ?? 0,
           color_name: l.colour.trim() || null,
           shade_group: (l.shade || null) as ShadeGroup | null,
+          shade_id: l.shade_id || null,
           target_gsm: n(l.gsm),
           target_dia: l.dia.trim() || null,
         };
@@ -414,6 +471,21 @@ export function ProcessingDeliveryEditor({
                 ))}
             </Select>
           </Field>
+          {/* SUB PROCESS (0874, client recording 2026-11-19) — the process master's sub-categories
+              (DYEING ▸ WITH BIOWASH). Optional (user D2): blank is the plain process. It narrows the RE
+              No list and the lines to the BOM route steps naming it. Only drawn when the process has one. */}
+          {proc && proc.sub_categories.length ? (
+            <Field label="Sub Process" w="term" htmlFor="pd-sub">
+              <Select id="pd-sub" value={subId} onChange={(e) => changeSub(e.target.value)}>
+                <option value="">— {proc.name} only —</option>
+                {proc.sub_categories.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
           <Field label="Process Chain" w="term" htmlFor="pd-chain">
             <Select
               id="pd-chain"
@@ -423,8 +495,8 @@ export function ProcessingDeliveryEditor({
                 setChainType(v);
                 if (v === "multiple" && !chain.length) {
                   setChain([
-                    { key: `c${keySeq.current++}`, process_id: processId, loss: "" },
-                    { key: `c${keySeq.current++}`, process_id: "", loss: "" },
+                    { key: `c${keySeq.current++}`, process_id: processId, sub: subId, loss: "" },
+                    { key: `c${keySeq.current++}`, process_id: "", sub: "", loss: "" },
                   ]);
                 }
               }}
@@ -457,7 +529,7 @@ export function ProcessingDeliveryEditor({
                   {i > 0 ? <span className="pb-2 text-muted-foreground">→</span> : null}
                   <div className="flex items-end gap-1">
                     <Field label={`Step ${i + 1}`} w="party">
-                      <Select aria-label={`Step ${i + 1}`} value={c.process_id} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, process_id: e.target.value } : x)))}>
+                      <Select aria-label={`Step ${i + 1}`} value={c.process_id} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, process_id: e.target.value, sub: "" } : x)))}>
                         <option value=""></option>
                         {processes
                           .filter((p) => !p.inactive || p.id === c.process_id)
@@ -468,6 +540,21 @@ export function ProcessingDeliveryEditor({
                           ))}
                       </Select>
                     </Field>
+                    {(() => {
+                      const sp = processes.find((p) => p.id === c.process_id);
+                      return sp && sp.sub_categories.length ? (
+                        <Field label="Sub Process" w="code">
+                          <Select aria-label={`Step ${i + 1} sub process`} value={c.sub} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, sub: e.target.value } : x)))}>
+                            <option value="">—</option>
+                            {sp.sub_categories.map((x) => (
+                              <option key={x.id} value={x.id}>
+                                {x.name}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                      ) : null;
+                    })()}
                     <Field label="Loss %" w="num">
                       <Input type="number" min="0" max="99" step="any" aria-label={`Step ${i + 1} loss %`} value={c.loss} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, loss: e.target.value } : x)))} />
                     </Field>
@@ -479,7 +566,7 @@ export function ProcessingDeliveryEditor({
                   </div>
                 </Fragment>
               ))}
-              <Button type="button" variant="outline" data-row-add onClick={() => setChain((ch) => [...ch, { key: `c${keySeq.current++}`, process_id: "", loss: "" }])}>
+              <Button type="button" variant="outline" data-row-add onClick={() => setChain((ch) => [...ch, { key: `c${keySeq.current++}`, process_id: "", sub: "", loss: "" }])}>
                 <Plus className="h-4 w-4" aria-hidden /> Add step
               </Button>
             </div>
@@ -530,7 +617,7 @@ export function ProcessingDeliveryEditor({
           <section key={re} className="rounded-lg border border-border">
             <div className="flex items-center gap-3 border-b border-border bg-muted/30 px-3 py-2">
               <span className="font-mono text-sm font-semibold text-primary">{label}</span>
-              <span className="text-xs text-muted-foreground">{rows.length ? `${rows.length} line${rows.length === 1 ? "" : "s"} to ${proc?.name.toLowerCase() ?? "process"}` : proc ? `The Fabric BOM routes no fabric of this RE through ${proc.name}` : "Pick the process"}</span>
+              <span className="text-xs text-muted-foreground">{rows.length ? `${rows.length} line${rows.length === 1 ? "" : "s"} to ${procLabel.toLowerCase() || "process"}` : proc ? `The Fabric BOM routes no fabric of this RE through ${procLabel}` : "Pick the process"}</span>
             </div>
             {rows.length ? (
               <div className="overflow-x-auto" data-grid-style="sheet" data-grid-cells="flat">
@@ -539,12 +626,13 @@ export function ProcessingDeliveryEditor({
                     so the row always fits it — rem widths scrolled, since this app's root font is above 16px.
                     Category rides under the fabric; Net and Budget share a cell; Status says On Hold with
                     its shortfall beneath. Shares sum to 100 % with and without the two dyeing columns (dyeing:
-                    17 + 13 + 10 + 7 × 4 + 8 + 6 + 8 + 10). */}
+                    14 + 11 + 10 + 9 + 7 × 4 + 8 + 6 + 8 + 8; Shade No added 0874). */}
                 <table className="w-full table-fixed border-collapse">
                   <colgroup>
-                    <col style={{ width: dyeing ? "17%" : "24%" }} />
-                    {dyeing ? <col style={{ width: "13%" }} /> : null}
+                    <col style={{ width: dyeing ? "14%" : "24%" }} />
+                    {dyeing ? <col style={{ width: "11%" }} /> : null}
                     {dyeing ? <col style={{ width: "10%" }} /> : null}
+                    {dyeing ? <col style={{ width: "9%" }} /> : null}
                     <col style={{ width: dyeing ? "7%" : "9%" }} />
                     <col style={{ width: dyeing ? "7%" : "9%" }} />
                     <col style={{ width: dyeing ? "7%" : "9%" }} />
@@ -552,12 +640,13 @@ export function ProcessingDeliveryEditor({
                     <col style={{ width: dyeing ? "8%" : "10%" }} />
                     <col style={{ width: dyeing ? "6%" : "8%" }} />
                     <col style={{ width: dyeing ? "8%" : "10%" }} />
-                    <col style={{ width: dyeing ? "10%" : "12%" }} />
+                    <col style={{ width: dyeing ? "8%" : "12%" }} />
                   </colgroup>
                   <thead>
                     <tr>
                       <th className={TH}>Fabric · Category</th>
                       {dyeing ? <th className={TH}>Target Colour</th> : null}
+                      {dyeing ? <th className={TH}>Shade No</th> : null}
                       {dyeing ? <th className={TH}>Shade Group</th> : null}
                       <th className={THR}>Program kg</th>
                       {/* PROCESS ONLY SHOW, SAID ON HOVER (user 2026-11-17: the sentence above the grid could hide)
@@ -610,6 +699,19 @@ export function ProcessingDeliveryEditor({
                                     setLine(c.key, { shade_remembered: true });
                                   }
                                 }}
+                              />
+                            </td>
+                          ) : null}
+                          {dyeing ? (
+                            <td className={TD}>
+                              <ShadePicker
+                                shades={shadeList}
+                                value={l.shade_id}
+                                colour={l.colour}
+                                canCreate={canAddShade}
+                                invalid={want > 0 && !l.shade_id}
+                                onChange={(x) => pickShadeNo(c, x)}
+                                onCreated={(x) => setShadeList((ls) => [...ls, x])}
                               />
                             </td>
                           ) : null}

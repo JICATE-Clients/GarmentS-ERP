@@ -5,7 +5,8 @@ import { FilterBar } from "@/components/ui/filter-bar";
 import { useFacetFilter } from "@/components/ui/filter-drawer";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { userFacets, userSearchText } from "./users-filters";
-import { CircleAlert, Mail, Pencil, ShieldCheck } from "lucide-react";
+import { CircleAlert, KeyRound, Mail, Pencil, ShieldCheck } from "lucide-react";
+import { ResetPasswordSheet } from "./reset-password-sheet";
 import { SelectionBar } from "@/components/ui/selection-bar";
 import { useRowSelection } from "@/lib/data-io/use-row-selection";
 import { useRouter } from "next/navigation";
@@ -71,7 +72,9 @@ function DeliveryNote({ result, onClose }: { result: Delivery; onClose: () => vo
   );
 }
 
-type UserTab = "all" | "not_invited" | "invited" | "active" | "attention";
+/* No "Needs attention" tab (user 2026-11-19: "no need"). A person missing a
+   role or unit still shows it on their row — the pencil reads "Fix access". */
+type UserTab = "all" | "not_invited" | "invited" | "active";
 
 /** Where this person's HR record (and so their email) is kept. */
 const hrPlace = (r: UserRow) =>
@@ -81,7 +84,6 @@ const USER_TABS: { value: UserTab; label: string }[] = [
   { value: "not_invited", label: "Not invited" },
   { value: "invited", label: "Invited" },
   { value: "active", label: "Active" },
-  { value: "attention", label: "Needs attention" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -135,6 +137,10 @@ export default function UsersClient({
     initialEmail ? (rows.find((r) => r.email?.trim().toLowerCase() === initialEmail)?.key ?? null) : null,
   );
   const [origin, setOrigin] = useState<DOMRect | null>(null);
+  /* Reset password (2026-11-19): the row whose sheet is open, by key. */
+  const [resetKey, setResetKey] = useState<string | null>(null);
+  const resetting = resetKey ? (rows.find((r) => r.key === resetKey) ?? null) : null;
+  const meIsSuperAdmin = rows.some((r) => r.profile?.id === meId && r.profile.is_super_admin);
 
   function openEditor(r: UserRow) {
     /* `RowIconAction` hands no event over; the clicked icon is the focused
@@ -266,7 +272,6 @@ export default function UsersClient({
     not_invited: (r) => !r.profile,
     invited: (r) => !!r.profile && r.profile.is_active && r.profile.must_change_password,
     active: (r) => !!r.profile && r.profile.is_active && !r.profile.must_change_password,
-    attention: needsAttention,
   };
   const filtered = base.filter(tabOf[tab]);
   const selectedRows = rows.filter((r) => sel.selectedKeys.has(r.key));
@@ -363,7 +368,7 @@ export default function UsersClient({
        4177: "already we done it while inviting, so remove it from all state").
        Both are given in the invite (✉, or the bulk "Give role & unit") and
        changed in the person's editor (the pencil). A missing one still shows:
-       "No job role" / "No unit" in Changes for this person, and Needs attention.
+       "No job role" / "No unit" in Changes for this person, and "Fix access".
        This widens the 11-14 Not-invited-only drop to every tab. */
     {
       /* IN WORDS (plan screen A): what differs from the role, and anything that
@@ -463,6 +468,26 @@ export default function UsersClient({
               icon={Mail}
               disabledReason={busy ? "Working…" : mailBlocked(r)}
               onClick={() => openInvite([r])}
+            />}
+            {/* RESET PASSWORD (client 2026-11-19): only once they have signed in
+                with their own password — before that the envelope above is the
+                way (it sends a new temporary one). Never on your own row. */}
+            {p && !mailDue && p.id !== meId && canEdit && <RowIconAction
+              label="Reset password"
+              name={r.name}
+              icon={KeyRound}
+              disabledReason={
+                !p.is_active
+                  ? "This login is switched off — switch it on first."
+                  : p.is_super_admin && !meIsSuperAdmin
+                    ? "Only a super admin can reset a super admin's password."
+                    : null
+              }
+              onClick={() => {
+                const el = document.activeElement;
+                setOrigin(el instanceof HTMLElement ? el.getBoundingClientRect() : null);
+                setResetKey(r.key);
+              }}
             />}
             <RowIconAction
               label={needsAttention(r) ? "Fix access" : "Edit access"}
@@ -594,6 +619,20 @@ export default function UsersClient({
           roleTrees={access.roleTrees}
           offered={access.offered}
           allEmails={allEmails}
+        />
+      )}
+
+      {resetting?.profile && (
+        <ResetPasswordSheet
+          key={resetting.key}
+          userId={resetting.profile.id}
+          name={resetting.name ?? resetting.email ?? "User"}
+          email={resetting.profile.email ?? resetting.email}
+          origin={origin}
+          onClose={() => {
+            setResetKey(null);
+            router.refresh();
+          }}
         />
       )}
 

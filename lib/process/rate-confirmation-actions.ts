@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
 import { writeAudit } from "@/lib/audit";
-import { getDyeingConfirmedRates, getKnitConfirmedRates, getPlannedColours, getProcessBudgetRate, getProcessConfirmedRates } from "./rate-confirmation-service";
-import { SHADE_GROUPS, type KnitConfirmedRate, type ProcessConfirmedRate, type RateConfirmationInput, type ShadeConfirmedRate } from "./rate-confirmation-types";
+import { today as localToday } from "@/lib/calendar";
+import { getDyeingConfirmedRates, getKnitConfirmedRates, getPlannedColours, getProcessBudgetRate, getProcessConfirmedRates, listRateConfirmations } from "./rate-confirmation-service";
+import { SHADE_GROUPS, type KnitConfirmedRate, type ProcessConfirmedRate, type RateConfirmation, type RateConfirmationInput, type ShadeConfirmedRate } from "./rate-confirmation-types";
 
 type Fail = { ok: false; error: string };
 const PATH = "/process/rate-confirmations";
@@ -39,7 +40,13 @@ function problemOf(input: RateConfirmationInput): string | null {
   return null;
 }
 
-/** Create (id null) or update a rate confirmation — the header, then its lines rewritten. */
+/**
+ * Create (id null) or update a rate confirmation — ONE call, `rate_confirmation_save` (Phase 5).
+ * It saves IN PLACE: line ids survive, so the KO / delivery lines linked to them (0875
+ * `rate_line_id`) are not orphaned the way the old delete-and-reinsert would have orphaned them.
+ * A card in use is refused by the database (P0001 "… is used on DC-… — revise it instead"), and
+ * that sentence is shown as it comes.
+ */
 export async function saveRateConfirmation(id: string | null, input: RateConfirmationInput): Promise<{ ok: true; id: string } | Fail> {
   if (!(await can("stores", id ? "edit" : "create"))) return { ok: false, error: "You do not have permission to confirm job-work rates" };
   const problem = problemOf(input);
@@ -55,44 +62,53 @@ export async function saveRateConfirmation(id: string | null, input: RateConfirm
     // CAPITALS on stored text (AGENTS.md "CAPITALS").
     remarks: input.remarks?.trim() ? input.remarks.trim().toUpperCase() : null,
   };
-  let savedId = id;
-  if (id) {
-    const { data, error } = await s.from("process_rate_confirmations").update(header).eq("id", id).select("id").maybeSingle();
-    if (error) return { ok: false, error: error.message };
-    if (!data) return { ok: false, error: "That rate confirmation could not be changed — it may have been deleted" };
-    const { error: dErr } = await s.from("process_rate_confirmation_lines").delete().eq("confirmation_id", id);
-    if (dErr) return { ok: false, error: dErr.message };
-  } else {
-    const { data, error } = await s.from("process_rate_confirmations").insert(header).select("id").single();
-    if (error) return { ok: false, error: error.message };
-    savedId = data.id as string;
-  }
-  const { error: lErr } = await s.from("process_rate_confirmation_lines").insert(
-    input.lines.map((l, i) => ({
-      confirmation_id: savedId,
-      sno: i + 1,
-      // The key lands in its mode's column; the other two stay null (0859 `prcl_one_key`).
-      category_id: input.pricing_mode === "category" ? l.key : null,
-      shade_group: input.pricing_mode === "shade" ? l.key : null,
-      process_id: input.pricing_mode === "process" ? l.key : null,
-      basic_rate: l.basic_rate,
-      gst_rate_pct: l.gst_rate_pct,
-    })),
-  );
-  if (lErr) {
-    // A brand-new header with no lines is not a confirmation — take it back.
-    if (!id && savedId) await s.from("process_rate_confirmations").delete().eq("id", savedId);
-    return { ok: false, error: lErr.code === "23505" ? "The same line is on this confirmation twice" : lErr.message };
-  }
+  const { data, error } = await s.rpc("rate_confirmation_save", {
+    p_id: id,
+    p_header: header,
+    // `key` = category id / shade-group code / process id, by the header's pricing mode.
+    p_lines: input.lines.map((l) => ({ key: l.key, basic_rate: l.basic_rate, gst_rate_pct: l.gst_rate_pct })),
+  });
+  if (error) return { ok: false, error: error.code === "23505" ? "The same line is on this confirmation twice" : error.message };
+  if (!data) return { ok: false, error: "That rate confirmation could not be saved — it may have been deleted" };
+  const savedId = data as string;
   await writeAudit({
     action: id ? "rate_confirmation.updated" : "rate_confirmation.created",
     entityType: "process_rate_confirmation",
-    entityId: savedId!,
+    entityId: savedId,
     metadata: { vendor_id: input.vendor_id, mode: input.pricing_mode, lines: input.lines.length },
   });
   revalidatePath(PATH);
   revalidatePath("/process/knitting-hub");
-  return { ok: true, id: savedId! };
+  return { ok: true, id: savedId };
+}
+
+/**
+ * REVISE a card (Phase 5): `rate_confirmation_revise` copies its header + lines as the next
+ * REV-nn, effective from `effectiveFrom` — today or later (R3 (a): a backdated revision would
+ * change which rate a back-dated new order picks, silently). The original is untouched.
+ */
+export async function reviseRateConfirmation(id: string, effectiveFrom: string): Promise<{ ok: true; id: string; card: RateConfirmation | null } | Fail> {
+  if (!(await can("stores", "create"))) return { ok: false, error: "You do not have permission to revise a rate confirmation" };
+  if (!UUID.test(id)) return { ok: false, error: "Pick the rate confirmation to revise" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) return { ok: false, error: "Enter the Effective From date" };
+  if (effectiveFrom < localToday()) return { ok: false, error: "Effective From cannot be before today" };
+  const s = await createClient();
+  const { data, error } = await s.rpc("rate_confirmation_revise", { p_id: id, p_effective: effectiveFrom });
+  if (error) return { ok: false, error: error.message };
+  if (!data) return { ok: false, error: "The revision could not be created" };
+  const newId = data as string;
+  await writeAudit({ action: "rate_confirmation.revised", entityType: "process_rate_confirmation", entityId: newId, metadata: { revision_of: id, effective_from: effectiveFrom } });
+  revalidatePath(PATH);
+  revalidatePath("/process/knitting-hub");
+  // The new card, read the way the list reads it (its "previous rate" = the card it revises), so
+  // the screen opens it straight away. Null if the read fails — the list refresh still shows it.
+  let card: RateConfirmation | null = null;
+  try {
+    card = (await listRateConfirmations()).find((c) => c.id === newId) ?? null;
+  } catch {
+    card = null;
+  }
+  return { ok: true, id: newId, card };
 }
 
 export async function deleteRateConfirmation(id: string): Promise<{ ok: true } | Fail> {

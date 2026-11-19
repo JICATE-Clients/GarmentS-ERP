@@ -343,6 +343,13 @@ export const ACTIVE_ENTITIES: Record<string, ActiveEntity> = {
     label: "Component",
     revalidate: ["/masters", "/masters/materials", "/masters/materials/components"],
   },
+  dye_shade: {
+    table: "dye_shades",
+    column: "inactive",
+    module: "masters",
+    label: "Shade",
+    revalidate: ["/masters", "/masters/materials", "/masters/materials/shades", "/process/processing-delivery"],
+  },
   cmt_process: {
     table: "cmt_processes",
     column: "inactive",

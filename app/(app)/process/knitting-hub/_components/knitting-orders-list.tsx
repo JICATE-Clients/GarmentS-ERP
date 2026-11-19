@@ -144,26 +144,24 @@ export function KnittingOrdersList({
   const router = useRouter();
   const [reopenPending, startTransition] = useTransition();
   const { success, error: toastError } = useToast();
-  /* IN KNITTING IS DELETABLE FROM HERE (user 2026-11-14: "give access in ui for delete"). 0843:
-     the delete undoes the order's sent yarn DCs itself — yarn back to its bin — then deletes, in
-     one transaction, and refuses with its own sentence once anything has come back from the
-     knitter. Rows past that point keep the bin GREYED with the reason (AGENTS.md "Row actions":
-     hiding is for missing permission only). */
-  /* DELETABLE AT ANY STAGE (user 2026-11-14, 0849): the delete reverses a close, every receipt and
-     every sent DC in one transaction, and refuses with its own sentence only where a reversal is
-     impossible (a passed bill, fabric issued onward, yarn moved between orders). */
-  const deleteBlocked = (_r: KnittingOrderListRow): string | null => null;
+  /* STRICT LIFO (user 2026-11-19, 0873 — REVERSES 0849's "delete at any stage, reverse all"). A Knitting
+     Order is deleted only once nothing stands on it: its fabric receipts deleted, its yarn DCs undone, a
+     closed order reopened first. Those rows keep the bin GREYED with the next step (AGENTS.md "Row
+     actions": hiding is for missing permission only); knitting_order_delete re-checks and names the
+     receipt or DC in its own sentence. */
+  const deleteBlocked = (r: KnittingOrderListRow): string | null =>
+    r.status === "closed" || r.status === "received"
+      ? "Closed — reopen it, delete its receipts and undo its yarn DCs first"
+      : r.status === "partially_received"
+        ? "Fabric receipts exist — delete them first"
+        : r.status === "in_process"
+          ? "A yarn DC is out to the knitter — undo it from the order first"
+          : null;
   const remove = (r: KnittingOrderListRow) =>
     startTransition(async () => {
       const res = await deleteKnittingOrder(r.id);
       if (res.ok) {
-        success(
-          r.status === "in_process"
-            ? `${r.code ?? "Knitting order"} deleted — its yarn DC is undone and the yarn is back in its bin`
-            : ["partially_received", "received", "closed"].includes(r.status)
-              ? `${r.code ?? "Knitting order"} deleted — its receipts, yarn DCs and close were reversed`
-              : `${r.code ?? "Knitting order"} deleted`,
-        );
+        success(`${r.code ?? "Knitting order"} deleted`);
         router.refresh();
       } else toastError(res.error);
     });

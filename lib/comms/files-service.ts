@@ -66,7 +66,11 @@ async function hydrate(rows: Row[]): Promise<PulseFile[]> {
   const s = await createClient();
   const convIds = Array.from(new Set(live.map((r) => r.conversation_id)));
   const people = Array.from(new Set(live.map((r) => r.uploaded_by).filter((v): v is string => !!v && UUID_RE.test(v))));
-  const { data: { user } } = await s.auth.getUser();
+  /* getClaims(), not getUser() (2026-11-19): the JWT is verified locally, the
+     same as lib/auth/server.ts — getUser() was a round trip to Supabase Auth
+     that held up the batch below, and only the id is read. */
+  const { data: claimsData } = await s.auth.getClaims();
+  const user = claimsData?.claims?.sub ? { id: claimsData.claims.sub } : null;
   const [convR, namesR, membersR] = await Promise.all([
     s.from("comm_conversations").select("id, kind, name").in("id", convIds),
     people.length ? s.rpc("creator_names", { ids: people }) : Promise.resolve({ data: [], error: null }),

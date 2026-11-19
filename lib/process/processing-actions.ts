@@ -7,7 +7,7 @@ import { getCurrentLocationId } from "@/lib/auth/location";
 import { writeAudit } from "@/lib/audit";
 import { issueProcessOrder } from "@/lib/stores/process-actions";
 import { saveProcessDc } from "@/lib/stores/process-dc-actions";
-import { getProcessingCandidates, getProcessingStock, listProcessingProcesses } from "./processing-service";
+import { getProcessingCandidates, getProcessingStock, listProcessingProcesses, listProcessingReIds } from "./processing-service";
 import { compoundedLoss, type ProcessingCandidate, type ProcessingDeliveryInput, type ProcessingStock } from "./processing-types";
 import type { ShadeGroup } from "./rate-confirmation-types";
 
@@ -33,21 +33,36 @@ export async function loadProcessingCandidates(
   processId: string,
   /** A draft being changed (0869): its own lines are not counted as "on other deliveries". */
   exceptOrderId: string | null = null,
+  /** The sub-process (0874) — null = the plain process. */
+  subCategoryId: string | null = null,
 ): Promise<{ ok: true; candidates: ProcessingCandidate[]; stock: ProcessingStock[]; notes: string[] } | Fail> {
   if (!(await can("stores", "view"))) return { ok: false, error: "Forbidden" };
   if (!UUID.test(processId)) return { ok: false, error: "Pick the process first" };
   const procs = await listProcessingProcesses();
   const proc = procs.find((p) => p.id === processId);
   if (!proc) return { ok: false, error: "That process is not a fabric process" };
+  const sub = subCategoryId && UUID.test(subCategoryId) ? subCategoryId : null;
+  if (sub && !proc.sub_categories.some((x) => x.id === sub)) return { ok: false, error: `That sub-process is not one of ${proc.name}'s` };
   const candidates: ProcessingCandidate[] = [];
   const notes: string[] = [];
   for (const re of reIds.filter((x) => UUID.test(x))) {
-    const res = await getProcessingCandidates(re, processId, exceptOrderId && UUID.test(exceptOrderId) ? exceptOrderId : null);
+    const res = await getProcessingCandidates(re, processId, exceptOrderId && UUID.test(exceptOrderId) ? exceptOrderId : null, sub);
     if (res.ok) candidates.push(...res.candidates);
     else notes.push(res.error);
   }
   const stock = await getProcessingStock(reIds, [...new Set(candidates.map((c) => c.item_id))], proc.input_stage_ids);
   return { ok: true, candidates, stock, notes };
+}
+
+/** The RE Nos whose current Fabric BOM routes fabric through this process + sub-process (0874). */
+export async function loadProcessingReIds(processId: string, subCategoryId: string | null): Promise<{ ok: true; ids: string[] } | Fail> {
+  if (!(await can("stores", "view"))) return { ok: false, error: "Forbidden" };
+  if (!UUID.test(processId)) return { ok: true, ids: [] };
+  try {
+    return { ok: true, ids: await listProcessingReIds(processId, subCategoryId && UUID.test(subCategoryId) ? subCategoryId : null) };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
 }
 
 /**
@@ -75,11 +90,19 @@ export async function saveProcessingDelivery(
   const procs = await listProcessingProcesses();
   const proc = procs.find((p) => p.id === input.process_id);
   if (!proc) return { ok: false, error: "That process is not a fabric process" };
-  const chain = input.chain_type === "multiple" ? input.chain.filter((c) => UUID.test(c.process_id)) : [];
+  // SUB PROCESS (0874) — optional (user D2); when named it must be one of the process's own.
+  const subId = input.sub_category_id && UUID.test(input.sub_category_id) ? input.sub_category_id : null;
+  if (subId && !proc.sub_categories.some((x) => x.id === subId)) return { ok: false, error: `That sub-process is not one of ${proc.name}'s` };
+  const chain = (input.chain_type === "multiple" ? input.chain.filter((c) => UUID.test(c.process_id)) : []).map((c) => ({
+    ...c,
+    sub_category_id: c.sub_category_id && UUID.test(c.sub_category_id) ? c.sub_category_id : null,
+  }));
+  const badStep = chain.find((c) => c.sub_category_id && !procs.find((p) => p.id === c.process_id)?.sub_categories.some((x) => x.id === c.sub_category_id));
+  if (badStep) return { ok: false, error: "A chain step names a sub-process of a different process" };
   if (input.chain_type === "multiple" && chain.length < 2) return { ok: false, error: "A Multiple Process delivery needs at least two steps" };
   if (proc.kind === "dyeing") {
-    const bad = lines.find((l) => !l.color_name?.trim() || !l.shade_group);
-    if (bad) return { ok: false, error: `${bad.description}: a dyeing line needs its Target Colour and Shade Group` };
+    const bad = lines.find((l) => !l.color_name?.trim() || !l.shade_group || !l.shade_id || !UUID.test(l.shade_id));
+    if (bad) return { ok: false, error: `${bad.description}: a dyeing line needs its Target Colour, Shade No and Shade Group` };
   }
   const location = await getCurrentLocationId();
   if (!location) return { ok: false, error: "Pick your working unit in the top bar first" };
@@ -118,6 +141,7 @@ export async function saveProcessingDelivery(
       p_header: {
         vendor_id: input.vendor_id,
         chain_type: input.chain_type,
+        sub_category_id: subId,
         sales_order_id: reIds[0] ?? null,
         order_date: input.dc_date || null,
         expected_date: input.expected_return_date || null,
@@ -132,12 +156,13 @@ export async function saveProcessingDelivery(
         rate: l.rate,
         color_name: l.color_name ?? null,
         shade_group: l.shade_group ?? null,
+        shade_id: l.shade_id ?? null,
         re_id: l.re_id,
         program_kg: l.program_kg,
         target_gsm: l.target_gsm,
         target_dia: l.target_dia ?? null,
       })),
-      p_chain: chain.map((c) => ({ process_id: c.process_id, loss_pct: c.loss_pct || 0 })),
+      p_chain: chain.map((c) => ({ process_id: c.process_id, sub_category_id: c.sub_category_id, loss_pct: c.loss_pct || 0 })),
     });
     if (rErr) return { ok: false, error: rErr.message };
     await writeAudit({ action: "processing_delivery.updated", entityType: "process_order", entityId: was.id, metadata: { process: proc.name, lines: lines.length } });
@@ -155,6 +180,7 @@ export async function saveProcessingDelivery(
       location_id: location,
       process_type: proc.kind,
       process_id: proc.id,
+      sub_category_id: subId,
       chain_type: input.chain_type,
       sales_order_id: reIds[0] ?? null,
       order_date: input.dc_date || null,
@@ -186,6 +212,7 @@ export async function saveProcessingDelivery(
         process_id: proc.id,
         color_name: proc.kind === "dyeing" ? l.color_name?.trim().toUpperCase() || null : null,
         shade_group: proc.kind === "dyeing" ? l.shade_group : null,
+        shade_id: proc.kind === "dyeing" ? l.shade_id : null,
         sales_order_id: l.re_id,
         program_kg: l.program_kg,
         target_gsm: l.target_gsm,
@@ -200,7 +227,7 @@ export async function saveProcessingDelivery(
   if (chain.length) {
     const { error: cErr } = await s
       .from("process_order_chain_steps")
-      .insert(chain.map((c, i) => ({ process_order_id: orderId, sno: i + 1, process_id: c.process_id, loss_pct: c.loss_pct || 0 })));
+      .insert(chain.map((c, i) => ({ process_order_id: orderId, sno: i + 1, process_id: c.process_id, sub_category_id: c.sub_category_id, loss_pct: c.loss_pct || 0 })));
     if (cErr) {
       await s.from("process_orders").delete().eq("id", orderId);
       return { ok: false, error: cErr.message };
@@ -336,6 +363,51 @@ export async function closeProcessingOrder(orderId: string, reason: string): Pro
   await writeAudit({ action: "processing_delivery.closed", entityType: "process_order", entityId: orderId, metadata: { written_off_kg: kg, reason: reason.trim() || null } });
   revalidateProcessing(orderId);
   return { ok: true, writtenOff: kg };
+}
+
+/**
+ * DELETE A PROCESSING DELIVERY (user 2026-11-18, PROC-0009; STRICT LIFO 2026-11-19, 0873).
+ * Stage 3 of the reverse-delete chain. `processing_delivery_delete` refuses while a Processing GRN
+ * stands on the delivery ("Processing GRN … is linked — delete the GRN first"), or while it is closed
+ * or with the MD; otherwise it UNDOES every sent DC — greige back to the bin it left, at the stage it
+ * left at — and deletes the delivery, in one transaction. Its sentences are shown as they come.
+ */
+export async function deleteProcessingDelivery(id: string): Promise<{ ok: true; code: string | null } | Fail> {
+  if (!(await can("stores", "delete"))) return { ok: false, error: "You do not have permission to delete a processing delivery" };
+  if (!UUID.test(id)) return { ok: false, error: "Processing delivery not found" };
+  const s = await createClient();
+  const { data: code, error } = await s.rpc("processing_delivery_delete", { p_order_id: id });
+  if (error) {
+    if (error.code === "23503") return { ok: false, error: "Another document points at this delivery (a bill or material issue) — it cannot be deleted" };
+    return { ok: false, error: error.message };
+  }
+  await writeAudit({ action: "processing_delivery.deleted", entityType: "process_order", entityId: id, metadata: { code } });
+  revalidateProcessing(id);
+  revalidatePath("/process/processing-receipts");
+  revalidatePath("/purchase/dc");
+  return { ok: true, code: (code as string | null) ?? null };
+}
+
+/**
+ * DELETE A PROCESSING FABRIC RECEIPT (GRN) — stage 4, the newest link (0873). `processing_receipt_delete`
+ * reverses process_receipt_post: the finished fabric leaves its bin, the input used is back at the
+ * processor, the DC line's balance and the delivery line's received qty are given back, and the draft
+ * bill goes. Refused once that fabric has been issued onward (cutting, another DC), the bill has left
+ * draft, or the delivery is closed.
+ */
+export async function deleteProcessingReceipt(id: string): Promise<{ ok: true; code: string | null } | Fail> {
+  if (!(await can("stores", "delete"))) return { ok: false, error: "You do not have permission to delete a processing GRN" };
+  if (!UUID.test(id)) return { ok: false, error: "Processing GRN not found" };
+  const s = await createClient();
+  const { data: row } = await s.from("dc_receipts").select("process_order_id").eq("id", id).maybeSingle();
+  const { data: code, error } = await s.rpc("processing_receipt_delete", { p_receipt_id: id });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "processing_receipt.deleted", entityType: "dc_receipt", entityId: id, metadata: { code } });
+  const orderId = (row as { process_order_id: string } | null)?.process_order_id;
+  if (orderId) revalidateProcessing(orderId);
+  revalidatePath("/process/processing-receipts");
+  revalidatePath("/finance/payables");
+  return { ok: true, code: (code as string | null) ?? null };
 }
 
 /**

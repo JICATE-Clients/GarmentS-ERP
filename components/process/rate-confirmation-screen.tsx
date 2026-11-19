@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
+import { CopyPlus, Lock } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +17,7 @@ import { useUnsavedGuard } from "@/lib/reload-guard";
 import { activeTone } from "@/lib/ui/status-tone";
 import { fmtDate, fmtFixed } from "@/lib/format";
 import type { Column } from "@/components/ui/data-table";
-import { deleteRateConfirmation, saveRateConfirmation } from "@/lib/process/rate-confirmation-actions";
+import { deleteRateConfirmation, reviseRateConfirmation, saveRateConfirmation } from "@/lib/process/rate-confirmation-actions";
 import {
   DEFAULT_GST_PCT,
   KEY_LABELS,
@@ -25,6 +26,8 @@ import {
   VALIDITY_LABELS,
   lineKeyOf,
   netOf,
+  revLabel,
+  usedReason,
   type PricingMode,
   type RateConfirmation,
   type Validity,
@@ -110,6 +113,11 @@ export function RateConfirmationScreen({
   const dirty = open && snap(mode, vendorId, validity, reId, validUntil, confirmedOn, remarks, lines) !== baseline;
   useUnsavedGuard(dirty || isPending);
 
+  // REVISE (Phase 5): the card being revised, the Effective From typed, and the button it grew from.
+  const [reviseFor, setReviseFor] = useState<RateConfirmation | null>(null);
+  const [reviseOn, setReviseOn] = useState(today);
+  const [reviseOrigin, setReviseOrigin] = useState<DOMRect | null>(null);
+
   /** The vendor's latest confirmed Net Rate for a key in a mode, before `before` (or ever). */
   const lastNetOf = (m: PricingMode, vendor: string, ref: string, before?: RateConfirmation | null): number | null => {
     const hit = rows
@@ -176,6 +184,10 @@ export function RateConfirmationScreen({
   }
   const setLine = (key: string, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
+  /** A sent DC uses this card (Phase 5, R2) — every field and line is read-only; Revise is the way to change a rate. */
+  const locked = !!edit && edit.used_on.length > 0;
+  /** A revision keeps the vendor and the pricing of the card it revises. */
+  const isRev = !!edit && edit.rev_no > 0;
   const what = KEY_LABELS[mode].toLowerCase();
   // A line is a key with a rate; a shade group left blank is simply not priced.
   const typed = lines.filter((l) => (mode === "shade" ? l.basic.trim() !== "" : l.ref || l.basic.trim()));
@@ -225,12 +237,42 @@ export function RateConfirmationScreen({
       router.refresh();
     });
   }
+  function askRevise(r: RateConfirmation, origin: DOMRect | null = null) {
+    setReviseFor(r);
+    setReviseOn(today);
+    setReviseOrigin(origin);
+  }
+  // R3 (a): today or later — `<input type="date">`'s value is ISO, so the strings compare.
+  const reviseProblem = !reviseOn ? "Enter the Effective From date" : reviseOn < today ? "Effective From cannot be before today" : null;
+  function revise() {
+    const r = reviseFor;
+    if (!r || reviseProblem) return;
+    start(async () => {
+      const res = await reviseRateConfirmation(r.id, reviseOn);
+      if (!res.ok) return toastError(res.error);
+      success("REV created — change its rates and save");
+      setReviseFor(null);
+      // The action hands the new card back, so it opens in the editor at once (in place of the card revised).
+      if (res.card) openEdit(res.card);
+      else setOpen(false);
+      router.refresh();
+    });
+  }
 
   const validityText = (r: RateConfirmation) =>
     r.validity === "this_order" ? `This Order · ${r.re_no ?? "RE"}` : r.validity === "until_date" ? `Until ${r.valid_until ? fmtDate(r.valid_until) : "—"}` : "Until Further Notice";
 
   const columns: Column<RateConfirmation>[] = [
-    { header: "Confirmation No", cell: (r) => <span className="font-mono text-sm">{r.code ?? "—"}</span> },
+    {
+      header: "Confirmation No",
+      // The number opens the card — read-only, with its lock banner, when a sent DC uses it.
+      cell: (r) => (
+        <button type="button" className="font-mono text-sm text-primary hover:underline" onClick={() => openEdit(r)}>
+          {r.code ?? "—"}
+        </button>
+      ),
+    },
+    { header: "Rev", cell: (r) => <span className="text-sm tabular-nums">{revLabel(r.rev_no) ?? "—"}</span> },
     { header: "Vendor", cell: (r) => <span className="text-sm">{r.vendor_name ?? "—"}</span> },
     { header: "Pricing", cell: (r) => <span className="text-sm">{PRICING_LABELS[r.pricing_mode]}</span> },
     {
@@ -247,6 +289,18 @@ export function RateConfirmationScreen({
     },
     { header: "Confirmed On", cell: (r) => <span className="text-sm">{fmtDate(r.confirmed_on)}</span> },
     { header: "Validity", cell: (r) => <span className="text-sm">{validityText(r)}</span> },
+    {
+      header: "Used on",
+      cell: (r) =>
+        r.used_on.length ? (
+          <span className="inline-flex items-center gap-1 text-sm" title="Rates locked — a sent DC uses this card">
+            <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            {r.used_on.join(", ")}
+          </span>
+        ) : (
+          <span className="text-sm text-muted-foreground">—</span>
+        ),
+    },
     { header: "Status", cell: (r) => <StatusPill tone={activeTone(r.in_force)}>{r.in_force ? "In force" : "Expired"}</StatusPill> },
   ];
 
@@ -279,6 +333,7 @@ export function RateConfirmationScreen({
           <Select
             aria-label={KEY_LABELS[mode]}
             value={l.ref}
+            disabled={locked}
             required
             onChange={(e) => setLine(l.key, { ref: e.target.value, previous_net: vendorId && e.target.value ? lastNetOf(mode, vendorId, e.target.value, edit) : null })}
           >
@@ -306,8 +361,9 @@ export function RateConfirmationScreen({
           aria-label="Basic rate per kg"
           className="text-right"
           value={l.basic}
+          readOnly={locked}
           onChange={(e) => setLine(l.key, { basic: e.target.value })}
-          required={mode !== "shade"}
+          required={mode !== "shade" && !locked}
         />
       ),
     },
@@ -315,7 +371,7 @@ export function RateConfirmationScreen({
       header: "GST %",
       width: FIELD_WIDTH_CSS.hug,
       align: "right",
-      cell: (l) => <Input type="number" min="0" max="28" step="any" aria-label="GST %" className="text-right" value={l.gst} onChange={(e) => setLine(l.key, { gst: e.target.value })} />,
+      cell: (l) => <Input type="number" min="0" max="28" step="any" aria-label="GST %" className="text-right" value={l.gst} readOnly={locked} onChange={(e) => setLine(l.key, { gst: e.target.value })} />,
     },
     {
       header: "Net Rate (₹/kg)",
@@ -327,7 +383,8 @@ export function RateConfirmationScreen({
       },
     },
     {
-      header: "Previous Net Rate",
+      // On a revision: the rate on the card it revises (plan §5.3).
+      header: isRev ? "Revised From (Net)" : "Previous Net Rate",
       width: FIELD_WIDTH_CSS.code,
       align: "right",
       cell: (l) => {
@@ -336,7 +393,7 @@ export function RateConfirmationScreen({
         const up = l.previous_net != null && now != null && now > l.previous_net + 1e-6;
         return (
           <span className={`${READ_CELL} ${up ? "text-danger" : "text-muted-foreground"}`} title={up ? "Higher than the last confirmed rate" : undefined}>
-            {l.previous_net == null ? "First rate" : money(l.previous_net)}
+            {l.previous_net == null ? (isRev ? "New line" : "First rate") : money(l.previous_net)}
             {up ? " ▲" : ""}
           </span>
         );
@@ -355,7 +412,16 @@ export function RateConfirmationScreen({
         columns={columns}
         addLabel="+ Add Rate Confirmation"
         onAdd={openAdd}
-        actions={{ onEdit: openEdit, onDelete: remove, menuAs: "icons" }}
+        actions={{
+          onEdit: openEdit,
+          onDelete: remove,
+          // A card a sent DC uses keeps its pencil and bin, GREYED, saying why (AGENTS.md "Row
+          // actions"); the Confirmation No link still opens it read-only, and Revise stays live.
+          editDisabledReason: (r) => usedReason(r.used_on),
+          deleteDisabledReason: (r) => usedReason(r.used_on),
+          menu: (r) => (perms.canCreate ? [{ label: "Revise", icon: CopyPlus, onClick: () => askRevise(r) }] : []),
+          menuAs: "icons",
+        }}
         rowLabel={(r) => r.code ?? "rate confirmation"}
         empty="No rates confirmed yet. Confirm a knitter's rates and new Knitting Orders fill their Basic Rate by themselves."
         mobile={{
@@ -370,19 +436,46 @@ export function RateConfirmationScreen({
       <Sheet
         open={open}
         onClose={() => setOpen(false)}
-        title={edit ? `Edit ${edit.code ?? "Rate Confirmation"}` : "New Rate Confirmation"}
+        title={edit ? `${locked ? "" : "Edit "}${edit.code ?? "Rate Confirmation"}` : "New Rate Confirmation"}
         footer={
-          <>
-            {problem && typed.length ? <span className="mr-auto text-sm text-danger">{problem}</span> : null}
+          locked ? (
             <Button variant="outline" size="md" onClick={() => setOpen(false)}>
-              Cancel
+              Close
             </Button>
-            <Button size="md" disabled={isPending || !!problem} onClick={submit}>
-              {isPending ? "Saving…" : "Save rate confirmation"}
-            </Button>
-          </>
+          ) : (
+            <>
+              {problem && typed.length ? <span className="mr-auto text-sm text-danger">{problem}</span> : null}
+              <Button variant="outline" size="md" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button size="md" disabled={isPending || !!problem} onClick={submit}>
+                {isPending ? "Saving…" : "Save rate confirmation"}
+              </Button>
+            </>
+          )
         }
       >
+        {locked && edit ? (
+          // PHASE 5 (R2 a): a SENT DC stands on this card. The database refuses any change, so the
+          // screen says so before the operator types anything, and offers the one way on.
+          <div className="mb-3 flex max-w-[81rem] flex-wrap items-center gap-3 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-sm">
+            <Lock className="size-4 shrink-0 text-warning" aria-hidden />
+            <span className="mr-auto">
+              Used on <span className="font-medium">{edit.used_on.join(", ")}</span> — rates are locked. Revise to change them.
+            </span>
+            {perms.canCreate ? (
+              <Button size="md" onClick={(e) => askRevise(edit, e.currentTarget.getBoundingClientRect())}>
+                <CopyPlus />
+                Revise
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {isRev && edit ? (
+          <p className="mb-2 text-sm text-muted-foreground">
+            Revision of <span className="font-mono text-foreground">{edit.revision_of_code ?? "the original card"}</span> — the vendor and pricing stay as on that card.
+          </p>
+        ) : null}
         {/* ONE ROW, ONE CAP (user 2026-11-17: the header "in single row"; screenshot 4233: both
             sections the same width). The row: code 144 + term 176 + party 200 + code 144 + term 176
             (Validity) + term 176 (RE No; Valid Until is code 144) + term 176 (Remarks) = 1192, + 6 ×
@@ -413,7 +506,7 @@ export function RateConfirmationScreen({
               htmlFor="rc-vendor"
               hint={vf.fallback ? `No vendor is marked as a ${VENDOR_WORD[mode].toLowerCase()} yet — all approved vendors are listed` : undefined}
             >
-              <Select id="rc-vendor" value={vendorId} required onChange={(e) => changeVendor(e.target.value)}>
+              <Select id="rc-vendor" value={vendorId} required disabled={isRev || locked} onChange={(e) => changeVendor(e.target.value)}>
                 <option value=""></option>
                 {vendorOptions.map((v) => (
                   <option key={v.id} value={v.id} disabled={v.inactive && v.id !== vendorId}>
@@ -422,14 +515,14 @@ export function RateConfirmationScreen({
                 ))}
               </Select>
             </Field>
-            <Field label="Confirmed On" required w="code" htmlFor="rc-on">
-              <Input id="rc-on" type="date" required value={confirmedOn} onChange={(e) => setConfirmedOn(e.target.value)} />
+            <Field label={isRev ? "Effective From" : "Confirmed On"} required w="code" htmlFor="rc-on">
+              <Input id="rc-on" type="date" required readOnly={locked} value={confirmedOn} onChange={(e) => setConfirmedOn(e.target.value)} />
             </Field>
             {/* A SELECT, NOT THREE RADIOS (user 2026-11-17, screenshot 4233): "This Order / Until a
                 Date / Until Further Notice" wrapped to two lines each and dropped RE No and Remarks
                 below the row's line. */}
             <Field label="Validity" w="term" htmlFor="rc-validity">
-              <Select id="rc-validity" value={validity} onChange={(e) => setValidity(e.target.value as Validity)}>
+              <Select id="rc-validity" value={validity} disabled={locked} onChange={(e) => setValidity(e.target.value as Validity)}>
                 {(Object.keys(VALIDITY_LABELS) as Validity[]).map((v) => (
                   <option key={v} value={v}>
                     {VALIDITY_LABELS[v]}
@@ -439,7 +532,7 @@ export function RateConfirmationScreen({
             </Field>
             {validity === "this_order" ? (
               <Field label="RE No" required w="term" htmlFor="rc-re">
-                <Select id="rc-re" value={reId} required onChange={(e) => setReId(e.target.value)}>
+                <Select id="rc-re" value={reId} required disabled={locked} onChange={(e) => setReId(e.target.value)}>
                   <option value=""></option>
                   {reOptions.map((o) => (
                     <option key={o.id} value={o.id}>
@@ -450,11 +543,11 @@ export function RateConfirmationScreen({
               </Field>
             ) : validity === "until_date" ? (
               <Field label="Valid Until" required w="code" htmlFor="rc-until">
-                <Input id="rc-until" type="date" required min={confirmedOn} value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
+                <Input id="rc-until" type="date" required readOnly={locked} min={confirmedOn} value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
               </Field>
             ) : null}
             <Field label="Remarks" w="term" htmlFor="rc-remarks">
-              <Input id="rc-remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+              <Input id="rc-remarks" value={remarks} readOnly={locked} onChange={(e) => setRemarks(e.target.value)} />
             </Field>
           </FieldRow>
         </DetailSection>
@@ -466,14 +559,45 @@ export function RateConfirmationScreen({
             rows={lines}
             frameless
             tableFrom="4xl"
-            hideAdd={mode === "shade"}
-            hideRemove={mode === "shade"}
+            hideAdd={mode === "shade" || locked}
+            hideRemove={mode === "shade" || locked}
             onAdd={() => setLines((ls) => [...ls, lineOf()])}
             onRemove={(l) => setLines((ls) => ls.filter((x) => x.key !== l.key))}
             addLabel={`+ Add ${what}`}
           />
           {mode === "shade" ? <p className="mt-1.5 text-xs text-muted-foreground">A shade group left without a rate is not priced on this card.</p> : null}
         </DetailSection>
+      </Sheet>
+
+      {/* REVISE — a small sub-detail (AGENTS.md "A sub-detail Sheet's size"): one date and the step. */}
+      <Sheet
+        open={!!reviseFor}
+        onClose={() => setReviseFor(null)}
+        title={`Revise ${reviseFor?.code ?? "rate confirmation"}`}
+        size="sm"
+        alignToPane
+        origin={reviseOrigin}
+        zIndexBase={120}
+        footer={
+          <>
+            <Button variant="outline" size="md" onClick={() => setReviseFor(null)}>
+              Cancel
+            </Button>
+            <Button size="md" disabled={isPending || !!reviseProblem} onClick={revise}>
+              {isPending ? "Creating…" : "Create revision"}
+            </Button>
+          </>
+        }
+      >
+        <p className="mb-3 text-sm text-muted-foreground">
+          A new card is copied from this one with its own Effective From date. Change its rates and save — new orders pick it up from that date;
+          DCs already sent keep the rate they were made at.
+        </p>
+        <FieldRow>
+          <Field label="Effective From" required w="code" htmlFor="rc-rev-on" error={reviseOn && reviseProblem ? reviseProblem : undefined}>
+            <Input id="rc-rev-on" type="date" required min={today} value={reviseOn} onChange={(e) => setReviseOn(e.target.value)} />
+          </Field>
+        </FieldRow>
       </Sheet>
     </>
   );

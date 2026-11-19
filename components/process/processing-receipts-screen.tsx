@@ -1,7 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { RowActions } from "@/components/ui/row-actions";
+import { useToast } from "@/components/ui/toast";
+import { deleteProcessingReceipt } from "@/lib/process/processing-actions";
 import { buttonClasses } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -21,6 +25,10 @@ export type ReceiptRow = {
   process_name: string | null;
   received_kg: number;
   loss_kg: number;
+  /** The delivery's status — a closed one makes its receipts final. */
+  order_status: string;
+  /** The processor's bill — once it leaves draft the receipt is final. */
+  bill_status: string | null;
   created_at: string;
   created_by: string | null;
 };
@@ -32,8 +40,39 @@ type View = "waiting" | "received";
  * switched like the Knitting Orders list — "Waiting to come back (n) · Received (n)". It opens on
  * Waiting when anything is out, else on Received.
  */
-export function ProcessingReceiptsScreen({ open, receipts, canEdit }: { open: ToReceive[]; receipts: ReceiptRow[]; canEdit: boolean }) {
+export function ProcessingReceiptsScreen({
+  open,
+  receipts,
+  canEdit,
+  canDelete = false,
+}: {
+  open: ToReceive[];
+  receipts: ReceiptRow[];
+  canEdit: boolean;
+  canDelete?: boolean;
+}) {
+  const router = useRouter();
+  const { success, error: toastError } = useToast();
+  const [deleting, startDelete] = useTransition();
   const [view, setView] = useState<View>(open.length ? "waiting" : "received");
+
+  /* DELETE — the newest link of the reverse-delete chain (user 2026-11-19, 0873). The receipt's stock
+     is reversed and the DC is back at the processor. What the list can know greys the bin with its
+     reason; whether the fabric was already issued onward only the server can answer, in its own words. */
+  const deleteBlocked = (r: ReceiptRow): string | null =>
+    r.order_status === "closed" || r.order_status === "cancelled"
+      ? "Its delivery is closed — the receipt is final"
+      : r.bill_status && r.bill_status !== "draft"
+        ? "The processor's bill is no longer a draft"
+        : null;
+  const remove = (r: ReceiptRow) =>
+    startDelete(async () => {
+      const res = await deleteProcessingReceipt(r.id);
+      if (res.ok) {
+        success(`${res.code ?? "GRN"} deleted — its stock was reversed and the DC is back at the processor`);
+        router.refresh();
+      } else toastError(res.error);
+    });
 
   const openColumns: Column<ToReceive>[] = [
     { header: "DC No", cell: (d) => <span className="font-mono text-sm">{d.code ?? "—"}</span> },
@@ -62,6 +101,20 @@ export function ProcessingReceiptsScreen({ open, receipts, canEdit }: { open: To
     { header: "Processor", cell: (r) => <span className="text-sm">{r.vendor_name ?? "—"}</span> },
     { header: "Received (kg)", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.received_kg)}</span> },
     { header: "Loss (kg)", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.loss_kg)}</span> },
+    {
+      header: "",
+      align: "right",
+      cell: (r) => (
+        <RowActions
+          label={r.code ?? "GRN"}
+          view={false}
+          canDelete={canDelete}
+          onDelete={() => remove(r)}
+          deleteDisabledReason={deleteBlocked(r)}
+          isPending={deleting}
+        />
+      ),
+    },
   ];
 
   return (

@@ -69,6 +69,8 @@ export interface OpeningStockLine {
   rate: number | null;
   uom_id: string | null;
   note: string | null;
+  /** Greige / Dyed … (0877) — a fabric line states the stage its lot starts at. */
+  fabric_stage_id: string | null;
   bins: OpeningStockBin[];
 }
 
@@ -81,6 +83,8 @@ export interface OpeningItemOption {
   item_class_id: string | null;
   item_class: string | null;
   is_yarn: boolean;
+  /** Item class FABRIC — the line must say its stage (0877). */
+  is_fabric: boolean;
   uom_id: string | null;
   uom_code: string | null;
   /** The item master's budget rate — offered as the line's rate when it is blank. */
@@ -128,6 +132,7 @@ export const openingStockLineInput = z.object({
   rate: z.number().finite().nonnegative("Every line needs a rate"),
   uom_id: optUuid,
   note: optText,
+  fabric_stage_id: optUuid,
   bins: z.array(z.object({ bin_id: uuid, qty: z.number().finite().positive() })).default([]),
 });
 

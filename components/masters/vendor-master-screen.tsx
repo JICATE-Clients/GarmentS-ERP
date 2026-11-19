@@ -467,6 +467,8 @@ const ADDRESS_W = {
   state_id: "code",
   country_id: "code", //    as IDENTITY_W.country_id above
   pin: "range", //          6 digits
+  contact_person: "term", //  a person's name — line 2 leads with WHO (0872)
+  designation: "code", //   PURCHASE MANAGER · PROPRIETOR
   land_line: "code", //     no chip beside it, unlike the two below
   mobile: "term", //        input + ContactChip
   whatsapp: "term", //      input + ContactChip + its "Same as mobile" tick
@@ -783,6 +785,8 @@ type AddressRow = {
   state_id: string;
   country_id: string;
   pin: string;
+  contact_person: string;
+  designation: string;
   land_line: string;
   mobile: string;
   /** null = "same as mobile" (tick on). "" = tick off, nothing typed yet. */
@@ -797,6 +801,8 @@ const blankAddress = (key: string, country_id = "", state_id = ""): AddressRow =
   state_id,
   country_id,
   pin: "",
+  contact_person: "",
+  designation: "",
   land_line: "",
   mobile: "",
   whatsapp: null,
@@ -819,6 +825,8 @@ function AddressCard({
   state,
   country,
   pin,
+  contactPerson,
+  designation,
   landLine,
   mobile,
   whatsapp,
@@ -830,12 +838,15 @@ function AddressCard({
   state: string | null;
   country: string | null;
   pin: string | null;
+  contactPerson: string | null;
+  designation: string | null;
   landLine: string | null;
   mobile: string | null;
   whatsapp: string | null;
   email: string | null;
 }) {
   const locality = [city, state, country, pin].map((v) => v?.trim()).filter(Boolean);
+  const who = [contactPerson?.trim(), designation?.trim()].filter(Boolean).join(", ");
   const contact = [
     landLine?.trim() ? `Phone ${landLine.trim()}` : null,
     mobile?.trim() ? `Mobile ${mobile.trim()}` : null,
@@ -851,6 +862,7 @@ function AddressCard({
         {street?.trim() && <div>{street.trim()}</div>}
         {locality.length > 0 && <div>{locality.join(", ")}</div>}
       </address>
+      {who && <p className="mt-1 text-foreground">{who}</p>}
       {contact.length > 0 && <p className="mt-1 text-muted-foreground">{contact.join(" · ")}</p>}
     </div>
   );
@@ -864,6 +876,8 @@ const addressHasData = (a: AddressRow) =>
     a.state_id ||
     a.country_id ||
     a.pin.trim() ||
+    a.contact_person.trim() ||
+    a.designation.trim() ||
     a.land_line.trim() ||
     a.mobile.trim() ||
     a.whatsapp?.trim() ||
@@ -1133,6 +1147,8 @@ export function VendorMasterScreen({
         state_id: a.state_id ?? "",
         country_id: a.country_id ?? "",
         pin: a.pin ?? "",
+        contact_person: a.contact_person ?? "",
+        designation: a.designation ?? "",
         land_line: a.land_line ?? "",
         mobile: a.mobile ?? "",
         // NOT `?? ""` — a stored NULL is the "same as mobile" state.
@@ -1534,6 +1550,8 @@ export function VendorMasterScreen({
           state_id: a.state_id || null,
           country_id: a.country_id || null,
           pin: a.pin || null,
+          contact_person: a.contact_person || null,
+          designation: a.designation || null,
           land_line: a.land_line || null,
           mobile: a.mobile || null,
           // "" collapses to null — an empty WhatsApp box means "same as mobile".
@@ -1672,6 +1690,8 @@ export function VendorMasterScreen({
                   state={a.state_id ? (stateLabel.get(a.state_id) ?? null) : null}
                   country={a.country_id ? (countryLabel.get(a.country_id) ?? null) : null}
                   pin={a.pin}
+                  contactPerson={a.contact_person}
+                  designation={a.designation}
                   landLine={a.land_line}
                   mobile={a.mobile}
                   // NEVER `a.whatsapp` — a stored NULL means "same as mobile",
@@ -2247,6 +2267,21 @@ export function VendorMasterScreen({
                   format="pincode"
                   value={a.pin}
                   onChange={(e) => setAddressAt(a.key, { pin: e.target.value })}
+                />
+              </Field>
+              {/* WHO, then how to reach them (0872). Line 2 now opens with the
+                  contact and the three numbers; Email no longer fits beside
+                  them inside ADDRESS_BOX_W and wraps to a line 3 of its own. */}
+              <Field label="Contact Person" w={ADDRESS_W.contact_person}>
+                <Input
+                  value={a.contact_person}
+                  onChange={(e) => setAddressAt(a.key, { contact_person: e.target.value })}
+                />
+              </Field>
+              <Field label="Designation" w={ADDRESS_W.designation}>
+                <Input
+                  value={a.designation}
+                  onChange={(e) => setAddressAt(a.key, { designation: e.target.value })}
                 />
               </Field>
               <Field label="Land Line" w={ADDRESS_W.land_line}>

@@ -257,7 +257,7 @@ export function StockAdjustmentEditor({
   const layerOptions: ComboboxOption[] = layers.map((l) => ({
     value: l.layer_id,
     label: l.item_name,
-    sublabel: [l.item_class, l.lot_no ? `Lot ${l.lot_no}` : null, l.bin_code, `${fmtNumber(l.qty_on_hand)} ${l.uom_code ?? ""}`.trim()]
+    sublabel: [l.item_class, l.stage, l.lot_no ? `Lot ${l.lot_no}` : null, l.bin_code, `${fmtNumber(l.qty_on_hand)} ${l.uom_code ?? ""}`.trim()]
       .filter(Boolean)
       .join(" · "),
     search: [l.item_name, l.lot_no, l.grn_code, l.bin_code, l.category].filter(Boolean).join(" "),
@@ -311,6 +311,7 @@ export function StockAdjustmentEditor({
             </span>
             {l ? (
               <span className="block text-muted-foreground">
+                {l.stage ? `${l.stage} · ` : ""}
                 {l.grn_code ?? "—"} · {l.age_days ?? 0} d
               </span>
             ) : null}

@@ -31,10 +31,10 @@ export default async function KnittingAnalysisPage({ params }: { params: Promise
   const { orderId } = await params;
   const doc = await getKnittingOrder(orderId);
   if (!doc) notFound();
-  const sheet = await getKnitAnalysisSheet(doc);
-
+  // The letterhead does not need the sheet, so they are read together (2026-11-19).
   const s = await createClient();
-  const [{ data: co }, { data: po }] = await Promise.all([
+  const [sheet, { data: co }, { data: po }] = await Promise.all([
+    getKnitAnalysisSheet(doc),
     s.from("company_profile").select("*").limit(1).maybeSingle(),
     s.from("process_orders").select("location:locations!location_id(name)").eq("id", orderId).maybeSingle(),
   ]);

@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
-import { requirePermission } from "@/lib/auth/server";
+import { can, requirePermission } from "@/lib/auth/server";
+import { listDyeShadeOptions } from "@/lib/masters/dye-shade-service";
 import { today } from "@/lib/calendar";
 import { getKnitOrderOptions } from "@/lib/production/knitting-service";
 import { getNextDcCode, getProcessingDraft, listProcessingProcesses, listStageLabels } from "@/lib/process/processing-service";
@@ -15,13 +16,15 @@ import { BackLink } from "@/components/ui/back-link";
 export default async function EditProcessingDeliveryPage({ params }: { params: Promise<{ id: string }> }) {
   await requirePermission("stores", "edit");
   const { id } = await params;
-  const [draft, choices, processes, stages, vendors, nextDcNo] = await Promise.all([
+  const [draft, choices, processes, stages, vendors, nextDcNo, shades, canAddShade] = await Promise.all([
     getProcessingDraft(id),
     getKnitOrderOptions(),
     listProcessingProcesses(),
     listStageLabels(),
     listRateVendors(),
     getNextDcCode(),
+    listDyeShadeOptions(),
+    can("masters", "create"),
   ]);
   if (!draft) notFound();
   if (draft.locked) {
@@ -32,5 +35,5 @@ export default async function EditProcessingDeliveryPage({ params }: { params: P
       </div>
     );
   }
-  return <ProcessingDeliveryEditor orders={choices.orders} processes={processes} stages={stages} vendors={vendors} today={today()} nextDcNo={nextDcNo} draft={draft} />;
+  return <ProcessingDeliveryEditor orders={choices.orders} processes={processes} stages={stages} vendors={vendors} today={today()} nextDcNo={nextDcNo} shades={shades} canAddShade={canAddShade} draft={draft} />;
 }

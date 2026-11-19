@@ -1393,6 +1393,25 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/process/processing-analysis", label: "Processing Analysis", description: "Sent, received and lost at each processor, against the allowed loss" },
         ],
       },
+      /* PROCESSING STORE (user 2026-11-19, doc/process/processing-store-plan.md): the store work on
+         greige / dyed fabric. NOT copies — Opening Stock, Stock Transfer and Stock Adjustment are the
+         Purchase Store screens on the ONE stock ledger, offered here as `external` ↗ cards (their rows
+         stay under Purchase ▸ Purchase Store; `cardOnly` cannot cross a module). They carry the fabric
+         stage since 0877.
+         Fabric Returns is this group's own screen. */
+      {
+        kind: "group",
+        slug: "processing-store",
+        label: "Processing Store",
+        icon: Boxes,
+        description: "Fabric stock — opening, transfer, adjustment and the unprocessed fabric back from processors",
+        children: [
+          { href: "/process/fabric-returns", label: "Fabric Returns", description: "Unprocessed fabric back from a processor — into store at the stage it was sent" },
+          { href: "/purchase/opening-stock", label: "Opening Stock", description: "Opening fabric for an RE or General Stock — each line at its stage (Greige, Dyed …)", external: true },
+          { href: "/purchase/transfers", label: "Stock Transfer", description: "General → RE, RE → RE, bin → bin and store → store — the stage travels with the lot", external: true },
+          { href: "/purchase/adjustments", label: "Stock Adjustment", description: "Audit recount, moisture, damage and process loss — at the lot's own rate", external: true },
+        ],
+      },
     ],
   },
 

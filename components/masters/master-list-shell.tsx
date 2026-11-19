@@ -91,6 +91,8 @@ export type MasterListShellProps<Row> = {
     /** Why THIS row's bin is greyed (a locked or held record) — the bin stays,
      *  saying why, per "Row actions: icons, no ⋮". Null = deletable. */
     deleteDisabledReason?: (r: Row) => string | null;
+    /** Greys the pencil with its reason on a LOCKED record (AGENTS.md "Row actions": hiding is for permission only). */
+    editDisabledReason?: (r: Row) => string | null;
     /**
      * SWITCH THE ROW ON OR OFF FROM THE LISTING, and — by being present at all
      * — give this list a Status column of switches.
@@ -433,6 +435,7 @@ export function MasterListShell<Row>({
           onEdit={actions?.onEdit && (() => actions.onEdit!(r))}
           onDelete={actions?.onDelete && (() => actions.onDelete!(r))}
           deleteDisabledReason={actions?.deleteDisabledReason?.(r) ?? null}
+          editDisabledReason={actions?.editDisabledReason?.(r) ?? null}
           canEdit={perms.canEdit}
           canDelete={perms.canDelete}
           isPending={isPending}
@@ -734,6 +737,7 @@ export function MasterListShell<Row>({
           onEdit={perms.canEdit ? actions?.onEdit ?? mobile.onEdit : undefined}
           canDelete={perms.canDelete}
           onDelete={actions?.onDelete ?? mobile.onDelete}
+          deleteDisabledReason={actions?.deleteDisabledReason}
           isPending={isPending}
           empty={empty}
         />

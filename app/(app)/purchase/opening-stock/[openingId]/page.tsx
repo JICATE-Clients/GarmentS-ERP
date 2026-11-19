@@ -9,17 +9,19 @@ import {
   getOpeningStoresAndBins,
 } from "@/lib/stores/opening-stock/service";
 import { OpeningStockEditor } from "../_components/opening-stock-editor";
+import { listStageLabels } from "@/lib/process/processing-service";
 
 export default async function OpeningStockPage({ params }: { params: Promise<{ openingId: string }> }) {
   await requirePermission("stores", "view");
   const { openingId } = await params;
-  const [found, items, place, orders, canEdit, canCreateBin] = await Promise.all([
+  const [found, items, place, orders, canEdit, canCreateBin, stages] = await Promise.all([
     getOpeningStock(openingId),
     getOpeningItems(),
     getOpeningStoresAndBins(),
     getOpeningGroupOptions(),
     can("stores", "edit"),
     can("masters", "create"),
+    listStageLabels(),
   ]);
   if (!found) notFound();
   // The saved order's plan, so the Item list is narrowed from the first render.
@@ -37,6 +39,7 @@ export default async function OpeningStockPage({ params }: { params: Promise<{ o
       today={today()}
       canEdit={canEdit}
       canCreateBin={canCreateBin}
+      stages={stages}
     />
   );
 }

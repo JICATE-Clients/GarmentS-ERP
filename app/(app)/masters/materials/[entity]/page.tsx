@@ -27,6 +27,8 @@ import { ComponentMasterScreen } from "@/components/masters/component-master-scr
 import { listComponents } from "@/lib/masters/component-service";
 import { CmtProcessMasterScreen } from "@/components/masters/cmt-process-master-screen";
 import { listCmtProcesses } from "@/lib/masters/cmt-process-service";
+import { DyeShadeMasterScreen } from "@/components/masters/dye-shade-master-screen";
+import { listDyeShades, listShadeBuyerOptions } from "@/lib/masters/dye-shade-service";
 import { GaugeMasterScreen } from "@/components/masters/gauge-master-screen";
 import { KnittingDiaMasterScreen } from "@/components/masters/knitting-dia-master-screen";
 import { OutDocumentTermMasterScreen } from "@/components/masters/out-document-term-master-screen";
@@ -227,6 +229,10 @@ export default async function MaterialEntityPage({
     } else if (child.custom === "cmt_processes") {
       const rows = await listCmtProcesses();
       screen = <CmtProcessMasterScreen rows={rows} perms={perms} />;
+    } else if (child.custom === "dye_shades") {
+      const rows = await listDyeShades();
+      const buyers = await listShadeBuyerOptions(rows.map((r) => r.customer_id));
+      screen = <DyeShadeMasterScreen rows={rows} buyers={buyers} perms={perms} />;
     } else if (child.custom === "components") {
       const components = await listComponents();
       screen = <ComponentMasterScreen rows={components} perms={perms} />;

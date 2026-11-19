@@ -255,23 +255,23 @@ export type IwoFabricBomFormData = {
 };
 
 export async function getIwoFabricBomFormData(): Promise<IwoFabricBomFormData> {
-  const [base, s, processes, processLookups] = await Promise.all([
+  // ONE BATCH, NOT THREE (2026-11-19): the later reads need only the client,
+  // which costs no round trip, so nothing here has to wait for anything else.
+  const s = await createClient();
+  const [base, processes, processLookups, yarnProcesses, yarnStages, kgUom, { data, error }] = await Promise.all([
     getIwoFormData(),
-    createClient(),
     getFabricProcessRows(),
     getFabricProcessLookupRows(),
-  ]);
-  const [yarnProcesses, yarnStages, kgUom] = await Promise.all([
     getYarnProcessRows(s),
     getYarnStageRows(s),
     kgUomOf(s),
+    // `items` has several foreign keys to `config_lookups`, so the embed names
+    // its column (AGENTS.md, "A second FK breaks every existing embed").
+    s
+      .from("items")
+      .select("id, fabric_type:config_lookups!fabric_type_id(name)")
+      .not("fabric_type_id", "is", null),
   ]);
-  // `items` has several foreign keys to `config_lookups`, so the embed names
-  // its column (AGENTS.md, "A second FK breaks every existing embed").
-  const { data, error } = await s
-    .from("items")
-    .select("id, fabric_type:config_lookups!fabric_type_id(name)")
-    .not("fabric_type_id", "is", null);
   if (error) throw new Error(`IWO Fabric Plan: ${error.message}`);
 
   // The embed can arrive as an object or a one-element array; read both — a

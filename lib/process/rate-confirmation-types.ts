@@ -52,7 +52,9 @@ export type RateConfirmationLine = {
   key_label: string;
   basic_rate: number;
   gst_rate_pct: number;
-  /** The same vendor's previous confirmed Net Rate for this key (same mode) — null when it is the first. */
+  /** The same vendor's previous confirmed Net Rate for this key (same mode) — null when it is the first.
+   *  On a REVISION it is the Net Rate of the card it revises (rev_no − 1, or the root), so a rise
+   *  against the card being replaced reads at a glance (plan §5.3). */
   previous_net: number | null;
 };
 
@@ -73,7 +75,21 @@ export type RateConfirmation = {
   lines: RateConfirmationLine[];
   /** In force today — not superseded on every line and still within its validity. */
   in_force: boolean;
+  /** PHASE 5 — the ROOT card this revises (null on an original), and its number (0 = original). */
+  revision_of: string | null;
+  rev_no: number;
+  /** The root card's code, said on a revision's header ("Revision of RTC/26-27/0001"). */
+  revision_of_code: string | null;
+  /** The SENT DCs standing on this card (`rate_confirmation_usage_all`) — non-empty = rates locked. */
+  used_on: string[];
 };
+
+/** "REV-01" for rev 1, null for an original. */
+export const revLabel = (revNo: number) => (revNo > 0 ? `REV-${String(revNo).padStart(2, "0")}` : null);
+
+/** The lock sentence, one wording for the row icons, the banner and the editor. */
+export const usedReason = (usedOn: readonly string[]) =>
+  usedOn.length ? `Used on ${usedOn.join(", ")} — revise it instead` : null;
 
 export type RateConfirmationInput = {
   vendor_id: string;

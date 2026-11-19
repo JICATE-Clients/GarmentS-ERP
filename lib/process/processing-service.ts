@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { withCreators } from "@/lib/created-by";
+import { returnedKgByOrderLine } from "./fabric-return-service";
 import { isInactive } from "@/lib/masters/inactive";
 import { currentFabricBom, isFabricSheetRefusal } from "@/lib/orders/fabric-requirement/service";
 import { yarnFabricRequirementReport } from "@/lib/orders/fabric-bom/reports";
@@ -28,11 +29,15 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
  */
 export async function listProcessingProcesses(): Promise<ProcessingProcess[]> {
   const s = await createClient();
-  const [pRes, sRes, lRes] = await Promise.all([
+  const [pRes, sRes, lRes, scRes] = await Promise.all([
     s.from("processes").select("id, name, inactive, is_dyeing, is_print").eq("for_fabric", true).eq("is_knitting", false).order("name"),
     s.from("process_fabric_stages").select("process_id, stage_id, is_base"),
     s.from("config_lookups").select("id, code").eq("kind", "fabric_stage"),
+    // Sub-processes (0227) — DYEING ▸ WITH BIOWASH; the delivery's optional Sub Process (0874).
+    s.from("process_sub_categories").select("id, process_id, sub_category").order("sub_category"),
   ]);
+  if (scRes.error) throw new Error(`Could not read the sub-processes: ${scRes.error.message}`);
+  const subs = (scRes.data ?? []) as { id: string; process_id: string; sub_category: string }[];
   if (pRes.error) throw new Error(`Could not read the processes: ${pRes.error.message}`);
   if (sRes.error) throw new Error(`Could not read the process stages: ${sRes.error.message}`);
   const stages = (sRes.data ?? []) as { process_id: string; stage_id: string; is_base: boolean }[];
@@ -62,6 +67,7 @@ export async function listProcessingProcesses(): Promise<ProcessingProcess[]> {
         })(),
         output_stage_id: mine.find((x) => x.is_base)?.stage_id ?? null,
         inactive: isInactive(p),
+        sub_categories: subs.filter((x) => x.process_id === p.id).map((x) => ({ id: x.id, name: x.sub_category })),
       };
     });
 }
@@ -75,18 +81,18 @@ export async function getProcessingDraft(id: string): Promise<ProcessingDraft | 
   const { data, error } = await s
     .from("process_orders")
     .select(
-      "id, code, status, rate_approval, vendor_id, process_id, chain_type, order_date, expected_date, gst_rate_pct, allowed_loss_pct, notes, sales_order_id, " +
-        "chain:process_order_chain_steps(sno, process_id, loss_pct), " +
-        "lines:process_order_lines(item_id, sent_qty, rate, color_name, shade_group, sales_order_id, target_gsm, target_dia, sort_order, dcs:dc_line_items(id))",
+      "id, code, status, rate_approval, vendor_id, process_id, sub_category_id, chain_type, order_date, expected_date, gst_rate_pct, allowed_loss_pct, notes, sales_order_id, " +
+        "chain:process_order_chain_steps(sno, process_id, sub_category_id, loss_pct), " +
+        "lines:process_order_lines(item_id, sent_qty, rate, color_name, shade_group, shade_id, sales_order_id, target_gsm, target_dia, sort_order, dcs:dc_line_items(id))",
     )
     .eq("id", id)
     .maybeSingle();
   if (error || !data) return null;
-  type L = { item_id: string | null; sent_qty: number | string; rate: number | string | null; color_name: string | null; shade_group: string | null; sales_order_id: string | null; target_gsm: number | string | null; target_dia: string | null; sort_order: number; dcs: { id: string }[] | null };
+  type L = { item_id: string | null; sent_qty: number | string; rate: number | string | null; color_name: string | null; shade_group: string | null; shade_id: string | null; sales_order_id: string | null; target_gsm: number | string | null; target_dia: string | null; sort_order: number; dcs: { id: string }[] | null };
   const o = data as unknown as {
-    id: string; code: string | null; status: string; rate_approval: string | null; vendor_id: string | null; process_id: string | null; chain_type: string | null;
+    id: string; code: string | null; status: string; rate_approval: string | null; vendor_id: string | null; process_id: string | null; sub_category_id: string | null; chain_type: string | null;
     order_date: string | null; expected_date: string | null; gst_rate_pct: number | string | null; allowed_loss_pct: number | string | null; notes: string | null; sales_order_id: string | null;
-    chain: { sno: number; process_id: string; loss_pct: number | string | null }[] | null;
+    chain: { sno: number; process_id: string; sub_category_id: string | null; loss_pct: number | string | null }[] | null;
     lines: L[] | null;
   };
   if (!o.process_id) return null;
@@ -105,8 +111,9 @@ export async function getProcessingDraft(id: string): Promise<ProcessingDraft | 
     code: o.code,
     vendor_id: o.vendor_id,
     process_id: o.process_id,
+    sub_category_id: o.sub_category_id,
     chain_type: o.chain_type === "multiple" ? "multiple" : "single",
-    chain: [...(o.chain ?? [])].sort((a, b) => a.sno - b.sno).map((c) => ({ process_id: c.process_id, loss_pct: Number(c.loss_pct ?? 0) })),
+    chain: [...(o.chain ?? [])].sort((a, b) => a.sno - b.sno).map((c) => ({ process_id: c.process_id, sub_category_id: c.sub_category_id, loss_pct: Number(c.loss_pct ?? 0) })),
     dc_date: o.order_date,
     expected_return_date: o.expected_date,
     gst_rate_pct: nul(o.gst_rate_pct),
@@ -122,6 +129,7 @@ export async function getProcessingDraft(id: string): Promise<ProcessingDraft | 
         rate: Number(l.rate ?? 0),
         color_name: l.color_name,
         shade_group: l.shade_group,
+        shade_id: l.shade_id,
         target_gsm: nul(l.target_gsm),
         target_dia: l.target_dia,
       })),
@@ -155,6 +163,8 @@ export async function getProcessingCandidates(
   processId: string,
   /** A draft being changed: its own lines are not "on other deliveries". */
   exceptOrderId: string | null = null,
+  /** The sub-process (0874) — only the route steps naming it; null = the plain process's. */
+  subCategoryId: string | null = null,
 ): Promise<{ ok: true; candidates: ProcessingCandidate[] } | { ok: false; error: string }> {
   const cur = await currentFabricBom(reId);
   if (isFabricSheetRefusal(cur)) return { ok: false, error: cur.refused };
@@ -168,15 +178,17 @@ export async function getProcessingCandidates(
     s.from("sales_orders").select("order_number").eq("id", reId).maybeSingle(),
     s
       .from("process_order_lines")
-      .select("item_id, color_name, sent_qty, sales_order_id, process_order_id, po:process_orders!process_order_id(process_id, status, sales_order_id)")
+      .select("item_id, color_name, sent_qty, sales_order_id, process_order_id, po:process_orders!process_order_id(process_id, sub_category_id, status, sales_order_id)")
       .eq("po.process_id", processId),
   ]);
   const reNo = (soRes.data as { order_number: string | null } | null)?.order_number ?? null;
-  type Placed = { item_id: string | null; color_name: string | null; sent_qty: number | string; sales_order_id: string | null; process_order_id: string; po: { process_id: string | null; status: string; sales_order_id: string | null } | { process_id: string | null; status: string; sales_order_id: string | null }[] | null };
+  type Placed = { item_id: string | null; color_name: string | null; sent_qty: number | string; sales_order_id: string | null; process_order_id: string; po: { process_id: string | null; sub_category_id: string | null; status: string; sales_order_id: string | null } | { process_id: string | null; sub_category_id: string | null; status: string; sales_order_id: string | null }[] | null };
   const placed = new Map<string, number>();
   for (const p of (placedRes.data ?? []) as unknown as Placed[]) {
     const po = one(p.po);
     if (!po || po.process_id !== processId || po.status === "cancelled" || p.process_order_id === exceptOrderId) continue;
+    // A Biowash delivery does not eat the plain Dyeing program, nor the other way round (0874).
+    if ((po.sub_category_id ?? null) !== subCategoryId) continue;
     if ((p.sales_order_id ?? po.sales_order_id) !== reId || !p.item_id) continue;
     const k = `${p.item_id}#${(p.color_name ?? "").toUpperCase()}`;
     placed.set(k, (placed.get(k) ?? 0) + num(p.sent_qty));
@@ -185,6 +197,7 @@ export async function getProcessingCandidates(
   const byKey = new Map<string, ProcessingCandidate>();
   for (const l of group.lines) {
     if (!l.itemId) continue;
+    if ((l.subCategoryId ?? null) !== subCategoryId) continue;
     const colour = (l.combo ?? l.fabricColour ?? "").trim().toUpperCase() || null;
     const k = `${l.itemId}#${colour ?? ""}`;
     const prev = byKey.get(k);
@@ -335,7 +348,7 @@ const reNosOf = (r: OrderRow, reNo: Map<string, string | null>) =>
   [...new Set([r.sales_order_id, ...(r.lines ?? []).map((l) => l.sales_order_id)].filter((x): x is string => !!x))].map((id) => reNo.get(id) ?? "RE");
 
 export async function listProcessingDeliveries(): Promise<ProcessingDeliveryRow[]> {
-  const { rows, reNo, dcs, sent } = await readDeliveries();
+  const { rows, reNo, dcs, sent, used } = await readDeliveries();
   return withCreators(
     rows.map((r) => ({
       id: r.id,
@@ -349,6 +362,8 @@ export async function listProcessingDeliveries(): Promise<ProcessingDeliveryRow[
       sent_kg: sent.get(r.id) ?? 0,
       received_kg: r3((r.lines ?? []).reduce((t, l) => t + num(l.received_qty), 0)),
       dc_codes: dcs.get(r.id) ?? [],
+      // A receipt always records the input it used (process_receipt_post refuses used = 0), so any used kg = a GRN exists.
+      has_grn: (used.get(r.id) ?? 0) > 0,
       created_at: r.created_at,
       created_by: r.created_by,
     })),
@@ -362,6 +377,9 @@ export async function listProcessingDeliveries(): Promise<ProcessingDeliveryRow[
  */
 export async function getProcessingAnalysis(): Promise<ProcessingAnalysisRow[]> {
   const { rows, reNo, sent, used, billed } = await readDeliveries();
+  // Fabric sent back UNPROCESSED (0877) is no longer at the vendor — and was never "used".
+  const back = await returnedKgByOrderLine(rows.flatMap((r) => (r.lines ?? []).map((l) => l.id)));
+  const backOf = (r: OrderRow) => r3((r.lines ?? []).reduce((t, l) => t + (back.get(l.id) ?? 0), 0));
   return rows
     .filter((r) => r.status !== "cancelled" && r.status !== "draft")
     .map((r) => {
@@ -382,7 +400,7 @@ export async function getProcessingAnalysis(): Promise<ProcessingAnalysisRow[]> 
         sent_kg: s,
         used_kg: u,
         received_kg: rec,
-        at_vendor_kg: r3(Math.max(0, s - u)),
+        at_vendor_kg: r3(Math.max(0, s - u - backOf(r))),
         loss_kg: loss,
         loss_pct: lossPct,
         allowed_pct: allowed,
@@ -419,13 +437,13 @@ export async function listProcessingDcsToReceive(): Promise<{ id: string; code: 
 }
 
 /** Fabric receipts posted against processing deliveries, newest first. */
-export async function listProcessingReceipts(): Promise<{ id: string; code: string | null; receipt_date: string | null; dc_code: string | null; order_code: string | null; vendor_name: string | null; process_name: string | null; received_kg: number; loss_kg: number; created_at: string; created_by: string | null }[]> {
+export async function listProcessingReceipts(): Promise<{ id: string; code: string | null; receipt_date: string | null; dc_code: string | null; order_code: string | null; vendor_name: string | null; process_name: string | null; received_kg: number; loss_kg: number; order_status: string; bill_status: string | null; created_at: string; created_by: string | null }[]> {
   const s = await createClient();
   const { data, error } = await s
     .from("dc_receipts")
     .select(
-      "id, code, receipt_date, created_at, created_by, dc:delivery_challans!delivery_challan_id(code), " +
-        "po:process_orders!process_order_id(code, process_id, process_type, process:processes!process_id(name), vendor:master_vendors!vendor_id(name)), " +
+      "id, code, receipt_date, created_at, created_by, dc:delivery_challans!delivery_challan_id(code), bill:payables!payable_id(status), " +
+        "po:process_orders!process_order_id(code, status, process_id, process_type, process:processes!process_id(name), vendor:master_vendors!vendor_id(name)), " +
         "lines:dc_receipt_lines(received_qty, loss_qty)",
     )
     .order("created_at", { ascending: false });
@@ -433,7 +451,8 @@ export async function listProcessingReceipts(): Promise<{ id: string; code: stri
   type R = {
     id: string; code: string | null; receipt_date: string | null; created_at: string; created_by: string | null;
     dc: { code: string | null } | { code: string | null }[] | null;
-    po: { code: string | null; process_id: string | null; process_type: string; process: { name: string } | { name: string }[] | null; vendor: { name: string } | { name: string }[] | null } | null;
+    bill: { status: string } | { status: string }[] | null;
+    po: { code: string | null; status: string; process_id: string | null; process_type: string; process: { name: string } | { name: string }[] | null; vendor: { name: string } | { name: string }[] | null } | null;
     lines: { received_qty: number | string; loss_qty: number | string | null }[] | null;
   };
   const rows = ((data ?? []) as unknown as R[])
@@ -449,6 +468,8 @@ export async function listProcessingReceipts(): Promise<{ id: string; code: stri
       process_name: one(po!.process)?.name ?? null,
       received_kg: r3((r.lines ?? []).reduce((t, l) => t + num(l.received_qty), 0)),
       loss_kg: r3((r.lines ?? []).reduce((t, l) => t + num(l.loss_qty), 0)),
+      order_status: po!.status,
+      bill_status: one(r.bill)?.status ?? null,
       created_at: r.created_at,
       created_by: r.created_by,
     }));
@@ -554,6 +575,8 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
     return !!st && st !== "draft" && st !== "cancelled";
   });
   const rls = (rlRes.data ?? []) as unknown as Rl[];
+  // Fabric sent back UNPROCESSED (0877) — off "at vendor", never counted as used or lost.
+  const back = await returnedKgByOrderLine(lines.map((l) => l.id));
   const outLines = lines.map((l) => {
     const mine = dls.filter((d) => d.process_order_line_id === l.id);
     const sent = r3(mine.reduce((t, d) => t + num(d.sent_qty), 0));
@@ -574,7 +597,7 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
       used_kg: used,
       received_kg: received,
       written_off_kg: off,
-      at_vendor_kg: r3(Math.max(0, sent - used - off)),
+      at_vendor_kg: r3(Math.max(0, sent - used - off - (back.get(l.id) ?? 0))),
     };
   });
   const sum = (k: "sent_kg" | "used_kg" | "received_kg" | "written_off_kg" | "at_vendor_kg") => r3(outLines.reduce((t, l) => t + l[k], 0));
@@ -631,4 +654,16 @@ export async function getProcessingSheet(orderId: string): Promise<ProcessingShe
     }),
     totals: { ...t, loss, loss_pct: lossPct, over: lossPct != null && allowed != null && lossPct > allowed + 0.0005 },
   };
+}
+
+/**
+ * THE RE Nos A PROCESS (+ SUB-PROCESS) CAN BE DELIVERED FOR (0874, client recording 2026-11-19):
+ * the open REs whose CURRENT Fabric BOM routes fabric through it. `processing_re_options` picks the
+ * current BOM exactly as `currentFabricBom()` does. Null sub-process = the plain process only.
+ */
+export async function listProcessingReIds(processId: string, subCategoryId: string | null): Promise<string[]> {
+  const s = await createClient();
+  const { data, error } = await s.rpc("processing_re_options", { p_process_id: processId, p_sub_category_id: subCategoryId });
+  if (error) throw new Error(`Could not read the RE Nos for this process: ${error.message}`);
+  return ((data ?? []) as unknown as (string | { processing_re_options: string })[]).map((x) => (typeof x === "string" ? x : x.processing_re_options));
 }
