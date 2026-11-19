@@ -208,11 +208,15 @@ export function AppBadge({ userId }: { userId: string }) {
       else void nav.clearAppBadge?.().catch(() => {});
     };
 
+    let seq = 0;
     const read = async () => {
+      const mine = ++seq;
       try {
         const res = await fetch("/api/comms/unread", { cache: "no-store", credentials: "same-origin" });
         const body = (await res.json()) as { count: number | null };
-        if (!dead) apply(typeof body.count === "number" ? body.count : 0);
+        // Only the newest read may answer: an older one landing late would put
+        // a count back that a read has already taken off.
+        if (!dead && mine === seq) apply(typeof body.count === "number" ? body.count : 0);
       } catch {
         // Offline or signed out: keep what is showing; the next trigger retries.
       }
@@ -220,6 +224,14 @@ export function AppBadge({ userId }: { userId: string }) {
     const soon = () => {
       clearTimeout(timer);
       timer = setTimeout(() => void read(), 1_000);
+    };
+    // A READ TAKES THE COUNT DOWN WITHOUT THE WAIT (user 2026-11-19, artifact
+    // "Raagam – Count drops the moment a message is read", option A). The
+    // one-second hold is for a burst of incoming messages; a read marker has
+    // already been saved by the time it is heard here, so ask at once.
+    const onRead = () => {
+      clearTimeout(timer);
+      void read();
     };
 
     void read();
@@ -231,7 +243,7 @@ export function AppBadge({ userId }: { userId: string }) {
     const onVisible = () => {
       if (document.visibilityState === "visible") soon();
     };
-    window.addEventListener(READ_SYNC_EVENT, soon);
+    window.addEventListener(READ_SYNC_EVENT, onRead);
     document.addEventListener("visibilitychange", onVisible);
     const net = setInterval(() => void read(), 60_000);
 
@@ -242,7 +254,7 @@ export function AppBadge({ userId }: { userId: string }) {
       // Signed out (the app layout is gone): no count left on any icon
       // for the next person at this machine.
       apply(0);
-      window.removeEventListener(READ_SYNC_EVENT, soon);
+      window.removeEventListener(READ_SYNC_EVENT, onRead);
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
