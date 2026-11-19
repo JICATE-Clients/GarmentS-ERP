@@ -116,7 +116,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     const img = nativeImage.createFromDataURL(String(msg.png));
     if (img.isEmpty()) return;
-    win.setOverlayIcon(img, `${count} unread message${count === 1 ? "" : "s"}`);
+    win.setOverlayIcon(img, `${count} unread mention${count === 1 ? "" : "s"}`);
   });
 
   // The count ON TOP of the icon (user 2026-11-19). Windows fixes an overlay at
