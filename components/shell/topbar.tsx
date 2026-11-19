@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Bug, Check, ChevronDown, ChevronRight, LogOut, MapPin, Monitor, Moon, Search, Sun, Type, UserRound } from "lucide-react";
+import { Bug, Check, ChevronDown, ChevronRight, LogOut, MapPin, MessageCircle, Monitor, Moon, Search, Sun, Type, UserRound } from "lucide-react";
+import Link from "next/link";
 import { signOut } from "@/lib/auth/actions";
 import { setCurrentLocation } from "@/lib/auth/location-actions";
 import { setRolePreview } from "@/lib/auth/role-simulation-actions";
@@ -18,6 +19,8 @@ import { useAppearanceItems } from "@/components/shell/appearance-menu";
 import type { Theme } from "@/lib/theme";
 import { SEG_IDLE, SEG_ITEM, SEG_LIT, SEG_TRACK } from "@/components/ui/segmented";
 import { InstallMenuItem } from "@/components/pwa/install-menu-item";
+import { badgeText, usePulseUnread } from "@/components/pwa/app-badge";
+import { hasPermission } from "@/lib/auth/types";
 import { Select } from "@/components/ui/select";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { bugPortalUrl, bugReporterConfigured } from "@/lib/bug-reporter";
@@ -365,6 +368,7 @@ export function Topbar({
           </button>
         )}
         {!home && <PinStar />}
+        <PulseButton onDark={home} />
         <NotificationsBell onDark={home} />
 
         <div className="relative">
@@ -587,5 +591,41 @@ export function Topbar({
         </div>
       </div>
     </header>
+  );
+}
+
+/**
+ * PULSE IN THE TOP BAR, WITH ITS UNREAD COUNT (user 2026-11-19, artifact
+ * "Raagam – A neat count on the app icon": "apply"). The same number the app
+ * icon carries (`usePulseUnread`, kept by `<AppBadge>`), as a red count on the
+ * button's top-right corner — the bell's own badge shape beside it. Shown only
+ * to someone who may open Pulse.
+ */
+function PulseButton({ onDark }: { onDark: boolean }) {
+  const user = useAppUser();
+  const n = usePulseUnread();
+  if (!hasPermission(user, "communication", "view")) return null;
+  return (
+    <Link
+      href="/comms"
+      aria-label={`Pulse${n ? ` (${n} unread)` : ""}`}
+      title="Pulse"
+      className={cn(
+        "relative flex h-9 w-9 items-center justify-center rounded-control",
+        onDark ? "bg-white/12 text-white hover:bg-white/20" : "text-muted-foreground hover:bg-surface-muted",
+      )}
+    >
+      <MessageCircle className={onDark ? "h-[18px] w-[18px]" : "h-4 w-4"} />
+      {n > 0 && (
+        <span
+          className={cn(
+            "absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-none text-white ring-2",
+            onDark ? "ring-[#0a2e4d]" : "ring-surface",
+          )}
+        >
+          {badgeText(n)}
+        </span>
+      )}
+    </Link>
   );
 }

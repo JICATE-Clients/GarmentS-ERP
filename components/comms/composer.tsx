@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Placeholder } from "@tiptap/extensions";
@@ -204,6 +204,7 @@ export function Composer({
   onEditLast,
   onPosted,
   fill,
+  footer,
 }: {
   conversationId: string;
   members: CommMember[];
@@ -224,6 +225,10 @@ export function Composer({
   /** ↑ in an EMPTY box: edit your last message. True when there was one to
    *  edit (the key is then taken); false lets ↑ do what it always did. */
   onEditLast?: () => boolean;
+  /** A row that belongs to the message being written — the thread's "Also
+   *  send to # channel" (Slack). Drawn inside the plain box under its action
+   *  row; in `chat` mode, directly under the pill, lined up with its text. */
+  footer?: ReactNode;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -907,7 +912,9 @@ export function Composer({
             <ComposerEmojiPanel anchor={emojiAt} onClose={() => setEmojiAt(null)} onPick={(emoji) => insertAtCaret(emoji)} />
           )}
         </div>
+        {footer && !chat && <div className="border-t border-border px-3 py-1.5">{footer}</div>}
       </div>
+      {footer && chat && <div className="pl-4 pt-1.5">{footer}</div>}
       <div
         className={cn(
           "mt-1 items-center justify-between gap-2 text-[11px] text-muted-foreground",

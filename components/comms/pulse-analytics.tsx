@@ -1,9 +1,11 @@
 "use client";
 
-import { Fragment, useState, useTransition, type ReactNode } from "react";
+import { Fragment, useEffect, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { AtSign, ChevronDown, Clock, Download, Hourglass, Loader2, MessageCircle, ThumbsUp, Users, Zap, type LucideIcon } from "lucide-react";
+import { analyticsBackTarget } from "@/lib/comms/analytics-back";
+import { hasOpenModalInDom } from "@/lib/reload-guard";
+import { ArrowLeft, AtSign, ChevronDown, Clock, Download, Hourglass, Loader2, MessageCircle, ThumbsUp, Users, Zap, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { ToggleGroup } from "@/components/ui/segmented";
@@ -79,6 +81,24 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
     if (dept) q.set("dept", dept);
     start(() => router.push(`${pathname}?${q.toString()}`, { scroll: false }));
   };
+  // The chat (or other Pulse screen) open before Analytics; the Pulse home when
+  // Analytics was opened directly. Read at click time — see analytics-back.ts.
+  const back = () => router.push(analyticsBackTarget());
+  /* ESCAPE IS THE SAME BACK. `document`, bubble phase: it runs before the
+     app's last-layer Escape on `window` (keyboard-nav-provider.tsx), which
+     would otherwise go to the Pulse home, and it stands down for anything that
+     already took the key or any open dialog. */
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (hasOpenModalInDom()) return;
+      e.preventDefault();
+      router.push(analyticsBackTarget());
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [router]);
   const cur = data.kpis.cur;
   const prev = data.kpis.prev;
   const daily = data.daily;
@@ -99,6 +119,21 @@ export function PulseAnalyticsView({ data }: { data: PulseAnalytics }) {
             sit on the pane's edge; the cards below run edge to edge. */}
         <div className="flex flex-wrap items-end justify-between gap-3 px-4 pb-[70px] pt-5">
           <div>
+            {/* ← BACK (user 2026-11-19, artifact "Pulse Analytics Back"): once
+                Analytics was open there was no clear way back to the chats, and
+                on a phone the chat list is hidden. One button, the same on a
+                laptop and a phone (36px, a thumb's reach); Escape does the same.
+                button-shape: exempt -- a white pill on the colour band, as the
+                artifact draws it; a <Button> variant would paint primary on blue. */}
+            <button
+              type="button"
+              onClick={back}
+              aria-label="Back to your chats"
+              title="Back to your chats"
+              className="mb-2.5 inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 pl-2.5 pr-3.5 text-[13px] font-semibold text-white transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden /> Back
+            </button>
             <p className="text-xs text-white/80">
               <Link href="/comms" className="hover:underline">
                 Pulse

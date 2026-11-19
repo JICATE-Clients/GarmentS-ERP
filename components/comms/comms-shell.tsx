@@ -7,6 +7,7 @@ import { useCreateIntent } from "@/lib/use-create-intent";
 import { createClient } from "@/lib/supabase/client";
 import type { CommunitySummary, ConversationSummary } from "@/lib/comms/types";
 import { Plus } from "lucide-react";
+import { rememberPulsePlace } from "@/lib/comms/analytics-back";
 import { cn } from "@/lib/utils";
 import { ConversationList } from "./conversation-list";
 import { NewChatPanel, type NewChatMode } from "./new-chat-panel";
@@ -82,6 +83,8 @@ export function CommsShell({
   const user = useAppUser();
   const instance = useId().replace(/[^A-Za-z0-9]/g, "");
   const [composing, setComposing] = useState(false);
+  // Analytics' "← Back" returns here (lib/comms/analytics-back.ts).
+  useEffect(() => rememberPulsePlace(pathname), [pathname]);
   // Chats' New button and the mobile ＋ (SECTION_ACTIONS "/comms") both land
   // as ?new=1, so the one sheet lives here on every hub route.
   // `a=group` (the Groups heading's ⋮ ▸ New group, user 2026-11-05) opens
