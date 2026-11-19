@@ -82,15 +82,19 @@ export function MessageBody({
               </ol>
             );
           default:
+            // A <div>, not a <p>: the trailer (a channel row's ☺ · ↩ · ⌄) opens
+            // the quick-reaction bar, the emoji picker and the ⌄ menu INSIDE
+            // this block, and each of those is a <div> — illegal inside a <p>,
+            // so React reported a hydration error on every open (2026-11-19).
             return (
-              <p key={i} className="whitespace-pre-wrap">
+              <div key={i} className="whitespace-pre-wrap">
                 {inline(parseInline(b.text), ctx)}
                 {i === blocks.length - 1 && trailer}
-              </p>
+              </div>
             );
         }
       })}
-      {trailer && !lastIsText && <p className="flow-root">{trailer}</p>}
+      {trailer && !lastIsText && <div className="flow-root">{trailer}</div>}
     </div>
   );
 }

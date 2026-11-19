@@ -335,7 +335,9 @@ export function ConversationList({
   // "Toggle unread filter"): on a heading, narrows just that section.
   const [unreadOnly, setUnreadOnly] = useState<Record<string, boolean>>({});
   // SHOW ALL / SHOW FEWER (user 2026-11-05, chat-app reference): a section
-  // longer than SECTION_PEEK rows shows its newest SECTION_PEEK until opened.
+  // longer than SECTION_PEEK rows can be shortened to its newest SECTION_PEEK.
+  // OPEN BY DEFAULT (user 2026-11-19, screenshot of "Show all (4 more)"): every
+  // row shows until the operator presses "Show fewer"; a key absent here = open.
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLElement>(null);
   const [below, setBelow] = useState(0);
@@ -1128,7 +1130,7 @@ export function ConversationList({
                       // The open chat is never hidden by the peek.
                       const shut = !searching && !!folded[s.key];
                       const long = !searching && !shut && items.length > SECTION_PEEK;
-                      const open = !!expanded[s.key];
+                      const open = expanded[s.key] ?? true;
                       // The open chat joins the peek IN ITS OWN PLACE (user 2026-11-16,
                       // screenshot: General was tacked on under "developers", out of
                       // order). And "Show all" is drawn only while it would show
