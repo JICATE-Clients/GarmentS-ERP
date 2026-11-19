@@ -41,7 +41,10 @@ export default async function RolesAndPermissionsPage({
         description="A role is a job — Merchandiser, Store Keeper, Accounts. Everyone holding it gets its access."
       />
       <AccessControlScreen
-        data={data}
+        /* People are listed here only as a role's holders (name, email, roles).
+           Their own trees and screen blocks are the Users page's business, and
+           the blocks alone were ~0.75 MB of payload this screen never read. */
+        data={{ ...data, users: data.users.map((u) => ({ ...u, tree: {}, blocks: [] })) }}
         canCreate={canCreate}
         canEdit={canEdit}
         canDelete={canDelete}

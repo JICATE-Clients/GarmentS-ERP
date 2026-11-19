@@ -1,5 +1,6 @@
 import { can, requirePermission, requireUser } from "@/lib/auth/server";
 import { loadAccessControl } from "@/lib/permissions/service";
+import { packBlocks } from "@/lib/permissions/block-pack";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/ui/page-header";
 import UsersClient from "./users-client";
@@ -216,7 +217,9 @@ export default async function UsersPage({
         roles={roles}
         meId={me.id}
         access={{
-          users: access.users,
+          // Blocks travel packed (block-pack.ts): 1.2 MB as objects, the bulk of the page.
+          users: access.users.map((u) => ({ ...u, blocks: [] })),
+          blocks: packBlocks(access.users),
           locations: access.locations,
           offered: access.offered,
           roleTrees: Object.fromEntries(access.roles.map((r) => [r.id, r.tree])),
