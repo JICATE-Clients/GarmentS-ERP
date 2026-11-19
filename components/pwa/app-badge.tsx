@@ -66,7 +66,7 @@ function loadIcon(): Promise<HTMLImageElement> {
 }
 
 /** The Raagam icon with the red count on its top-right corner, as a data URL. */
-async function badgedIcon(n: number): Promise<string> {
+async function badgedIcon(n: number, ring: "white" | "cut" = "white"): Promise<string> {
   const img = await loadIcon();
   const size = 64;
   const c = document.createElement("canvas");
@@ -91,11 +91,14 @@ async function badgedIcon(n: number): Promise<string> {
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
   };
-  // The white ring keeps it clean against the icon and any tab colour.
+  // The white ring keeps it clean against the icon and any tab colour. On the
+  // taskbar ("cut") the ring is a gap instead, so the bar's own colour shows.
   pill();
-  ctx.lineWidth = 6;
+  ctx.lineWidth = ring === "cut" ? 4 : 6;
   ctx.strokeStyle = "#ffffff";
+  if (ring === "cut") ctx.globalCompositeOperation = "destination-out";
   ctx.stroke();
+  ctx.globalCompositeOperation = "source-over";
   pill();
   ctx.fillStyle = "#e5242b";
   ctx.fill();
@@ -128,7 +131,16 @@ async function applyTabIcon(n: number) {
 // ── The Windows desktop app (desktop/, user 2026-11-19) ─────────────────────
 // Inside the Electron shell the taskbar count is a picture WE draw: a red
 // circle, white text. The shell only places it (Windows: bottom-right).
-type DesktopBridge = { setBadge: (count: number, png: string | null) => void };
+//
+// ON TOP OF THE ICON (user 2026-11-19, screenshot of the tab icon: "notification
+// like this, on top of the app"). Windows only ever puts an overlay bottom-right,
+// so a shell that offers `setIcon` gets the WHOLE taskbar icon redrawn instead —
+// the Raagam icon with the red count on its top-right corner, the tab icon's own
+// picture. A shell built before that still gets the bottom-right circle.
+type DesktopBridge = {
+  setBadge: (count: number, png: string | null) => void;
+  setIcon?: (count: number, png: string | null) => void;
+};
 
 function redCircle(n: number): string | null {
   const size = 32;
@@ -153,14 +165,23 @@ function redCircle(n: number): string | null {
   return c.toDataURL("image/png");
 }
 
-function applyDesktop(n: number) {
+/** True when the desktop shell took the count, so nothing else may draw one. */
+function applyDesktop(n: number): boolean {
   const bridge = (window as Window & { raagamDesktop?: DesktopBridge }).raagamDesktop;
-  if (!bridge) return;
+  if (!bridge) return false;
   try {
-    bridge.setBadge(n, n > 0 ? redCircle(n) : null);
+    if (!bridge.setIcon) bridge.setBadge(n, n > 0 ? redCircle(n) : null);
+    else if (n <= 0) bridge.setIcon(0, null);
+    else
+      void badgedIcon(n, "cut")
+        .then((png) => {
+          if (n === unread) bridge.setIcon?.(n, png); // else a newer count is drawing
+        })
+        .catch(() => bridge.setBadge(n, redCircle(n)));
   } catch {
     // The shell went away; nothing to show it on.
   }
+  return true;
 }
 
 export function AppBadge({ userId }: { userId: string }) {
@@ -171,7 +192,12 @@ export function AppBadge({ userId }: { userId: string }) {
     const apply = (n: number) => {
       setUnread(n);
       void applyTabIcon(n);
-      applyDesktop(n);
+      // THE DESKTOP APP'S COUNT WAS BLACK (user 2026-11-19, screenshot: "not
+      // black clr please update in red"). Electron answers the Badging API too,
+      // and on Windows it draws its OWN dark circle into the same overlay slot —
+      // so the call below replaced the red picture a moment after it was set.
+      // In the shell the red circle is the only badge; never call both.
+      if (applyDesktop(n)) return;
       const nav = navigator as Navigator & {
         setAppBadge?: (n?: number) => Promise<void>;
         clearAppBadge?: () => Promise<void>;

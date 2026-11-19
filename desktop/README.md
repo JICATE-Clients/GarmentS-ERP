@@ -2,8 +2,9 @@
 
 Opens the live Raagam site in its own window so the **taskbar icon shows the
 unread Pulse count as a red circle with white text** (a browser-installed app
-can only show Chrome's dark circle). Windows places every taskbar count at the
-icon's **bottom-right**; that position cannot be changed by any app.
+can only show Chrome's dark circle). The count sits on the icon's **top-right**:
+Windows only puts an overlay at the bottom-right, so the app redraws its whole
+taskbar icon with the count on it instead.
 
 ## Set the site address (once)
 
