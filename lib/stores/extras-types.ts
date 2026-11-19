@@ -73,6 +73,8 @@ export interface VendorReturn {
   notes: string | null;
   /** A REJECTION DC raised by a posted GRN (0780) — its lines are that GRN's rejections. */
   grn_id: string | null;
+  /** 0882: a Rejection / Replacement DC raised by a knitting Fabric Receipt's QC (fabric back to the knitter). */
+  knitting_grn_id?: string | null;
   /** 0781: Rejection (goes back, debited) or Replacement (the vendor resends). */
   dc_kind?: "rejection" | "replacement" | null;
   master_vendor_id: string | null;

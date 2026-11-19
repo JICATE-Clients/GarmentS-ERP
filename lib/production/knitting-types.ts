@@ -1,3 +1,5 @@
+import type { KnitGrnFabricInput } from "./knitting-qc-types";
+
 /**
  * KNITTING HUB — shared types and the one formula (doc/process/knitting-plan.md, DB 0825).
  *
@@ -145,6 +147,8 @@ export type KnitFabric = {
   loop_length: number | null;
   loop_length_ref: number | null;
   gauge_id: string | null;
+  /** The gauge's name ("24 GG") — read-only display, e.g. the Fabric GRN's line (2026-11-19). */
+  gauge_name?: string | null;
   ply: string | null;
   programmed_kg: number;
   roll_weight_kg: number | null;
@@ -325,10 +329,29 @@ export type KnittingOrderListRow = {
   /** FILTER FACETS (2026-11-14, the Orders drawer): every RE on the order, its buyers, By Vendor. */
   re_numbers: string[];
   buyer_names: string[];
+  /** One per RE on the order: its buyer (the garment order's customer) and the fabric categories
+   *  of its lines — the "RE No · Buyer · Fabric Category" label (client 2026-11-19). */
+  re_details: { re_no: string; buyer: string | null; categories: string[] }[];
   is_by_vendor: boolean;
+  /**
+   * FABRIC GRN FACETS (client 2026-11-19). What the order is knitted FOR, read off its links:
+   * an RE (header or any fabric line's sales_order_id) is "re"; process_orders.iwo_id is "iwo",
+   * or "sample" when that IWO is a sample one (internal_work_orders.is_sample — the SIW series
+   * raised from Sample grouping). An order may carry more than one; none means plain stock knitting.
+   */
+  order_types: KnitOrderType[];
+  /** Bulk = knitted for an RE, Sample = for a sample IWO, General = anything else. */
+  group_type: KnitGroupType;
+  /** The IWO / SIW number, when the order is knitted for one. */
+  iwo_code: string | null;
   created_at: string;
   created_by: string | null;
 };
+
+export type KnitOrderType = "re" | "iwo" | "sample";
+export const KNIT_ORDER_TYPE_LABELS: Record<KnitOrderType, string> = { re: "RE", iwo: "IWO", sample: "Sample (SIW)" };
+export type KnitGroupType = "bulk" | "sample" | "general";
+export const KNIT_GROUP_TYPE_LABELS: Record<KnitGroupType, string> = { bulk: "Bulk", sample: "Sample", general: "General" };
 
 export type KnitOption = { id: string; name: string; inactive?: boolean };
 
@@ -385,8 +408,9 @@ export type KnitReceiptInput = {
  * order's lines post as its own receipt under the GRN; `close` closes every order on it.
  */
 export type KnitGrnInput = {
-  header: { receipt_date: string; vendor_id: string; vendor_dc_no: string; vendor_dc_date: string; vehicle_no: string | null; category_id: string | null };
-  orders: { order_id: string; fabrics: KnitReceiptInput["fabrics"] }[];
+  header: { receipt_date: string; vendor_id: string; vendor_dc_no: string; vendor_dc_date: string; vehicle_no: string | null; category_id: string | null; notes: string | null };
+  /** Each fabric in 0882's shape — QC status, Rejection / Replacement, bin split (knitting-qc-types.ts). */
+  orders: { order_id: string; fabrics: KnitGrnFabricInput[] }[];
   close: boolean;
   reason: string;
 };

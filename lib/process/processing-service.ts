@@ -243,7 +243,7 @@ export async function getProcessingStock(reIds: string[], itemIds: string[], sta
   const [bRes, stRes, binRes] = await Promise.all([
     s
       .from("fabric_stage_balances")
-      .select("store_id, bin_id, item_id, lot_no, garment_order_id, fabric_stage_id, qty, first_in")
+      .select("store_id, bin_id, item_id, lot_no, garment_order_id, fabric_stage_id, qty, first_in, finishing_dia, knitting_dia")
       .in("garment_order_id", [...reOf.keys()])
       .in("item_id", itemIds)
       .gt("qty", 0),
@@ -254,7 +254,18 @@ export async function getProcessingStock(reIds: string[], itemIds: string[], sta
   const stores = new Map(((stRes.data ?? []) as { id: string; name: string; store_type: string }[]).map((x) => [x.id, x]));
   const bins = new Map(((binRes.data ?? []) as { id: string; code: string }[]).map((x) => [x.id, x.code]));
   const allowed = new Set(stageIds);
-  type B = { store_id: string; bin_id: string | null; item_id: string; lot_no: string | null; garment_order_id: string; fabric_stage_id: string | null; qty: number | string; first_in: string | null };
+  type B = {
+    store_id: string;
+    bin_id: string | null;
+    item_id: string;
+    lot_no: string | null;
+    garment_order_id: string;
+    fabric_stage_id: string | null;
+    qty: number | string;
+    first_in: string | null;
+    finishing_dia: string | null;
+    knitting_dia: string | null;
+  };
   return ((bRes.data ?? []) as B[])
     .filter((b) => {
       const st = stores.get(b.store_id);
@@ -272,6 +283,8 @@ export async function getProcessingStock(reIds: string[], itemIds: string[], sta
       stage_id: b.fabric_stage_id,
       qty: r3(num(b.qty)),
       first_in: b.first_in,
+      finishing_dia: b.finishing_dia ?? null,
+      knitting_dia: b.knitting_dia ?? null,
     }))
     .sort((a, b) => ((a.first_in ?? "9999") < (b.first_in ?? "9999") ? -1 : (a.first_in ?? "9999") > (b.first_in ?? "9999") ? 1 : b.qty - a.qty));
 }

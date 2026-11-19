@@ -246,7 +246,7 @@ export async function saveProcessingDelivery(
   const lineId = new Map(((saved ?? []) as { id: string; sort_order: number }[]).map((x) => [x.sort_order, x.id]));
   const dc = await dispatchFromStock(
     orderId,
-    lines.map((l, i) => ({ id: lineId.get(i)!, re_id: l.re_id, item_id: l.item_id, description: l.description.toUpperCase(), kg: l.dispatch_kg })),
+    lines.map((l, i) => ({ id: lineId.get(i)!, re_id: l.re_id, item_id: l.item_id, description: l.description.toUpperCase(), kg: l.dispatch_kg, dia: l.target_dia })),
     stock,
     { dc_date: input.dc_date, expected_return_date: input.expected_return_date, vehicle_no: input.vehicle_no },
   );
@@ -262,19 +262,44 @@ export async function saveProcessingDelivery(
  */
 async function dispatchFromStock(
   orderId: string,
-  lines: { id: string; re_id: string; item_id: string; description: string; kg: number }[],
+  lines: { id: string; re_id: string; item_id: string; description: string; kg: number; dia: string | null }[],
   stock: ProcessingStock[],
   head: { dc_date: string; expected_return_date: string | null; vehicle_no: string | null },
 ): Promise<{ ok: true; id: string } | Fail> {
   const pool = stock.map((b) => ({ ...b, left: b.qty }));
-  const dcLines: { process_order_line_id: string; item_id: string; description: string; sent_qty: number; from_store_id: string; bin_id: string | null; lot_no: string | null }[] = [];
+  const dcLines: {
+    process_order_line_id: string;
+    item_id: string;
+    description: string;
+    sent_qty: number;
+    from_store_id: string;
+    bin_id: string | null;
+    lot_no: string | null;
+    finishing_dia: string | null;
+    knitting_dia: string | null;
+  }[] = [];
   for (const l of lines) {
     let want = r3(l.kg);
-    for (const b of pool) {
+    /* 0890 — STOCK BY DIA. Each DC line carries the dia of the stock piece it draws, so that dia's
+       balance nets out. The line's dia (the plan's, shown as Target Dia) is drawn FIRST; other dias
+       and undiaed stock follow in FIFO order, exactly as before, so a line is never refused for it. */
+    const dia = l.dia?.trim().toUpperCase() || null;
+    const order = dia ? [...pool.filter((b) => b.finishing_dia === dia), ...pool.filter((b) => b.finishing_dia !== dia)] : pool;
+    for (const b of order) {
       if (want <= 0.0005) break;
       if (b.re_id !== l.re_id || b.item_id !== l.item_id || b.left <= 0.0005) continue;
       const take = r3(Math.min(b.left, want));
-      dcLines.push({ process_order_line_id: l.id, item_id: l.item_id, description: l.description, sent_qty: take, from_store_id: b.store_id, bin_id: b.bin_id, lot_no: b.lot_no });
+      dcLines.push({
+        process_order_line_id: l.id,
+        item_id: l.item_id,
+        description: l.description,
+        sent_qty: take,
+        from_store_id: b.store_id,
+        bin_id: b.bin_id,
+        lot_no: b.lot_no,
+        finishing_dia: b.finishing_dia,
+        knitting_dia: b.knitting_dia,
+      });
       b.left = r3(b.left - take);
       want = r3(want - take);
     }
@@ -306,14 +331,14 @@ export async function deliverProcessingOrder(
   const s = await createClient();
   const { data, error } = await s
     .from("process_orders")
-    .select("id, code, status, process_id, sales_order_id, expected_date, chain:process_order_chain_steps(sno, process_id), lines:process_order_lines(id, item_id, description, sent_qty, sales_order_id, sort_order)")
+    .select("id, code, status, process_id, sales_order_id, expected_date, chain:process_order_chain_steps(sno, process_id), lines:process_order_lines(id, item_id, description, sent_qty, sales_order_id, sort_order, target_dia)")
     .eq("id", orderId)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
   type O = {
     id: string; code: string | null; status: string; process_id: string | null; sales_order_id: string | null; expected_date: string | null;
     chain: { sno: number; process_id: string }[] | null;
-    lines: { id: string; item_id: string | null; description: string | null; sent_qty: number | string; sales_order_id: string | null; sort_order: number }[] | null;
+    lines: { id: string; item_id: string | null; description: string | null; sent_qty: number | string; sales_order_id: string | null; sort_order: number; target_dia: string | null }[] | null;
   };
   const o = data as unknown as O | null;
   if (!o || !o.process_id) return { ok: false, error: "That is not a processing delivery" };
@@ -341,7 +366,7 @@ export async function deliverProcessingOrder(
   const lines = (o.lines ?? [])
     .filter((l) => l.item_id && Number(l.sent_qty) > 0)
     .sort((a, b) => a.sort_order - b.sort_order)
-    .map((l) => ({ id: l.id, re_id: (l.sales_order_id ?? o.sales_order_id)!, item_id: l.item_id!, description: (l.description ?? "").toUpperCase(), kg: Number(l.sent_qty) }));
+    .map((l) => ({ id: l.id, re_id: (l.sales_order_id ?? o.sales_order_id)!, item_id: l.item_id!, description: (l.description ?? "").toUpperCase(), kg: Number(l.sent_qty), dia: l.target_dia }));
   if (lines.some((l) => !l.re_id)) return { ok: false, error: "A line names no RE — its stock cannot be found" };
   const stock = await getProcessingStock([...new Set(lines.map((l) => l.re_id))], [...new Set(lines.map((l) => l.item_id))], first?.input_stage_ids ?? []);
   const dc = await dispatchFromStock(orderId, lines, stock, { dc_date: dcDate, expected_return_date: o.expected_date, vehicle_no: vehicleNo?.trim() ? vehicleNo.trim().toUpperCase() : null });

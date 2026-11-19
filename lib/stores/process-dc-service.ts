@@ -130,13 +130,23 @@ export async function listBinStock(opts: { withAge?: boolean } = {}): Promise<Bi
     const was = oldest.get(k);
     if (!was || l.first_in_date < was) oldest.set(k, l.first_in_date);
   }
-  return ((res.data ?? []) as { store_id: string; bin_id: string | null; item_id: string; quantity: number }[]).map((b) => ({
-    store_id: b.store_id,
-    bin_id: b.bin_id,
-    item_id: b.item_id,
-    qty: Number(b.quantity) || 0,
-    ...(opts.withAge ? { first_in: oldest.get(key(b)) ?? null } : {}),
-  }));
+  // 0890: the view now splits a bin's item by fabric dia — summed back to one row per store · bin ·
+  // item here, because every caller (the bin picker, "in this bin") means the bin's total.
+  const byBin = new Map<string, BinStockOption>();
+  for (const b of (res.data ?? []) as { store_id: string; bin_id: string | null; item_id: string; quantity: number }[]) {
+    const k = key(b);
+    const cur = byBin.get(k);
+    if (cur) cur.qty += Number(b.quantity) || 0;
+    else
+      byBin.set(k, {
+        store_id: b.store_id,
+        bin_id: b.bin_id,
+        item_id: b.item_id,
+        qty: Number(b.quantity) || 0,
+        ...(opts.withAge ? { first_in: oldest.get(k) ?? null } : {}),
+      });
+  }
+  return [...byBin.values()];
 }
 
 /** One lot on hand in a store of this unit (`stock_lot_balances`, 0790) — the DC's lot pick. */
@@ -148,6 +158,9 @@ export type LotStockOption = {
   lot_no: string;
   qty: number;
   first_in_date: string | null;
+  /** 0890: a knitted fabric's dia — one option per lot · dia; null on both = not dia-tracked. */
+  finishing_dia: string | null;
+  knitting_dia: string | null;
 };
 
 export type OpenProcessOrder = {
@@ -190,6 +203,9 @@ export type ProcessDcLine = {
   from_store: string | null;
   bin_id: string | null;
   lot_no: string | null;
+  /** 0890: the dia this line sends (knitted fabric); null on both = not dia-tracked / any. */
+  finishing_dia: string | null;
+  knitting_dia: string | null;
   process_order_line_id: string | null;
   rate: number | null;
   hsn: string | null;
@@ -332,13 +348,22 @@ export async function listLotStock(): Promise<LotStockOption[]> {
   if (!location) return [];
   const { data, error } = await s
     .from("stock_lot_balances")
-    .select("store_id, bin_id, item_id, lot_no, quantity, first_in_date")
+    .select("store_id, bin_id, item_id, lot_no, quantity, first_in_date, finishing_dia, knitting_dia")
     .eq("location_id", location.id)
     .not("lot_no", "is", null)
     .gt("quantity", 0)
     .order("first_in_date", { ascending: true });
   if (error) throw new Error(`Lot stock: ${error.message}`);
-  const rows = (data ?? []) as { store_id: string; bin_id: string | null; item_id: string; lot_no: string; quantity: number; first_in_date: string | null }[];
+  const rows = (data ?? []) as {
+    store_id: string;
+    bin_id: string | null;
+    item_id: string;
+    lot_no: string;
+    quantity: number;
+    first_in_date: string | null;
+    finishing_dia: string | null;
+    knitting_dia: string | null;
+  }[];
   const binIds = [...new Set(rows.map((r) => r.bin_id).filter((x): x is string => !!x))];
   const bins = binIds.length ? ((await s.from("bins").select("id, bin_code").in("id", binIds)).data ?? []) : [];
   const binCode = new Map((bins as { id: string; bin_code: string }[]).map((b) => [b.id, b.bin_code]));
@@ -350,6 +375,8 @@ export async function listLotStock(): Promise<LotStockOption[]> {
     lot_no: r.lot_no,
     qty: Number(r.quantity) || 0,
     first_in_date: r.first_in_date,
+    finishing_dia: r.finishing_dia ?? null,
+    knitting_dia: r.knitting_dia ?? null,
   }));
 }
 
@@ -406,7 +433,7 @@ export async function getProcessDc(id: string): Promise<ProcessDc | null> {
     s.from("delivery_challans").select("*").eq("id", id).eq("dc_kind", "process").maybeSingle(),
     s
       .from("dc_line_items")
-      .select("id, item_id, description, sent_qty, returned_qty, from_store_id, bin_id, lot_no, process_order_line_id, rate, bags")
+      .select("id, item_id, description, sent_qty, returned_qty, from_store_id, bin_id, lot_no, finishing_dia, knitting_dia, process_order_line_id, rate, bags")
       .eq("delivery_challan_id", id)
       .order("sort_order"),
   ]);
@@ -423,6 +450,8 @@ export async function getProcessDc(id: string): Promise<ProcessDc | null> {
     from_store_id: string | null;
     bin_id: string | null;
     lot_no: string | null;
+    finishing_dia: string | null;
+    knitting_dia: string | null;
     process_order_line_id: string | null;
     rate: number | null;
     bags: number | null;

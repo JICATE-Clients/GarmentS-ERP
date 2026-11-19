@@ -62,8 +62,6 @@ type YarnRow = {
   cap_saved: string;
   /** Sent on Process DCs so far (saved orders only). */
   dispatched_kg: number;
-  /** Came back from the knitter — returned, or moved onto another KO (0833). Owed again while open (user 2026-11-14). */
-  back_kg: number;
   /** BY VENDOR (0857, user 2026-11-17): the knitter supplies THIS yarn from their own stock (the 5 %
    *  Lycra of a 95/5 blend) — no DC Cap, no Send Qty, nothing drawn when the fabric comes back. */
   by_vendor: boolean;
@@ -120,8 +118,67 @@ const sliceOf = (pick: string) => (pick.includes("#") ? pick.slice(pick.indexOf(
 /** Nothing the operator chose — the blank end row. */
 const isBlank = (r: FabricRow) => !r.source_key && !r.programmed.trim();
 
+/** ONE YARN LINE PER FABRIC (0895): the finishing dias of one RE · fabric · width form share their
+ *  yarn — one DC line per yarn, its Send Qty, DC Cap and store typed once, on the group's first block. */
+const groupKeyOf = (r: Pick<FabricRow, "sales_order_id" | "fabric_item_id" | "width_form">) => `${r.sales_order_id}|${r.fabric_item_id}|${r.width_form ?? ""}`;
+
+/**
+ * The group's DC Cap lives on its FIRST block's yarn row (0895). The database keeps it per dia row
+ * (the save spreads it pro rata), so a saved order's caps are added back up here: any typed row
+ * makes the line's cap the rows' caps summed, each untyped row counting its calculated cap.
+ */
+function foldGroupCaps(rows: FabricRow[]): FabricRow[] {
+  const groups = new Map<string, FabricRow[]>();
+  for (const r of rows) groups.set(groupKeyOf(r), [...(groups.get(groupKeyOf(r)) ?? []), r]);
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    const [lead, ...rest] = members;
+    lead.yarns = lead.yarns.map((ly) => {
+      const pairs = members.flatMap((m) => m.yarns.filter((x) => x.yarn_item_id === ly.yarn_item_id).map((x) => ({ m, x })));
+      if (!pairs.some((p) => p.x.cap !== "")) return ly;
+      const total = pairs.reduce(
+        (t, { m, x }) => t + (n(x.cap) ?? yarnRequirement(n(m.programmed) ?? 0, x.blend_pct ?? 0, n(x.allowance) ?? 0, n(x.bag_weight)).cap),
+        0,
+      );
+      const v = String(Math.round(total * 1000) / 1000);
+      return { ...ly, cap: v, cap_saved: v };
+    });
+    for (const m of rest) m.yarns = m.yarns.map((x) => ({ ...x, cap: "", cap_saved: "" }));
+  }
+  return rows;
+}
+
+/** The picked blocks of `r`'s group, in screen order — the first is where its yarn is typed (0895). */
+function membersOf(rows: FabricRow[], r: FabricRow): FabricRow[] {
+  if (!r.source_key) return [r];
+  const k = groupKeyOf(r);
+  const g = rows.filter((x) => x.source_key && !isBlank(x) && groupKeyOf(x) === k);
+  return g.length ? g : [r];
+}
+
+/**
+ * One yarn of a group (0895): its requirement summed over every dia, whole bags over that sum —
+ * exactly the cap `knitting_share_yarn_lines` gives the shared order line — and what has gone on
+ * the line (the service reports a shared line's sent kg on one row only, so the sum is the line's).
+ */
+function groupYarn(members: FabricRow[], y: YarnRow) {
+  const bag = n(y.bag_weight);
+  let need = 0;
+  let sent = 0;
+  for (const m of members) {
+    for (const x of m.yarns) {
+      if (x.yarn_item_id !== y.yarn_item_id) continue;
+      need += yarnRequirement(n(m.programmed) ?? 0, x.blend_pct ?? 0, n(x.allowance) ?? 0, bag).required;
+      sent += x.dispatched_kg;
+    }
+  }
+  const base = yarnRequirement(Math.round(need * 1000) / 1000, 100, 0, bag);
+  const typed = n(y.cap);
+  return { ...base, calc: base.cap, cap: typed != null && typed > 0 ? typed : base.cap, sent: Math.round(sent * 1000) / 1000 };
+}
+
 function rowsFromDoc(doc: KnittingOrder): FabricRow[] {
-  return doc.fabrics.map((f) => ({
+  const out: FabricRow[] = doc.fabrics.map((f) => ({
     key: f.id,
     source_key: f.source_key ? pickKey(f.sales_order_id ?? doc.sales_order_id, f.source_key) : `saved:${f.id}`,
     sales_order_id: f.sales_order_id ?? doc.sales_order_id ?? "",
@@ -153,13 +210,13 @@ function rowsFromDoc(doc: KnittingOrder): FabricRow[] {
       cap: str(y.dc_cap_override_kg),
       cap_saved: str(y.dc_cap_override_kg),
       dispatched_kg: y.dispatched_kg,
-      back_kg: (y.returned_kg ?? 0) + (y.transferred_kg ?? 0),
       by_vendor: y.by_vendor,
       store_id: "",
       bin_id: "",
       send: "",
     })),
   }));
+  return foldGroupCaps(out);
 }
 
 /**
@@ -189,6 +246,19 @@ function shipBand(ship: string | null, today: string): OrderByBand {
   if (!ship) return "nodate";
   const d = dayNo(ship) - dayNo(today);
   return d < 0 ? "late" : d <= 7 ? "week" : d <= 14 ? "fortnight" : "later";
+}
+
+/**
+ * A new KO's Delivery Date for the REs picked: the earliest ship date among them that is not
+ * already past (a knitting delivery cannot be due yesterday), else today.
+ */
+function reDeliveryDate(orders: KnitOrderOption[], reIds: string[], today: string): string {
+  const dates = orders
+    .filter((o) => reIds.includes(o.id))
+    .map((o) => o.ship_date)
+    .filter((d): d is string => !!d && d >= today)
+    .sort();
+  return dates[0] ?? today;
 }
 
 /** The values an RE holds for one pill — a list, since an RE has several fabric categories. */
@@ -275,17 +345,21 @@ export function KnittingEditor({
     !(doc?.is_by_vendor ?? false) && doc?.rate_approval !== "pending" && doc?.rate_approval !== "rejected";
   /**
    * CANCEL (Session 4, 0844) — also with yarn out: the SQL undoes each sent DC, yarn back to its
-   * bin. Not once anything has come back (a receipt), and not past a moved-at-knitter DC, which
-   * cannot be undone — both are refused by `knitting_order_cancel` too; hiding is the courtesy.
+   * bin. PARTLY RECEIVED TOO since 0884 (D3, client 2026-11-19): once anything has come back the
+   * order is cancelled as it stands — fabric kept, sent DCs left as history — and the database
+   * refuses while yarn is still at the knitter ("post a Yarn Return first"); that sentence is the
+   * message, so the button stays offered. A moved-at-knitter DC cannot be undone, so with nothing
+   * back (the undo path) it still hides the button.
    */
+  const anythingBack =
+    !!doc && (doc.receipts.length > 0 || doc.fabrics.some((f) => f.yarns.some((y) => y.transferred_kg > 0.0005)));
   const cancellable =
     canEdit &&
     !!doc &&
     ["draft", "issued", "in_process", "partially_received"].includes(doc.status) &&
     !doc.close_pending &&
-    doc.receipts.length === 0 &&
-    !doc.dcs.some((d) => d.status === "issued" && d.moved_from);
-  const yarnOutKg = doc ? doc.dcs.filter((d) => d.status === "issued").reduce((t, d) => t + d.kg, 0) : 0;
+    (anythingBack || !doc.dcs.some((d) => d.status === "issued" && d.moved_from));
+  const yarnOutKg = doc && !anythingBack ? doc.dcs.filter((d) => d.status === "issued").reduce((t, d) => t + d.kg, 0) : 0;
   /** Send FROM a holding store, never Processing (the knitter's side) or Transit. */
   const sendStores = stores.filter((x) => x.store_type !== "processing" && x.store_type !== "transit");
 
@@ -316,7 +390,12 @@ export function KnittingEditor({
   /** The Buyer pill (screen-only, never saved): narrows the Orders pill as on Raise PO. */
   const [pillFilters, setPillFilters] = useState<KoFilters>(NO_KO_FILTERS);
   const [orderDate, setOrderDate] = useState(doc?.order_date ?? today);
-  const [expectedDate, setExpectedDate] = useState(doc?.expected_date ?? "");
+  /* DELIVERY DATE STARTS FILLED (client 2026-11-19): a new KO opens on today (the business
+     day, `today` from lib/calendar — never a UTC slice), and picking an RE moves it to that RE's
+     ship date until the operator types one. A stored KO keeps its own date. */
+  const [expectedDate, setExpectedDate] = useState(() => doc?.expected_date ?? (doc ? "" : reDeliveryDate(orders, initialReIds, today)));
+  /** The operator typed a Delivery Date — an RE pick never overwrites it. An existing KO counts. */
+  const [expectedTouched, setExpectedTouched] = useState(!!doc);
   const [allowedLoss, setAllowedLoss] = useState(str(doc?.allowed_loss_pct));
   /* GST % on the knitting charge (0845) — ONE field, on the header (user 2026-11-17, screenshot 4221):
      each fabric line's Net Rate = its Basic Rate × (1 + this GST %), and the Net Rate meets the budget. */
@@ -357,8 +436,11 @@ export function KnittingEditor({
           ...f,
           yarns: f.yarns.map((y) => {
             if (y.by_vendor) return y;
-            const cap = n(y.cap) ?? yarnRequirement(n(f.programmed) ?? 0, y.blend_pct ?? 0, n(y.allowance) ?? 0, n(y.bag_weight)).cap;
-            const left = Math.max(0, Math.round((cap - y.dispatched_kg + y.back_kg) * 1000) / 1000);
+            // 0895: a fabric's dias send as one — only the group's first block carries a Send Qty.
+            const members = membersOf(r0, f);
+            if (members[0].key !== f.key) return y;
+            const g = groupYarn(members, y);
+            const left = Math.max(0, Math.round((g.cap - g.sent) * 1000) / 1000);
             const have = stockLeft.get(y.yarn_item_id) ?? 0;
             const kg = Math.round(Math.min(left, have) * 1000) / 1000;
             if (kg <= 0) return y;
@@ -400,9 +482,21 @@ export function KnittingEditor({
     setAllowedLoss(v);
     setRows((rs) => rs.map((r) => ({ ...r, yarns: r.yarns.map((y) => (y.allowance_typed ? y : { ...y, allowance: v })) })));
   }
+  /** 0895: a yarn's group-wide fields (Allow %, By Vendor) are typed once and written into the same
+   *  yarn on every dia of the fabric — one shared DC line cannot hold two different answers. */
+  function setGroupYarn(f: FabricRow, yarnItemId: string, patch: Partial<YarnRow>) {
+    const k = groupKeyOf(f);
+    setRows((rs) =>
+      rs.map((r) =>
+        r.key === f.key || (f.source_key && r.source_key && groupKeyOf(r) === k)
+          ? { ...r, yarns: r.yarns.map((y) => (y.yarn_item_id === yarnItemId ? { ...y, ...patch } : y)) }
+          : r,
+      ),
+    );
+  }
   /** A row's own Allow %; typing the header's value back makes it follow the header again. */
-  function setAllowance(rowKey: string, yarnKey: string, v: string) {
-    setYarn(rowKey, yarnKey, { allowance: v, allowance_typed: v.trim() !== allowedLoss.trim() });
+  function setAllowance(f: FabricRow, yarnItemId: string, v: string) {
+    setGroupYarn(f, yarnItemId, { allowance: v, allowance_typed: v.trim() !== allowedLoss.trim() });
   }
 
   /* ONE BAG WEIGHT PER YARN (plan step 3, 2026-11-12): a bag of a yarn weighs the same whichever
@@ -437,6 +531,7 @@ export function KnittingEditor({
     const added = next.filter((id) => !reIds.includes(id));
     const removed = new Set(reIds.filter((id) => !next.includes(id)));
     setReIds(next);
+    if (!expectedTouched) setExpectedDate(reDeliveryDate(orders, next, today));
     // A removed RE takes its fabrics with it; the other REs' fabrics stay.
     setRows((rs) => seedBlocks(removed.size ? rs.filter((r) => !removed.has(r.sales_order_id)) : rs, next));
     if (removed.size) setCandidates((cs) => cs.filter((c) => !removed.has(c.sales_order_id)));
@@ -462,12 +557,11 @@ export function KnittingEditor({
     });
   }
 
-  function pickFabric(rowKey: string, sourceKey: string) {
-    const c = candByKey.get(sourceKey);
-    if (!c) return setRow(rowKey, { source_key: "" });
+  /** The row a picked BOM slice fills in — one fabric at one finishing dia. */
+  function fromCandidate(rowKey: string, c: (typeof candidates)[number]): Partial<FabricRow> {
     // PARTIAL ALLOCATION (0847): the balance is net of PLACED orders only (spec "Available Balance").
     const balance = Math.max(0, Math.round((c.bom_kg - c.placed_kg) * 1000) / 1000);
-    setRow(rowKey, {
+    return {
       picking: false,
       source_key: pickKey(c.sales_order_id, c.key),
       sales_order_id: c.sales_order_id,
@@ -501,12 +595,42 @@ export function KnittingEditor({
         cap: "",
         cap_saved: "",
         dispatched_kg: 0,
-        back_kg: 0,
         by_vendor: false,
         store_id: "",
         bin_id: "",
         send: "",
       })),
+    };
+  }
+
+  /* EVERY FINISHING DIA IS ITS OWN ROW (client 2026-11-19, multi-dia cross-check): picking one dia
+     of a fabric brings in every other open dia of the same RE · fabric · width form, each with its
+     own BOM balance and a blank Knitting Dia that holds the cursor until typed. Before this a
+     second dia was found only by picking it by hand, and a missed one surfaced later in To Program.
+     A dia already on the order, fully placed or short-closed is not added; a row can still be
+     removed if this KO is not knitting it. */
+  function pickFabric(rowKey: string, sourceKey: string) {
+    const c = candByKey.get(sourceKey);
+    if (!c) return setRow(rowKey, { source_key: "" });
+    const held = new Set(rows.filter((r) => r.key !== rowKey && r.source_key).map((r) => r.source_key));
+    const siblings = candidates.filter(
+      (s) =>
+        s !== c &&
+        s.sales_order_id === c.sales_order_id &&
+        s.fabric_item_id === c.fabric_item_id &&
+        s.width_form === c.width_form &&
+        !s.short_closed &&
+        s.bom_kg - s.placed_kg > 0.0005 &&
+        !held.has(pickKey(s.sales_order_id, s.key)),
+    );
+    const extra = siblings.map((s) => {
+      const b = blankRow(s.sales_order_id);
+      return { ...b, ...fromCandidate(b.key, s) };
+    });
+    setRows((rs) => {
+      const out = rs.map((r) => (r.key === rowKey ? { ...r, ...fromCandidate(rowKey, c) } : r));
+      out.splice(out.findIndex((r) => r.key === rowKey) + 1, 0, ...extra);
+      return out;
     });
   }
 
@@ -537,12 +661,11 @@ export function KnittingEditor({
   const anyBad = typed.some((r) => !r.source_key || progBad(r) || knitDiaBad(r) || blendBad(r));
   const canSave = !readOnly && !!vendorId && reIds.length > 0 && typed.length > 0 && !anyBad;
 
-  /** `calc` is the calculated cap (whole bags); `cap` is what binds — the store's override, else calc (0837). */
-  const yarnCalc = (r: FabricRow, y: YarnRow) => {
-    const base = yarnRequirement(n(r.programmed) ?? 0, y.blend_pct ?? 0, n(y.allowance) ?? 0, n(y.bag_weight));
-    const typed = n(y.cap);
-    return { ...base, calc: base.cap, cap: typed != null && typed > 0 ? typed : base.cap };
-  };
+  /** `calc` is the calculated cap (whole bags); `cap` is what binds — the store's override, else calc (0837).
+   *  0895: for the WHOLE GROUP (every finishing dia of the fabric) — read on the group's first block. */
+  const yarnCalc = (r: FabricRow, y: YarnRow) => groupYarn(membersOf(typed, r), y);
+  /** The block that carries its group's yarn table (the first dia of the fabric on screen). */
+  const groupLead = (r: FabricRow) => membersOf(typed, r)[0];
 
   /** An issued order's DC Cap, committed on blur (0837): blank = back to the calculated cap. */
   function commitCap(f: FabricRow, y: YarnRow) {
@@ -592,7 +715,11 @@ export function KnittingEditor({
   /** All of this yarn this unit's bins hold — the bins themselves are picked at send (below). */
   const inStock = (y: YarnRow) => placesOf(y).reduce((t, p) => t + p.qty, 0);
   // Net of yarn that came back (returned / moved on) — it is owed again while the order is open.
-  const leftToSend = (f: FabricRow, y: YarnRow) => Math.max(0, Math.round((yarnCalc(f, y).cap - y.dispatched_kg + y.back_kg) * 1000) / 1000);
+  // 0884 (D1): yarn returned / moved off this KO is NOT owed again — the return shrinks the KO.
+  const leftToSend = (f: FabricRow, y: YarnRow) => {
+    const c = yarnCalc(f, y);
+    return Math.max(0, Math.round((c.cap - c.sent) * 1000) / 1000);
+  };
   /** The same yarn has a Send Qty on more than one fabric row — they share one stock. */
   const askedTwice = (y: YarnRow) =>
     typed.reduce((t, r) => t + r.yarns.filter((x) => x.yarn_item_id === y.yarn_item_id && (n(x.send) ?? 0) > 0).length, 0) > 1;
@@ -688,6 +815,28 @@ export function KnittingEditor({
     });
   }
 
+  /**
+   * 0895: the group's typed DC Cap (on its first block) is stored PER DIA ROW, spread pro rata by
+   * each dia's requirement — the last takes the rounding, so the rows add back to exactly the cap
+   * typed. `knitting_share_yarn_lines` sums them into the shared line's cap; `foldGroupCaps` sums
+   * them back when the order is opened again.
+   */
+  function capShare(r: FabricRow, y: YarnRow): number | null {
+    const members = membersOf(typed, r);
+    const leadY = members[0].yarns.find((x) => x.yarn_item_id === y.yarn_item_id);
+    const cap = leadY ? n(leadY.cap) : null;
+    if (cap == null || members.length === 1) return cap;
+    const need = members.map((m) => {
+      const x = m.yarns.find((v) => v.yarn_item_id === y.yarn_item_id);
+      return x ? yarnRequirement(n(m.programmed) ?? 0, x.blend_pct ?? 0, n(x.allowance) ?? 0, null).required : 0;
+    });
+    const total = need.reduce((t, v) => t + v, 0);
+    const shares = need.map((v) => (total > 0 ? Math.round((cap * v) / total * 1000) / 1000 : 0));
+    const i = members.findIndex((m) => m.key === r.key);
+    const share = i === members.length - 1 ? Math.round((cap - shares.slice(0, -1).reduce((t, v) => t + v, 0)) * 1000) / 1000 : shares[i];
+    return share > 0 ? share : null;
+  }
+
   function payload() {
     return {
         vendor_id: vendorId,
@@ -720,7 +869,7 @@ export function KnittingEditor({
             blend_pct: y.blend_pct ?? 0,
             allowance_pct: n(y.allowance) ?? 0,
             bag_weight_kg: n(y.bag_weight),
-            dc_cap_kg: y.by_vendor ? null : n(y.cap),
+            dc_cap_kg: y.by_vendor ? null : capShare(r, y),
             by_vendor: y.by_vendor,
           })),
         })),
@@ -875,9 +1024,18 @@ export function KnittingEditor({
     { value: "part", label: "Part programmed", count: countOf("progress", "part") },
   ];
   // A ticked RE stays listed whatever the pills say — a filter never takes a line off the KO.
+  /* RE NO · BUYER · FABRIC CATEGORY (client 2026-11-19): the three things an operator tells two
+     REs apart by, on one line. An RE with no number is the General Work order, said in words.
+     Typing searches the RE No ONLY (`searchOnly`), so "0029" never matches a buyer or a category and a
+     General Work entry, having no number, never answers a typed RE number. */
+  const catName = new Map(categories.map((c) => [c.id, c.name]));
   const orderOptions: FilterPillOption[] = orders
     .filter((o) => passes(o, null) || reIds.includes(o.id))
-    .map((o) => ({ value: o.id, label: o.order_number ?? "(no RE No)", sublabel: o.buyer_name ?? undefined }));
+    .map((o) => {
+      const cats = o.category_ids.map((id) => catName.get(id)).filter((x): x is string => !!x).sort();
+      const parts = [o.order_number ?? "General Work (No RE)", o.buyer_name, cats.join(", ")].filter((x): x is string => !!x);
+      return { value: o.id, label: parts.join(" · "), searchOnly: o.order_number ?? "" };
+    });
   const knitterOptions: ComboboxOption[] = knitters
     .filter((k) => !k.inactive || k.id === vendorId)
     .map((k) => ({ value: k.id, label: k.inactive ? `${k.name} (not a knitter)` : k.name }));
@@ -1043,7 +1201,15 @@ export function KnittingEditor({
               </>
             ) : null}
             <Field label="Delivery Date" w="code">
-              <Input type="date" value={expectedDate} readOnly={readOnly} onChange={(e) => setExpectedDate(e.target.value)} />
+              <Input
+                type="date"
+                value={expectedDate}
+                readOnly={readOnly}
+                onChange={(e) => {
+                  setExpectedDate(e.target.value);
+                  setExpectedTouched(true);
+                }}
+              />
             </Field>
             <Field label="Allowed Loss %" w="range" hint={readOnly ? undefined : "Fills every yarn row"}>
               <Input type="number" min="0" max="99" step="any" value={allowedLoss} readOnly={readOnly} onChange={(e) => changeAllowedLoss(e.target.value)} />
@@ -1263,11 +1429,15 @@ export function KnittingEditor({
                       if (y.by_vendor) return t; // the knitter's own: no bags, no DC Cap of ours
                       t.bags += c.bags ?? 0;
                       t.cap += c.cap;
-                      t.sent += y.dispatched_kg;
+                      t.sent += c.sent;
                       return t;
                     },
                     { kg: 0, bags: 0, cap: 0, sent: 0 },
                   );
+                  /* ONE YARN LINE PER FABRIC (0895): the yarn of every finishing dia is typed and sent
+                     on the group's FIRST block; the other dias point at it. */
+                  const members = membersOf(typed, f);
+                  const yarnHere = groupLead(f).key === f.key;
                   const SUM_TD = `${TD} bg-[var(--table-head-bg)]/30`;
                   return (
                     <Fragment key={f.key}>
@@ -1566,8 +1736,20 @@ export function KnittingEditor({
                           </div>
 
                           {/* ITS YARNS, STRAIGHT UNDER IT — blend from the fabric master; kg and bags derived.
-                              BY VENDOR (0845): the knitter's own yarn — nothing of ours to list or send. */}
+                              BY VENDOR (0845): the knitter's own yarn — nothing of ours to list or send.
+                              0895: ONE yarn table per fabric, under its first finishing dia, for every dia
+                              of the fabric together (client 2026-11-19); the other dias say where it is. */}
+                          {!yarnHere ? (
+                            <p className="border-t border-[var(--table-head-border)] px-3 py-2 text-xs text-muted-foreground">
+                              Yarn for this dia is sent with {groupLead(f).finished_dia ? `Fin Dia ${groupLead(f).finished_dia}` : "the first dia of this fabric"} above — one DC line per yarn for every dia of the fabric.
+                            </p>
+                          ) : (
                           <div className="overflow-x-auto" data-grid-style="sheet" data-grid-cells="flat">
+                            {members.length > 1 ? (
+                              <p className="px-3 pt-2 text-xs font-semibold text-muted-foreground">
+                                Yarn for all {members.length} finishing dias — {members.map((m) => m.finished_dia || "no dia").join(" · ")} — one DC line per yarn
+                              </p>
+                            ) : null}
                             {/* FITS ITS BLOCK (screenshot 4124): auto layout made the yarn row wider than the
                                 fabric row above it, so it scrolled sideways and Send Qty sat off screen.
                                 Fixed layout: the numbers get set widths, the yarn name takes the rest and
@@ -1635,8 +1817,8 @@ export function KnittingEditor({
                                       {/* BY VENDOR, PER YARN (0857): Yes = the knitter's own stock — no DC Cap, no Send Qty,
                                           nothing drawn on receipt. Yarn already sent from our store stays No (the save
                                           refuses the switch too). */}
-                                      <td className={TD} title={y.dispatched_kg > 0 && !y.by_vendor ? "Yarn has already gone from our store on this line" : undefined}>
-                                        {readOnly || (y.dispatched_kg > 0 && !y.by_vendor) ? (
+                                      <td className={TD} title={c.sent > 0 && !y.by_vendor ? "Yarn has already gone from our store on this line" : undefined}>
+                                        {readOnly || (c.sent > 0 && !y.by_vendor) ? (
                                           <span className={`${CELL} ${y.by_vendor ? "font-semibold text-primary" : ""}`}>{y.by_vendor ? "Yes" : "No"}</span>
                                         ) : (
                                           <Select
@@ -1644,7 +1826,7 @@ export function KnittingEditor({
                                             aria-label={`By Vendor, ${y.yarn_name}`}
                                             value={y.by_vendor ? "yes" : "no"}
                                             className={y.by_vendor ? "font-semibold text-primary" : undefined}
-                                            onChange={(e) => setYarn(f.key, y.key, { by_vendor: e.target.value === "yes", send: "", cap: "" })}
+                                            onChange={(e) => setGroupYarn(f, y.yarn_item_id, { by_vendor: e.target.value === "yes", send: "", cap: "" })}
                                           >
                                             <option value="no">No</option>
                                             <option value="yes">Yes</option>
@@ -1668,7 +1850,7 @@ export function KnittingEditor({
                                             title={y.allowance_typed ? "Typed for this row — the header's Allowed Loss % no longer changes it" : "Follows the header's Allowed Loss %"}
                                             className={`${NUM} ${y.allowance_typed ? "font-semibold text-warning" : ""}`}
                                             value={y.allowance}
-                                            onChange={(e) => setAllowance(f.key, y.key, e.target.value)}
+                                            onChange={(e) => setAllowance(f, y.yarn_item_id, e.target.value)}
                                           />
                                         )}
                                       </td>
@@ -1731,7 +1913,7 @@ export function KnittingEditor({
                                       </td>
                                       {issued ? (
                                         <td className={TD}>
-                                          <span className={CELLR}>{y.dispatched_kg ? fmtNumber(y.dispatched_kg) : "—"}</span>
+                                          <span className={CELLR}>{c.sent ? fmtNumber(c.sent) : "—"}</span>
                                         </td>
                                       ) : null}
                                       {sendable && y.by_vendor ? (
@@ -1798,6 +1980,7 @@ export function KnittingEditor({
                               </tbody>
                             </table>
                           </div>
+                          )}
                         </>
                       ) : null}
                     </section>
@@ -1907,10 +2090,12 @@ export function KnittingEditor({
         body={
           <div className="space-y-3">
             <p>
-              {yarnOutKg > 0
-                ? `${fmtNumber(yarnOutKg)} kg of yarn on ${doc?.dcs.filter((d) => d.status === "issued").length ?? 0} DC(s) goes back to the store bins it was sent from, and the DCs are cancelled.`
-                : "No yarn has gone out on it."}{" "}
-              Its fabric lines are freed for a new Knitting Order. A cancelled order stays on the list, read-only.
+              {anythingBack
+                ? `The fabric already received (${fmtNumber(doc?.fabrics.reduce((t, f) => t + f.received_kg, 0) ?? 0)} kg) is kept and stays placed; the rest of the program goes back to the RE's balance. Any yarn still at the knitter must be returned first.`
+                : yarnOutKg > 0
+                  ? `${fmtNumber(yarnOutKg)} kg of yarn on ${doc?.dcs.filter((d) => d.status === "issued").length ?? 0} DC(s) goes back to the store bins it was sent from, and the DCs are cancelled.`
+                  : "No yarn has gone out on it."}{" "}
+              {anythingBack ? null : "Its fabric lines are freed for a new Knitting Order. "}A cancelled order stays on the list, read-only.
             </p>
             <Field label="Reason" required>
               <Input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} required autoFocus />

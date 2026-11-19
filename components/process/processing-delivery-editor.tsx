@@ -14,6 +14,7 @@ import { useToast } from "@/components/ui/toast";
 import { DOC_BOTTOM_BAR, DOC_FRAME, DocRemarksLine } from "@/components/purchase/doc-surface";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
+import { diaLabel } from "@/lib/stores/dia";
 import { loadDyeingBudgetRate, loadProcessingCandidates, loadProcessingReIds, loadShadeMemory, saveProcessingDelivery } from "@/lib/process/processing-actions";
 import type { DyeShadeOption } from "@/lib/masters/dye-shade-types";
 import { ShadePicker } from "@/components/process/shade-picker";
@@ -375,8 +376,15 @@ export function ProcessingDeliveryEditor({
       (proc.output_stage_id ? `It comes back ${stageName.get(proc.output_stage_id) ?? ""}.` : "It comes back at the stage it was sent.")
     : undefined;
   const stagesOf = (c: ProcessingCandidate) => {
-    const set = new Set(stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id).map((b) => (b.stage_id ? (stageName.get(b.stage_id) ?? "?") : "Unstaged")));
-    return [...set].join(" · ");
+    const mine = stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id);
+    const set = new Set(mine.map((b) => (b.stage_id ? (stageName.get(b.stage_id) ?? "?") : "Unstaged")));
+    // 0890: the kg by fabric dia, when the stock is dia-tracked — "Fin 74 · Knit 30: 120".
+    const byDia = new Map<string, number>();
+    for (const b of mine) {
+      const d = diaLabel(b);
+      if (d) byDia.set(d, r3((byDia.get(d) ?? 0) + b.qty));
+    }
+    return [[...set].join(" · "), ...[...byDia].map(([d, kg]) => `${d}: ${fmtNumber(kg)}`)].filter(Boolean).join("\n");
   };
   const gst = n(gstPct) ?? 0;
   const live = candidates.filter((c) => (n(lines[c.key]?.dispatch ?? "") ?? 0) > 0);

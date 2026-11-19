@@ -25,6 +25,9 @@ const lineInput = z.object({
   from_store_id: z.string().uuid({ message: "Pick a store on every line" }),
   bin_id: z.string().uuid().nullable().optional(),
   lot_no: capsTextNullable(),
+  /** 0890 — a knitted fabric's dia the line sends; dispatch draws from (and checks) that dia only. */
+  finishing_dia: capsTextNullable(),
+  knitting_dia: capsTextNullable(),
   /** 0825 — sealed bags of a knitter's yarn, and the kg in one; the kg sent is still `sent_qty` (the scale). */
   bags: z.coerce.number().int().nonnegative().nullable().optional(),
   bag_weight_kg: z.coerce.number().positive().nullable().optional(),

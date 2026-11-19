@@ -53,6 +53,9 @@ export type ProcessingStock = {
   stage_id: string | null;
   qty: number;
   first_in: string | null;
+  /** 0890: a knitted fabric's dia — the DC line sends it, so the dia's balance nets out. Null = not dia-tracked. */
+  finishing_dia: string | null;
+  knitting_dia: string | null;
 };
 
 export type ProcessingLineInput = {

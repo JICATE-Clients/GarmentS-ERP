@@ -42,7 +42,41 @@ const yarnIssueOf = (r: KnittingOrderListRow): YarnIssueState =>
 const listOptions = (rows: KnittingOrderListRow[], get: (r: KnittingOrderListRow) => string[]) =>
   [...new Set(rows.flatMap(get))].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: v }));
 
-function koFacets(rows: KnittingOrderListRow[]): FacetGroup<KnittingOrderListRow>[] {
+/* RE OPTIONS READ "RE No · Buyer · Fabric Category" (client 2026-11-19), and an order knitted for no
+   RE reads "General Work (No RE)" — never a blank or "(no RE No)". The VALUE stays the RE number, so
+   picking an RE matches on the number alone and a no-RE order never matches one. */
+export const NO_RE_LABEL = "General Work (No RE)";
+const NO_RE = "__no_re__";
+export type KnitReInfo = { re_no: string; buyer: string | null; categories: string[] };
+/** One entry per RE on the order, with its buyer (the garment order's customer) and its fabric categories. */
+export const reInfosOf = (r: KnittingOrderListRow): KnitReInfo[] => r.re_details;
+export const reInfoLabel = (i: KnitReInfo) => [i.re_no, i.buyer, i.categories.join(", ") || null].filter(Boolean).join(" · ");
+/** Buyers of an order — per RE when known, else the row's list. */
+const buyersOf = (r: KnittingOrderListRow) => {
+  const per = reInfosOf(r).map((i) => i.buyer).filter((b): b is string => !!b);
+  return [...new Set(per.length ? per : r.buyer_names)];
+};
+/** The RE facet's options across every row, narrowed to the chosen buyer (AGENTS.md "Cascading filters"). */
+function reOptions(rows: KnittingOrderListRow[], buyer: string) {
+  const byRe = new Map<string, { buyer: Set<string>; cats: Set<string> }>();
+  let noRe = false;
+  for (const r of rows) {
+    if (buyer && !buyersOf(r).includes(buyer)) continue;
+    if (!r.re_numbers.length) noRe = true;
+    for (const i of reInfosOf(r)) {
+      const e = byRe.get(i.re_no) ?? { buyer: new Set<string>(), cats: new Set<string>() };
+      if (i.buyer) e.buyer.add(i.buyer);
+      i.categories.forEach((c) => e.cats.add(c));
+      byRe.set(i.re_no, e);
+    }
+  }
+  const opts = [...byRe.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([re, e]) => ({ value: re, label: reInfoLabel({ re_no: re, buyer: [...e.buyer].join(", ") || null, categories: [...e.cats] }) }));
+  return noRe ? [...opts, { value: NO_RE, label: NO_RE_LABEL }] : opts;
+}
+
+function koFacets(rows: KnittingOrderListRow[], buyer: string): FacetGroup<KnittingOrderListRow>[] {
   return [
     {
       title: "Status & dates",
@@ -66,8 +100,15 @@ function koFacets(rows: KnittingOrderListRow[]): FacetGroup<KnittingOrderListRow
       icon: <Users />,
       facets: [
         { key: "knitter", label: "Knitter", all: "All knitters", wide: true, value: (r) => r.vendor_name },
-        { key: "re", label: "RE No", all: "All REs", options: listOptions(rows, (r) => r.re_numbers), match: (r, v) => r.re_numbers.includes(v) },
-        { key: "buyer", label: "Buyer", all: "All buyers", options: listOptions(rows, (r) => r.buyer_names), match: (r, v) => r.buyer_names.includes(v) },
+        // Buyer before RE No: the RE list narrows to the chosen buyer.
+        { key: "buyer", label: "Buyer", all: "All buyers", options: listOptions(rows, buyersOf), match: (r, v) => buyersOf(r).includes(v) },
+        {
+          key: "re",
+          label: "RE No",
+          all: "All REs",
+          options: reOptions(rows, buyer),
+          match: (r, v) => (v === NO_RE ? r.re_numbers.length === 0 : r.re_numbers.includes(v)),
+        },
         {
           key: "category",
           label: "Category",
@@ -153,7 +194,7 @@ export function KnittingOrdersList({
     r.status === "closed" || r.status === "received"
       ? "Closed — reopen it, delete its receipts and undo its yarn DCs first"
       : r.status === "partially_received"
-        ? "Fabric receipts exist — delete them first"
+        ? "Fabric Receipt is already linked — delete the Fabric Receipt first (Reverse Delete)"
         : r.status === "in_process"
           ? "A yarn DC is out to the knitter — undo it from the order first"
           : null;
@@ -182,8 +223,17 @@ export function KnittingOrdersList({
   const [search, setSearch] = useState("");
   // The drawers — both hooks always run (AGENTS.md "Hooks above every early return").
   // RE No / Buyer / Category options come off the rows, so the groups are rebuilt only when they change.
-  const koGroups = useMemo(() => koFacets(rows), [rows]);
+  // The chosen Buyer scopes the RE options; mirrored from the drawer during render (no effect).
+  const [buyerScope, setBuyerScope] = useState("");
+  const koGroups = useMemo(() => koFacets(rows, buyerScope), [rows, buyerScope]);
   const facets = useFacetFilter(rows, koGroups);
+  const pickedBuyer = facets.values.buyer ?? "";
+  if (pickedBuyer !== buyerScope) {
+    setBuyerScope(pickedBuyer);
+    // A held RE that falls out of the new buyer's scope is cleared; one still in scope stays.
+    const re = facets.values.re ?? "";
+    if (re && !reOptions(rows, pickedBuyer).some((o) => o.value === re)) facets.set("re", "");
+  }
   const balFacets = useFacetFilter(balances, BALANCE_FACETS);
   /* YARN TO ISSUE (client recording 2026-11-14): a switch on THIS list, not a new page — narrows
      to the orders still owing yarn. An order clears itself once its yarn is all sent or it is
@@ -194,7 +244,7 @@ export function KnittingOrdersList({
   const q = search.trim().toLowerCase();
   const filtered = rows.filter(
     (r) =>
-      (!q || [r.code, r.order_number, r.vendor_name, ...r.buyer_names].some((x) => x?.toLowerCase().includes(q))) &&
+      (!q || [r.code, ...r.re_numbers, r.vendor_name, ...buyersOf(r)].some((x) => x?.toLowerCase().includes(q))) &&
       facets.matches(r) &&
       (view === "all" || owes(r)),
   );
@@ -219,7 +269,11 @@ export function KnittingOrdersList({
         </div>
       ),
     },
-    { header: "RE No", cell: (r) => <span className="text-sm">{r.order_number ?? "—"}</span> },
+    {
+      header: "RE No",
+      cell: (r) =>
+        r.order_number ? <span className="text-sm">{r.order_number}</span> : <span className="text-sm text-muted-foreground">{NO_RE_LABEL}</span>,
+    },
     { header: "Knitter", className: "whitespace-normal min-w-[7rem]", cell: (r) => <span className="text-sm">{r.vendor_name ?? "—"}</span> },
     { header: "Fabric Kg", align: "right", className: "whitespace-normal min-w-[4.5rem]", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.programmed_kg)}</span> },
     // LIVE YARN ISSUE (Session 2, 2026-11-14): what the program needs, what has left on sent DCs,

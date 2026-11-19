@@ -23,6 +23,8 @@ type FabricIn = {
   key: string;
   knit_fabric_id: string;
   fabric: string;
+  /** The KO line's dia pair, read-only — two lines of one fabric differ only by this. */
+  diaPair: string | null;
   /** The KO line's width form, shown beside the received dia. */
   form: string | null;
   programmed: number;
@@ -113,6 +115,7 @@ export function KnittingReceiptPanel({
       key: f.id,
       knit_fabric_id: f.id,
       fabric: f.fabric_name,
+      diaPair: [f.finished_dia ? `Fin ${f.finished_dia}` : null, f.knit_dia ? `Knit ${f.knit_dia}` : null].filter(Boolean).join(" · ") || null,
       form: f.width_form ? WIDTH_FORM_LABELS[f.width_form] : null,
       programmed: f.programmed_kg,
       received: f.received_kg,
@@ -323,6 +326,7 @@ export function KnittingReceiptPanel({
         return (
           <span className="text-sm leading-tight">
             <span className="block">{f.fabric}</span>
+            {f.diaPair ? <span className="block text-xs text-muted-foreground">{f.diaPair}</span> : null}
             {toCome > 0.0005 ? <span className="block text-xs tabular-nums text-muted-foreground">{fmtNumber(toCome)} kg still to come</span> : null}
           </span>
         );
