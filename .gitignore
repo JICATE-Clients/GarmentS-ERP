@@ -136,3 +136,8 @@ __pycache__/
 
 # Rotated secrets handed to the operator by hand — never committed
 *.local.txt
+
+# The Windows desktop shell (desktop/README.md): its own installs and installer
+# output. Ignored here ALSO so Tailwind's content scan never reads them.
+/desktop/node_modules/
+/desktop/dist/

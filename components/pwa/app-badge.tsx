@@ -125,6 +125,44 @@ async function applyTabIcon(n: number) {
   }
 }
 
+// ── The Windows desktop app (desktop/, user 2026-11-19) ─────────────────────
+// Inside the Electron shell the taskbar count is a picture WE draw: a red
+// circle, white text. The shell only places it (Windows: bottom-right).
+type DesktopBridge = { setBadge: (count: number, png: string | null) => void };
+
+function redCircle(n: number): string | null {
+  const size = 32;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2);
+  ctx.fillStyle = "#e5242b";
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+  const text = badgeText(n);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold ${text.length >= 3 ? 12 : text.length === 2 ? 16 : 19}px "Segoe UI", system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, size / 2, size / 2 + 1);
+  return c.toDataURL("image/png");
+}
+
+function applyDesktop(n: number) {
+  const bridge = (window as Window & { raagamDesktop?: DesktopBridge }).raagamDesktop;
+  if (!bridge) return;
+  try {
+    bridge.setBadge(n, n > 0 ? redCircle(n) : null);
+  } catch {
+    // The shell went away; nothing to show it on.
+  }
+}
+
 export function AppBadge({ userId }: { userId: string }) {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -133,6 +171,7 @@ export function AppBadge({ userId }: { userId: string }) {
     const apply = (n: number) => {
       setUnread(n);
       void applyTabIcon(n);
+      applyDesktop(n);
       const nav = navigator as Navigator & {
         setAppBadge?: (n?: number) => Promise<void>;
         clearAppBadge?: () => Promise<void>;
