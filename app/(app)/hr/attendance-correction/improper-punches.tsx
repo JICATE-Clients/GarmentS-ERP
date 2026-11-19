@@ -14,7 +14,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { fmtDate } from "@/lib/format";
 import { saveAttendanceCorrection } from "@/lib/hr/attendance-correction-actions";
-import type { AttDay, AttPerson } from "@/lib/hr/attendance-correction-types";
+import { isShortDay, type AttDay, type AttPerson } from "@/lib/hr/attendance-correction-types";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { statusTone, type StatusToneOverrides } from "@/lib/ui/status-tone";
 
@@ -57,6 +57,9 @@ const COUNTS: { status: Status; word: string; cls: string }[] = [
   { status: "Absent", word: "turned absent", cls: "text-danger" },
 ];
 
+/** 349 → "5h 49m". */
+const hrs = (min: number) => (min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ""}` : `${min}m`);
+
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function whatHappened(d: AttDay): string {
@@ -70,10 +73,12 @@ function whatHappened(d: AttDay): string {
 
 export function ImproperPunches({
   people,
+  onOpen,
   canEdit,
   onSaved,
 }: {
   people: AttPerson[];
+  onOpen: (p: AttPerson) => void;
   /** HR: may correct a day and raise a regularise for someone. A HOD views. */
   canEdit: boolean;
   onSaved: () => void;
@@ -83,7 +88,9 @@ export function ImproperPunches({
   // "open" = needs action, "all", or ONE status picked from the counts (user 2026-11-17: "make the counts clickable").
   const [show, setShow] = useState<"open" | "all" | Status>("open");
   // Mark present — the line being corrected, and the reason HR gives.
-  const [marking, setMarking] = useState<{ line: Line; reason: string } | null>(null);
+  // FULL OR HALF (user 2026-11-18): a short day — came after lunch, left before
+  // it — is suggested as Half day, so a morning off is not paid as a day worked.
+  const [marking, setMarking] = useState<{ line: Line; reason: string; status: "P" | "HD" } | null>(null);
   const [busy, startBusy] = useTransition();
   useUnsavedGuard(!!marking || busy);
 
@@ -105,14 +112,14 @@ export function ImproperPunches({
 
   const markPresent = () => {
     if (!marking) return;
-    const { line, reason } = marking;
+    const { line, reason, status } = marking;
     startBusy(async () => {
-      const r = await saveAttendanceCorrection({ kind: line.p.kind, personId: line.p.id, date: line.d.date, status: "P", reason });
+      const r = await saveAttendanceCorrection({ kind: line.p.kind, personId: line.p.id, date: line.d.date, status, reason });
       if (!r.ok) {
         error(r.error);
         return;
       }
-      success(`${line.p.name} — ${fmtDate(line.d.date)} marked present.`);
+      success(`${line.p.name} — ${fmtDate(line.d.date)} marked ${status === "HD" ? "a half day" : "present"}.`);
       setMarking(null);
       onSaved();
     });
@@ -123,10 +130,12 @@ export function ImproperPunches({
       header: "Name",
       className: "w-44",
       cell: ({ p }) => (
+        <button type="button" className="text-left hover:underline" aria-label={`Open ${p.name}'s days`} onClick={() => onOpen(p)}>
           <PersonCell name={p.name} person={p.key}>
             <span className="block text-sm font-medium">{p.name}</span>
             <span className="block text-xs text-muted-foreground">{p.departmentName || "—"}</span>
           </PersonCell>
+        </button>
       ),
     },
     {
@@ -202,7 +211,7 @@ export function ImproperPunches({
               variant="approve"
               aria-label={"Mark " + p.name + " present"}
               title="Correct the day to P, with a reason"
-              onClick={() => setMarking({ line, reason: "" })}
+              onClick={() => setMarking({ line, reason: "", status: isShortDay(line.d) ? "HD" : "P" })}
             >
               <CheckCircle2 className="size-4" aria-hidden />
               Mark present
@@ -280,7 +289,7 @@ export function ImproperPunches({
                 Cancel
               </Button>
               <Button disabled={busy || !marking.reason.trim()} onClick={markPresent}>
-                Mark present
+                {marking.status === "HD" ? "Mark half day" : "Mark present"}
               </Button>
             </div>
           }
@@ -289,9 +298,27 @@ export function ImproperPunches({
             <p className="text-sm text-muted-foreground">
               {whatHappened(marking.line.d)}
               {marking.line.d.firstIn ? ` · in ${marking.line.d.firstIn}` : ""}
-              {marking.line.d.lastOut ? `, out ${marking.line.d.lastOut}` : ""}. The day becomes P. The correction and its reason are kept, and HR can clear it
-              from the person{"’"}s days.
+              {marking.line.d.lastOut ? `, out ${marking.line.d.lastOut}` : ""}.
+              {marking.line.d.shiftMin ? (
+                <>
+                  {" "}Worked <b className="text-foreground">{hrs(marking.line.d.workedMin)}</b> of a {hrs(marking.line.d.shiftMin)} shift.
+                </>
+              ) : null}
             </p>
+            {isShortDay(marking.line.d) && (
+              <p className="rounded-control bg-warning/10 px-3 py-2 text-xs text-warning">
+                Less than half the shift — Half day is suggested. Choose Full day only if they really worked the day.
+              </p>
+            )}
+            <ToggleGroup<"P" | "HD">
+              label="Count the day as"
+              value={marking.status}
+              onChange={(v) => setMarking((m) => (m ? { ...m, status: v } : m))}
+              options={[
+                { value: "P", label: "Full day (1 paid)" },
+                { value: "HD", label: "Half day (½ paid)" },
+              ]}
+            />
             <Field label="Reason" required>
               <Input
                 autoFocus

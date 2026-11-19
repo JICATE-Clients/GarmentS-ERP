@@ -30,11 +30,13 @@ const WEEKDAY = ["S", "M", "T", "W", "T", "F", "S"];
 export function AttendanceGrid({
   people,
   month,
+  onOpen,
   onPending,
   empty,
 }: {
   people: AttPerson[];
   month: string;
+  onOpen: (p: AttPerson) => void;
   /** The PD count clicked — show that person's improper punches and why. */
   onPending?: (p: AttPerson) => void;
   empty: string;
@@ -81,10 +83,17 @@ export function AttendanceGrid({
               return (
                 <tr key={p.key} className="border-t border-border hover:bg-primary/5">
                   <td className="sticky left-0 z-[1] w-32 min-w-32 max-w-32 bg-surface px-1.5 py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpen(p)}
+                      aria-label={`Open ${p.name}'s days and history`}
+                      className="block w-full text-left hover:underline"
+                    >
                       <PersonCell name={p.name} person={p.key}>
                         <Truncated text={p.name} touch={false} className="block text-xs font-semibold" />
                         <Truncated text={p.departmentName || "—"} touch={false} className="block text-[10px] text-muted-foreground" />
                       </PersonCell>
+                    </button>
                   </td>
                   {(() => {
                     /* Days before joining (or after leaving) are ONE grey cell that

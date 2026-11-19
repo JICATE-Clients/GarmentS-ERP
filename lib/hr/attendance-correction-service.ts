@@ -5,7 +5,7 @@ import { fmtTime } from "@/lib/format";
 import { nowTime } from "@/lib/calendar";
 import { readPunches } from "@/lib/hr/punch-read";
 import { listCategoryTimings } from "@/lib/masters/category-timing-service";
-import type { CategoryTiming } from "@/lib/masters/category-timing-types";
+import { shiftMinutes, timingOn, type CategoryTiming } from "@/lib/masters/category-timing-types";
 import { computeGroupDays, type Person, type PersonDay } from "./timing-calc";
 import { ATTENDANCE_START } from "./attendance-correction-types";
 import type {
@@ -354,6 +354,11 @@ export async function getAttendanceSheet(
         lastOut: came && pd!.lastAt !== pd!.firstAt ? clock(pd!.lastAt) : null,
         lateMin: came ? pd!.lateMin : 0,
         earlyMin: came ? pd!.earlyMin : 0,
+        workedMin: came && pd!.lastAt && pd!.firstAt && pd!.lastAt > pd!.firstAt ? Math.round((pd!.lastAt - pd!.firstAt) / 60_000) : 0,
+        shiftMin: (() => {
+          const t = timingOn(timings, r.category_id, d);
+          return t ? shiftMinutes(t) : null;
+        })(),
         issues: [],
         coveredBy: null,
         regulariseAsked: false,
