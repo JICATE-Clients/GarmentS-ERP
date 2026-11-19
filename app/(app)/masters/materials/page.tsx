@@ -9,6 +9,7 @@ import { listMaterials } from "@/lib/masters/material-service";
 import { listProcesses } from "@/lib/masters/process-service";
 import { listComponents } from "@/lib/masters/component-service";
 import { listCmtProcesses } from "@/lib/masters/cmt-process-service";
+import { listDyeShades } from "@/lib/masters/dye-shade-service";
 import { listOutDocumentTerms } from "@/lib/masters/out-document-term-service";
 import { listBins } from "@/lib/masters/bin-service";
 import { listStoresForMaster } from "@/lib/masters/store-master-service";
@@ -28,7 +29,9 @@ import { hubMark } from "@/components/masters/hub-icons";
 
 export default async function MaterialsMastersPage() {
   await requirePermission("masters", "view");
-  const [lookups, attributes, levies, materialAttributes, categories, compositions, stockUnits, materials, processes, components, outDocTerms, bins, stores] =
+  // ONE BATCH (2026-11-19): the five counts below used to wait for the first
+  // thirteen, a whole extra round trip on every visit to this hub.
+  const [lookups, attributes, levies, materialAttributes, categories, compositions, stockUnits, materials, processes, components, outDocTerms, bins, stores, rejectionRules, defectGroups, defectDetails, sizeGroups, cmtProcesses, dyeShades] =
     await Promise.all([
       listConfigLookups(),
       listAttributes(),
@@ -44,14 +47,13 @@ export default async function MaterialsMastersPage() {
       listBins(),
       // The unit's stores (0800). Read under the Stores grant: a user without it counts 0.
       listStoresForMaster().catch(() => []),
+      listGarmentRejectionRules(),
+      listDefectGroupsSimple(),
+      listDefectDetails(),
+      listSizeGroups(),
+      listCmtProcesses(),
+      listDyeShades(),
     ]);
-  const [rejectionRules, defectGroups, defectDetails, sizeGroups, cmtProcesses] = await Promise.all([
-    listGarmentRejectionRules(),
-    listDefectGroupsSimple(),
-    listDefectDetails(),
-    listSizeGroups(),
-    listCmtProcesses(),
-  ]);
   const counts = new Map<string, number>();
   for (const l of lookups) counts.set(l.kind, (counts.get(l.kind) ?? 0) + 1);
   const attributeCount = attributes.length;
@@ -89,6 +91,7 @@ export default async function MaterialsMastersPage() {
     materials: materialCount,
     processes: processCount,
     cmt_processes: cmtProcesses.length,
+    dye_shades: dyeShades.length,
     components: componentCount,
     gauges: counts.get("gauge") ?? 0,
     knitting_dias: counts.get("knitting_dia") ?? 0,

@@ -1383,6 +1383,10 @@ export type YarnRequirementLine = {
  *  is `order_fabric_bom_processes` — the Fabric Process tab's own declared
  *  sequence — never a yarn-level stage (see `yarnPurchase`'s header on why). */
 export type StageBreakdownLine = {
+  /** The route step's sub-process (`process_sub_categories`, 0583) — DYEING [WITH BIOWASH].
+   *  Null = the plain process. Read by Processing Delivery (0874), which delivers a
+   *  sub-process's lines on their own; the sections still group by process only. */
+  subCategoryId?: string | null;
   /** The fabric's `items.id` — the IDENTITY `fabricName` is only a label for.
    *  Added for the Budget's Fabric Processes pull (0573), which keys a line
    *  to the fabric and cannot key on a name two cloths may share. */
@@ -3025,6 +3029,7 @@ export async function yarnFabricRequirementReport(
                   combo: combo || null,
                   component: componentName,
                   lossPct: step.loss_pct,
+                  subCategoryId: step.sub_category_id ?? null,
                   plannedWt: Number((z.net * step.factorBefore).toFixed(6)),
                   toOrderedWt: Number((z.net * step.factorAfter).toFixed(6)),
                   dia: z.dias.size === 1 ? [...z.dias][0] : null,
@@ -3058,6 +3063,7 @@ export async function yarnFabricRequirementReport(
             combo: combo || null,
             component,
             lossPct: step.loss_pct,
+            subCategoryId: step.sub_category_id ?? null,
             plannedWt,
             toOrderedWt,
             dia,

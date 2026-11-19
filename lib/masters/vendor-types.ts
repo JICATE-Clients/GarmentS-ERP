@@ -9,6 +9,7 @@ import {
   EMAIL_RE,
   PINCODE_IN_RE,
   PHONE_INTL_RE,
+  capsTextNullable,
 } from "@/lib/validation/formats";
 
 const PHONE_MSG = "Enter a valid phone number (7–15 digits, optional +country code)";
@@ -56,6 +57,9 @@ export interface VendorAddress {
   state_id: string | null;
   country_id: string | null;
   pin: string | null;
+  /** Who to talk to at this address (0872). */
+  contact_person: string | null;
+  designation: string | null;
   land_line: string | null;
   mobile: string | null;
   /** NULL = same as `mobile` — resolve via effectiveWhatsApp(), never read directly. */
@@ -193,6 +197,8 @@ export const vendorAddressInput = z.object({
   state_id: uuidN,
   country_id: uuidN,
   pin: nullableText, // IN-format enforced conditionally in vendorInput.superRefine
+  contact_person: capsTextNullable(),
+  designation: capsTextNullable(),
   land_line: nullableText,
   mobile: nullableFormat(PHONE_INTL_RE, PHONE_MSG),
   whatsapp: nullableFormat(PHONE_INTL_RE, PHONE_MSG),

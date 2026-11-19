@@ -21,6 +21,8 @@ type Raw = {
   remarks: string | null;
   created_at: string;
   created_by: string | null;
+  revision_of?: string | null;
+  rev_no?: number | null;
   vendor: { name: string | null } | { name: string | null }[] | null;
   so: { order_number: string | null } | { order_number: string | null }[] | null;
   lines:
@@ -46,17 +48,32 @@ type Raw = {
  */
 export async function listRateConfirmations(): Promise<RateConfirmation[]> {
   const s = await createClient();
-  const { data, error } = await s
-    .from("process_rate_confirmations")
-    .select(
-      "id, code, vendor_id, pricing_mode, validity, sales_order_id, valid_until, confirmed_on, remarks, created_at, created_by, " +
-        "vendor:master_vendors!vendor_id(name), so:sales_orders!sales_order_id(order_number), " +
-        "lines:process_rate_confirmation_lines(id, sno, category_id, shade_group, process_id, basic_rate, gst_rate_pct, " +
-        "category:categories!category_id(name), process:processes!process_id(name))",
-    )
-    .order("created_at", { ascending: false });
+  const embeds =
+    "vendor:master_vendors!vendor_id(name), so:sales_orders!sales_order_id(order_number), " +
+    "lines:process_rate_confirmation_lines(id, sno, category_id, shade_group, process_id, basic_rate, gst_rate_pct, " +
+    "category:categories!category_id(name), process:processes!process_id(name))";
+  const base = "id, code, vendor_id, pricing_mode, validity, sales_order_id, valid_until, confirmed_on, remarks, created_at, created_by, ";
+  // PHASE 5's columns (revision_of, rev_no). Read WITH them; a database that does not have them yet
+  // (42703 undefined_column) is read without, every card an original — the list keeps working.
+  const read = (cols: string) => s.from("process_rate_confirmations").select(cols).order("created_at", { ascending: false });
+  let res = await read(base + "revision_of, rev_no, " + embeds);
+  if (res.error?.code === "42703") res = await read(base + embeds);
+  const { data, error } = res;
   if (error) throw new Error(`Could not read the rate confirmations: ${error.message}`);
   const raw = (data ?? []) as unknown as Raw[];
+
+  // The SENT DCs standing on each card (Phase 5, R2). An ENRICHMENT: if the read fails the cards
+  // show unlocked here, and the database's lock trigger still refuses the change on Save.
+  const usage = new Map<string, string[]>();
+  {
+    const { data: u, error: uErr } = await s.rpc("rate_confirmation_usage_all");
+    if (!uErr) for (const r of (u ?? []) as { confirmation_id: string; dc_codes: string[] | null }[]) usage.set(r.confirmation_id, (r.dc_codes ?? []).filter(Boolean));
+  }
+
+  // A revision's "previous rate" is the card it REVISES — same root, rev_no − 1 (the root itself at
+  // rev 1) — not "the latest earlier card" walked below, so a rise against the replaced card shows.
+  const byRootRev = new Map<string, Raw>();
+  for (const c of raw) byRootRev.set(`${c.revision_of ?? c.id}#${c.rev_no ?? 0}`, c);
 
   // Oldest first, to walk "what was confirmed before this one".
   const chrono = [...raw].sort((a, b) =>
@@ -75,7 +92,12 @@ export async function listRateConfirmations(): Promise<RateConfirmation[]> {
   }
 
   const today = localToday(); // the business day, not UTC's
+  const codeOf = new Map(raw.map((c) => [c.id, c.code]));
   const rows: RateConfirmation[] = raw.map((c) => {
+    const revNo = c.rev_no ?? 0;
+    const revised = revNo > 0 && c.revision_of ? byRootRev.get(`${c.revision_of}#${revNo - 1}`) ?? null : null;
+    const revisedNet = new Map<string, number>();
+    for (const l of revised?.lines ?? []) revisedNet.set(lineKeyOf(l), netOf(num(l.basic_rate), num(l.gst_rate_pct)));
     const lines = (c.lines ?? [])
       .sort((a, b) => a.sno - b.sno)
       .map((l) => ({
@@ -88,7 +110,7 @@ export async function listRateConfirmations(): Promise<RateConfirmation[]> {
         key_label: one(l.category)?.name ?? (l.shade_group ? SHADE_LABEL[l.shade_group] : null) ?? one(l.process)?.name ?? "—",
         basic_rate: num(l.basic_rate),
         gst_rate_pct: num(l.gst_rate_pct),
-        previous_net: prevNet.get(l.id) ?? null,
+        previous_net: revised ? (revisedNet.get(lineKeyOf(l)) ?? null) : (prevNet.get(l.id) ?? null),
       }));
     const valid = c.validity !== "until_date" || (!!c.valid_until && c.valid_until >= today);
     return {
@@ -107,6 +129,10 @@ export async function listRateConfirmations(): Promise<RateConfirmation[]> {
       created_by: c.created_by,
       lines,
       in_force: valid && c.confirmed_on <= today,
+      revision_of: c.revision_of ?? null,
+      rev_no: revNo,
+      revision_of_code: c.revision_of ? (codeOf.get(c.revision_of) ?? null) : null,
+      used_on: usage.get(c.id) ?? [],
     };
   });
   return withCreators(rows);

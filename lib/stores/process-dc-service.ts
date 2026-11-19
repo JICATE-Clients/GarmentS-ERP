@@ -428,18 +428,17 @@ export async function getProcessDc(id: string): Promise<ProcessDc | null> {
     bags: number | null;
   }[];
   const poId = str("process_order_id");
-  const [items, vendors, storeRes, poRes] = await Promise.all([
+  const polIds = raw.map((l) => l.process_order_line_id).filter((x): x is string => !!x);
+  // One wave (2026-11-19): the order-line reads need only this DC's own lines.
+  const [items, vendors, storeRes, poRes, outRes, knitByLine] = await Promise.all([
     itemInfo(s, [...new Set(raw.map((l) => l.item_id))]),
     vendorNames(s, str("vendor_id") ? [str("vendor_id")!] : []),
     s.from("stores").select("id, name").in("id", raw.map((l) => l.from_store_id).filter((x): x is string => !!x)),
     poId ? s.from("process_orders").select("code, sales_order_id, allowed_loss_pct").eq("id", poId).maybeSingle() : Promise.resolve({ data: null }),
-  ]);
-  const p = (poRes.data ?? null) as { code: string | null; sales_order_id: string | null; allowed_loss_pct: number | null } | null;
-  const polIds = raw.map((l) => l.process_order_line_id).filter((x): x is string => !!x);
-  const [outRes, knitByLine] = await Promise.all([
     polIds.length ? s.from("process_order_lines").select("id, output_item_id").in("id", polIds) : Promise.resolve({ data: [] }),
     knitMetaByLine(polIds),
   ]);
+  const p = (poRes.data ?? null) as { code: string | null; sales_order_id: string | null; allowed_loss_pct: number | null } | null;
   const outOf = new Map(((outRes.data ?? []) as { id: string; output_item_id: string | null }[]).map((x) => [x.id, x.output_item_id]));
   const so = p?.sales_order_id ? (await s.from("sales_orders").select("order_number").eq("id", p.sales_order_id).maybeSingle()).data : null;
   const stores = new Map(((storeRes.data ?? []) as { id: string; name: string }[]).map((x) => [x.id, x.name]));

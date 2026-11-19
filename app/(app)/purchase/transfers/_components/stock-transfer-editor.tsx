@@ -460,7 +460,7 @@ export function StockTransferEditor({
   const layerOption = (l: TransferLayer): ComboboxOption => ({
     value: l.layer_id,
     label: l.item_name,
-    sublabel: [l.item_class, l.category, l.lot_no ? `Lot ${l.lot_no}` : null, l.grn_code, `${fmtNumber(l.qty_on_hand)} ${l.uom_code ?? ""}`.trim()]
+    sublabel: [l.item_class, l.category, l.stage, l.lot_no ? `Lot ${l.lot_no}` : null, l.grn_code, `${fmtNumber(l.qty_on_hand)} ${l.uom_code ?? ""}`.trim()]
       .filter(Boolean)
       .join(" · "),
     search: [l.item_name, l.lot_no, l.grn_code, l.bin_code, l.category].filter(Boolean).join(" "),
@@ -525,6 +525,7 @@ export function StockTransferEditor({
           <span className="text-xs leading-tight">
             <span className="block">{l.lot_no ? `Lot ${l.lot_no}` : "No lot"}{l.bin_code ? ` · ${l.bin_code}` : ""}</span>
             <span className="block text-muted-foreground">
+              {l.stage ? `${l.stage} · ` : ""}
               {l.grn_code ?? "—"} · {l.age_days ?? 0} d
             </span>
           </span>

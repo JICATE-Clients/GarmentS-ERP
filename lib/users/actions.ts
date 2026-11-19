@@ -36,6 +36,7 @@ import { can, forgetAppUser, requireUser } from "@/lib/auth/server";
 import { writeAudit } from "@/lib/audit";
 import { sendEmail } from "@/lib/email/send";
 import { welcomeEmail } from "@/lib/email/welcome";
+import { mailResetLink } from "@/lib/auth/reset-link";
 
 /** Flip to true to email the welcome mail the moment a login is created. */
 const AUTO_WELCOME_ON_CREATE = false;
@@ -299,6 +300,97 @@ export async function resendWelcome(
   });
   revalidatePath("/admin/users");
   return { ok: true, email, ...delivery };
+}
+
+/**
+ * RESET PASSWORD — the key on a Users row (client 2026-11-19). For the person
+ * who forgot their password and whose "Forgot password?" mail never arrived,
+ * or who has no inbox they can reach. Two ways:
+ *
+ *   link — the same one-time reset mail the sign-in page sends (`mailResetLink`):
+ *          the password is NOT changed until they open it and choose one.
+ *   temp — the admin sets a temporary password, typed or generated, and passes
+ *          it on themselves. It is never emailed and is shown only on the
+ *          screen it was typed on. This is the one place the header's "the
+ *          admin never types a password" gives way, deliberately: a person who
+ *          cannot get email has no other way back in.
+ *
+ * A temp reset SIGNS THEM OUT EVERYWHERE (0871 `admin_revoke_user_sessions`),
+ * because whoever was holding the old password may be holding a session too.
+ * A device that is already signed in keeps working until its access token
+ * expires (up to an hour) — the app checks the token locally — then it is sent
+ * to sign-in. A link reset leaves sessions alone: nothing has changed yet.
+ *
+ * `requireChange` (on by default on the screen) sends them to Set Password at
+ * their next sign-in — the 0659 gate the welcome mail already uses.
+ *
+ * Not for your own login (the sign-in page or My Profile), and a super admin's
+ * password only by another super admin.
+ */
+export async function adminResetPassword(input: {
+  userId: string;
+  mode: "link" | "temp";
+  /** temp only — what the admin typed or generated. */
+  password?: string;
+  requireChange?: boolean;
+}): Promise<{ ok: true; mode: "link" | "temp"; email: string; signedOut: boolean } | Fail> {
+  if (!(await can("system_admin", "edit"))) return { ok: false, error: "Forbidden" };
+  const me = await requireUser();
+  if (me.id === input.userId) {
+    return { ok: false, error: "Change your own password from My Profile, or the sign-in page's Forgot password?." };
+  }
+  const admin = createAdminClient();
+  const { data: prof, error } = await admin
+    .from("profiles")
+    .select("id, email, full_name, is_active, is_super_admin")
+    .eq("id", input.userId)
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  const p = prof as { id: string; email: string | null; full_name: string | null; is_active: boolean; is_super_admin: boolean } | null;
+  if (!p) return { ok: false, error: "That login no longer exists." };
+  if (!p.is_active) return { ok: false, error: "That login is switched off — switch it on first." };
+  if (p.is_super_admin && !me.realIsSuperAdmin) {
+    return { ok: false, error: "Only a super admin can reset another super admin's password." };
+  }
+  const email = (p.email ?? "").trim().toLowerCase();
+
+  if (input.mode === "link") {
+    if (!email) return { ok: false, error: "That login has no email to send a link to — set a temporary password instead." };
+    const res = await mailResetLink({ userId: p.id, email, name: p.full_name });
+    if (!res.sent) {
+      const why =
+        res.reason === "rate_limited"
+          ? "Three reset emails already went to this person in the last hour — ask them to use the latest one, or set a temporary password."
+          : res.reason === "not_configured"
+            ? "Email is not configured (RESEND_API_KEY / EMAIL_FROM), so no link can be sent — set a temporary password instead."
+            : `The reset email could not be sent (${res.detail ?? "unknown error"}) — set a temporary password instead.`;
+      return { ok: false, error: why };
+    }
+    await writeAudit({ action: "user.password_reset_link", entityType: "profile", entityId: p.id, metadata: { email } });
+    return { ok: true, mode: "link", email, signedOut: false };
+  }
+
+  // Same strength as the sign-in screen's own rule (`setOwnPassword` below).
+  const pw = input.password ?? "";
+  if (pw.length < 8) return { ok: false, error: "Use at least 8 characters." };
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return { ok: false, error: "Use letters and at least one number." };
+
+  const { error: pwErr } = await admin.auth.admin.updateUserById(p.id, { password: pw });
+  if (pwErr) return { ok: false, error: pwErr.message };
+  const requireChange = input.requireChange !== false;
+  await admin.from("profiles").update({ must_change_password: requireChange }).eq("id", p.id);
+  // Before 0871 is applied the function is missing: the password still changed,
+  // and the answer says sessions were not ended rather than pretending.
+  const { error: outErr } = await admin.rpc("admin_revoke_user_sessions", { p_user: p.id });
+
+  await writeAudit({
+    action: "user.password_reset",
+    entityType: "profile",
+    entityId: p.id,
+    metadata: { email, require_change: requireChange, signed_out: !outErr },
+  });
+  revalidatePath("/admin/users");
+  return { ok: true, mode: "temp", email, signedOut: !outErr };
 }
 
 /** The signed-in user replaces their password (and so clears the first-login gate). */

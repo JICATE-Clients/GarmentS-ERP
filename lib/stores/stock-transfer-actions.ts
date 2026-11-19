@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
+import { stageOfLayers } from "./layer-stage";
 import { writeAudit } from "@/lib/audit";
 import {
   stockTransferInput,
@@ -46,12 +47,15 @@ export async function loadTransferLayers(
     p_as_of: asOf || null,
   });
   if (error) return bad(error.message);
+  const raw = (data ?? []) as TransferLayer[];
+  const stage = await stageOfLayers(s, raw.map((l) => l.layer_id));
   return {
     ok: true,
-    layers: ((data ?? []) as TransferLayer[]).map((l) => ({
+    layers: raw.map((l) => ({
       ...l,
       qty_on_hand: Number(l.qty_on_hand) || 0,
       rate: l.rate == null ? null : Number(l.rate),
+      stage: stage.get(l.layer_id) ?? null,
     })),
   };
 }

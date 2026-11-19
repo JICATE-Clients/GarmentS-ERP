@@ -1,11 +1,9 @@
 "use server";
 
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
-import { sendEmail, emailConfigured } from "@/lib/email/send";
-import { passwordResetEmail } from "@/lib/email/password-reset";
-import { APP_URL } from "@/lib/email/welcome";
+import { emailConfigured } from "@/lib/email/send";
+import { mailResetLink } from "./reset-link";
 import { safeNext } from "./safe-next";
 
 /**
@@ -30,18 +28,6 @@ import { safeNext } from "./safe-next";
  * three operators on 13/11; mail goes out through Resend like the welcome mail.
  */
 
-/** Resets one address may ask for in an hour — enough for "it didn't arrive", too few to flood an inbox. */
-const PER_HOUR = 3;
-const HOUR_MS = 60 * 60 * 1000;
-
-async function siteUrl(): Promise<string> {
-  if (process.env.VERCEL_ENV === "production") return APP_URL;
-  if (process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
-  const host = (await headers()).get("host") ?? "";
-  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return `http://${host}`;
-  return APP_URL;
-}
-
 /**
  * Asks for a reset link. The answer never says whether the address has a login —
  * "if an account exists, a link is on its way" — so the screen cannot be used to
@@ -62,36 +48,17 @@ export async function requestPasswordReset(
   const { data: profile } = await admin.from("profiles").select("id, full_name").ilike("email", pattern).maybeSingle();
   if (!profile) return { ok: true };
 
-  // THE HOURLY LIMIT lives on the login itself (app_metadata, which only the service
-  // role can write), so it holds across server instances and restarts with no table.
-  const { data: got } = await admin.auth.admin.getUserById(profile.id);
-  const meta = got.user?.app_metadata ?? {};
-  const now = Date.now();
-  const recent = (Array.isArray(meta.pw_reset_sent) ? (meta.pw_reset_sent as string[]) : []).filter(
-    (t) => now - Date.parse(t) < HOUR_MS,
-  );
-  if (recent.length >= PER_HOUR) {
+  // The link, the mail and the hourly limit: `mailResetLink`, shared with the
+  // admin's Users ▸ Reset password (2026-11-19).
+  const res = await mailResetLink({ userId: profile.id, email, name: (profile.full_name as string | null) ?? null });
+  if (res.sent || res.reason === "no_code") return { ok: true };
+  if (res.reason === "rate_limited") {
     return {
       ok: false,
       error: "Too many reset emails were sent in the last hour. Please use the latest one, or try again later.",
     };
   }
-
-  const { data: link, error } = await admin.auth.admin.generateLink({ type: "recovery", email });
-  const tokenHash = link?.properties?.hashed_token;
-  if (error || !tokenHash) return { ok: true };
-
-  const url = `${await siteUrl()}/auth/confirm?token_hash=${encodeURIComponent(tokenHash)}&next=${encodeURIComponent("/set-password?reset=1")}`;
-  const mail = passwordResetEmail({ name: (profile.full_name as string | null) ?? null, link: url });
-  const sent = await sendEmail({ to: email, ...mail });
-  if (!sent.sent) {
-    return { ok: false, error: "The reset email could not be sent just now. Please try again in a few minutes." };
-  }
-
-  await admin.auth.admin.updateUserById(profile.id, {
-    app_metadata: { ...meta, pw_reset_sent: [...recent, new Date(now).toISOString()] },
-  });
-  return { ok: true };
+  return { ok: false, error: "The reset email could not be sent just now. Please try again in a few minutes." };
 }
 
 /**

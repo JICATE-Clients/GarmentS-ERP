@@ -15,7 +15,7 @@ import { ProcessingDeliveryList } from "@/components/process/processing-delivery
  */
 export default async function ProcessingDeliveryPage() {
   await requirePermission("stores", "view");
-  const [rows, canCreate] = await Promise.all([listProcessingDeliveries(), can("stores", "create")]);
+  const [rows, canCreate, canDelete] = await Promise.all([listProcessingDeliveries(), can("stores", "create"), can("stores", "delete")]);
   return (
     <div className="space-y-4">
       <PageHeader
@@ -30,7 +30,7 @@ export default async function ProcessingDeliveryPage() {
           ) : null
         }
       />
-      <ProcessingDeliveryList rows={rows} />
+      <ProcessingDeliveryList rows={rows} canDelete={canDelete} />
     </div>
   );
 }

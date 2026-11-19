@@ -672,7 +672,7 @@ export async function getKnitCandidates(salesOrderId: string, excludeOrderId: st
   const { go, bom } = current;
   const s = await createClient();
 
-  const [reqRes, entryRes, scopeRes, structRes, elseRes, ydRes, soRes] = await Promise.all([
+  const [reqRes, entryRes, scopeRes, structRes, elseRes, ydRes, soRes, { data: scRows }] = await Promise.all([
     s.from("order_fabric_bom_requirements").select("item_id, entry_id, size_id, required_qty").eq("bom_id", bom.id),
     s.from("order_fabric_bom_manual_entries").select("id, width_form, structure_id").eq("bom_id", bom.id),
     s.from("order_fabric_bom_process_scope").select("item_id, source").eq("bom_id", bom.id),
@@ -688,9 +688,10 @@ export async function getKnitCandidates(salesOrderId: string, excludeOrderId: st
     // Yarn Dyed Details — a yarn-dyed fabric's blend when the master holds no Mixing %.
     s.from("order_fabric_bom_yd_repeats").select("item_id, yd_part, yarn_item_id, value").eq("bom_id", bom.id),
     s.from("sales_orders").select("order_number").eq("id", salesOrderId).maybeSingle(),
+    // 0847 — balances closed by hand on this RE. In the batch (2026-11-19): it
+    // needs only the RE, and read after the batch it was a round trip of its own.
+    s.from("knit_slice_short_closes").select("slice_key, short_closed_kg, reason").eq("sales_order_id", salesOrderId),
   ]);
-  // 0847 — balances closed by hand on this RE.
-  const { data: scRows } = await s.from("knit_slice_short_closes").select("slice_key, short_closed_kg, reason").eq("sales_order_id", salesOrderId);
   const shortClosed = new Map(((scRows ?? []) as { slice_key: string; short_closed_kg: number; reason: string }[]).map((x) => [x.slice_key, { kg: num(x.short_closed_kg), reason: x.reason }]));
   for (const [what, res] of [
     ["the requirement", reqRes],
@@ -797,7 +798,14 @@ export async function getKnitCandidates(salesOrderId: string, excludeOrderId: st
   }
 
   const fabricIds = [...new Set([...slices.values()].map((x) => x.fabric_item_id))];
-  const { compositions, yarns } = await getBomYarnComposition(fabricIds);
+  /* 0845 — each fabric's Category (the header pill narrows the picker) and this RE's approved
+     budget Knitting rate (shown beside Net Rate; above it, the MD approves). Read in the
+     same wave as the blend (2026-11-19): all of it needs only the fabric ids. */
+  const [{ compositions, yarns }, catRes, ...rateRes] = await Promise.all([
+    getBomYarnComposition(fabricIds),
+    fabricIds.length ? s.from("items").select("id, category_id").in("id", fabricIds) : Promise.resolve({ data: [] as { id: string; category_id: string | null }[] }),
+    ...fabricIds.map((fid) => s.rpc("knitting_budget_rate", { p_sales_order_id: salesOrderId, p_fabric_item_id: fid })),
+  ]);
   /* A YARN-DYED fabric's master hides Mixing %; its blend is this BOM's Yarn Dyed Details
      (RE 22, 2026-11-12) — the same `withYdRepeatBlend` the Fabric BOM's own Save uses. */
   const compByFabric = withYdRepeatBlend(
@@ -805,13 +813,6 @@ export async function getKnitCandidates(salesOrderId: string, excludeOrderId: st
     (ydRes.data ?? []) as YdBlendRepeat[],
   );
   const yarnName = new Map(yarns.map((y) => [y.id, y.name]));
-
-  /* 0845 — each fabric's Category (the header pill narrows the picker) and this RE's approved
-     budget Knitting rate (shown beside Net Rate; above it, the MD approves). One round trip. */
-  const [catRes, ...rateRes] = await Promise.all([
-    fabricIds.length ? s.from("items").select("id, category_id").in("id", fabricIds) : Promise.resolve({ data: [] as { id: string; category_id: string | null }[] }),
-    ...fabricIds.map((fid) => s.rpc("knitting_budget_rate", { p_sales_order_id: salesOrderId, p_fabric_item_id: fid })),
-  ]);
   const catOf = new Map(((catRes.data ?? []) as { id: string; category_id: string | null }[]).map((x) => [x.id, x.category_id]));
   const budgetOf = new Map(fabricIds.map((fid, i) => [fid, rateRes[i]?.data == null ? null : Number(rateRes[i].data)]));
 

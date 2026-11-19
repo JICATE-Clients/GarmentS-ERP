@@ -198,3 +198,92 @@ listing the new sub-module.
 - **D6. The approval sheet's margin** — margin per RE from the approved budget, as above, or only the
   rupee variance? *Recommended per-RE margin — it is what the spec asks ("impacting the order profit
   margin").*
+
+---
+
+## PHASE 5 — Lock a used rate card; change it by Revision (REV-01, REV-02 …)
+
+Status: **PLAN, decisions LOCKED 2026-11-19 (user): R1 (a) order gate decides · R2 (a) a sent DC locks ·
+R3 (a) Effective From today or later.** Step 4 (revision approval) is therefore NOT built. Source: client
+note pasted 2026-11-19 ("Category Rate Locking & Revision Rules").
+
+### 5.0 What is true today (read from the code and the live schema, 2026-11-19)
+
+| Fact | Consequence for this phase |
+|---|---|
+| A KO / processing line **copies** the rate number (`process_order_knit_fabrics.rate_per_kg`, `process_order_lines.rate`) | Past DCs are *already* pinned to the old rate — editing a card never re-prices them. |
+| The copy keeps **no link** to the confirmation line it came from | "DC usage count" cannot be answered. **The link is the first thing to build.** |
+| `saveRateConfirmation` rewrites a card by **deleting every line and inserting them again** | Once documents link to lines, that save would orphan the links — the editor must stop doing it on a used card. |
+| The lookups (`knitting_ / dyeing_ / process_confirmed_rates`) take the latest card by Confirmed On, then entry | A revision dated from its effective date is picked up by **new** documents with no change to the lookups. |
+| D1 (client, locked 2026-11-17): a confirmation needs no MD approval; the over-budget gate sits on the **order** at Issue (0845 KO, 0863 dyeing/finishing) | The spec's "revision above budget → MD" is already enforced at Issue for every order that uses it. See decision R1. |
+| 3 cards exist (RTC/26-27/0001–0003, all 18/11) | Backfill is small; see 5.2. |
+
+**Why lock at all, if rates are copied?** Because the card is the record of *what was agreed*. Edit it after a
+DC went out and the DC's ₹ no longer matches any card — the audit trail ("this DC was billed at the rate
+confirmed on RTC/…/0001") is gone, and so is the "previous rate" the screen shows to make a rise visible.
+
+### 5.1 The rule
+
+- A confirmation is **in use** once any of its lines is linked from a line of an order that has a **sent DC**
+  (status not draft / cancelled). That is the spec's "DC Usage Count > 0".
+- In use → **read-only**: no change to vendor, mode, validity, RE, dates or any line; no delete. Remarks stay
+  editable (they price nothing).
+- To change a rate on a card in use → **Revise**: a new card `RTC/26-27/0001-REV-01` copied from it, with
+  its own **Effective From** date; the operator edits the rates and saves. The original is untouched.
+- **New** KOs / deliveries pick the revision from its effective date (the lookups already do this). **Past**
+  ones keep the rate they copied, and their link still points at the original line.
+- Not in use → edited directly, as today.
+
+### 5.2 Data (one migration)
+
+1. **The link.** `rate_line_id uuid references process_rate_confirmation_lines(id)` on
+   `process_order_knit_fabrics` and `process_order_lines`. Set when the rate is filled from a card; cleared
+   when the operator types over it (D3's amber override = not from the card).
+2. **The lookups return the line id.** `knitting_ / dyeing_ / process_confirmed_rates` gain `line_id` (a
+   return-type change → drop and re-create from the live bodies; grants re-applied).
+3. **Revision columns** on `process_rate_confirmations`: `revision_of uuid` (the ROOT card), `rev_no int`
+   (0 = original), `superseded_at`. Code: root code + `-REV-01`. `confirmed_on` IS the effective-from date.
+4. **`rate_confirmation_usage(id)`** → the DC codes standing on a card (for the banner and the refusal).
+5. **The lock is a trigger**, not only the screen: `refuse_used_rate_confirmation` on UPDATE / DELETE of the
+   header (any column but remarks) and of its lines — "RTC/26-27/0001 is used on DC-0021, DC-0024 — revise
+   it instead". Same reason as every lock in this repo: data-io, a stale tab or a second window must be
+   refused too.
+6. **`rate_confirmation_revise(id, effective_from)`** — copies header + lines as REV-n+1 in one call, returns
+   the new id. Effective From may not be before the card it revises.
+7. **Backfill**, honest only: link an existing order line to a card line only where vendor + key + rate match
+   the card that was in force on the order's date. Anything else stays unlinked (unknown, not guessed).
+
+### 5.3 Screens
+
+- **Rate Confirmation list**: a **Rev** column (`—`, REV-01 …) and a **Used on** count; the pencil and bin
+  GREYED with the reason on a card in use (AGENTS.md "Row actions"), and a **Revise** icon beside them.
+- **Rate Confirmation editor** on a card in use: read-only, banner "Used on DC-0021, DC-0024 — rates are
+  locked. **Revise** to change them." Revise opens the copy with Effective From = today.
+- A revision's editor shows each line's **rate on the card it revises** beside the new one (the existing
+  "previous rate" slot), so a rise reads at a glance.
+- **KO editor / Processing Delivery editor**: the fill records `rate_line_id`; the "Confirmed ₹9.00
+  (RTC/…)" note names the revision when it came from one.
+
+### 5.4 Steps
+
+| # | What | Size |
+|---|---|---|
+| 1 | **BUILT 2026-11-19 (0875)** — link column, DERIVED by trigger (not passed by the editors: three SQL writers + data-io set these rates, and a link each must remember is one they forget). Rule = the screens' fill rule: the card line in force for vendor + key (+ this-order RE first) whose Basic Rate equals the line's rate; typed over → null. Recomputed only when rate / key / RE / vendor change, so a later revision never re-points an old line. Backfill: KO/26-27/0001 → RTC/0001, PROC-0011 → RTC/0003; PROC-0012/0013 have no process-wise card → unlinked | done |
+| 2 | **BUILT 2026-11-19 (0876)** — `rate_confirmation_usage(_all)`, lock triggers on header + lines (remarks-only passes), `rate_confirmation_save` updates lines IN PLACE by key | done |
+| 3 | **BUILT 2026-11-19 (0876 + rate-confirmation-screen.tsx)** — `rate_confirmation_revise` → `<root>-REV-nn`; Rev / Used on columns, greyed pencil + bin, Revise sheet, read-only locked editor with banner, "Revised From" rates. Remarks on a used card are read-only on screen (the DB would allow them) | done |
+| 4 | Revision approval — only if R1 = (b) | medium |
+
+Each step ends with `npm run build:check` green and the lock tested by being made to FAIL first (edit a
+used card through SQL → refused).
+
+### 5.5 Decisions
+
+- **R1. Does a revision above budget need the MD before it becomes active?** (a) **No — the order gate
+  decides**, as today: a new KO / delivery whose rate (from the revision) is above its RE's budget is sent
+  to the MD at Issue (0845 / 0863). A card has no RE to compare against, so this is the only place the
+  margin is known (keeps D1). (b) Yes — a revision that raises any rate is "Pending MD" and the lookups skip
+  it until approved; the order gate still runs too (two approvals for one rise). *Recommended (a).*
+- **R2. What counts as "used"?** (a) **A sent DC** — the spec's words; a KO issued but not yet sent can still
+  be re-priced on the KO itself. (b) Any order past draft. *Recommended (a).*
+- **R3. Effective From** — (a) **today or later only**; (b) may be backdated to the revised card's date.
+  *Recommended (a): a backdated revision would change which rate a back-dated new order picks, silently.*

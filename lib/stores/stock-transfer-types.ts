@@ -92,6 +92,8 @@ export interface TransferLayer {
   qty_on_hand: number;
   /** Null when the operator may not see money (Stock Statement with Value grant). */
   rate: number | null;
+  /** Fabric stage of the lot — GREIGE, DYED … (0864); null for yarn / trims and Unstaged fabric. */
+  stage?: string | null;
 }
 
 /** A requirement line of the target order (po_requirement_lines). */

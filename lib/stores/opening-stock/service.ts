@@ -83,7 +83,7 @@ export async function getOpeningStock(id: string): Promise<{ doc: OpeningStock; 
   if (!doc) return null;
   const { data: lines, error: lErr } = await s
     .from("opening_stock_lines")
-    .select("id, item_id, store_id, lot_no, ref_no, ref_date, bags, bag_weight, quantity, rate, uom_id, note, sort_order, opening_stock_line_bins(bin_id, qty, sort_order)")
+    .select("id, item_id, store_id, lot_no, ref_no, ref_date, bags, bag_weight, quantity, rate, uom_id, note, sort_order, fabric_stage_id, opening_stock_line_bins(bin_id, qty, sort_order)")
     .eq("opening_stock_id", id)
     .order("sort_order");
   if (lErr) throw new Error(`Opening stock lines: ${lErr.message}`);
@@ -142,6 +142,7 @@ export async function getOpeningItems(): Promise<OpeningItemOption[]> {
       item_class_id: i.item_class_id,
       item_class: c?.name ?? null,
       is_yarn: (c?.code ?? "").toUpperCase() === "YARN",
+      is_fabric: (c?.code ?? "").toUpperCase() === "FABRIC",
       uom_id: uom,
       uom_code: uom ? (uomCode.get(uom) ?? null) : null,
       budget_rate: i.budget_rate == null ? null : Number(i.budget_rate),

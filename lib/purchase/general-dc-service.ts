@@ -263,12 +263,18 @@ export async function listDcReturns(): Promise<DcReturnRow[]> {
   if (rows.length === 0) return [];
   const dcIds = [...new Set(rows.map((r) => r.delivery_challan_id))];
   const [dcRes, lineRes] = await Promise.all([
-    s.from("delivery_challans").select("id, code, vendor_id, party_name").in("id", dcIds),
+    s.from("delivery_challans").select("id, code, vendor_id, party_name, dc_kind").in("id", dcIds),
     s.from("dc_return_lines").select("return_id, returned_qty, closed_qty").in("return_id", rows.map((r) => r.id)),
   ]);
   if (dcRes.error) throw new Error(`Delivery returns: ${dcRes.error.message}`);
   if (lineRes.error) throw new Error(`Delivery return lines: ${lineRes.error.message}`);
-  const dcs = new Map(((dcRes.data ?? []) as { id: string; code: string | null; vendor_id: string | null; party_name: string | null }[]).map((d) => [d.id, d]));
+  // GENERAL DCs ONLY: a processing DC's unprocessed fabric (0877) is a dc_returns row too, listed on
+  // Process ▸ Processing ▸ Fabric Returns — not here, beside returnable General DCs.
+  const dcs = new Map(
+    ((dcRes.data ?? []) as { id: string; code: string | null; vendor_id: string | null; party_name: string | null; dc_kind: string | null }[])
+      .filter((d) => d.dc_kind === "general")
+      .map((d) => [d.id, d]),
+  );
   const vendorIds = [...new Set([...dcs.values()].map((d) => d.vendor_id).filter((x): x is string => !!x))];
   const vRes = vendorIds.length ? await s.from("master_vendors").select("id, name").in("id", vendorIds) : { data: [] };
   const vendor = new Map(((vRes.data ?? []) as { id: string; name: string }[]).map((v) => [v.id, v.name]));
@@ -281,7 +287,7 @@ export async function listDcReturns(): Promise<DcReturnRow[]> {
     agg.set(l.return_id, a);
   }
   return withCreators(
-    rows.map((r) => {
+    rows.filter((r) => dcs.has(r.delivery_challan_id)).map((r) => {
       const dc = dcs.get(r.delivery_challan_id);
       return {
         id: r.id,

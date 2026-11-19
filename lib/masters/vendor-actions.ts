@@ -32,6 +32,8 @@ function normalizeAddresses(data: VendorInput): AddressRow[] {
       state_id: a.state_id ?? null,
       country_id: a.country_id ?? null,
       pin: clean(a.pin),
+      contact_person: clean(a.contact_person),
+      designation: clean(a.designation),
       land_line: clean(a.land_line),
       mobile: clean(a.mobile),
       // clean() collapses "" → null, which is exactly the stored convention:
@@ -47,6 +49,8 @@ function normalizeAddresses(data: VendorInput): AddressRow[] {
         a.state_id ||
         a.country_id ||
         a.pin ||
+        a.contact_person ||
+        a.designation ||
         a.land_line ||
         a.mobile ||
         a.whatsapp ||

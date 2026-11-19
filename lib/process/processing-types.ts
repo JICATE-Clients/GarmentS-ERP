@@ -18,6 +18,8 @@ export type ProcessingProcess = {
   /** Stage id it PRODUCES (its base stage) — null keeps the input's (compacting, stentering …). */
   output_stage_id: string | null;
   inactive: boolean;
+  /** Its sub-processes (`process_sub_categories`, 0227) — DYEING ▸ WITH BIOWASH. Empty = none (0874). */
+  sub_categories: { id: string; name: string }[];
 };
 
 export type StageLabel = { id: string; label: string };
@@ -62,6 +64,8 @@ export type ProcessingLineInput = {
   rate: number;
   color_name: string | null;
   shade_group: ShadeGroup | null;
+  /** The line's Shade No (`dye_shades`, 0874) — a dyeing line names one; its group prices the line. */
+  shade_id: string | null;
   target_gsm: number | null;
   target_dia: string | null;
 };
@@ -71,9 +75,11 @@ export type ProcessingDeliveryInput = {
   draft_id?: string | null;
   vendor_id: string;
   process_id: string;
+  /** The process's sub-process — null = the plain process (0874, user D2: optional). */
+  sub_category_id: string | null;
   chain_type: "single" | "multiple";
   /** Multiple Process: the steps in order (step 1 is normally the primary process). */
-  chain: { process_id: string; loss_pct: number }[];
+  chain: { process_id: string; sub_category_id: string | null; loss_pct: number }[];
   dc_date: string;
   expected_return_date: string | null;
   vehicle_no: string | null;
@@ -89,15 +95,16 @@ export type ProcessingDraft = {
   code: string | null;
   vendor_id: string | null;
   process_id: string;
+  sub_category_id: string | null;
   chain_type: "single" | "multiple";
-  chain: { process_id: string; loss_pct: number }[];
+  chain: { process_id: string; sub_category_id: string | null; loss_pct: number }[];
   dc_date: string | null;
   expected_return_date: string | null;
   gst_rate_pct: number | null;
   allowed_loss_pct: number | null;
   notes: string | null;
   re_ids: string[];
-  lines: { re_id: string; item_id: string; dispatch_kg: number; rate: number; color_name: string | null; shade_group: string | null; target_gsm: number | null; target_dia: string | null }[];
+  lines: { re_id: string; item_id: string; dispatch_kg: number; rate: number; color_name: string | null; shade_group: string | null; shade_id: string | null; target_gsm: number | null; target_dia: string | null }[];
   /** Why it cannot be changed (not a draft, with the MD, a DC raised) — null = it can. */
   locked: string | null;
 };
@@ -115,6 +122,8 @@ export type ProcessingDeliveryRow = {
   sent_kg: number;
   received_kg: number;
   dc_codes: { id: string; code: string | null; status: string }[];
+  /** A Processing GRN stands on this delivery — it cannot be deleted until that GRN is (0873, strict LIFO). */
+  has_grn: boolean;
   created_at: string;
   created_by: string | null;
 };

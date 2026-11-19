@@ -1,5 +1,6 @@
 import {
   Scissors,
+  Palette,
   Anchor,
   BadgeCheck,
   Banknote,
@@ -186,6 +187,7 @@ export const MASTER_HUB_ICONS: Readonly<Record<string, HubMark>> = {
   materials: { icon: Package, tone: "warning" },
   processes: { icon: Workflow, tone: "accent" },
   "cmt-processes": { icon: Scissors, tone: "info" },
+  shades: { icon: Palette, tone: "info" },
   components: { icon: Puzzle, tone: "danger" },
   "size-groups": { icon: Shirt, tone: "primary" },
   gauges: { icon: Gauge, tone: "info" },
