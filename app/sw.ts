@@ -1,5 +1,13 @@
 import { defaultCache } from "@serwist/next/worker";
 import { Serwist, type PrecacheEntry, type SerwistGlobalConfig } from "serwist";
+import {
+  SHARE_CACHE,
+  SHARE_MAX_AGE_MS,
+  SHARE_RECEIVE_PATH,
+  shareFileKey,
+  shareMetaKey,
+  type ShareMeta,
+} from "@/lib/comms/share-inbox";
 
 // The build-time precache manifest is injected by @serwist/next.
 declare global {
@@ -33,6 +41,51 @@ const serwist = new Serwist({
       },
     ],
   },
+});
+
+// ── Files shared INTO Raagam from another app (lib/comms/share-inbox.ts) ─────
+// Registered BEFORE Serwist's listeners, so this one answers the share POST.
+// The files are parked in Cache Storage on this device and the window goes to
+// the "Send to…" screen. Nothing is uploaded until the person picks a chat.
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== "POST" || url.origin !== self.location.origin || url.pathname !== SHARE_RECEIVE_PATH) return;
+  event.respondWith(
+    (async () => {
+      try {
+        const form = await event.request.formData();
+        const id = crypto.randomUUID();
+        const cache = await caches.open(SHARE_CACHE);
+        // Yesterday's unsent shares go now; a share is not a store.
+        for (const req of await cache.keys()) {
+          if (!req.url.endsWith("/meta")) continue;
+          const old = (await (await cache.match(req))?.json().catch(() => null)) as ShareMeta | null;
+          if (!old || Date.now() - old.at > SHARE_MAX_AGE_MS) {
+            const prefix = req.url.slice(0, -"meta".length);
+            for (const k of await cache.keys()) if (k.url.startsWith(prefix)) await cache.delete(k);
+          }
+        }
+        const files = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+        const meta: ShareMeta = {
+          id,
+          at: Date.now(),
+          title: String(form.get("title") ?? ""),
+          text: String(form.get("text") ?? ""),
+          url: String(form.get("url") ?? ""),
+          files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })),
+        };
+        await Promise.all(
+          files.map((f, i) =>
+            cache.put(shareFileKey(id, i), new Response(f, { headers: { "content-type": f.type || "application/octet-stream" } })),
+          ),
+        );
+        await cache.put(shareMetaKey(id), new Response(JSON.stringify(meta), { headers: { "content-type": "application/json" } }));
+        return Response.redirect(`/comms/share?id=${id}`, 303);
+      } catch {
+        return Response.redirect("/comms/share?failed=1", 303);
+      }
+    })(),
+  );
 });
 
 serwist.addEventListeners();
