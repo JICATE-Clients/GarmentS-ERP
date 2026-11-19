@@ -68,15 +68,84 @@ self.addEventListener("push", (event) => {
     ...(payload.tag ? { tag: payload.tag } : {}),
     ...(payload.ts ? { timestamp: payload.ts } : {}),
     // One button: Open. Approving waits until the document has been read.
-    actions: [{ action: "open", title: payload.module ? `Open in ${payload.module}` : "Open" }],
+    // A Pulse chat adds "Mark as read" (artifact "Raagam App Badge"): reading a
+    // message is not a decision, so it may be done from the pop-up.
+    actions: [
+      { action: "open", title: payload.module ? `Open in ${payload.module}` : "Open" },
+      ...(pulseChatId(payload.url) ? [{ action: "read", title: "Mark as read" }] : []),
+    ],
   };
-  event.waitUntil(self.registration.showNotification(payload.title ?? "Raagam ERP", options));
+  event.waitUntil(
+    (async () => {
+      // NOT WHILE YOU ARE LOOKING AT THAT CHAT (same artifact): a focused,
+      // visible window already on the chat shows the message itself. Browsers
+      // allow a push to go unshown only in exactly that case.
+      const looking = pulseChatId(payload.url) ? await isLookingAt(payload.url ?? "") : false;
+      await Promise.all([
+        looking ? Promise.resolve() : self.registration.showNotification(payload.title ?? "Raagam ERP", options),
+        payload.module === "Pulse" ? refreshAppBadge() : Promise.resolve(),
+      ]);
+    })(),
+  );
 });
+
+/** The conversation id of a Pulse chat link (`/comms/c/<id>`), else null. */
+function pulseChatId(url: string | undefined): string | null {
+  return /^\/comms\/c\/([0-9a-f-]{36})(?:[/?#]|$)/i.exec(url ?? "")?.[1] ?? null;
+}
+
+async function isLookingAt(url: string): Promise<boolean> {
+  try {
+    const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    return clients.some((c) => c.focused && c.visibilityState === "visible" && new URL(c.url).pathname === url.split(/[?#]/)[0]);
+  } catch {
+    return false;
+  }
+}
+
+// ── The app icon's unread count (user 2026-11-19, artifact "Raagam App Badge")
+// A Pulse push may arrive with no tab open, so the worker re-reads the true
+// total itself (the session cookie rides along, same origin) rather than
+// guessing "+1". components/pwa/app-badge.tsx keeps it current while a tab is
+// open. Failures leave the badge as it was — never a wrong number.
+async function refreshAppBadge(): Promise<void> {
+  const nav = self.navigator as WorkerNavigator & {
+    setAppBadge?: (n?: number) => Promise<void>;
+    clearAppBadge?: () => Promise<void>;
+  };
+  if (!nav.setAppBadge) return;
+  try {
+    const res = await fetch("/api/comms/unread", { cache: "no-store", credentials: "include" });
+    if (!res.ok) return;
+    const { count } = (await res.json()) as { count: number | null };
+    if (typeof count !== "number") return;
+    if (count > 0) await nav.setAppBadge(count);
+    else await nav.clearAppBadge?.();
+  } catch {
+    // Offline or signed out: keep what is showing.
+  }
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url =
     (event.notification.data as { url?: string } | undefined)?.url ?? "/";
+  // "Mark as read": read the chat where it is and lower the icon's count —
+  // no window is opened or focused. If it fails the chat simply stays unread.
+  const chat = event.action === "read" ? pulseChatId(url) : null;
+  if (chat) {
+    event.waitUntil(
+      fetch("/api/comms/read", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId: chat }),
+      })
+        .catch(() => {})
+        .then(() => refreshAppBadge()),
+    );
+    return;
+  }
   event.waitUntil(
     (async () => {
       const clients = await self.clients.matchAll({

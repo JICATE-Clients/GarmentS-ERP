@@ -124,6 +124,8 @@ export function ThreadPanel({
         client_id: crypto.randomUUID(),
         body,
         parent_id: null,
+        // 0872: tied to the reply, so the chat says "replied to a thread".
+        thread_reply_id: r.id,
         attachments: [],
       });
       if (!copy.ok) {
@@ -150,6 +152,13 @@ export function ThreadPanel({
 
   const shown = thread && thread.parent.id === parentId ? thread : null;
   const [flash, setFlash] = useState<string | null>(highlightId);
+  // A "replied to a thread" line clicked in the chat names a new reply to
+  // flash while the panel is already mounted. Adjusted during render.
+  const [seenHighlight, setSeenHighlight] = useState(highlightId);
+  if (highlightId !== seenHighlight) {
+    setSeenHighlight(highlightId);
+    if (highlightId) setFlash(highlightId);
+  }
   useEffect(() => {
     if (!flash || !shown?.replies.some((m) => m.id === flash)) return;
     document.getElementById(`msg-${flash}`)?.scrollIntoView({ block: "center" });
@@ -329,9 +338,10 @@ export function ThreadPanel({
               actions={threadActions}
               {...editProps(shown.parent)}
             />
+            {/* Slack's divider (user 2026-11-19, "apply"): the count on the
+                left, the rule running out to the right. */}
             <div className="my-2 flex items-center gap-3 px-4" role="separator">
-              <span className="h-px flex-1 bg-border" />
-              <span className="text-[11px] font-semibold text-muted-foreground">{count === 0 ? "No replies yet" : countLabel}</span>
+              <span className="text-[12px] font-medium text-muted-foreground">{count === 0 ? "No replies yet" : countLabel}</span>
               <span className="h-px flex-1 bg-border" />
             </div>
             {shown.replies.map((m, i) => (
@@ -345,6 +355,7 @@ export function ThreadPanel({
                 canAct={canPost}
                 actions={threadActions}
                 highlight={m.id === flash}
+                alsoSentLabel={`Also sent to ${conversation.kind === "channel" ? "the channel" : "the chat"}`}
                 {...editProps(m)}
               />
             ))}
@@ -364,20 +375,22 @@ export function ThreadPanel({
           onEditLast={editLast}
           autoFocus
           chat
+          // Slack keeps "Also send to # channel" INSIDE the reply box
+          // (user 2026-11-19, "apply"), so it reads as part of the reply.
+          footer={
+            <label className="flex cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={alsoSend}
+                onChange={(e) => setAlsoSend(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--primary)]"
+              />
+              <span>
+                Also send to <span className="font-semibold text-foreground">{alsoLabel}</span>
+              </span>
+            </label>
+          }
         />
-      )}
-      {canPost && parentId && (
-        <label className="flex cursor-pointer select-none items-center gap-2 px-4 pb-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox"
-            checked={alsoSend}
-            onChange={(e) => setAlsoSend(e.target.checked)}
-            className="h-3.5 w-3.5 accent-[var(--primary)]"
-          />
-          <span>
-            Also send to <span className="font-semibold text-foreground">{alsoLabel}</span>
-          </span>
-        </label>
       )}
       <DeleteMessageDialog
         open={!!confirmDelete}

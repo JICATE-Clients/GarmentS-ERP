@@ -368,6 +368,12 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
   });
   if (error || !data) return fail(commErrorText(error, "The message was not sent. Try again."));
   const r = data as { id: string; created: boolean; created_at: string; mentioned: string[] };
+  // 0872: the copy of a thread reply is tied to it, so the chat can say
+  // "replied to a thread". Before 0872 is applied the function is missing; the
+  // message has still been sent, it simply reads as an ordinary one.
+  if (r.created && d.thread_reply_id && !d.parent_id) {
+    await s.rpc("comm_mark_thread_copy", { p_copy: r.id, p_reply: d.thread_reply_id });
+  }
   if (r.created) {
     after(() =>
       notifyForMessage({

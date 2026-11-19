@@ -299,6 +299,13 @@ export interface CommMessage {
   reactions: CommReaction[];
   /** 0812: sent on from another chat (Forward). Absent before 0812 is applied. */
   forwarded?: boolean;
+  /** 0872: this top-level message repeats a thread reply ("Also send to …") —
+   *  the thread it came from. Absent before 0872 is applied. */
+  thread_ref?: { parent_id: string; reply_id: string; parent_body: string | null } | null;
+  /** 0872: this thread reply was also sent to the chat. */
+  also_sent?: boolean;
+  /** Who replied last in this message's thread (the picture beside "2 replies"). */
+  last_reply_author_id?: string | null;
   /** 0776: the poll / event this message carries (lib/comms/cards.ts). */
   poll?: PollData | null;
   event?: EventData | null;
@@ -364,6 +371,8 @@ export const sendMessageInput = z.object({
   client_id: uuid,
   body: z.string().max(MESSAGE_MAX).nullable().default(null),
   parent_id: uuid.nullable().default(null),
+  /** 0872: the thread reply this top-level message repeats ("Also send to …"). */
+  thread_reply_id: uuid.nullable().default(null),
   attachments: z.array(attachmentInput).max(ATTACHMENTS_PER_MESSAGE).default([]),
 });
 export type SendMessageInput = z.input<typeof sendMessageInput>;

@@ -145,6 +145,8 @@ export function ConversationView({
   const [liveError, setLiveError] = useState<string | null>(null);
   const [connected, setConnected] = useState(true);
   const [threadOf, setThreadOf] = useState<CommMessage | null>(null);
+  // 0872: the reply to flash when a "replied to a thread" line opens its thread.
+  const [threadFlash, setThreadFlash] = useState<string | null>(null);
   // 0812: the message whose photos the Forward sheet is sending on.
   const [forwardOf, setForwardOf] = useState<CommMessage | null>(null);
   const [infoOf, setInfoOf] = useState<CommMessage | null>(null);
@@ -489,7 +491,29 @@ export function ConversationView({
     // One side panel at a time: a thread replaces Search messages.
     onReply: (m) => {
       setSearchOpen(false);
+      setThreadFlash(null);
       setThreadOf(m);
+    },
+    // 0872: "replied to a thread" opens that thread and flashes the reply. The
+    // thread's first message may be older than the pages loaded here; the panel
+    // reads the thread itself from the id, so a stand-in carrying it is enough.
+    onOpenThread: (m) => {
+      const ref = m.thread_ref;
+      if (!ref) return;
+      setSearchOpen(false);
+      setThreadFlash(ref.reply_id);
+      setThreadOf(
+        messages.find((x) => x.id === ref.parent_id) ?? {
+          ...m,
+          id: ref.parent_id,
+          body: ref.parent_body,
+          thread_ref: null,
+          attachments: [],
+          reactions: [],
+          poll: null,
+          event: null,
+        },
+      );
     },
     // OPTIMISTIC, THEN THE TRUTH: the chip moves at once; the server's answer
     // (the message's reactions as stored) replaces it either way, and a refusal
@@ -1161,9 +1185,12 @@ export function ConversationView({
         names={names}
         meId={meId}
         canPost={canWrite}
-        onClose={() => setThreadOf(null)}
+        onClose={() => {
+          setThreadOf(null);
+          setThreadFlash(null);
+        }}
         onChanged={() => void refreshLatest()}
-        highlightId={focus?.threadParentId ? focus.messageId : null}
+        highlightId={threadFlash ?? (focus?.threadParentId ? focus.messageId : null)}
         onOpenFile={(a) => void openFile(a)}
         bubble={chat ?? "group"}
         mayDelete={mayDelete}

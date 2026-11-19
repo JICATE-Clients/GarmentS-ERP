@@ -467,7 +467,8 @@ type RawMessage = Omit<CommMessage, "author_name" | "pinned" | "saved" | "attach
 async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: string): Promise<CommMessage[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const [names, savedR, hiddenR, fwdR] = await Promise.all([
+  const threaded = rows.filter((r) => !r.parent_id && r.reply_count > 0).map((r) => r.id);
+  const [names, savedR, hiddenR, fwdR, copyR, sentR, lastR] = await Promise.all([
     resolveNames(s, rows.map((r) => r.author_id)),
     me
       ? s.from("comm_saved").select("message_id").eq("user_id", me).in("message_id", ids)
@@ -478,7 +479,33 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
     // 0812's mark, asked separately rather than in MESSAGE_SELECT so that every
     // message list keeps loading before the column exists (42703 → none marked).
     s.from("comm_messages").select("id").in("id", ids).eq("forwarded", true),
+    // 0872, asked separately for the same reason: which of these rows repeat a
+    // thread reply, and which of these replies were also sent to the chat.
+    s.from("comm_messages").select("id, thread_reply_id").in("id", ids).not("thread_reply_id", "is", null),
+    s.from("comm_messages").select("thread_reply_id").in("thread_reply_id", ids).is("deleted_at", null),
+    // Who replied last in each thread on the page — the picture beside "2 replies".
+    threaded.length
+      ? s
+          .from("comm_messages")
+          .select("parent_id, author_id")
+          .in("parent_id", threaded)
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false })
+          .limit(500)
+      : Promise.resolve({ data: [], error: null }),
   ]);
+  if (lastR.error) fail("thread replies", lastR.error);
+  const lastReplier = new Map<string, string | null>();
+  for (const r of (lastR.data ?? []) as { parent_id: string; author_id: string | null }[]) {
+    if (!lastReplier.has(r.parent_id)) lastReplier.set(r.parent_id, r.author_id);
+  }
+  const alsoSent = new Set(
+    sentR.error ? [] : ((sentR.data ?? []) as { thread_reply_id: string }[]).map((r) => r.thread_reply_id),
+  );
+  const threadRefs = await threadRefsOf(
+    s,
+    copyR.error ? [] : ((copyR.data ?? []) as { id: string; thread_reply_id: string }[]),
+  );
   const forwarded = new Set(fwdR.error ? [] : ((fwdR.data ?? []) as { id: string }[]).map((r) => r.id));
   if (savedR.error) fail("saved messages", savedR.error);
   const hiddenMissing = !!hiddenR.error && (hiddenR.error.code === "42P01" || hiddenR.error.code === "PGRST205");
@@ -507,11 +534,51 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
       saved: saved.has(r.id),
       attachments: r.comm_attachments ?? [],
       forwarded: forwarded.has(r.id),
+      thread_ref: threadRefs.get(r.id) ?? null,
+      also_sent: alsoSent.has(r.id),
+      last_reply_author_id: lastReplier.get(r.id) ?? null,
       reactions: foldReactions(r.comm_reactions ?? [], me),
       poll: cards.polls.get(r.id) ?? null,
       event: cards.events.get(r.id) ?? null,
     };
   });
+}
+
+/**
+ * 0872: for each message that repeats a thread reply, the thread it came from
+ * and that thread's first message (the words after "replied to a thread:").
+ * A copy whose reply has since been deleted is left out and reads as an
+ * ordinary message. Both reads are RLS-scoped like every other.
+ */
+async function threadRefsOf(
+  s: Sb,
+  copies: { id: string; thread_reply_id: string }[],
+): Promise<Map<string, NonNullable<CommMessage["thread_ref"]>>> {
+  const out = new Map<string, NonNullable<CommMessage["thread_ref"]>>();
+  if (copies.length === 0) return out;
+  const { data: replies, error: rErr } = await s
+    .from("comm_messages")
+    .select("id, parent_id")
+    .in("id", copies.map((c) => c.thread_reply_id))
+    .is("deleted_at", null)
+    .not("parent_id", "is", null);
+  if (rErr) fail("thread replies", rErr);
+  const parentOf = new Map(((replies ?? []) as { id: string; parent_id: string }[]).map((r) => [r.id, r.parent_id]));
+  if (parentOf.size === 0) return out;
+  const { data: parents, error: pErr } = await s
+    .from("comm_messages")
+    .select("id, body, deleted_at")
+    .in("id", [...new Set(parentOf.values())]);
+  if (pErr) fail("threads", pErr);
+  const bodyOf = new Map(
+    ((parents ?? []) as { id: string; body: string | null; deleted_at: string | null }[]).map((p) => [p.id, p.deleted_at ? null : p.body]),
+  );
+  for (const c of copies) {
+    const parentId = parentOf.get(c.thread_reply_id);
+    if (!parentId || !bodyOf.has(parentId)) continue;
+    out.set(c.id, { parent_id: parentId, reply_id: c.thread_reply_id, parent_body: bodyOf.get(parentId) ?? null });
+  }
+  return out;
 }
 
 /**

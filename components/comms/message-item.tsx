@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Copy,
   Forward,
+  Hash,
   Info,
   MessageSquareReply,
   Pencil,
@@ -38,6 +39,8 @@ import { reactorNames } from "@/lib/comms/reactions";
 
 export type MessageActions = {
   onReply?: (m: CommMessage) => void;
+  /** 0872: open the thread a "replied to a thread" message came from (`m.thread_ref`). */
+  onOpenThread?: (m: CommMessage) => void;
   /** Set the caller's `emoji` on this message to `on` (0760 — a set, not a flip). */
   onReact?: (m: CommMessage, emoji: string, on: boolean) => void;
   onSave?: (m: CommMessage) => void;
@@ -89,7 +92,10 @@ export function MessageItem({
   editRequest = 0,
   onEditDone,
   memberIds,
+  alsoSentLabel,
 }: {
+  /** In a thread: the line a reply that was also sent to the chat carries (0872). */
+  alsoSentLabel?: string;
   message: CommMessage;
   grouped: boolean;
   names: Map<string, string | null>;
@@ -135,6 +141,7 @@ export function MessageItem({
   const [toolsEl, setToolsEl] = useState<HTMLSpanElement | null>(null);
   // WhatsApp's smiley beside the bubble on hover: its own picker, anchored to it.
   const authorPhoto = useUserPhoto(m.author_id);
+  const replierPhoto = useUserPhoto(m.last_reply_author_id);
   const [hoverReact, setHoverReact] = useState<HTMLButtonElement | null>(null);
   // The quick bar (👍 ❤️ 😂 😮 😢 🙏 ＋) the smiley opens, WhatsApp-style.
   const [quick, setQuick] = useState(false);
@@ -198,6 +205,12 @@ export function MessageItem({
   const contact = card === "contact" ? contactOf(m.body) : null;
   const sticker = card === "sticker";
   const author = m.author_name ?? (m.author_id ? "Former user" : "System");
+  const replier = (m.last_reply_author_id && names.get(m.last_reply_author_id)) || "Former user";
+  // 0872: the first words of the thread this message was also sent from.
+  const threadRef = m.thread_ref ?? null;
+  const threadSnippet = threadRef
+    ? plainText(threadRef.parent_body, names).replace(/\s+/g, " ").trim().slice(0, 80) || "a deleted message"
+    : "";
 
   const canEdit = mine && canAct && !!actions.onEdit && !card && !deleted;
   // FORWARD, PHOTOS ONLY (user 2026-11-05, the "forward an image" board): a
@@ -408,6 +421,31 @@ export function MessageItem({
           <Forward className="h-3 w-3" aria-hidden /> Forwarded
         </p>
       )}
+      {/* SLACK'S THREAD LINES (user 2026-11-19, artifact "Pulse Thread Replies",
+          0872). In the chat, the copy of a thread reply names its thread in
+          blue and a click opens it; in the thread, that reply says it was also
+          sent to the chat. */}
+      {threadRef && !deleted && (
+        actions.onOpenThread ? (
+          <button
+            type="button"
+            onClick={() => actions.onOpenThread!(m)}
+            title="Open the thread"
+            className="group/tr flex max-w-full items-baseline gap-1 text-left text-[12.5px] leading-[18px] text-muted-foreground"
+          >
+            <span className="shrink-0">replied to a thread:</span>
+            {/* truncate-reveal: exempt -- the click opens the whole thread beside the chat */}
+            <span className="min-w-0 truncate font-semibold text-primary group-hover/tr:underline">{threadSnippet}</span>
+          </button>
+        ) : (
+          <p className="text-[12.5px] leading-[18px] text-muted-foreground">replied to a thread</p>
+        )
+      )}
+      {m.also_sent && alsoSentLabel && !deleted && (
+        <p className="mb-0.5 flex items-center gap-1 px-0.5 text-[11px] text-muted-foreground">
+          <Hash className="h-3 w-3 text-primary" aria-hidden /> {alsoSentLabel}
+        </p>
+      )}
       {deleted ? (
         <p className="text-sm italic text-muted-foreground">This message was deleted.</p>
       ) : editing && actions.onEdit ? (
@@ -436,7 +474,27 @@ export function MessageItem({
           ) : contact ? (
             <ContactCard contact={contact} meId={meId} />
           ) : sticker ? null : (
-            m.body && <MessageBody body={m.body} names={names} meId={meId} trailer={timeInText ? metaLine(true) : toolsInText ? channelTools : undefined} />
+            m.body &&
+            (threadRef && actions.onOpenThread ? (
+              // SLACK'S COPY OPENS ITS THREAD (user 2026-11-19, artifact "Pulse –
+              // Open Thread like Slack": "apply"). The copy's text is the thread
+              // reply itself, so a click on it opens that thread just as the
+              // "replied to a thread" line above does. A click on a link, a
+              // mention, a tool or a drag-selection keeps its own meaning.
+              <div
+                className="cursor-pointer"
+                title="Open the thread"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest("a,button,input,[role=button],[role=menu],[role=dialog]")) return;
+                  if (window.getSelection()?.toString()) return;
+                  actions.onOpenThread!(m);
+                }}
+              >
+                <MessageBody body={m.body} names={names} meId={meId} trailer={timeInText ? metaLine(true) : toolsInText ? channelTools : undefined} />
+              </div>
+            ) : (
+              <MessageBody body={m.body} names={names} meId={meId} trailer={timeInText ? metaLine(true) : toolsInText ? channelTools : undefined} />
+            ))
           )}
           {/* A bubble shows Edited and Saved beside its time instead (metaLine). */}
           {!bubble && m.edited_at && (
@@ -504,10 +562,20 @@ export function MessageItem({
         <button
           type="button"
           onClick={() => actions.onReply!(m)}
-          className="mt-1 text-xs font-semibold text-primary hover:underline"
+          className="group/tl mt-1 flex max-w-full items-center gap-1.5 text-xs font-semibold text-primary"
         >
-          {m.reply_count === 1 ? "1 reply" : `${m.reply_count} replies`}
-          {m.last_reply_at && <span className="font-normal text-muted-foreground"> · last {clockTime(m.last_reply_at)}</span>}
+          {/* The last replier's picture, Slack's way (artifact "Pulse Thread Replies"). */}
+          {m.last_reply_author_id && (
+            <span
+              aria-hidden
+              style={avatarStyle(replier)}
+              className={cn("flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden rounded-[5px] text-[9px] font-bold", AVATAR_TINT)}
+            >
+              {replierPhoto ? <PhotoImg src={replierPhoto} /> : initials(replier)}
+            </span>
+          )}
+          <span className="group-hover/tl:underline">{m.reply_count === 1 ? "1 reply" : `${m.reply_count} replies`}</span>
+          {m.last_reply_at && <span className="font-normal text-muted-foreground">· last {clockTime(m.last_reply_at)}</span>}
         </button>
       )}
     </>
@@ -559,6 +627,10 @@ export function MessageItem({
           grouped ? "pt-0.5" : "pt-1.5",
           !deleted && m.reactions.length > 0 && "pb-3",
           mine ? "justify-end" : "justify-start",
+          // A reply that also went to the chat is marked by its "# Also sent"
+          // label only — no yellow band (user 2026-11-19, artifact "Pulse –
+          // Thread reply without the yellow band": "apply"). The click flash
+          // below still marks the reply a "replied to a thread" line opened.
           highlight && "rounded-md bg-warning-soft ring-2 ring-warning/60 transition-colors",
         )}
       >
