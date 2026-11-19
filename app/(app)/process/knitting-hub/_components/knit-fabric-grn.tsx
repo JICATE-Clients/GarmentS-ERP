@@ -75,6 +75,8 @@ type Row = {
   rolls: string;
   weight: string;
   dia: string;
+  /** The KO line's knit dia — shown beside the box once the received dia differs from it (QA 2026-11-19). */
+  plannedDia: string;
   storeId: string;
   binId: string;
   lot: string;
@@ -98,7 +100,10 @@ const SPLIT = "__split__";
  */
 type FacetKey = "group" | "type" | "category" | "buyer";
 type Facets = Record<FacetKey, string>;
-const FACET_ORDER: FacetKey[] = ["group", "type", "category", "buyer"];
+/* The chain runs in the PILL ROW's order (QA 2026-11-19): Group → Order Type → Buyer → Category.
+   It ran category → buyer while Buyer sat left of Category, so picking a Category quietly
+   narrowed — and could clear — a Buyer already chosen. */
+const FACET_ORDER: FacetKey[] = ["group", "type", "buyer", "category"];
 const NO_FACETS: Facets = { group: "", type: "", category: "", buyer: "" };
 const GROUP_ORDER: KnitGroupType[] = ["bulk", "sample", "general"];
 const TYPE_ORDER: KnitOrderType[] = ["re", "iwo", "sample"];
@@ -366,6 +371,7 @@ export function KnitFabricGrn({
       rolls: t?.rolls ?? "",
       weight,
       dia: t?.dia ?? f.knit_dia ?? "",
+      plannedDia: f.knit_dia ?? "",
       storeId: t?.storeId ?? defaultStore,
       binId: t?.binId ?? "",
       lot: t?.lot ?? "",
@@ -378,9 +384,15 @@ export function KnitFabricGrn({
   const blocks = docs.map((d) => {
     const listRow = orders.find((o) => o.id === d.id);
     const buyerOf = new Map((listRow ? reInfosOf(listRow) : []).map((i) => [i.re_no, i.buyer] as const));
-    const rows = d.fabrics.filter((f) => !categoryId || f.category_id === categoryId).map((f) => rowOf(f, buyerOf));
+    /* THE CATEGORY PILL ONLY HIDES (QA 2026-11-19): `all` is every line of the order and is what
+       Save posts and the totals count; `rows` is what the Category pill leaves on screen. Before, the
+       pill narrowed `rows` and the save read `rows`, so weights typed on a line the pill then hid
+       were dropped from the GRN without a word. */
+    const all = d.fabrics.map((f) => rowOf(f, buyerOf));
+    const rows = all.filter((r) => !categoryId || d.fabrics.find((f) => f.id === r.key)?.category_id === categoryId);
+    const hiddenTyped = all.filter((r) => n(r.weight) > 0 && !rows.includes(r)).length;
     // 0882: a QC-failed line goes back to the knitter — it is never "received".
-    const now = rows.reduce((t, r) => (r.qc === "failed" ? t : t + n(r.weight)), 0);
+    const now = all.reduce((t, r) => (r.qc === "failed" ? t : t + n(r.weight)), 0);
     const a = knitAnalysis(d.fabrics, d.allowed_loss_pct);
     // An edit replaces its receipt's kg rather than adding to them.
     const replaced = d.fabrics.reduce((t, f) => t + (editKgOf.get(f.id) ?? 0), 0);
@@ -389,12 +401,12 @@ export function KnitFabricGrn({
     const left = r3(a.yarn_sent_kg - fabric - a.yarn_returned_kg);
     const pct = a.yarn_sent_kg > 0 ? r3((left / a.yarn_sent_kg) * 100) : null;
     const over = pct != null && a.allowed_loss_pct != null && pct > a.allowed_loss_pct + 0.0005;
-    return { doc: d, rows, now, a, fabric, left, pct, over };
+    return { doc: d, all, rows, hiddenTyped, now, a, fabric, left, pct, over };
   });
 
-  const typedRows = blocks.flatMap((b) => b.rows.filter((r) => n(r.weight) > 0));
+  const typedRows = blocks.flatMap((b) => b.all.filter((r) => n(r.weight) > 0));
   const totalNow = r3(typedRows.reduce((t, r) => t + n(r.weight), 0));
-  const rowByKey = new Map(blocks.flatMap((b) => b.rows.map((r) => [r.key, r] as const)));
+  const rowByKey = new Map(blocks.flatMap((b) => b.all.map((r) => [r.key, r] as const)));
   const pendingCount = edit ? 0 : typedRows.filter((r) => r.qc === "pending").length;
   const failedCount = edit ? 0 : typedRows.filter((r) => r.qc === "failed").length;
   const keptNow = r3(typedRows.reduce((t, r) => (r.qc === "passed" ? t + n(r.weight) : t), 0));
@@ -490,7 +502,7 @@ export function KnitFabricGrn({
         header: { receipt_date: date, vendor_id: vendorId, vendor_dc_no: dcNo.trim(), vendor_dc_date: dcDate, vehicle_no: vehicle.trim() || null, category_id: categoryId || null, notes: notes.trim() || null },
         orders: blocks.map((b) => ({
           order_id: b.doc.id,
-          fabrics: b.rows
+          fabrics: b.all
             .filter((r) => n(r.weight) > 0)
             .map((r): KnitGrnFabricInput => {
               // 0882: Passed — its store and bin(s); Pending — a store if chosen, the bin at QC;
@@ -656,7 +668,24 @@ export function KnitFabricGrn({
     {
       header: "Knit Dia",
       width: FIELD_WIDTH_CSS.hug,
-      cell: (r) => <Input aria-label={`Received knit dia, ${r.fabric}`} value={r.dia} onChange={(e) => set(r.key, { dia: e.target.value })} disabled={!!r.held} />,
+      /* PLANNED vs RECEIVED (QA 2026-11-19): the box is the dia RECEIVED, pre-filled with the KO's knit
+         dia. Once the knitter's dia differs, the KO's stays in sight beside it ("30→") — before, typing
+         over it was the last the operator saw of the planned value. */
+      cell: (r) => {
+        const differs = !!r.plannedDia && r.dia.trim() !== r.plannedDia;
+        return (
+          <span className="flex min-w-0 items-center gap-0.5" title={r.plannedDia ? `Planned on the Knitting Order: ${r.plannedDia}` : undefined}>
+            {differs ? <span className="shrink-0 text-[10.5px] tabular-nums text-warning">{`${r.plannedDia}→`}</span> : null}
+            <Input
+              aria-label={`Received knit dia, ${r.fabric}${r.plannedDia ? ` (planned ${r.plannedDia})` : ""}`}
+              className="min-w-0 flex-1"
+              value={r.dia}
+              onChange={(e) => set(r.key, { dia: e.target.value })}
+              disabled={!!r.held}
+            />
+          </span>
+        );
+      },
     },
     {
       header: "Gauge",
@@ -843,7 +872,7 @@ export function KnitFabricGrn({
                   options={facetPill("group")}
                   anyCount={facetScope("group")}
                   value={facets.group}
-                  emptyText="Choose the knitter first"
+                  emptyText={vendorId ? "Nothing to narrow on these orders" : "Choose the knitter first"}
                   onChange={(v) => setFacet("group", v)}
                 />
                 <FilterPill
@@ -854,7 +883,7 @@ export function KnitFabricGrn({
                   options={facetPill("type")}
                   anyCount={facetScope("type")}
                   value={facets.type}
-                  emptyText="Choose the knitter first"
+                  emptyText={vendorId ? "Nothing to narrow on these orders" : "Choose the knitter first"}
                   onChange={(v) => setFacet("type", v)}
                 />
                 <FilterPill
@@ -866,7 +895,7 @@ export function KnitFabricGrn({
                   options={facetPill("buyer")}
                   anyCount={facetScope("buyer")}
                   value={facets.buyer}
-                  emptyText="Choose the knitter first"
+                  emptyText={vendorId ? "No buyer on this knitter's orders — General Work has none" : "Choose the knitter first"}
                   onChange={(v) => setFacet("buyer", v)}
                 />
               </>
@@ -895,7 +924,7 @@ export function KnitFabricGrn({
                 options={facetPill("category")}
                 anyCount={facetScope("category")}
                 value={facets.category}
-                emptyText="Choose the knitter first"
+                emptyText={vendorId ? "No fabric category on these orders" : "Choose the knitter first"}
                 onChange={(v) => setFacet("category", v)}
               />
             )}
@@ -972,7 +1001,10 @@ export function KnitFabricGrn({
                           {`Yarn issued ${fmtNumber(b.a.yarn_sent_kg)} kg · fabric ${fmtNumber(b.fabric)} of ${fmtNumber(b.a.programmed_kg)} kg`}
                         </span>
                         <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${tone(b)}`}>
-                          {`Balance ${fmtNumber(b.left)} kg · ${b.left < 0 ? "gain" : "loss"} ${b.pct == null ? "—" : `${fmtNumber(Math.abs(b.pct))} %`}${b.a.allowed_loss_pct == null ? "" : ` · allowed ${fmtNumber(b.a.allowed_loss_pct)} %`}`}
+                          {/* VAR-01 (QA 2026-11-19): this chip is YARN still at the knitter once the GRN saves
+                              (sent − fabric − returned), against yarn sent — a different measure from a
+                              line's Gain / To come, so it says "yarn" and "process loss" in words. */}
+                          {`${b.left < 0 ? `Fabric over yarn by ${fmtNumber(-b.left)} kg · process gain` : `Yarn at knitter ${fmtNumber(b.left)} kg · process loss`} ${b.pct == null ? "—" : `${fmtNumber(Math.abs(b.pct))} %`}${b.a.allowed_loss_pct == null ? "" : ` · allowed ${fmtNumber(b.a.allowed_loss_pct)} %`}`}
                         </span>
                       </div>
                       {b.rows.length ? (
@@ -992,6 +1024,11 @@ export function KnitFabricGrn({
                       ) : (
                         <p className="text-sm text-muted-foreground">No fabric of this category on this order.</p>
                       )}
+                      {b.hiddenTyped ? (
+                        <p role="status" className="text-xs text-warning">
+                          {`${b.hiddenTyped} line${b.hiddenTyped === 1 ? "" : "s"} with a weight ${b.hiddenTyped === 1 ? "is" : "are"} hidden by the Category pill — ${b.hiddenTyped === 1 ? "it is" : "they are"} still saved. Clear Category to see ${b.hiddenTyped === 1 ? "it" : "them"}.`}
+                        </p>
+                      ) : null}
                     </section>
                   ))}
               </div>

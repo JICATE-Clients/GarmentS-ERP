@@ -73,6 +73,10 @@ function byKo(lines: KnitReportLine[]): KoGroup[] {
 function buildReport(key: KnitReportKey, lines: KnitReportLine[]): { config: ReportConfig<unknown>; getKey: (r: unknown, i: number) => string; empty: string } {
   const title = KNIT_REPORTS.find((r) => r.key === key)?.label ?? "Knitting Report";
   const placed = lines.filter((l) => l.status !== "draft" && l.status !== "cancelled");
+  /* YARN STILL OURS (QA 2026-11-19, REP-08/09 edge case): yarn at a knitter on a CANCELLED order is
+     still our stock to value. A cancelled line counts here only while it holds yarn, so the yarn it
+     issued and got back does not inflate Issued. */
+  const holding = lines.filter((l) => l.status !== "draft" && (l.status !== "cancelled" || l.yarn_at_knitter_kg > EPS));
   const wrap = <T,>(config: ReportConfig<T>, getKey: (r: T, i: number) => string, empty: string) =>
     ({ config: config as unknown as ReportConfig<unknown>, getKey: getKey as (r: unknown, i: number) => string, empty });
 
@@ -290,7 +294,7 @@ function buildReport(key: KnitReportKey, lines: KnitReportLine[]): { config: Rep
     case "yarn-value-vendor": {
       // Spec §4 View 1: our yarn lying at each knitter, valued at the rate it left our store.
       const m = new Map<string, KnitReportLine[]>();
-      for (const l of placed.filter((x) => x.yarn_issued_kg > EPS)) m.set(l.knitter ?? "—", [...(m.get(l.knitter ?? "—") ?? []), l]);
+      for (const l of holding.filter((x) => x.yarn_issued_kg > EPS)) m.set(l.knitter ?? "—", [...(m.get(l.knitter ?? "—") ?? []), l]);
       type Row = { knitter: string; lines: KnitReportLine[] };
       const rows: Row[] = [...m.entries()].map(([knitter, ls]) => ({ knitter, lines: ls })).sort((a, b) => valueOf(b.lines) - valueOf(a.lines));
       return wrap<Row>(
@@ -325,7 +329,7 @@ function buildReport(key: KnitReportKey, lines: KnitReportLine[]): { config: Rep
 
     case "yarn-value-ko": {
       // Spec §4 View 2: only the orders still holding our yarn.
-      const rows = byKo(placed).filter((g) => sum(g.lines, (l) => l.yarn_at_knitter_kg) > EPS);
+      const rows = byKo(holding).filter((g) => sum(g.lines, (l) => l.yarn_at_knitter_kg) > EPS);
       return wrap<KoGroup>(
         {
           title,
@@ -426,7 +430,9 @@ export function KnittingReports({ lines, report }: { lines: KnitReportLine[]; re
   const built = buildReport(report, filtered);
 
   const placed = filtered.filter((l) => l.status !== "draft" && l.status !== "cancelled");
-  const unrated = placed.filter((l) => l.yarn_at_knitter_kg > EPS && l.yarn_rate == null).length;
+  // The yarn group reads the same set as the two yarn-value views (cancelled orders still holding yarn).
+  const holding = filtered.filter((l) => l.status !== "draft" && (l.status !== "cancelled" || l.yarn_at_knitter_kg > EPS));
+  const unrated = holding.filter((l) => l.yarn_at_knitter_kg > EPS && l.yarn_rate == null).length;
 
   return (
     <div className="space-y-4">
@@ -448,9 +454,9 @@ export function KnittingReports({ lines, report }: { lines: KnitReportLine[]; re
           {
             title: "Yarn at knitters",
             cells: [
-              { label: "Issued (kg)", value: fmtNumber(sum(placed, (l) => l.yarn_issued_kg)) },
-              { label: "Pending (kg)", value: fmtNumber(sum(placed, (l) => l.yarn_at_knitter_kg)), tone: "warning" },
-              { label: "Value", value: fmtMoney(valueOf(placed)), hint: unrated ? `${unrated} line(s) with no rate on record are not valued` : undefined },
+              { label: "Issued (kg)", value: fmtNumber(sum(holding, (l) => l.yarn_issued_kg)) },
+              { label: "Pending (kg)", value: fmtNumber(sum(holding, (l) => l.yarn_at_knitter_kg)), tone: "warning" },
+              { label: "Value", value: fmtMoney(valueOf(holding)), hint: unrated ? `${unrated} line(s) with no rate on record are not valued` : undefined },
             ],
           },
         ]}
