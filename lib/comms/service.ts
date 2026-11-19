@@ -285,6 +285,24 @@ export async function getUnreadTotal(): Promise<number> {
 }
 
 /**
+ * Unread messages that @mention the caller, across every chat they are in —
+ * what the app icon, the tab icon and the top bar's Pulse button count (user
+ * 2026-11-19, artifact "Raagam – Count only messages that mention me":
+ * "apply"). Ordinary unread messages keep their number in the chat list only.
+ *
+ * Muted and archived chats COUNT here, unlike `getUnreadTotal`: muting a busy
+ * channel quiets its chatter, not a message addressed to you by name. The
+ * per-chat `mention_count` is 0764's — newer than your read point in that
+ * chat, not deleted — so opening the chat takes its mentions off at once.
+ */
+export async function getMentionTotal(): Promise<number> {
+  const s = await createClient();
+  const { data, error } = await s.rpc("comm_my_conversations", { p_kind: null });
+  if (error) fail("unread mentions", error);
+  return ((data ?? []) as { mention_count?: number | null }[]).reduce((n, r) => n + (r.mention_count ?? 0), 0);
+}
+
+/**
  * Every channel the caller may see: all public ones, plus private ones they
  * are or were in. RLS draws that line; this only labels the rows.
  */

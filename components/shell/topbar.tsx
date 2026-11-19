@@ -608,7 +608,7 @@ function PulseButton({ onDark }: { onDark: boolean }) {
   return (
     <Link
       href="/comms"
-      aria-label={`Pulse${n ? ` (${n} unread)` : ""}`}
+      aria-label={`Pulse${n ? ` (${n} unread ${n === 1 ? "mention" : "mentions"})` : ""}`}
       title="Pulse"
       className={cn(
         "relative flex h-9 w-9 items-center justify-center rounded-control",
