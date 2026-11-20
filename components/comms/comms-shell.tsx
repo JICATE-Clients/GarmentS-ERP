@@ -8,13 +8,16 @@ import { createClient } from "@/lib/supabase/client";
 import type { CommunitySummary, ConversationSummary } from "@/lib/comms/types";
 import { Plus } from "lucide-react";
 import { rememberPulsePlace } from "@/lib/comms/analytics-back";
+import { startDraftSync } from "@/lib/comms/drafts";
 import { cn } from "@/lib/utils";
 import { ConversationList } from "./conversation-list";
 import { NewChatPanel, type NewChatMode } from "./new-chat-panel";
 import { NewConversationSheet } from "./new-conversation-sheet";
 import { PhotosProvider } from "./person-photo";
 import { ShareSetupStrip } from "@/components/pwa/share-setup-strip";
+import { ToggleGroup } from "@/components/ui/segmented";
 import { READ_SYNC_EVENT } from "./read-sync";
+import { SHOW_CHATS_EVENT } from "./home-feed";
 import type { MyFavorite } from "@/lib/favorites/service";
 
 /**
@@ -90,6 +93,9 @@ export function CommsShell({
   const [composing, setComposing] = useState(false);
   // Analytics' "← Back" returns here (lib/comms/analytics-back.ts).
   useEffect(() => rememberPulsePlace(pathname), [pathname]);
+  // Drafts (lib/comms/drafts.ts, 0875): whose drafts the list marks, the
+  // server's copy pulled in, and anything unsynced sent on leaving the page.
+  useEffect(() => startDraftSync(user.id), [user.id]);
   // Chats' New button and the mobile ＋ (SECTION_ACTIONS "/comms") both land
   // as ?new=1, so the one sheet lives here on every hub route.
   // `a=group` (the Groups heading's ⋮ ▸ New group, user 2026-11-05) opens
@@ -100,9 +106,28 @@ export function CommsShell({
   // ?new=1 slides the New chat panel in over it instead of opening the sheet.
   // The sheet stays for the hub views that show no list (Channels, Search …).
   const [newChat, setNewChat] = useState<NewChatMode | null>(null);
+  /* PHONE: HOME · CHATS (user 2026-11-21, artifact "Leaving a chat lands on
+     Home", option A, "also mobile view apply"). On a narrow frame /comms has
+     room for one pane: Home (the unread feed) by default, the chat list on the
+     Chats tab. Wide, both panes show and the tabs are hidden. Leaving a chat
+     or channel ALWAYS lands on Home — the tab falls back to Home whenever the
+     route changes, so the last tab chosen is never what a back press reopens. */
+  const [phoneChats, setPhoneChats] = useState(false);
+  const [tabPath, setTabPath] = useState(pathname);
+  if (tabPath !== pathname) {
+    setTabPath(pathname);
+    setPhoneChats(false);
+  }
+  useEffect(() => {
+    const show = () => setPhoneChats(true);
+    window.addEventListener(SHOW_CHATS_EVENT, show);
+    return () => window.removeEventListener(SHOW_CHATS_EVENT, show);
+  }, []);
   useCreateIntent(() => {
     const group = new URLSearchParams(window.location.search).get("a") === "group";
     if (chats && window.location.pathname === "/comms") {
+      // The New chat panel slides over the LIST, so a phone on Home moves to Chats.
+      setPhoneChats(true);
       setNewChat(group ? "group" : "direct");
       return;
     }
@@ -182,7 +207,22 @@ export function CommsShell({
         // FLAT (user 2026-11-05): wide, the two panes share one white surface
         // with a hairline between them — the 2026-10-29 cards-on-a-muted-ground
         // look is withdrawn. Narrow, one pane fills the frame.
-        <div className="flex min-h-0 flex-1">
+        <>
+        {isHome && (
+          <div className="flex shrink-0 justify-center border-b border-border px-3 py-2 @3xl/comms:hidden">
+            <ToggleGroup<"home" | "chats">
+              label="Pulse view"
+              role="tablist"
+              value={phoneChats ? "chats" : "home"}
+              onChange={(v) => setPhoneChats(v === "chats")}
+              options={[
+                { value: "home", label: "Home" },
+                { value: "chats", label: "Chats" },
+              ]}
+            />
+          </div>
+        )}
+        <div className="relative flex min-h-0 flex-1">
           <aside
             aria-label="Chats"
             // THE PHONE HOME (user 2026-11-14, artifact "Pulse Type and Spacing",
@@ -197,7 +237,7 @@ export function CommsShell({
               // WhatsApp's width (user 2026-10-31, screenshot 122843): 460px wide fits
               // All · Unread · Favourites · Groups · ▾ on one line.
               "relative @3xl/comms:flex @3xl/comms:w-[18rem] @3xl/comms:shrink-0 @3xl/comms:border-r @3xl/comms:border-border",
-              isHome ? "flex w-full" : "hidden",
+              isHome && phoneChats ? "flex w-full" : "hidden",
             )}
           >
             {/* NO BAND ON THE PHONE (user 2026-11-14, screenshot 121350: "remove
@@ -245,10 +285,27 @@ export function CommsShell({
           </aside>
           {/* `data-pulse`: a conversation shown here has the sidebar beside it
               when wide, so it hides its own back arrow (conversation-view.tsx). */}
-          <div data-pulse="" className={cn(PANE, "group/pulse flex-1 bg-surface", isHome ? "hidden @3xl/comms:flex" : "flex")}>
+          <div data-pulse="" className={cn(PANE, "group/pulse flex-1 bg-surface", isHome && phoneChats ? "hidden @3xl/comms:flex" : "flex")}>
             {children}
           </div>
+          {/* The phone's + on the Home tab too: it opens New chat over the list. */}
+          {isHome && !phoneChats && newChat === null && (
+            // button-shape: exempt -- the phone's floating + (a 56px square with a shadow), not a toolbar button
+            <button
+              type="button"
+              onClick={() => {
+                setPhoneChats(true);
+                setNewChat("direct");
+              }}
+              aria-label="New chat"
+              title="New chat"
+              className="absolute bottom-5 right-4 z-20 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-[0_6px_16px_rgba(0,0,0,.28)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden @3xl/comms:hidden"
+            >
+              <Plus className="h-6 w-6" aria-hidden />
+            </button>
+          )}
         </div>
+        </>
       ) : (
         children
       )}

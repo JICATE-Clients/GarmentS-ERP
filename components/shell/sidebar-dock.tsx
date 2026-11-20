@@ -17,6 +17,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { signOut } from "@/lib/auth/actions";
+import { clearDeviceDrafts } from "@/lib/comms/drafts";
 import { setCurrentLocation } from "@/lib/auth/location-actions";
 import { setRolePreview } from "@/lib/auth/role-simulation-actions";
 import type { PreviewableRole } from "@/lib/auth/role-simulation";
@@ -644,7 +645,7 @@ export function SidebarDock({
               </a>
             )}
             <InstallMenuItem onDone={() => setOpen(false)} />
-            <form action={signOut}>
+            <form action={signOut} onSubmit={clearDeviceDrafts}>
               <button type="submit" data-dock-item className={cn(ROW, "text-danger")}>
                 <LogOut className="h-4 w-4" /> Sign out
               </button>

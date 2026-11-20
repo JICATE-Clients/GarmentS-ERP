@@ -28,6 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { docToMessage, textToDoc } from "@/lib/comms/rich-text";
+import { draftScope, readDraft, writeDraft } from "@/lib/comms/drafts";
 import { createClient } from "@/lib/supabase/client";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import {
@@ -209,6 +210,7 @@ export function Composer({
   onPosted,
   fill,
   footer,
+  draftParent = null,
 }: {
   conversationId: string;
   members: CommMember[];
@@ -233,6 +235,8 @@ export function Composer({
    *  send to # channel" (Slack). Drawn inside the plain box under its action
    *  row; in `chat` mode, directly under the pill, lined up with its text. */
   footer?: ReactNode;
+  /** A thread's reply box: the parent message, so its draft is kept apart from the chat's. */
+  draftParent?: string | null;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -329,6 +333,34 @@ export function Composer({
     editor.commands.focus("end");
   }, [fill, editor]);
 
+  // DRAFTS (user 2026-11-21, artifact "Pulse – Message drafts", option C;
+  // lib/comms/drafts.ts). The box opens with what was left in it — after
+  // another app, a closed browser or the phone going off — and every change
+  // is kept on the device at once and on the server a moment later. Nothing is
+  // written until the restore has run, so the empty first render can never
+  // overwrite the draft it is about to show.
+  const scope = draftScope(conversationId, draftParent);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!editor) return;
+    const put = () => {
+      const d = readDraft(meId, scope);
+      if (!d || !editor.isEmpty) return;
+      // emitUpdate: onUpdate sets `text` from the restored document.
+      editor.commands.setContent(textToDoc(d.t), { emitUpdate: true });
+      setPicked(new Map(d.p));
+    };
+    put();
+    restored.current = true;
+    // A newer draft typed on another device arrives after the server pull.
+    window.addEventListener("pulse-drafts-pulled", put);
+    return () => window.removeEventListener("pulse-drafts-pulled", put);
+  }, [editor, meId, scope]);
+  useEffect(() => {
+    if (!restored.current) return;
+    writeDraft(meId, scope, text, [...picked]);
+  }, [meId, scope, text, picked]);
+
   const [dragging, setDragging] = useState(false);
   // The formatting bar: "auto" = shown on a desktop, folded on a phone, where
   // its ten buttons would wrap to two rows over the message (2026-10-29). Aa
@@ -341,7 +373,9 @@ export function Composer({
   // 2026-11-20); the recording bar stands in the pill's place while it is set.
   const [clipKind, setClipKind] = useState<ClipKind | null>(null);
   const uploading = uploads.some((u) => u.status === "uploading" || u.status === "checking");
-  useUnsavedGuard(text.trim().length > 0 || uploads.length > 0 || busy);
+  // Typed text no longer holds off the silent update: it is kept as a draft
+  // (below) and comes back after the reload. Files and a send in flight are not.
+  useUnsavedGuard(uploads.length > 0 || busy);
 
   const candidates = useMemo(() => {
     if (!mention) return [];

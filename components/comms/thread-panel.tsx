@@ -373,6 +373,7 @@ export function ThreadPanel({
           meId={meId}
           placeholder="Reply in thread"
           chatPlaceholder="Reply"
+          draftParent={parentId}
           onSend={reply}
           onEditLast={editLast}
           autoFocus
