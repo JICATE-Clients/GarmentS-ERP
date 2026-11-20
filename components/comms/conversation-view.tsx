@@ -692,23 +692,21 @@ export function ConversationView({
   }
   // ⋮ with ONE message held: what the old phone sheet offered beyond the bar.
   const one = holdSelect && picked.length === 1 ? picked[0] : null;
+  // ✏ IN THE BAR, NOT UNDER ⋮ (user 2026-11-21, Pulse feedback: "editing an
+  // already sent message is difficult … easier to find"). One of my own text
+  // messages held → the pencil is the first icon in the header.
+  const oneEditable = !!one && one.author_id === meId && canPost && !one.deleted_at && !cardKind(one.body);
+  function editOne() {
+    if (!one) return;
+    const id = one.id;
+    stopSelecting();
+    setTimeout(() => setEditAsk((cur) => ({ id, n: (cur?.n ?? 0) + 1 })), 0);
+  }
   const oneMenu: DropdownItem[] = !one
     ? []
     : [
         ...(canPost && !one.parent_id ? [{ label: "Reply in thread", icon: MessageSquareReply, onClick: () => { stopSelecting(); setSearchOpen(false); setThreadFlash(null); setThreadOf(one); } }] : []),
         ...(canPost ? [{ label: one.pinned ? "Unpin" : "Pin", icon: one.pinned ? PinOff : Pin, onClick: () => { stopSelecting(); void pinOne(one); } }] : []),
-        ...(one.author_id === meId && canPost && !cardKind(one.body)
-          ? [
-              {
-                label: "Edit",
-                icon: Pencil,
-                onClick: () => {
-                  stopSelecting();
-                  setTimeout(() => setEditAsk((cur) => ({ id: one.id, n: (cur?.n ?? 0) + 1 })), 0);
-                },
-              },
-            ]
-          : []),
         ...(one.author_id === meId ? [{ label: "Message info", icon: Info, onClick: () => { stopSelecting(); setInfoOf(one); } }] : []),
       ];
   async function deleteSelected(everyone: boolean) {
@@ -910,6 +908,7 @@ export function ConversationView({
               // the hold took over; the bottom toolbar stands down meanwhile.
               <div role="toolbar" aria-label="Selected messages" className="flex items-center">
                 {[
+                  ...(oneEditable ? [{ label: "Edit message", Icon: Pencil, run: editOne, off: false, fill: false }] : []),
                   { label: pickedAllSaved ? "Unsave" : "Save", Icon: Star, run: () => void saveSelected(), off: false, fill: pickedAllSaved },
                   // 🗑 only when every held message is one you may delete.
                   ...(pickedDeletable ? [{ label: "Delete", Icon: Trash2, run: () => setConfirmDeleteMany(true), off: false, fill: false }] : []),
@@ -944,13 +943,16 @@ export function ConversationView({
             beside the conversation once the hub is wide, so the back arrow is
             for narrow screens only; a conversation opened from outside Pulse
             (a channel the person has not joined) keeps it always. */}
+        {/* EVERY WAY OUT LANDS ON PULSE HOME (user 2026-11-21, artifact
+            "Leaving a chat lands on Home", A) — a channel's arrow used to open
+            the Channels page. On a phone /comms opens on its Home tab. */}
         <Link
-          href={conversation.kind === "channel" ? "/comms/channels" : "/comms"}
+          href="/comms"
           className={cn(
             "rounded-md p-2.5 text-muted-foreground hover:bg-surface-muted [@media(hover:hover)]:p-1.5",
             "group-data-[pulse]/pulse:@3xl/comms:hidden",
           )}
-          aria-label={conversation.kind === "channel" ? "Back to channels" : "Back to chats"}
+          aria-label="Back to Pulse Home"
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
