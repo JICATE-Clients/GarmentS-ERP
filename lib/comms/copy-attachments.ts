@@ -38,10 +38,24 @@ export async function copyAttachments(
     const fromMime = p.mime_type.split("/")[1]?.match(/^[a-z0-9]{1,8}/i)?.[0];
     const ext = (p.storage_path.match(/\.([a-z0-9]{1,8})$/i)?.[1] ?? fromMime ?? "bin").toLowerCase();
     const dest = `${conversationId}/${crypto.randomUUID()}.${ext}`;
+    // STORAGE'S COPY, THEN A RE-UPLOAD (2026-11-20, "A file could not be
+    // copied" on a thread reply sent to # Developers). The copy call failed in
+    // production and its reason was thrown away, so nothing said why. If copy
+    // refuses, the bytes are downloaded and uploaded to the new key instead —
+    // the same object either way — and every refusal is logged with storage's
+    // own message.
     const { error: cpErr } = await admin.storage.from(COMM_BUCKET).copy(p.storage_path, dest);
     if (cpErr) {
-      await drop();
-      return { ok: false, copies: [], drop: async () => {} };
+      console.error("[comms] copyAttachments: copy refused", p.storage_path, "→", dest, cpErr.message);
+      const { data: blob, error: dlErr } = await admin.storage.from(COMM_BUCKET).download(p.storage_path);
+      const { error: upErr } = blob
+        ? await admin.storage.from(COMM_BUCKET).upload(dest, blob, { contentType: p.mime_type, upsert: false })
+        : { error: dlErr };
+      if (upErr) {
+        console.error("[comms] copyAttachments: re-upload failed", p.storage_path, "→", dest, upErr.message);
+        await drop();
+        return { ok: false, copies: [], drop: async () => {} };
+      }
     }
     copies.push({ storage_path: dest, file_name: p.file_name, mime_type: p.mime_type, size_bytes: p.size_bytes });
     const { error: chkErr } = await admin.from("comm_upload_checks").upsert({
@@ -52,6 +66,7 @@ export async function copyAttachments(
       size_bytes: p.size_bytes,
     });
     if (chkErr) {
+      console.error("[comms] copyAttachments: upload check not recorded", dest, chkErr.message);
       await drop();
       return { ok: false, copies: [], drop: async () => {} };
     }
