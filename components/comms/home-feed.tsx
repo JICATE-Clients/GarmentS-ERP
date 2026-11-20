@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { MessageCircle } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { CheckCheck, MessageCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Truncated } from "@/components/ui/truncated";
+import { markRead } from "@/lib/comms/actions";
 import type { ConversationSummary } from "@/lib/comms/types";
 import { fmtDate } from "@/lib/format";
 import { nameCase } from "@/lib/comms/name-case";
 import { cn } from "@/lib/utils";
-import { ChatAvatar, UnreadOnlyButton, preview } from "./conversation-list";
+import { ChatAvatar, preview } from "./conversation-list";
 import { clockTime } from "./message-body";
 
 /**
@@ -21,16 +24,37 @@ import { clockTime } from "./message-body";
  * The artifact's Threads chip was dropped at the user's request ("remove
  * threds"). Everything here comes from the conversation read the list already
  * makes (`listMyConversations`); nothing new is fetched.
+ *
+ * UNREAD CHATS ONLY (user 2026-11-20, artifact "Pulse Home – Unread rows":
+ * "intha mari structure la venum but unread msg only"). The same rows, but a
+ * chat already read — or muted, or archived — is not on Home at all; the full
+ * list stays in the chat list beside it. This replaces the 2026-11-06 "Unread
+ * only" envelope, which had nothing left to switch. Each row adds its unread
+ * count, and an @ badge when the caller was mentioned. Opening a chat marks
+ * it read and the shell's refresh takes the row off.
  */
 export function HomeFeed({ conversations }: { conversations: ConversationSummary[] }) {
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const router = useRouter();
   const [now] = useState(() => Date.now());
+  // Chats marked read from here, keyed to the activity they were read at: the
+  // rows leave at once, and one comes back if a newer message lands after it.
+  const [cleared, setCleared] = useState<Record<string, string | null>>({});
+  const [busy, startBusy] = useTransition();
 
   const all = conversations
     .filter((c) => !c.archived && c.last_message_at)
     .sort((a, b) => (b.last_message_at ?? "").localeCompare(a.last_message_at ?? ""));
   const unread = (c: ConversationSummary) => !c.muted && c.unread_count > 0;
-  const shown = unreadOnly ? all.filter(unread) : all;
+  const isCleared = (c: ConversationSummary) => c.id in cleared && (c.last_message_at ?? "") <= (cleared[c.id] ?? "");
+  const shown = all.filter((c) => unread(c) && !isCleared(c));
+
+  function markAllRead() {
+    setCleared((m) => ({ ...m, ...Object.fromEntries(shown.map((c) => [c.id, c.last_message_at])) }));
+    startBusy(async () => {
+      await Promise.all(shown.map((c) => markRead(c.id)));
+      router.refresh();
+    });
+  }
 
   function when(iso: string | null): string {
     if (!iso) return "";
@@ -53,10 +77,11 @@ export function HomeFeed({ conversations }: { conversations: ConversationSummary
         <h1 id="pulse-home-title" className="flex-1 text-xl font-semibold text-heading">
           Home
         </h1>
-        {/* The chat list's envelope, not a switch (user 2026-11-06, screenshots
-            095209 / 095614: "apply this type of toggle button in home page"),
-            so Home and the list headings draw "Unread only" the same way. */}
-        <UnreadOnlyButton on={unreadOnly} onChange={setUnreadOnly} label="Show only unread chats" />
+        {shown.length > 1 && (
+          <Button variant="outline" disabled={busy} onClick={markAllRead}>
+            <CheckCheck aria-hidden /> Mark all read
+          </Button>
+        )}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
@@ -65,10 +90,8 @@ export function HomeFeed({ conversations }: { conversations: ConversationSummary
             <span aria-hidden className="flex h-[52px] w-[52px] items-center justify-center rounded-2xl bg-primary-soft text-primary">
               <MessageCircle className="h-6 w-6" />
             </span>
-            <p className="text-[15px] font-bold text-foreground">{unreadOnly ? "You are all caught up" : "No messages yet"}</p>
-            <p className="text-[13px] text-muted-foreground">
-              {unreadOnly ? "New messages will show up here." : "Start one with ＋ New."}
-            </p>
+            <p className="text-[15px] font-bold text-foreground">You are all caught up</p>
+            <p className="text-[13px] text-muted-foreground">New messages will show up here.</p>
           </div>
         ) : (
           <ul>
@@ -107,10 +130,22 @@ export function HomeFeed({ conversations }: { conversations: ConversationSummary
                           {u && <span aria-hidden className="h-2 w-2 rounded-full bg-primary" />}
                         </span>
                       </span>
-                      <Truncated
-                        text={preview(c)}
-                        className={cn("text-[14px] leading-5", c.last_deleted ? "italic text-muted-foreground" : u ? "font-semibold text-foreground" : "text-foreground/80")}
-                      />
+                      <span className="flex items-center gap-2">
+                        <Truncated
+                          text={preview(c)}
+                          className={cn("min-w-0 flex-1 text-[14px] leading-5", c.last_deleted ? "italic text-muted-foreground" : u ? "font-semibold text-foreground" : "text-foreground/80")}
+                        />
+                        {c.mention_count > 0 && (
+                          <span aria-hidden className="shrink-0 rounded-full bg-danger-solid px-1.5 text-[11px] font-bold leading-[18px] text-white">
+                            @
+                          </span>
+                        )}
+                        {u && (
+                          <span aria-hidden className="shrink-0 rounded-full bg-primary px-1.5 text-[11px] font-bold leading-[18px] tabular-nums text-primary-foreground">
+                            {c.unread_count > 99 ? "99+" : c.unread_count}
+                          </span>
+                        )}
+                      </span>
                     </span>
                   </Link>
                 </li>

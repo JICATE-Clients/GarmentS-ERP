@@ -796,6 +796,10 @@ export function Composer({
             focus, and the zoomed page pushed Send off the right edge. The rule
             every field already follows (globals.css, "Form controls change at
             md+ only"); this box is a contenteditable, so it never inherited it. */}
+        {/* THE PILL STAYS (user 2026-11-20, screenshot: "apply this type box",
+            after trying the Slack box and a one-line row the same day). It
+            grows taller for long messages — 200px, 120px on a phone — then
+            scrolls; it was 128px / 112px. */}
         {/* The live-formatting box (Tiptap). The ProseMirror area inside takes
             the keys; this wrapper only draws the pill / the plain box. */}
         <EditorContent
@@ -803,7 +807,7 @@ export function Composer({
           onClick={() => editor?.commands.focus()}
           className={
             chat
-              ? "order-3 max-h-32 min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[84px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-28"
+              ? "order-3 max-h-[200px] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[84px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[120px]"
               : "max-h-48 min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-28 md:text-sm"
           }
         />

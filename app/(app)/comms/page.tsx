@@ -4,7 +4,8 @@ import { HomeFeed } from "@/components/comms/home-feed";
 
 /**
  * Pulse ▸ Home (user 2026-11-05, artifact "Pulse – Home by default"): the feed
- * of every chat's latest message, beside the chat list (comms-shell.tsx,
+ * of each UNREAD chat's latest message (since 2026-11-20, "Pulse Home – Unread
+ * rows"), beside the chat list (comms-shell.tsx,
  * "PULSE IS TWO PANES"). The New message screen moved to /comms/new. On a
  * phone the frame shows only the chat list here, as before.
  */
