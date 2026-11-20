@@ -13,6 +13,7 @@ import {
   List,
   ListOrdered,
   Loader2,
+  Mic,
   Paperclip,
   Send,
   Smile,
@@ -20,6 +21,7 @@ import {
   Strikethrough,
   TextQuote,
   Underline,
+  Video,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -48,6 +50,7 @@ import { ComposerEmojiPanel } from "./emoji-picker";
 import { fileSize } from "./message-body";
 import { RecordPickerSheet } from "./record-picker-sheet";
 import { AttachMenu, type AttachItem } from "./attach-menu";
+import { ClipRecorder, type ClipKind } from "./clip-recorder";
 import { ContactSheet, EventSheet, PollSheet } from "./attach-sheets";
 import { STICKER_TOKEN, contactBody } from "@/lib/comms/cards";
 
@@ -333,6 +336,9 @@ export function Composer({
   const aaOn = useSyncExternalStore(subscribeAa, readAa, () => false);
   // The emoji button that opened the picker, or null while it is shut.
   const [emojiAt, setEmojiAt] = useState<HTMLButtonElement | null>(null);
+  // 📹 / 🎤 — the clip being recorded (artifact "Pulse Audio Video Clips",
+  // 2026-11-20); the recording bar stands in the pill's place while it is set.
+  const [clipKind, setClipKind] = useState<ClipKind | null>(null);
   const uploading = uploads.some((u) => u.status === "uploading" || u.status === "checking");
   useUnsavedGuard(text.trim().length > 0 || uploads.length > 0 || busy);
 
@@ -543,6 +549,31 @@ export function Composer({
     setStickering(false);
   }
 
+  /** A recorded clip: uploaded, checked (0761) and posted on its own, like a sticker. */
+  async function sendClip(file: File): Promise<boolean> {
+    const bad = attachmentProblem(file);
+    if (bad) {
+      setProblem(`${file.name}: ${bad}`);
+      return false;
+    }
+    setProblem(null);
+    const key = crypto.randomUUID();
+    const path = attachmentPath(conversationId, file.name, key);
+    const up = await uploadWithProgress(supabase, path, file, () => {});
+    if (!up.ok) {
+      setProblem(up.error);
+      return false;
+    }
+    const v = await verifyUpload(path);
+    if (!v.ok) {
+      setProblem(v.error);
+      return false;
+    }
+    const ok = await onSend(null, [{ storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size }]);
+    if (!ok) void discardUpload(path);
+    return ok;
+  }
+
   async function submit() {
     if (busy || uploading) return;
     const body = text.trim() ? withTokens(text.trim()) : null;
@@ -605,6 +636,7 @@ export function Composer({
     keyRef.current = onKeyDown;
   });
 
+  const hasText = text.trim().length > 0;
   const canSend = !busy && !uploading && (text.trim().length > 0 || uploads.some((u) => u.status === "done"));
 
   const formatButtons = FORMAT.map((f) => (
@@ -807,11 +839,25 @@ export function Composer({
           onClick={() => editor?.commands.focus()}
           className={
             chat
-              ? "order-3 max-h-[200px] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[84px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[120px]"
+              ? cn(
+                  "order-3 max-h-[200px] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[156px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[120px]",
+                  // A phone gives the words the 📹 🎤 room back once typing starts.
+                  hasText && "max-md:pr-[84px]",
+                  clipKind && "hidden",
+                )
               : "max-h-48 min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-28 md:text-sm"
           }
         />
-        <div className={cn(chat ? "contents" : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1")}>
+        {clipKind && (
+          <ClipRecorder
+            key={clipKind}
+            kind={clipKind}
+            onSend={sendClip}
+            onClose={() => setClipKind(null)}
+            onProblem={setProblem}
+          />
+        )}
+        <div className={cn(chat ? (clipKind ? "hidden" : "contents") : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1", !chat && clipKind && "hidden")}>
           <input
             ref={fileRef}
             type="file"
@@ -860,6 +906,33 @@ export function Composer({
           >
             <span aria-hidden>Aa</span>
           </Button>
+          {/* SLACK'S 📹 AND 🎤 (2026-11-20, artifact "Pulse Audio Video Clips"):
+              left of Aa in the pill. On a phone they step aside while the
+              operator types, so the words keep the room. */}
+          {(["video", "audio"] as const).map((k) => (
+            // button-shape: exempt -- in a chat, a 34px icon inside the message pill, the same box as the 😊 and 📎 beside it
+            <Button
+              key={k}
+              type="button"
+              variant="ghost"
+              size="icon"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setProblem(null);
+                setClipKind(k);
+              }}
+              disabled={busy || uploading}
+              aria-label={k === "video" ? "Record a video clip" : "Record a voice clip"}
+              title={k === "video" ? "Record a video clip" : "Record a voice clip"}
+              className={cn(
+                chat && "absolute bottom-[5px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
+                chat && (k === "video" ? "right-[164px]" : "right-[128px]"),
+                chat && hasText && "max-md:hidden",
+              )}
+            >
+              {k === "video" ? <Video className={chat ? "h-5 w-5" : "h-4 w-4"} /> : <Mic className={chat ? "h-5 w-5" : "h-4 w-4"} />}
+            </Button>
+          ))}
           {/* button-shape: exempt -- in a chat, the 34px 😊 inside the message pill (WhatsApp's row, 2026-10-31) */}
           <Button
             type="button"
