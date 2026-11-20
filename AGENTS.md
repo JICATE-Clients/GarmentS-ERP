@@ -1641,6 +1641,13 @@ never drags an amending order back to `open`.
   Superseded — and lists ONLY orders with an entry (spec §1); the way to a
   never-amended order is Raise Amendment's order picker. Its Margin Delta reads the
   entry's own `amended_kpis` (stored at submit) — nothing there computes a profit.
+- **A CONFIRMED ORDER'S BUDGET IS REVISED, NEVER REJECTED (0916, client directive
+  2026-11-20).** The approver's negative action on a budget whose order is approved or
+  amending reads **Revise** (`ApprovalActionBar rework="revise"`), and the terminal
+  trigger sends the budget back to the merchandiser as a DRAFT inside the open revision,
+  reason in `decision_remark` — no V0 revert. The legacy `decideBudget` refuses
+  `rejected` for such an order. A FIRST budget keeps Request Rework. So the reject
+  below now reaches only an Abandon, not the MD's decision on a revision's budget.
 - **REJECT REVERTS TO V0, INSIDE THE TRIGGER (0619).** `approval_apply_terminal`
   calls `order_amendment_revert`: the order, both BOMs (from `order_snapshot`,
   children deleted deepest-first, V0 upserted parents-first by id) and the budget

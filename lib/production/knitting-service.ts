@@ -594,7 +594,7 @@ export async function getKnitOrderOptions(): Promise<KnitOrderChoices> {
       .order("order_number", { ascending: false }),
     s
       .from("garment_order_amendments")
-      .select("id, sales_order_id, created_at, delivery_date, customer_id, customer:customers!customer_id(name)")
+      .select("id, sales_order_id, created_at, delivery_date, customer_id, is_draft, customer:customers!customer_id(name)")
       .order("created_at", { ascending: false }),
     s.from("order_fabric_boms").select("id, garment_order_id, bom_date").eq("is_draft", false).order("bom_date", { ascending: false }),
     s.from("process_order_knit_fabrics").select("sales_order_id, po:process_orders!inner(status)"),
@@ -608,8 +608,20 @@ export async function getKnitOrderOptions(): Promise<KnitOrderChoices> {
      `sales_orders.buyer_id` — every Raagam HO RE has a customer there and no buyer, so the pill
      offered "No buyer" alone. Read the latest garment order's customer first. */
   const goParty = new Map<string, { id: string; name: string | null; delivery: string | null }>();
-  for (const g of (go.data ?? []) as { id: string; sales_order_id: string | null; delivery_date: string | null; customer_id: string | null; customer: unknown }[]) {
+  /* A DRAFT IS NOT AN ORDER YET (user 2026-11-20, screenshot 4277: three "General Work (No RE)" rows,
+     all AARSAN). Since 0700 a draft takes no RE No, so its sales order has a NULL number — and this
+     list labels a NULL number "General Work", which made three saved-but-unsent Order Entry drafts
+     look like the General Work order. An RE whose every document is a draft is left off. */
+  const liveSo = new Set<string>();
+  const draftSo = new Set<string>();
+  for (const g of (go.data ?? []) as { sales_order_id: string | null; is_draft: boolean | null }[]) {
+    if (!g.sales_order_id) continue;
+    if (g.is_draft) draftSo.add(g.sales_order_id);
+    else liveSo.add(g.sales_order_id);
+  }
+  for (const g of (go.data ?? []) as { id: string; sales_order_id: string | null; delivery_date: string | null; customer_id: string | null; is_draft: boolean | null; customer: unknown }[]) {
     if (!g.sales_order_id || goOf.has(g.sales_order_id)) continue;
+    if (g.is_draft) continue; // the latest LIVE document is the order's; a draft beside it is work in progress
     goOf.set(g.sales_order_id, g.id);
     if (g.customer_id || g.delivery_date)
       goParty.set(g.sales_order_id, {
@@ -647,7 +659,9 @@ export async function getKnitOrderOptions(): Promise<KnitOrderChoices> {
 
   const orders = (
     (so.data ?? []) as { id: string; order_number: string | null; buyer_id: string | null; ship_date: string | null; delivery_date: string | null; buyer: unknown }[]
-  ).map((r) => {
+  )
+    .filter((r) => liveSo.has(r.id) || !draftSo.has(r.id))
+    .map((r) => {
     const g = goOf.get(r.id);
     const bom = g ? bomOfGo.get(g) : undefined;
     const party = goParty.get(r.id);

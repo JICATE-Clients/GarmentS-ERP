@@ -153,6 +153,8 @@ import {
   type OrderBudget,
 } from "@/lib/orders/budget/types";
 import type { BudgetFormData } from "@/lib/orders/budget/service";
+import { loadFreeStock } from "@/lib/orders/budget/free-stock-actions";
+import { allocateFreeStock, freeStockSummary, FREE_STOCK_SOURCES, type FreeStockPool } from "@/lib/orders/budget/free-stock";
 import {
   createOrderBudget,
   deleteOrderBudget,
@@ -707,6 +709,9 @@ export function BudgetScreen({
   const [editId, setEditId] = useState<string | null>(null);
   const [editCode, setEditCode] = useState<string | null>(null);
   const [status, setStatus] = useState<BudgetStatus>("draft");
+  /** 0916 — the approver's reason on a confirmed order's budget sent back to REVISE (a draft that
+   *  carries a decision remark; "Send back to draft" clears it, so nothing else looks like this). */
+  const [reviseNote, setReviseNote] = useState<string | null>(null);
   /**
    * THE AMENDMENT THIS BUDGET IS REVISED UNDER, when it did NOT pick Order
    * Budget (0619, `lib/orders/budget/amendment-scope.ts`): its approved lines,
@@ -882,6 +887,33 @@ export function BudgetScreen({
     if (pendingJump.current && mode === "edit") landPendingJump();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, costs]);
+
+  /* UNASSIGNED STOCK (client 2026-11-20, No. 28) — General stock on hand for the items on the
+     Yarn / Fabric / Accessories Purchases grids, read whenever that item set changes. Advisory only:
+     `lib/orders/budget/free-stock.ts` says why the costed Reqd is never reduced. A failed read is
+     shown as such (`freeStockError`), never as "no free stock". */
+  const [freeStockRead, setFreeStockRead] = useState<{ items: string; pools: FreeStockPool[]; error: string | null } | null>(null);
+  const freeStockItems = [
+    ...new Set(costs.filter((c) => FREE_STOCK_SOURCES.has(c.source) && c.item_id).map((c) => c.item_id as string)),
+  ]
+    .sort()
+    .join(",");
+  useEffect(() => {
+    if (mode !== "edit" || !freeStockItems) return;
+    let live = true;
+    loadFreeStock(freeStockItems.split(",")).then((res) => {
+      if (live) setFreeStockRead({ items: freeStockItems, pools: res.ok ? res.pools : [], error: res.ok ? null : res.error });
+    });
+    return () => {
+      live = false;
+    };
+  }, [mode, freeStockItems]);
+  // Only the answer about THIS item set counts — a stale one (another budget, an older grid) is ignored.
+  const freeStockCurrent = mode === "edit" && freeStockRead?.items === freeStockItems ? freeStockRead : null;
+  const freeStock = freeStockCurrent?.pools ?? [];
+  const freeStockError = freeStockCurrent?.error ?? null;
+  /** Line key → its share of the free stock, served in grid order so one pool is never counted twice. */
+  const freeCover = allocateFreeStock(costs, freeStock);
   const keySeq = useRef(0);
   const newKey = () => `k${keySeq.current++}`;
 
@@ -1074,6 +1106,7 @@ export function BudgetScreen({
     setEditId(null);
     setEditCode(null);
     setStatus("draft");
+    setReviseNote(null);
     setForm(BLANK());
     setOrders([{ key: newKey(), garment_order_id: null }]);
     setCosts(withSeededRows([]));
@@ -1100,6 +1133,7 @@ export function BudgetScreen({
     setEditId(b.id);
     setEditCode(b.code);
     setStatus(b.status);
+    setReviseNote(b.status === "draft" && b.decision_remark?.trim() ? b.decision_remark.trim() : null);
     setForm({
       budget_date: b.budget_date,
       description: b.description ?? "",
@@ -1896,6 +1930,20 @@ export function BudgetScreen({
             )}
           </span>
         )}
+        {/* Free stock and the net to order (No. 28) — the cell's second line, so no column is
+            added to grids already at their width budget. Shown only where General stock covers some. */}
+        {(() => {
+          const fc = freeCover.get(r.key);
+          if (!fc) return null;
+          return (
+            <span
+              className="block text-right text-xs tabular-nums text-muted-foreground"
+              title="Unassigned (General) stock in this unit that can cover this line. The Reqd stays the BOM's — buy only the net."
+            >
+              Stock {fmtNumber(fc.cover)} · <span className="font-semibold text-warning">Net {fmtNumber(fc.net)}</span>
+            </span>
+          );
+        })()}
         {errNode(r, "qty")}
       </>
     ),
@@ -4318,10 +4366,37 @@ export function BudgetScreen({
             </p>
           )}
 
+          {editable && status === "draft" && reviseNote && (
+            <p className="mt-3 rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-foreground" role="status">
+              <b>Sent back to revise:</b> {reviseNote} — change the budget and send it for approval again. The revision
+              stays open; nothing was reverted.
+            </p>
+          )}
           {editable && amendScope && (
             <p className="mt-3 rounded-md border border-info bg-info-soft px-3 py-2 text-xs text-info" role="status">
               Revision {amendScope.entryNo ?? ""} did not pick Order Budget — Expenses (overheads, freight), CMT and
               every rate the approved version priced stay as approved. Lines it did not price are open for their rate.
+            </p>
+          )}
+          {/* UNASSIGNED STOCK (client 2026-11-20, No. 28): informational, never a hold. */}
+          {editable && freeCover.size > 0 && (
+            <p className="mt-3 rounded-md border border-info bg-info-soft px-3 py-2 text-xs text-foreground" role="status">
+              {(() => {
+                const s = freeStockSummary(freeCover);
+                return (
+                  <>
+                    <b>Unassigned stock in store:</b> {s.lines} purchase line{s.lines === 1 ? "" : "s"} can be covered from
+                    General stock{s.fully ? ` (${s.fully} in full)` : ""} — each shows Stock · Net under its Reqd. Budget only
+                    the net deficit; move the stock to this order with Stock Transfer before it is used elsewhere. The Reqd
+                    stays the BOM&apos;s and the stock is not reserved by this budget.
+                  </>
+                );
+              })()}
+            </p>
+          )}
+          {editable && freeStockError && (
+            <p className="mt-3 text-xs text-muted-foreground" role="status">
+              {freeStockError}
             </p>
           )}
           {/* NO "⚠️ Manual Entry Needed" LIST HERE ANY MORE (user 2026-10-22:

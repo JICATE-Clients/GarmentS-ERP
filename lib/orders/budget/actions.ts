@@ -750,6 +750,24 @@ export async function decideBudget(
     return fail("Say why this budget is being rejected");
   }
 
+  /* NO REJECT ON A CONFIRMED ORDER (client directive 2026-11-20): once an order is confirmed
+     (`re_status` approved, or amending under an open revision) its budget is REVISED, never
+     rejected. This legacy path (budgets submitted before the approval engine) has no Revise; the
+     run-based path's reject is turned into a revise by 0916's trigger. */
+  if (decision === "rejected") {
+    const { data: confirmed, error: cErr } = await s
+      .from("order_budget_orders")
+      .select("garment_order:garment_order_amendments!garment_order_id(re_status)")
+      .eq("budget_id", id);
+    if (cErr) return fail(`Could not read the budget's orders: ${cErr.message}`);
+    type R = { garment_order: { re_status: string | null } | { re_status: string | null }[] | null };
+    const isConfirmed = ((confirmed ?? []) as unknown as R[]).some((r) => {
+      const g = Array.isArray(r.garment_order) ? r.garment_order[0] : r.garment_order;
+      return g?.re_status === "approved" || g?.re_status === "amending";
+    });
+    if (isConfirmed) return fail("This order is confirmed — its budget cannot be rejected. Send it back to revise instead.");
+  }
+
   if (decision === "approved") {
     const clash = await approvedClash(s, id);
     if (clash) return fail(clash);

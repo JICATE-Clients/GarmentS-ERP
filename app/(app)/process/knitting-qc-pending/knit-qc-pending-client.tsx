@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Field } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
+import { DocRefHeader } from "@/components/ui/doc-ref-header";
 import { useToast } from "@/components/ui/toast";
 import { KnitBinRows } from "@/components/process/knit-bin-split";
 import { KnitQcFailedSheet } from "@/components/process/knit-qc-failed";
@@ -189,10 +190,10 @@ function PassSheet({
     >
       <div className="space-y-4">
         <div className="text-sm">
+          <DocRefHeader className="mb-0.5" refs={[line.order_code, line.re_no]} />
           <div className="font-medium">{describe(line)}</div>
           <div className="text-xs text-muted-foreground">
-            {line.knitter ?? "—"} · {line.order_code ?? "—"}
-            {line.re_no ? ` · ${line.re_no}` : ""}
+            {line.knitter ?? "—"}
             {line.lot_no ? ` · Lot ${line.lot_no}` : ""} · {line.rolls != null ? `${line.rolls} rolls · ` : ""}
             <span className="tabular-nums">{fmtNumber(line.net_kg)}</span> kg
           </div>
