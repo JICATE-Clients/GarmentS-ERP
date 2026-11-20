@@ -426,6 +426,46 @@ export const reactionInput = z.object({
   emoji: z.string().min(1).max(32).regex(/^\S+$/u),
 });
 
+/**
+ * Every `@Name` of a member of this chat → its `<@uuid>` token (user 2026-11-20,
+ * artifact "Pulse – Pasted mentions", option A). A mention used to become real
+ * only when picked from the @ list, so a copied "@Thirugnanam P Sirr.." pasted
+ * back went out as plain text and alerted nobody. Now the NAME decides, however
+ * it got into the box — paste, typed by hand, or an edit.
+ *
+ * - Case does not matter (Copy writes the display case, the row holds capitals).
+ * - Longest name first, so "@ANBU SELVAN" is not eaten by "@ANBU"; the name must
+ *   end at a word edge, so "@ANBUMANI" is not "@ANBU".
+ * - Two members sharing one name stay plain text: guessing would alert the
+ *   wrong person. Removed, unmentionable members and `meId` are skipped — the
+ *   same people the @ list leaves out.
+ * - The server still decides who is really mentioned (comm_parse_mentions).
+ */
+export function withMemberMentions(
+  text: string,
+  members: Pick<CommMember, "user_id" | "full_name" | "removed_at" | "mentionable">[],
+  meId?: string,
+): string {
+  if (!text.includes("@")) return text;
+  const byName = new Map<string, Set<string>>();
+  for (const m of members) {
+    if (m.removed_at || m.mentionable === false || m.user_id === meId) continue;
+    const name = (m.full_name ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+    if (!name) continue;
+    if (!byName.has(name)) byName.set(name, new Set());
+    byName.get(name)!.add(m.user_id.toLowerCase());
+  }
+  let out = text;
+  for (const [name, ids] of [...byName].sort((a, b) => b[0].length - a[0].length)) {
+    if (ids.size !== 1) continue;
+    const words = name.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const re = new RegExp(`(^|[^\\p{L}\\p{N}<])@${words.join("[ \\u00A0]+")}(?![\\p{L}\\p{N}])`, "giu");
+    const [id] = ids;
+    out = out.replace(re, (_, lead: string) => `${lead}${mentionToken(id)}`);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Mentions: `<@profile-uuid>` in the body
 // ---------------------------------------------------------------------------
