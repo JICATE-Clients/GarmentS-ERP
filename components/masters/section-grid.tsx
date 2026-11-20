@@ -37,6 +37,7 @@ export function SectionGrid({
   children,
   className,
   wrap = false,
+  twoUpFrom = "4xl",
 }: {
   /**
    * `DetailSection`s — auto-placed, so use this when the sections are peers and
@@ -77,6 +78,14 @@ export function SectionGrid({
    * container that lets one apply.
    */
   wrap?: boolean;
+  /**
+   * The pane width at which the two columns sit side by side. `4xl` (896px) is
+   * the default; `2xl` (672px) is for two columns of SHORT one-line fields that
+   * still read at half of a narrower pane — the HR person's Permanent |
+   * Correspondence addresses (user 2026-11-20: "make the address side by side"),
+   * whose pane lost 80px to the wider section rail and fell under 896.
+   */
+  twoUpFrom?: "2xl" | "4xl";
 }) {
   return (
     <div className={cn("@container/sections", className)}>
@@ -113,7 +122,9 @@ export function SectionGrid({
               // buying separation that was not in doubt while costing width
               // the third table needed to stay on the line at all.
               "flex flex-row flex-wrap items-start gap-4"
-            : "grid items-start gap-3 @4xl/sections:grid-cols-2"
+            : twoUpFrom === "2xl"
+              ? "grid items-start gap-3 @2xl/sections:grid-cols-2"
+              : "grid items-start gap-3 @4xl/sections:grid-cols-2"
         }
       >
         {children}

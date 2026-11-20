@@ -1800,6 +1800,13 @@ body {
 [data-field-style="lines"] [data-field]:has(> [data-field-label]) {
   grid-template-columns: 10.5rem minmax(0, 1fr);
 }
+/* A PANE OF SHORT LABELS (No., City, Pin …) takes a narrower label column,
+   so the line starts beside its label instead of half way across a column
+   (user 2026-11-20, HR person ▸ Address). Opt-in with `data-labels="short"`. */
+[data-labels="short"] [data-field]:has(> [data-field-label]),
+[data-field-style="lines"] [data-labels="short"] [data-field]:has(> [data-field-label]) {
+  grid-template-columns: 7.25rem minmax(0, 1fr);
+}
 [data-field-style="lines"] [data-field-label],
 [data-field-style="lines"] input:not([type="checkbox"]):not([type="radio"]),
 [data-field-style="lines"] select,
