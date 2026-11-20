@@ -186,8 +186,9 @@ export function KnittingOrdersList({
   const [reopenPending, startTransition] = useTransition();
   const { success, error: toastError } = useToast();
   /* STRICT LIFO (user 2026-11-19, 0873 — REVERSES 0849's "delete at any stage, reverse all"). A Knitting
-     Order is deleted only once nothing stands on it: its fabric receipts deleted, its yarn DCs undone, a
-     closed order reopened first. Those rows keep the bin GREYED with the next step (AGENTS.md "Row
+     Order is deleted only once nothing stands on it: its fabric receipts deleted, a closed order reopened
+     first. ONE STEP RELAXED (user 2026-11-20, 0914): a yarn DC still out no longer blocks — Delete undoes
+     it through the Undo DC button's own function, yarn back to its bin, and the confirm says so. Those rows keep the bin GREYED with the next step (AGENTS.md "Row
      actions": hiding is for missing permission only); knitting_order_delete re-checks and names the
      receipt or DC in its own sentence. */
   const deleteBlocked = (r: KnittingOrderListRow): string | null =>
@@ -195,9 +196,10 @@ export function KnittingOrdersList({
       ? "Closed — reopen it, delete its receipts and undo its yarn DCs first"
       : r.status === "partially_received"
         ? "Fabric Receipt is already linked — delete the Fabric Receipt first (Reverse Delete)"
-        : r.status === "in_process"
-          ? "A yarn DC is out to the knitter — undo it from the order first"
-          : null;
+        : null;
+  /* 0914: the confirm names what Delete will also do, so undoing the yarn DC is never a surprise. */
+  const deleteLabelOf = (r: KnittingOrderListRow): string =>
+    r.status === "in_process" && r.yarn_issued_kg > 0 ? `Delete — ${fmtNumber(r.yarn_issued_kg)} kg yarn back to store` : "Delete";
   const remove = (r: KnittingOrderListRow) =>
     startTransition(async () => {
       const res = await deleteKnittingOrder(r.id);
@@ -360,6 +362,7 @@ export function KnittingOrdersList({
           canDelete={canDelete}
           onDelete={() => remove(r)}
           deleteDisabledReason={deleteBlocked(r)}
+          deleteLabel={deleteLabelOf(r)}
         />
       ),
     },
