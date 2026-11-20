@@ -645,13 +645,21 @@ export function ConversationView({
     return () => document.removeEventListener("keydown", onKey);
   }, [selecting, confirmDeleteMany, forwardOf.length]);
 
+  // Copy is the TEXT, never a "[date, time] Name:" header (user 2026-11-21:
+  // a long-pressed message pasted with its timestamp and author on top).
+  // Several messages from more than one person keep only the "Name:" so the
+  // paste still says who said what; a date never rides along.
   async function copySelected() {
-    const lines = picked
-      .filter((m) => m.body && !cardKind(m.body))
-      .map((m) => `[${fmtDateTime(m.created_at)}] ${m.author_id === meId ? "You" : m.author_name ?? "Former user"}: ${plainText(m.body, names)}`);
-    if (lines.length === 0) return;
+    const texts = picked.filter((m) => m.body && !cardKind(m.body));
+    if (texts.length === 0) return;
+    const manyPeople = new Set(texts.map((m) => m.author_id)).size > 1;
+    const lines = texts.map((m) =>
+      manyPeople
+        ? `${m.author_id === meId ? "You" : m.author_name ?? "Former user"}: ${plainText(m.body, names)}`
+        : plainText(m.body, names),
+    );
     try {
-      await navigator.clipboard.writeText(lines.join("\n"));
+      await navigator.clipboard.writeText(lines.join("\n\n"));
       toast(lines.length === 1 ? "Message copied." : `${lines.length} messages copied.`, "success");
       stopSelecting();
     } catch {
