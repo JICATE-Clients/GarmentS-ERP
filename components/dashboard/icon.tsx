@@ -32,6 +32,7 @@ import {
   Truck,
   UserPlus,
   Users,
+  Wallet,
   Warehouse,
   Zap,
   type LucideIcon,
@@ -84,6 +85,7 @@ const ICONS: Record<string, LucideIcon> = {
   truck: Truck,
   "user-plus": UserPlus,
   users: Users,
+  wallet: Wallet,
   warehouse: Warehouse,
 };
 

@@ -6,6 +6,14 @@ can only show Chrome's dark circle). The count sits on the icon's **top-right**:
 Windows only puts an overlay at the bottom-right, so the app redraws its whole
 taskbar icon with the count on it instead.
 
+## The easy way
+
+- **Open it:** double-click **`Open Raagam.bat`** in this folder (or run `npm run desktop`
+  from the project folder). The first time it sets itself up for a minute or two.
+- **Installer for other PCs:** double-click **`Make Installer.bat`** (or
+  `npm run desktop:installer`). The folder with `Raagam ERP Setup 1.0.0.exe` opens when
+  it is done — copy that file to each PC and run it.
+
 ## Set the site address (once)
 
 Edit `raagam.config.json`:
