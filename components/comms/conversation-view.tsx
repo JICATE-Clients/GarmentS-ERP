@@ -43,6 +43,7 @@ import { announceChannelsChanged } from "./sidebar-channels";
 import type { ChannelAbilities } from "@/lib/comms/channels";
 import { applyReaction } from "@/lib/comms/reactions";
 import { MessageItem, QUICK_REACTIONS, type MessageActions } from "./message-item";
+import { EmojiPicker } from "./emoji-picker";
 import { emojiName } from "@/lib/comms/emoji";
 import { MessageBody, dayKey, initials } from "./message-body";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
@@ -159,6 +160,9 @@ export function ConversationView({
   // turns into ← N ★ 🗑 ⧉ ↪ (⋮ with one), the six quick reactions float over
   // a single picked message, and unticking the last one ends it.
   const [holdSelect, setHoldSelect] = useState(false);
+  // The held message's ＋ (user 2026-11-21, screenshot: "mobile la + option kaanom"):
+  // the button that opened the full emoji list, null while it is shut.
+  const [moreReact, setMoreReact] = useState<HTMLButtonElement | null>(null);
   // ⋮ ▸ Edit from that header: bumps the message's `editRequest` once the
   // selection wrapper has gone (the row remounts when it leaves).
   const [editAsk, setEditAsk] = useState<{ id: string; n: number } | null>(null);
@@ -630,6 +634,7 @@ export function ConversationView({
     else setSelected(next);
   }
   function stopSelecting() {
+    setMoreReact(null);
     setSelected(null);
     setHoldSelect(false);
     setConfirmDeleteMany(false);
@@ -1333,6 +1338,34 @@ export function ConversationView({
                             </button>
                           );
                         })}
+                        {/* button-shape: exempt -- the ＋ that opens the full emoji list from the held message's bar, as on a laptop */}
+                        <button
+                          type="button"
+                          aria-label="More emoji"
+                          aria-expanded={!!moreReact}
+                          onClick={(ev) => {
+                            const btn = ev.currentTarget;
+                            setMoreReact((cur) => (cur ? null : btn));
+                          }}
+                          className="ml-0.5 flex h-9 w-9 items-center justify-center rounded-full bg-surface-muted text-xl text-muted-foreground active:scale-110"
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
+                    {reactBar && moreReact && (
+                      // `contents`: the picker hangs off the row, as the bar does; the
+                      // wrapper only keeps its taps from ticking the row underneath.
+                      <div className="contents" onClick={(e) => e.stopPropagation()}>
+                        <EmojiPicker
+                          anchor={moreReact}
+                          onClose={() => setMoreReact(null)}
+                          onPick={(e) => {
+                            const wearing = m.reactions.some((r) => r.emoji === e && r.mine);
+                            stopSelecting();
+                            void actions.onReact!(m, e, !wearing);
+                          }}
+                        />
                       </div>
                     )}
                     <div inert className="min-w-0 flex-1">

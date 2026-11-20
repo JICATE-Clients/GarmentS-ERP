@@ -39,6 +39,8 @@ export interface PwaInstallState {
   canPrompt: boolean;
   /** iOS Safari: no event exists; the only route is Share → Add to Home Screen. */
   ios: boolean;
+  /** Android: the one platform whose Share sheet lists an installed web app (Raagam Pulse). */
+  android: boolean;
   /** The operator asked to see the install hint (toast) again from the menu. */
   hintRequested: boolean;
 }
@@ -51,6 +53,7 @@ let state: PwaInstallState = {
   installed: false,
   canPrompt: false,
   ios: false,
+  android: false,
   hintRequested: false,
 };
 // Server snapshot: nothing is knowable, and it must be a stable reference or
@@ -69,6 +72,7 @@ if (typeof window !== "undefined") {
     standalone:
       window.matchMedia("(display-mode: standalone)").matches ||
       (window.navigator as { standalone?: boolean }).standalone === true,
+    android: /android/i.test(navigator.userAgent),
     ios:
       /ipad|iphone|ipod/.test(navigator.userAgent.toLowerCase()) &&
       !("MSStream" in window),

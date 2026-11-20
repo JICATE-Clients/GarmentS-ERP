@@ -13,6 +13,7 @@ import { ConversationList } from "./conversation-list";
 import { NewChatPanel, type NewChatMode } from "./new-chat-panel";
 import { NewConversationSheet } from "./new-conversation-sheet";
 import { PhotosProvider } from "./person-photo";
+import { ShareSetupStrip } from "@/components/pwa/share-setup-strip";
 import { READ_SYNC_EVENT } from "./read-sync";
 import type { MyFavorite } from "@/lib/favorites/service";
 
@@ -204,6 +205,9 @@ export function CommsShell({
                 name and initials, added the same morning, is gone; the list
                 fills the pane as it does on a laptop. */}
             <div className="flex min-h-0 flex-1 flex-col">
+            {/* The one step this phone is missing for the Share-sheet tile
+                (user 2026-11-20, artifact "Raagam Pulse for every phone", A). */}
+            <ShareSetupStrip />
             <ConversationList
               conversations={chats}
               activeId={openId}
