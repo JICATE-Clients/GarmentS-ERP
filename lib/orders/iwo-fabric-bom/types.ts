@@ -124,6 +124,8 @@ export interface IwoFabricBomProcessRow {
   sno: number;
   stage_id: string | null;
   process_id: string | null;
+  /** 0915 — the step's sub-process (DYEING [WITH BIOWASH]), as the order Fabric BOM's route holds. */
+  sub_category_id?: string | null;
   loss_for_id: string | null;
   loss_pct: number | null;
   type_id: string | null;

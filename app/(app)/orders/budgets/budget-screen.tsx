@@ -224,6 +224,8 @@ type CostRow = {
    *  Not on screen — carried so a pulled line saves as it was pulled. */
   style_ref_no: string | null;
   component_id: string | null;
+  /** 0915 — a Fabric Process line's sub-process (DYEING [WITH BIOWASH]); carried so it saves as pulled. */
+  sub_category_id: string | null;
   /** Other Expenses / Other Incomes' head — a `config_lookups` row (0575). */
   cost_head_id: string | null;
   /** Yarn / Fabric Purchases' Stage — a `yarn_stage` / `fabric_stage` lookup
@@ -282,6 +284,7 @@ type RateType = BudgetRateType;
 type FabricBreakdownGroup = {
   garment_order_id: string;
   process_id: string;
+  sub_category_id?: string | null;
   process_name: string;
   uom_id: string | null;
   rows: FabricProcessRow[];
@@ -334,6 +337,7 @@ const blankCost = (key: string, source: BudgetSource): CostRow => ({
   no_of_units: "",
   style_ref_no: null,
   component_id: null,
+  sub_category_id: null,
   cost_head_id: null,
   stage_id: null,
   from_bom: false,
@@ -397,6 +401,7 @@ type LineLike = {
   no_of_units?: number | null;
   style_ref_no?: string | null;
   component_id?: string | null;
+  sub_category_id?: string | null;
   cost_head_id?: string | null;
   stage_id?: string | null;
   from_bom?: boolean | null;
@@ -449,6 +454,7 @@ const rowOf = (key: string, l: LineLike): CostRow => ({
   no_of_units: str(l.no_of_units),
   style_ref_no: l.style_ref_no ?? null,
   component_id: l.component_id ?? null,
+  sub_category_id: l.sub_category_id ?? null,
   cost_head_id: l.cost_head_id ?? null,
   stage_id: l.stage_id ?? null,
   from_bom: !!l.from_bom,
@@ -458,8 +464,9 @@ const rowOf = (key: string, l: LineLike): CostRow => ({
 
 /** A Fabric Processes group — every line of one process on one order. The
  *  legacy `+` row is this GROUP, not a stored row (doc: "Phase 2"). */
-const fabricGroupKey = (l: { garment_order_id: string | null; process_id?: string | null }) =>
-  `${l.garment_order_id ?? ""}|${l.process_id ?? ""}`;
+// 0915: a sub-process is its own group (`mergeGroupKey`'s twin); a plain process keeps its old key.
+const fabricGroupKey = (l: { garment_order_id: string | null; process_id?: string | null; sub_category_id?: string | null }) =>
+  `${l.garment_order_id ?? ""}|${l.process_id ?? ""}${l.sub_category_id ? `|${l.sub_category_id}` : ""}`;
 
 /** One row as the engine reads it — `figures.ts`'s mapping, the same one the
  *  submitted summary and the approved baseline are built with. */
@@ -533,6 +540,8 @@ type FabricGroup = {
   key: string;
   garment_order_id: string | null;
   process_id: string | null;
+  /** 0915 — DYEING and DYEING [WITH BIOWASH] are two groups. */
+  sub_category_id: string | null;
   lines: CostRow[];
 };
 
@@ -1301,6 +1310,7 @@ export function BudgetScreen({
               source: "fabric_process",
               garment_order_id: src.garment_order_id,
               process_id: src.process_id,
+              sub_category_id: src.sub_category_id ?? null,
               uom_id: src.uom_id,
               item_id: sp.item_id,
               combo: sp.combo,
@@ -1466,6 +1476,7 @@ export function BudgetScreen({
     combo: c.combo,
     style_ref_no: c.style_ref_no,
     component_id: c.component_id,
+    sub_category_id: c.sub_category_id,
     rate_type: c.rate_type,
   });
 
@@ -2254,6 +2265,12 @@ export function BudgetScreen({
 
   const processName = (id: string | null) =>
     (id && data.processes.find((p) => p.id === id)?.name) || "";
+  /** 0915 — "DYEING [WITH BIOWASH]" for a sub-process group, the plain name otherwise. */
+  const groupProcessName = (g: { process_id: string | null; sub_category_id?: string | null }) => {
+    const base = processName(g.process_id);
+    const sub = g.sub_category_id ? data.subProcessNames?.[g.sub_category_id] : null;
+    return sub ? `${base} [${sub}]` : base;
+  };
 
   /**
    * The Process picker, narrowed to the processes the process master says apply
@@ -3608,6 +3625,7 @@ export function BudgetScreen({
         key: k,
         garment_order_id: c.garment_order_id,
         process_id: c.process_id,
+        sub_category_id: c.sub_category_id ?? null,
         lines: [c],
       });
   }
@@ -3652,7 +3670,7 @@ export function BudgetScreen({
     {
       header: "Process",
       width: "11rem",
-      cell: (g) => <Truncated>{processName(g.process_id)}</Truncated>,
+      cell: (g) => <Truncated>{groupProcessName(g)}</Truncated>,
     },
     {
       header: "For",
@@ -3763,8 +3781,12 @@ export function BudgetScreen({
         ({ groups, refusals } = res);
         setFabricBreakdown({ orderKey, groups, refusals });
       }
+      // 0915: the breakdown group of the SAME sub-process (a plain group has none).
       const src = groups.find(
-        (x) => x.garment_order_id === g.garment_order_id && x.process_id === g.process_id,
+        (x) =>
+          x.garment_order_id === g.garment_order_id &&
+          x.process_id === g.process_id &&
+          (x.sub_category_id ?? null) === (g.sub_category_id ?? null),
       );
       // FROM HERE ON, WHAT THE BREAKDOWN SAID ABOUT THIS GROUP goes under its
       // For select — the field whose change asked the question (Phase 7). Only
@@ -3778,7 +3800,7 @@ export function BudgetScreen({
         });
       if (!src) {
         note(
-          `${processName(g.process_id) || "This process"} is no longer on the order's Fabric Plan — pull the costs again`,
+          `${groupProcessName(g) || "This process"} is no longer on the order's Fabric Plan — pull the costs again`,
         );
         return;
       }
@@ -3789,7 +3811,7 @@ export function BudgetScreen({
         // process's cost from the budget on a report that had nothing to say.
         note(
           refusals[0] ??
-            `The Fabric Plan has no quantities for ${processName(g.process_id) || "this process"} — the lines are left as they were`,
+            `The Fabric Plan has no quantities for ${groupProcessName(g) || "this process"} — the lines are left as they were`,
         );
         return;
       }
@@ -3803,6 +3825,7 @@ export function BudgetScreen({
           source: "fabric_process",
           garment_order_id: g.garment_order_id,
           process_id: g.process_id,
+          sub_category_id: g.sub_category_id,
           uom_id: src.uom_id,
           item_id: sp.item_id,
           combo: sp.combo,
@@ -4591,6 +4614,7 @@ export function BudgetScreen({
         no_of_units: numOrNull(c.no_of_units),
         style_ref_no: c.style_ref_no,
         component_id: c.component_id,
+        sub_category_id: c.sub_category_id,
         cost_head_id: c.cost_head_id,
         stage_id: c.stage_id,
         from_bom: c.from_bom,

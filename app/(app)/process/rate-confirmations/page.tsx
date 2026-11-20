@@ -2,7 +2,7 @@ import { requirePermission, can } from "@/lib/auth/server";
 import { today } from "@/lib/calendar";
 import { PageHeader } from "@/components/ui/page-header";
 import { getKnitOrderOptions } from "@/lib/production/knitting-service";
-import { listFabricCategories, listFinishingProcesses, listRateConfirmations, listRateVendors } from "@/lib/process/rate-confirmation-service";
+import { listFabricCategories, listFinishingProcesses, listRateConfirmations, listRateVendors, listSubProcesses } from "@/lib/process/rate-confirmation-service";
 import { RateConfirmationScreen } from "@/components/process/rate-confirmation-screen";
 
 /**
@@ -11,11 +11,12 @@ import { RateConfirmationScreen } from "@/components/process/rate-confirmation-s
  */
 export default async function RateConfirmationsPage() {
   await requirePermission("stores", "view");
-  const [rows, vendors, categories, processes, choices, canCreate, canEdit, canDelete] = await Promise.all([
+  const [rows, vendors, categories, processes, subProcesses, choices, canCreate, canEdit, canDelete] = await Promise.all([
     listRateConfirmations(),
     listRateVendors(),
     listFabricCategories(),
     listFinishingProcesses(),
+    listSubProcesses(),
     getKnitOrderOptions(),
     can("stores", "create"),
     can("stores", "edit"),
@@ -32,6 +33,7 @@ export default async function RateConfirmationsPage() {
         vendors={vendors}
         categories={categories}
         processes={processes}
+        subProcesses={subProcesses}
         orders={choices.orders.map((o) => ({ id: o.id, order_number: o.order_number }))}
         today={today()}
         perms={{ canCreate, canEdit, canDelete }}

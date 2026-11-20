@@ -32,8 +32,11 @@ function problemOf(input: RateConfirmationInput): string | null {
   for (const l of input.lines) {
     const okKey = input.pricing_mode === "shade" ? SHADE_GROUPS.some((g) => g.value === l.key) : UUID.test(l.key);
     if (!okKey) return `Every line needs its ${what}`;
-    if (seen.has(l.key)) return `A ${what} is on this confirmation twice`;
-    seen.add(l.key);
+    if (l.sub_category_id && (input.pricing_mode === "category" || !UUID.test(l.sub_category_id))) return "A knitting rate takes no sub-process";
+    // 0915: "DYEING" and "DYEING [WITH BIOWASH]" are two lines, not a duplicate.
+    const full = `${l.key}|${l.sub_category_id ?? ""}`;
+    if (seen.has(full)) return `A ${what} is on this confirmation twice`;
+    seen.add(full);
     if (!(l.basic_rate > 0)) return "Every Basic Rate must be more than 0";
     if (!(l.gst_rate_pct >= 0 && l.gst_rate_pct <= 28)) return "GST % must be between 0 and 28";
   }
@@ -66,7 +69,7 @@ export async function saveRateConfirmation(id: string | null, input: RateConfirm
     p_id: id,
     p_header: header,
     // `key` = category id / shade-group code / process id, by the header's pricing mode.
-    p_lines: input.lines.map((l) => ({ key: l.key, basic_rate: l.basic_rate, gst_rate_pct: l.gst_rate_pct })),
+    p_lines: input.lines.map((l) => ({ key: l.key, sub_category_id: l.sub_category_id ?? null, basic_rate: l.basic_rate, gst_rate_pct: l.gst_rate_pct })),
   });
   if (error) return { ok: false, error: error.code === "23505" ? "The same line is on this confirmation twice" : error.message };
   if (!data) return { ok: false, error: "That rate confirmation could not be saved — it may have been deleted" };
@@ -145,10 +148,10 @@ export async function loadProcessConfirmedRates(vendorId: string): Promise<Proce
 }
 
 /** The finishing line's budget figure: the RE's approved rate for that process (0862) — null = none. */
-export async function loadProcessBudgetRate(salesOrderId: string, processId: string, itemId: string | null): Promise<number | null> {
+export async function loadProcessBudgetRate(salesOrderId: string, processId: string, itemId: string | null, subId: string | null = null): Promise<number | null> {
   if (!(await can("stores", "view")) || !UUID.test(salesOrderId) || !UUID.test(processId)) return null;
   try {
-    return await getProcessBudgetRate(salesOrderId, processId, itemId && UUID.test(itemId) ? itemId : null);
+    return await getProcessBudgetRate(salesOrderId, processId, itemId && UUID.test(itemId) ? itemId : null, subId && UUID.test(subId) ? subId : null);
   } catch {
     return null;
   }

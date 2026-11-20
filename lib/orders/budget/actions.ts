@@ -138,6 +138,8 @@ function lineRowsOf(data: OrderBudgetInput) {
     no_of_units: l.no_of_units ?? null,
     style_ref_no: clean(l.style_ref_no),
     component_id: l.component_id ?? null,
+    // 0915 — the sub-process a Fabric Process line was pulled for.
+    sub_category_id: l.sub_category_id ?? null,
     // 0771 — the CMT breakup. `rate` above is already its sum (the schema's
     // transform), which is what `chk_obl_cmt_ops` requires.
     cmt_ops: l.cmt_ops ?? null,
@@ -1063,7 +1065,7 @@ export async function loadRateHistory(
     .select(
       "id, code, status, budget_date, created_at, " +
         "lines:order_budget_lines(source, item_id, description, specification, currency_code, ex_rate, rate, " +
-        "is_foc, is_import, process_id, cost_head_id, combo, style_ref_no, component_id, rate_type)",
+        "is_foc, is_import, process_id, cost_head_id, combo, style_ref_no, component_id, sub_category_id, rate_type)",
     )
     .order("budget_date", { ascending: false })
     .order("created_at", { ascending: false })

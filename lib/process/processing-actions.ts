@@ -461,10 +461,16 @@ export async function loadShadeMemory(): Promise<Record<string, ShadeGroup>> {
 }
 
 /** The dyeing line's budget figure: the RE's approved dyeing rate for that colour (0863) — null = none. */
-export async function loadDyeingBudgetRate(salesOrderId: string, colour: string, itemId: string | null): Promise<number | null> {
+export async function loadDyeingBudgetRate(salesOrderId: string, colour: string, itemId: string | null, subId: string | null = null): Promise<number | null> {
   if (!(await can("stores", "view")) || !UUID.test(salesOrderId) || !colour.trim()) return null;
   const s = await createClient();
-  const { data, error } = await s.rpc("dyeing_budget_rate", { p_sales_order_id: salesOrderId, p_color_name: colour, p_item_id: itemId && UUID.test(itemId) ? itemId : null });
+  // 0915: `p_sub` picks the budget line of the delivery's sub-process (DYEING [WITH BIOWASH]).
+  const { data, error } = await s.rpc("dyeing_budget_rate", {
+    p_sales_order_id: salesOrderId,
+    p_color_name: colour,
+    p_item_id: itemId && UUID.test(itemId) ? itemId : null,
+    p_sub: subId && UUID.test(subId) ? subId : null,
+  });
   if (error || data == null) return null;
   return Number(data);
 }

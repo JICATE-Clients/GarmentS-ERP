@@ -166,6 +166,20 @@ async function writeChildren(
     } catch (e) {
       return e instanceof Error ? e.message : "Could not read the conversion process";
     }
+    /* 0915 — A SUB-PROCESS MUST BELONG TO ITS ROW'S PROCESS, checked against the master as the
+       order Fabric BOM's save does (0583): a stale page could pair DYEING with WASHING's BIOWASH. */
+    const withSub = p.processes.filter((r) => r.process_id && r.sub_category_id);
+    if (withSub.length) {
+      const { data: owned, error: oErr } = await s
+        .from("process_sub_categories")
+        .select("id, process_id")
+        .in("id", [...new Set(withSub.map((r) => r.sub_category_id as string))]);
+      if (oErr) return `Could not read the sub-processes: ${oErr.message}`;
+      const ownerOf = new Map(((owned ?? []) as { id: string; process_id: string }[]).map((o) => [o.id, o.process_id]));
+      if (withSub.some((r) => ownerOf.get(r.sub_category_id as string) !== r.process_id)) {
+        return "A process does not have that sub-process any more — pick the process again on Fabric Process.";
+      }
+    }
     const { error: d } = await s.from("iwo_fabric_bom_processes").delete().eq("bom_id", bomId);
     if (d) return d.message;
     const nextSno = new Map<string, number>();
@@ -180,6 +194,7 @@ async function writeChildren(
           sno,
           stage_id: r.stage_id,
           process_id: r.process_id,
+          sub_category_id: r.sub_category_id ?? null,
           loss_for_id: r.loss_for_id,
           loss_pct: r.loss_pct,
           type_id: r.type_id,

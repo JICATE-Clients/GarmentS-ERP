@@ -339,6 +339,8 @@ export const budgetLineInput = z
        ref and a pulled one compare equal. */
     style_ref_no: capsTextNullable(),
     component_id: uuidN,
+    // 0915 — the Fabric Process line's sub-process (DYEING [WITH BIOWASH]), from the BOM pull.
+    sub_category_id: uuidN,
     /* 0771 — the CMT breakup, operations from the CMT master. Each rate is
        rounded to 4dp as `obl_cmt_ops_total` rounds it (see `breakupN` above),
        and the transforms below drop the blank end row and derive `rate`. */

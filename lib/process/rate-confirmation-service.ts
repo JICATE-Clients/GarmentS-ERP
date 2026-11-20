@@ -4,7 +4,7 @@ import { withCreators } from "@/lib/created-by";
 import { isInactive } from "@/lib/masters/inactive";
 import { today as localToday } from "@/lib/calendar";
 import { currentFabricBom, isFabricSheetRefusal } from "@/lib/orders/fabric-requirement/service";
-import { SHADE_LABEL, lineKeyOf, netOf, type KnitConfirmedRate, type PricingMode, type ProcessConfirmedRate, type RateConfirmation, type ShadeConfirmedRate, type ShadeGroup, type Validity } from "./rate-confirmation-types";
+import { SHADE_LABEL, lineKeyOf, netOf, type SubProcessOption, type KnitConfirmedRate, type PricingMode, type ProcessConfirmedRate, type RateConfirmation, type ShadeConfirmedRate, type ShadeGroup, type Validity } from "./rate-confirmation-types";
 
 const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
 const num = (v: unknown) => (v == null || v === "" ? 0 : Number(v));
@@ -32,10 +32,12 @@ type Raw = {
         category_id: string | null;
         shade_group: ShadeGroup | null;
         process_id: string | null;
+        sub_category_id?: string | null;
         basic_rate: number | string;
         gst_rate_pct: number | string;
         category: { name: string | null } | { name: string | null }[] | null;
         process: { name: string | null } | { name: string | null }[] | null;
+        sub?: { sub_category: string | null } | { sub_category: string | null }[] | null;
       }[]
     | null;
 };
@@ -50,8 +52,8 @@ export async function listRateConfirmations(): Promise<RateConfirmation[]> {
   const s = await createClient();
   const embeds =
     "vendor:master_vendors!vendor_id(name), so:sales_orders!sales_order_id(order_number), " +
-    "lines:process_rate_confirmation_lines(id, sno, category_id, shade_group, process_id, basic_rate, gst_rate_pct, " +
-    "category:categories!category_id(name), process:processes!process_id(name))";
+    "lines:process_rate_confirmation_lines(id, sno, category_id, shade_group, process_id, sub_category_id, basic_rate, gst_rate_pct, " +
+    "category:categories!category_id(name), process:processes!process_id(name), sub:process_sub_categories!sub_category_id(sub_category))";
   const base = "id, code, vendor_id, pricing_mode, validity, sales_order_id, valid_until, confirmed_on, remarks, created_at, created_by, ";
   // PHASE 5's columns (revision_of, rev_no). Read WITH them; a database that does not have them yet
   // (42703 undefined_column) is read without, every card an original — the list keeps working.
@@ -100,18 +102,24 @@ export async function listRateConfirmations(): Promise<RateConfirmation[]> {
     for (const l of revised?.lines ?? []) revisedNet.set(lineKeyOf(l), netOf(num(l.basic_rate), num(l.gst_rate_pct)));
     const lines = (c.lines ?? [])
       .sort((a, b) => a.sno - b.sno)
-      .map((l) => ({
+      .map((l) => {
+        const subName = one(l.sub)?.sub_category ?? null;
+        const main = one(l.category)?.name ?? (l.shade_group ? SHADE_LABEL[l.shade_group] : null) ?? one(l.process)?.name ?? "—";
+        return {
         id: l.id,
         category_id: l.category_id,
         category_name: one(l.category)?.name ?? null,
         shade_group: l.shade_group,
         process_id: l.process_id,
         process_name: one(l.process)?.name ?? null,
-        key_label: one(l.category)?.name ?? (l.shade_group ? SHADE_LABEL[l.shade_group] : null) ?? one(l.process)?.name ?? "—",
+        sub_category_id: l.sub_category_id ?? null,
+        sub_name: subName,
+        key_label: subName ? `${main} [${subName}]` : main,
         basic_rate: num(l.basic_rate),
         gst_rate_pct: num(l.gst_rate_pct),
         previous_net: revised ? (revisedNet.get(lineKeyOf(l)) ?? null) : (prevNet.get(l.id) ?? null),
-      }));
+        };
+      });
     const valid = c.validity !== "until_date" || (!!c.valid_until && c.valid_until >= today);
     return {
       id: c.id,
@@ -168,6 +176,21 @@ export async function listFinishingProcesses(): Promise<{ id: string; name: stri
   return ((data ?? []) as { id: string; name: string; inactive: boolean | null }[])
     .filter((p) => !/PURCHASE$/i.test(p.name.trim()))
     .map((p) => ({ id: p.id, name: p.name, inactive: isInactive(p) }));
+}
+
+/**
+ * EVERY SUB-PROCESS (0915) — DYEING ▸ WITH BIOWASH, WASHING ▸ BIOWASH — for the rate card's pickers.
+ * A shade (dyeing) card offers the dyeing ones; a process card offers each process's own.
+ */
+export async function listSubProcesses(): Promise<SubProcessOption[]> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("process_sub_categories")
+    .select("id, process_id, sub_category, sno, process:processes!process_id(is_dyeing)")
+    .order("sno");
+  if (error) throw new Error(`Could not read the sub-processes: ${error.message}`);
+  type R = { id: string; process_id: string; sub_category: string; process: { is_dyeing: boolean | null } | { is_dyeing: boolean | null }[] | null };
+  return ((data ?? []) as unknown as R[]).map((r) => ({ id: r.id, process_id: r.process_id, name: r.sub_category, is_dyeing: !!one(r.process)?.is_dyeing }));
 }
 
 /**
@@ -236,15 +259,16 @@ export async function getProcessConfirmedRates(vendorId: string): Promise<Proces
   const s = await createClient();
   const { data, error } = await s.rpc("process_confirmed_rates", { p_vendor_id: vendorId });
   if (error) throw new Error(`Could not read the processor's confirmed rates: ${error.message}`);
-  return ((data ?? []) as { process_id: string; sales_order_id: string | null; basic_rate: number | string; gst_rate_pct: number | string; code: string | null }[]).map(
-    (r) => ({ process_id: r.process_id, sales_order_id: r.sales_order_id, basic_rate: num(r.basic_rate), gst_rate_pct: num(r.gst_rate_pct), code: r.code }),
+  return ((data ?? []) as { process_id: string; sub_category_id?: string | null; sales_order_id: string | null; basic_rate: number | string; gst_rate_pct: number | string; code: string | null }[]).map(
+    (r) => ({ process_id: r.process_id, sub_category_id: r.sub_category_id ?? null, sales_order_id: r.sales_order_id, basic_rate: num(r.basic_rate), gst_rate_pct: num(r.gst_rate_pct), code: r.code }),
   );
 }
 
-/** The RE's approved budget rate for one process (0862 `process_budget_rate`) — null = none to compare. */
-export async function getProcessBudgetRate(salesOrderId: string, processId: string, itemId: string | null): Promise<number | null> {
+/** The RE's approved budget rate for one process (0862 `process_budget_rate`) — null = none to compare.
+ *  `subId` (0915) picks the budget line of that sub-process; null keeps the plain-process reading. */
+export async function getProcessBudgetRate(salesOrderId: string, processId: string, itemId: string | null, subId: string | null = null): Promise<number | null> {
   const s = await createClient();
-  const { data, error } = await s.rpc("process_budget_rate", { p_sales_order_id: salesOrderId, p_process_id: processId, p_item_id: itemId });
+  const { data, error } = await s.rpc("process_budget_rate", { p_sales_order_id: salesOrderId, p_process_id: processId, p_item_id: itemId, p_sub: subId });
   if (error) throw new Error(`Could not read the budget rate: ${error.message}`);
   return data == null ? null : Number(data);
 }
@@ -255,8 +279,8 @@ export async function getDyeingConfirmedRates(vendorId: string): Promise<ShadeCo
   const s = await createClient();
   const { data, error } = await s.rpc("dyeing_confirmed_rates", { p_vendor_id: vendorId });
   if (error) throw new Error(`Could not read the dyer's confirmed rates: ${error.message}`);
-  return ((data ?? []) as { shade_group: ShadeGroup; sales_order_id: string | null; basic_rate: number | string; gst_rate_pct: number | string; code: string | null }[]).map(
-    (r) => ({ shade_group: r.shade_group, sales_order_id: r.sales_order_id, basic_rate: num(r.basic_rate), gst_rate_pct: num(r.gst_rate_pct), code: r.code }),
+  return ((data ?? []) as { shade_group: ShadeGroup; sub_category_id?: string | null; sales_order_id: string | null; basic_rate: number | string; gst_rate_pct: number | string; code: string | null }[]).map(
+    (r) => ({ shade_group: r.shade_group, sub_category_id: r.sub_category_id ?? null, sales_order_id: r.sales_order_id, basic_rate: num(r.basic_rate), gst_rate_pct: num(r.gst_rate_pct), code: r.code }),
   );
 }
 
