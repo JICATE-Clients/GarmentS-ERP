@@ -176,6 +176,8 @@ function Thumb({ attachment: a, onOpen }: { attachment: CommAttachment; onOpen: 
   const ref = useRef<HTMLButtonElement>(null);
   const [link, setLink] = useState<AttachmentLink | null>(null);
   const [state, setState] = useState<"idle" | "thumb" | "full" | "failed">("idle");
+  // The photo has drawn: from here the frame IS the photo (below).
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     const el = ref.current;
@@ -208,19 +210,34 @@ function Thumb({ attachment: a, onOpen }: { attachment: CommAttachment; onOpen: 
       onClick={onOpen}
       aria-label={`Preview ${a.file_name}, ${fileSize(a.size_bytes)}`}
       title={a.file_name}
-      className="flex h-40 w-56 max-w-full items-center justify-center overflow-hidden rounded-md border border-border bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      // A PHOTO AT ITS OWN SIZE (user 2026-11-20, artifact "Pulse – Photo at its
+      // own size": "image enna size la irukko antha size la mattum, extra empty
+      // space vendam"). No fixed 224×160 grey box any more: the button shrinks
+      // to the image, which keeps its shape inside 280 × 320 (the message's
+      // width on a phone) and is never stretched past its own size. Until it
+      // has drawn, a small shimmer holds the place; then nothing is around it.
+      className={cn(
+        "relative block max-w-full overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        !loaded && "flex h-28 w-40 items-center justify-center bg-surface-muted",
+        !loaded && state !== "failed" && "animate-pulse",
+      )}
     >
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed storage link; next/image would proxy and cache a private file
         <img
           src={src}
           alt={a.file_name}
-          loading="lazy"
+          // Not `loading="lazy"`: the observer above already waits for the
+          // screen, and a lazy image kept hidden at 0×0 may never be fetched.
           decoding="async"
-          className="h-full w-full object-contain"
+          className={cn("block h-auto max-h-80 w-auto max-w-[min(280px,100%)]", !loaded && "absolute h-0 w-0 opacity-0")}
+          onLoad={() => setLoaded(true)}
           // No thumbnail service on this project → the original; the original
           // failing too → the fallback below. Never a broken-image icon.
-          onError={() => setState((s) => (s === "thumb" && link?.url ? "full" : "failed"))}
+          onError={() => {
+            setLoaded(false);
+            setState((s) => (s === "thumb" && link?.url ? "full" : "failed"));
+          }}
         />
       ) : state === "failed" ? (
         <span className="flex flex-col items-center gap-1 px-2 text-center text-xs text-muted-foreground">

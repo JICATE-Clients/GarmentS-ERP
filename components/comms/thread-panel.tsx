@@ -336,6 +336,7 @@ export function ThreadPanel({
               meId={meId}
               canAct={canPost}
               actions={threadActions}
+              members={conversation.members}
               {...editProps(shown.parent)}
             />
             {/* Slack's divider (user 2026-11-19, "apply"): the count on the
@@ -354,6 +355,7 @@ export function ThreadPanel({
                 meId={meId}
                 canAct={canPost}
                 actions={threadActions}
+                members={conversation.members}
                 highlight={m.id === flash}
                 alsoSentLabel={`Also sent to ${conversation.kind === "channel" ? "the channel" : "the chat"}`}
                 {...editProps(m)}

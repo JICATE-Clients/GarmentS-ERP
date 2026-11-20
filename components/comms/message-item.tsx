@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import { MESSAGE_MAX, mentionToken, plainText, type CommAttachment, type CommMessage } from "@/lib/comms/types";
+import { MESSAGE_MAX, mentionToken, plainText, type CommAttachment, type CommMember, type CommMessage } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
 import { MessageBody, clockTime, editedTimeLabel, initials } from "./message-body";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -102,8 +102,12 @@ export function MessageItem({
   editRequest = 0,
   onEditDone,
   memberIds,
+  members,
   alsoSentLabel,
 }: {
+  /** The chat's members — the @ list in the edit box (user 2026-11-20,
+   *  artifact "Pulse – @ while editing"). Absent: editing offers no list. */
+  members?: CommMember[];
   /** In a thread: the line a reply that was also sent to the chat carries (0872). */
   alsoSentLabel?: string;
   message: CommMessage;
@@ -468,6 +472,8 @@ export function MessageItem({
         <EditBox
           message={m}
           names={names}
+          members={members}
+          meId={meId}
           onCancel={() => {
             setEditing(false);
             onEditDone?.();
@@ -1052,11 +1058,15 @@ export function MessageItem({
 function EditBox({
   message,
   names,
+  members = [],
+  meId,
   onSave,
   onCancel,
 }: {
   message: CommMessage;
   names: Map<string, string | null>;
+  members?: CommMember[];
+  meId: string;
   onSave: (body: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
@@ -1068,6 +1078,51 @@ function EditBox({
   });
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
+  // @ WHILE EDITING (user 2026-11-20, artifact "Pulse – @ while editing": "edit
+  // pannumpothu @ potta channel irukka persons lam visible aaganum"). The
+  // message box's own rule (composer.tsx `readMention` / `candidates`): "@"
+  // at the start or after a space opens the chat's active members, never me;
+  // ↑ ↓ move, Enter / Tab pick, Esc closes the list only. A pick inserts
+  // "@Name " and is remembered so save turns it into a real mention token.
+  const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
+  const [hi, setHi] = useState(0);
+  const [picked, setPicked] = useState<Map<string, string>>(() => new Map());
+  const candidates = !mention
+    ? []
+    : members
+        .filter(
+          (x) =>
+            !x.removed_at &&
+            x.mentionable !== false &&
+            x.user_id !== meId &&
+            (x.full_name ?? "").toLowerCase().includes(mention.query.toLowerCase()),
+        )
+        .slice(0, 6);
+  function readMention(el: HTMLTextAreaElement) {
+    if (el.selectionStart !== el.selectionEnd) {
+      setMention(null);
+      return;
+    }
+    const before = el.value.slice(0, el.selectionStart);
+    const hit = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(before);
+    setMention(hit ? { query: hit[2], from: before.length - hit[2].length - 1 } : null);
+    setHi(0);
+  }
+  function pickMention(x: CommMember) {
+    const el = boxRef.current;
+    if (!mention || !el) return;
+    const name = (x.full_name ?? "someone").trim();
+    const caret = el.selectionStart;
+    const next = `${text.slice(0, mention.from)}@${name} ${text.slice(caret)}`;
+    const at = mention.from + name.length + 2;
+    setText(next);
+    setPicked((prev) => new Map(prev).set(`@${name}`, x.user_id.toLowerCase()));
+    setMention(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(at, at);
+    });
+  }
   // THE BOX GROWS DOWN WITH EACH LINE (user 2026-11-20: "enter key press panna
   // kela varanum"). A fixed 2-row box scrolled the new line out of sight, so
   // Enter looked like it did nothing. Measured from scrollHeight rather than
@@ -1083,7 +1138,8 @@ function EditBox({
 
   async function save() {
     let out = text.trim();
-    for (const [label, id] of [...labels].sort((a, b) => b[0].length - a[0].length)) {
+    const all = new Map([...labels, ...picked]);
+    for (const [label, id] of [...all].sort((a, b) => b[0].length - a[0].length)) {
       out = out.split(label).join(mentionToken(id));
     }
     setBusy(true);
@@ -1097,6 +1153,27 @@ function EditBox({
   // native newline — `enterAdvances` (lib/focus.ts) already stands down on a
   // <textarea>. Saving is the Save button, or Ctrl/⌘+Enter on a keyboard.
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (mention && candidates.length > 0 && !e.nativeEvent.isComposing) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        setHi((h) => (h + (e.key === "ArrowDown" ? 1 : candidates.length - 1)) % candidates.length);
+        return;
+      }
+      if ((e.key === "Enter" && !e.ctrlKey && !e.metaKey) || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        pickMention(candidates[Math.min(hi, candidates.length - 1)]);
+        return;
+      }
+      if (e.key === "Escape") {
+        // The list only; a second Esc cancels the edit.
+        e.preventDefault();
+        e.stopPropagation();
+        setMention(null);
+        return;
+      }
+    }
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void save();
@@ -1108,7 +1185,32 @@ function EditBox({
   }
 
   return (
-    <div className="mt-1 space-y-1">
+    <div className="relative mt-1 space-y-1">
+      {mention && candidates.length > 0 && (
+        <ul
+          role="listbox"
+          aria-label="Mention someone"
+          className="absolute bottom-full left-0 z-30 mb-1 w-64 overflow-hidden rounded-lg border border-border bg-surface shadow-lg"
+        >
+          {candidates.map((x, i) => (
+            <li
+              key={x.user_id}
+              role="option"
+              aria-selected={i === hi}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                pickMention(x);
+              }}
+              className={cn(
+                "cursor-pointer px-3 py-2 text-sm max-md:py-3",
+                i === hi ? "bg-primary-soft text-primary" : "text-foreground",
+              )}
+            >
+              @{x.full_name ?? "someone"}
+            </li>
+          ))}
+        </ul>
+      )}
       {/* caps-input: exempt -- a chat message is prose (lib/comms/types.ts) */}
       <Textarea
         ref={boxRef}
@@ -1118,7 +1220,12 @@ function EditBox({
         rows={2}
         maxLength={MESSAGE_MAX}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          readMention(e.target);
+        }}
+        onSelect={(e) => readMention(e.currentTarget)}
+        onBlur={() => setMention(null)}
         onKeyDown={onKeyDown}
         aria-label="Edit message"
         className="max-h-60 resize-none overflow-y-auto text-base md:text-sm"

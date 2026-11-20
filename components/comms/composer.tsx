@@ -13,7 +13,9 @@ import {
   List,
   ListOrdered,
   Loader2,
+  Maximize2,
   Mic,
+  Minimize2,
   Paperclip,
   Send,
   Smile,
@@ -244,6 +246,9 @@ export function Composer({
   const [stickering, setStickering] = useState(false);
   // The message as it will be sent (markers, not HTML), kept in step with the editor.
   const [text, setText] = useState("");
+  // Option B of "Pulse – Taller message box": the text is past ~4 lines, and the ⤢ is on.
+  const [tall, setTall] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [filledN, setFilledN] = useState(0);
   if (fill && fill.n !== filledN) {
     setFilledN(fill.n);
@@ -307,6 +312,8 @@ export function Composer({
       },
       onUpdate: ({ editor: ed }) => {
         setText(docToMessage(ed.getJSON()));
+        // Past about four lines the ⤢ appears (option B, "Pulse – Taller message box").
+        setTall(ed.view.dom.scrollHeight > 110);
         readMention(ed);
       },
       onSelectionUpdate: ({ editor: ed }) => readMention(ed),
@@ -592,6 +599,7 @@ export function Composer({
       setUploads([]);
       setPicked(new Map());
       editor?.chain().clearContent().unsetAllMarks().focus().run();
+      setExpanded(false);
     }
   }
 
@@ -637,6 +645,11 @@ export function Composer({
   });
 
   const hasText = text.trim().length > 0;
+  // ⤢ FULL-HEIGHT BOX (user 2026-11-20, artifact "Pulse – Taller message box",
+  // option B): once the text passes about four lines, a ⤢ at the pill's top
+  // right opens it to the chat's full height for a long letter; ⤡ or sending
+  // shrinks it back. Emptying the box hides the button and ends it too.
+  const bigBox = expanded && tall && hasText;
   const canSend = !busy && !uploading && (text.trim().length > 0 || uploads.some((u) => u.status === "done"));
 
   const formatButtons = FORMAT.map((f) => (
@@ -831,8 +844,12 @@ export function Composer({
             md+ only"); this box is a contenteditable, so it never inherited it. */}
         {/* THE PILL STAYS (user 2026-11-20, screenshot: "apply this type box",
             after trying the Slack box and a one-line row the same day). It
-            grows taller for long messages — 200px, 120px on a phone — then
+            grows taller for long messages — see below for how far — then
             scrolls; it was 128px / 112px. */}
+        {/* A LONG MESSAGE GETS A TALLER BOX (user 2026-11-20, artifact "Pulse –
+            Taller message box", option A, then B — the ⤢ below): it grows to about half the screen
+            (45dvh; a third on a phone) before it scrolls — was 200px / 120px,
+            which hid the start of a long Tamil letter. Short ones are unchanged. */}
         {/* The live-formatting box (Tiptap). The ProseMirror area inside takes
             the keys; this wrapper only draws the pill / the plain box. */}
         <EditorContent
@@ -841,16 +858,34 @@ export function Composer({
           className={
             chat
               ? cn(
-                  "order-3 max-h-[200px] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[156px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[120px] max-md:pr-[120px]",
+                  "order-3 max-h-[45dvh] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[156px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[33dvh] max-md:pr-[120px]",
                   // A phone gives the words the 📹 🎤 room back once typing starts.
                   // PHONE PILL (user 2026-11-20, screenshot: "Type a / message" on
                   // two lines): no Aa on a phone, so the pill keeps 📹 🎤 📎 only.
                   hasText && "max-md:pr-[48px]",
+                  // ⤢ on: the box takes the chat's height (half the screen on a
+                  // phone, where the keyboard holds the rest).
+                  bigBox && "h-[calc(100dvh-210px)] max-h-none max-md:h-[50dvh] max-md:max-h-none",
                   clipKind && "hidden",
                 )
-              : "max-h-48 min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-28 md:text-sm"
+              : "max-h-[45dvh] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[33dvh] md:text-sm"
           }
         />
+        {chat && tall && hasText && !clipKind && (
+          // button-shape: exempt -- a 30px icon square inside the message pill, beside the 📎 column
+          <button
+            type="button"
+            onClick={() => {
+              setExpanded((v) => !v);
+              editor?.commands.focus();
+            }}
+            aria-label={bigBox ? "Shrink the message box" : "Expand the message box"}
+            title={bigBox ? "Shrink" : "Expand"}
+            className="absolute right-14 top-[5px] z-10 flex h-[30px] w-[30px] items-center justify-center rounded-control text-[#54656f] hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-[#aebac1]"
+          >
+            {bigBox ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
+          </button>
+        )}
         {clipKind && (
           <ClipRecorder
             key={clipKind}
