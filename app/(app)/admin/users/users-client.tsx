@@ -108,6 +108,10 @@ export default function UsersClient({
     offered: Partial<Record<Module, Action[]>>;
     /** Each role's tree by role id — the editor's "Can open" summary. */
     roleTrees: Record<string, PermissionTreeT>;
+    /** 0874: profile ids a Super Admin allowed to create channels & sections. */
+    channelCreators: string[];
+    /** The signed-in person is really a Super Admin — only they flip that switch. */
+    viewerIsSuperAdmin: boolean;
     /** 0854: approval types whose active flow routes by role or named people —
      *  the ones the Approve tick decides. */
     approvalWorkflows: string[];
@@ -615,6 +619,8 @@ export default function UsersClient({
           approvalWorkflows={access.approvalWorkflows}
           canEdit={canEdit}
           meId={meId}
+          canCreateChannels={!!editing.profile && access.channelCreators.includes(editing.profile.id)}
+          viewerIsSuperAdmin={access.viewerIsSuperAdmin}
           onInvite={
             mailBlocked(editing) || (editing.profile && !editing.profile.must_change_password)
               ? null

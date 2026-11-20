@@ -1,4 +1,5 @@
 import { can, requirePermission, requireUser } from "@/lib/auth/server";
+import { listChannelCreators } from "@/lib/comms/channel-creators";
 import { loadAccessControl } from "@/lib/permissions/service";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/ui/page-header";
@@ -88,6 +89,7 @@ export default async function UsersPage({
     { data: workersData },
     access,
     canEdit,
+    channelCreators,
   ] = await Promise.all([
     supabase
       .from("profiles")
@@ -128,6 +130,8 @@ export default async function UsersPage({
     // merged into this screen — one editor per person).
     loadAccessControl(),
     can("system_admin", "edit"),
+    // 0874: who a Super Admin has allowed to create channels & sections.
+    listChannelCreators(),
   ]);
 
   const profiles = (profilesData ?? []) as ProfileRow[];
@@ -220,6 +224,8 @@ export default async function UsersPage({
           locations: access.locations,
           offered: access.offered,
           roleTrees: Object.fromEntries(access.roles.map((r) => [r.id, r.tree])),
+          channelCreators,
+          viewerIsSuperAdmin: me.realIsSuperAdmin,
           approvalWorkflows: [
             ...new Set(
               ((flowsData ?? []) as Array<{ workflow_key: string; steps: unknown }>)
