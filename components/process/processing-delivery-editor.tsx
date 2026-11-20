@@ -284,20 +284,19 @@ export function ProcessingDeliveryEditor({
       setReAllowed(new Set(res.ids));
     });
   }
-  function changeProcess(id: string) {
+  /** `sub` arrives with the process when the operator picks "DYEING · WITH BIOWASH" from the one list. */
+  function changeProcess(id: string, sub = "") {
     const p = processes.find((x) => x.id === id) ?? null;
     setProcessId(id);
-    setSubId("");
-    setChain((ch) => (chainType === "multiple" && ch.length === 0 && id ? [{ key: `c${keySeq.current++}`, process_id: id, sub: "", loss: "" }] : ch));
-    loadReAllowed(id, "");
-    loadCandidates(reIds, p, null, "");
-  }
-  function changeSub(id: string) {
-    setSubId(id);
-    // Step 1 of a chain is the primary process — it carries the same sub-process.
-    setChain((ch) => ch.map((x, i) => (i === 0 && x.process_id === processId ? { ...x, sub: id } : x)));
-    loadReAllowed(processId, id);
-    loadCandidates(reIds, proc, null, id);
+    setSubId(sub);
+    setChain((ch) =>
+      chainType === "multiple" && ch.length === 0 && id
+        ? [{ key: `c${keySeq.current++}`, process_id: id, sub, loss: "" }]
+        : // Step 1 of a chain is the primary process — it carries the same sub-process.
+          ch.map((x, i) => (i === 0 && x.process_id === id ? { ...x, sub } : x)),
+    );
+    loadReAllowed(id, sub);
+    loadCandidates(reIds, p, null, sub);
   }
   function changeVendor(id: string) {
     setVendorId(id);
@@ -468,32 +467,38 @@ export function ProcessingDeliveryEditor({
           </Field>
           <Field label="Process" required w="term" htmlFor="pd-process">
             {/* A saved delivery keeps its process — the server refuses a change (0869). */}
-            <Select id="pd-process" required disabled={!!draft} value={processId} onChange={(e) => changeProcess(e.target.value)}>
+            {/* SUB-PROCESSES ARE IN THIS ONE LIST (user 2026-11-20, screenshot 4272: "dyeing with bio wash
+                added as sub process, it's not listing anywhere"). The master's DYEING ▸ WITH BIOWASH used to
+                appear only in a second "Sub Process" box drawn AFTER DYEING was picked, so an operator
+                scanning the Process list never found it. Each sub-process is now its own entry,
+                "DYEING · WITH BIOWASH", carrying `process|sub` and set by one pick; plain "DYEING" is
+                still the process with no sub-process (0874's D2). It still narrows the RE No list and the
+                lines to the BOM route steps naming it. */}
+            <Select
+              id="pd-process"
+              required
+              disabled={!!draft}
+              value={subId ? `${processId}|${subId}` : processId}
+              onChange={(e) => {
+                const [pid, sid = ""] = e.target.value.split("|");
+                changeProcess(pid, sid);
+              }}
+            >
               <option value=""></option>
               {processes
                 .filter((p) => !p.inactive || p.id === processId)
-                .map((p) => (
+                .flatMap((p) => [
                   <option key={p.id} value={p.id}>
                     {p.name}
-                  </option>
-                ))}
+                  </option>,
+                  ...p.sub_categories.map((x) => (
+                    <option key={`${p.id}|${x.id}`} value={`${p.id}|${x.id}`}>
+                      {`${p.name} · ${x.name}`}
+                    </option>
+                  )),
+                ])}
             </Select>
           </Field>
-          {/* SUB PROCESS (0874, client recording 2026-11-19) — the process master's sub-categories
-              (DYEING ▸ WITH BIOWASH). Optional (user D2): blank is the plain process. It narrows the RE
-              No list and the lines to the BOM route steps naming it. Only drawn when the process has one. */}
-          {proc && proc.sub_categories.length ? (
-            <Field label="Sub Process" w="term" htmlFor="pd-sub">
-              <Select id="pd-sub" value={subId} onChange={(e) => changeSub(e.target.value)}>
-                <option value="">— {proc.name} only —</option>
-                {proc.sub_categories.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          ) : null}
           <Field label="Process Chain" w="term" htmlFor="pd-chain">
             <Select
               id="pd-chain"
