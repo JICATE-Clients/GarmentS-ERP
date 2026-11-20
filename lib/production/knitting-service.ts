@@ -1,5 +1,8 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { can } from "@/lib/auth/server";
+import { getAppRules } from "@/lib/admin/app-rules";
+import { knitCloseLimit } from "./knit-close-gate";
 import { withCreators } from "@/lib/created-by";
 import { getCurrentLocation } from "@/lib/auth/location";
 import { isInactive } from "@/lib/masters/inactive";
@@ -262,7 +265,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
       "id, code, status, process_type, vendor_id, sales_order_id, order_date, expected_date, allowed_loss_pct, notes, total_amount, created_at, created_by, close_pending, close_reason, close_remark, cancel_reason, gst_rate_pct, is_by_vendor, rate_approval, rate_approval_note, " +
         "vendor:master_vendors!vendor_id(name), so:sales_orders!sales_order_id(order_number), " +
         "fabrics:process_order_knit_fabrics(id, sno, sales_order_id, fabric_item_id, source_key, width_form, knit_dia, finished_dia, gsm, knit_gsm, loop_length, loop_length_ref, gauge_id, ply, programmed_kg, roll_weight_kg, expected_rolls, rate_per_kg, " +
-        "fabric:items!fabric_item_id(name, category_id, category:categories!category_id(name)), fso:sales_orders!sales_order_id(order_number), gauge:config_lookups!gauge_id(name), " +
+        "fabric:items!fabric_item_id(name, category_id, category:categories!category_id(name), structure:config_lookups!fabric_structure_id(code)), fso:sales_orders!sales_order_id(order_number), gauge:config_lookups!gauge_id(name), " +
         "yarns:process_order_knit_yarns(id, sno, yarn_item_id, blend_pct, allowance_pct, required_kg, bag_weight_kg, required_bags, dc_cap_override_kg, process_order_line_id, by_vendor, yarn:items!yarn_item_id(name)))",
     )
     .eq("id", id)
@@ -278,7 +281,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
     by_vendor: boolean | null;
     yarn: { name: string } | { name: string }[] | null;
   };
-  type FabricItem = { name: string; category_id?: string | null; category?: { name: string | null } | { name: string | null }[] | null };
+  type FabricItem = { name: string; category_id?: string | null; category?: { name: string | null } | { name: string | null }[] | null; structure?: { code: string | null } | { code: string | null }[] | null };
   type FabricRow = Omit<KnitFabric, "fabric_name" | "yarns" | "re_no" | "category_id" | "category_name"> & {
     fabric: FabricItem | FabricItem[] | null;
     fso: { order_number: string | null } | { order_number: string | null }[] | null;
@@ -330,7 +333,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
   }
 
   // Phase 3 (0830): what came back, and where each kilo of yarn went.
-  const [rcRes, kyRes, rateRes] = await Promise.all([
+  const [rcRes, kyRes, rateRes, rules, isAdmin] = await Promise.all([
     s
       .from("knitting_receipts")
       .select("id, kind, code, receipt_date, vendor_dc_no, created_at, payable_id, fabrics:knitting_receipt_fabrics(knit_fabric_id, rolls, net_kg, qc_status)")
@@ -339,6 +342,9 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
     s.from("knitting_receipt_yarns").select("receipt_id, knit_yarn_id, kind, qty_kg").eq("process_order_id", id),
     // 0845 — each fabric line's approved budget Knitting rate (null = none to compare).
     s.rpc("knitting_rate_lines", { p_order_id: id }),
+    // 0917 — the close gate: the Admin's loss / gain limit, and whether this viewer is an Admin.
+    getAppRules(),
+    can("system_admin", "edit"),
   ]);
   // A read failure here only hides the budget column; it never blocks opening the order.
   const budgetRate = new Map(
@@ -429,6 +435,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
       fabric_name: one(f.fabric)?.name ?? "",
       category_id: one(f.fabric)?.category_id ?? null,
       category_name: one(one(f.fabric)?.category ?? null)?.name ?? null,
+      fabric_structure: one(one(f.fabric)?.structure ?? null)?.code ?? null,
       source_key: f.source_key,
       width_form: (f.width_form as KnitWidthForm | null) ?? null,
       knit_dia: f.knit_dia,
@@ -484,6 +491,11 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
     close_pending: !!r.close_pending,
     close_reason: (r.close_reason as string | null) ?? null,
     close_remark: (r.close_remark as string | null) ?? null,
+    close_rule: {
+      max_allowed_loss_pct: rules.max_allowed_loss_pct,
+      limit_pct: knitCloseLimit(rules.max_allowed_loss_pct, numN(r.allowed_loss_pct)),
+      is_admin: isAdmin,
+    },
     cancel_reason: (r.cancel_reason as string | null) ?? null,
     gst_rate_pct: numN(r.gst_rate_pct),
     is_by_vendor: !!r.is_by_vendor,

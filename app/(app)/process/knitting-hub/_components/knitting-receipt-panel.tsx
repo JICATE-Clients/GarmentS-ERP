@@ -16,6 +16,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { fmtNumber } from "@/lib/format";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { closeKnittingOrder, receiveKnitting } from "@/lib/production/knitting-actions";
+import { closeGate } from "@/lib/production/knit-close-gate";
 import { WIDTH_FORM_LABELS, knitAnalysis, type KnitPartyTarget, type KnittingOrder } from "@/lib/production/knitting-types";
 import type { BinOption, StoreOption } from "@/lib/stores/production-dc-service";
 
@@ -506,6 +507,11 @@ export function KnittingReceiptPanel({
   // Post & close writes off what is left AFTER this receipt; a bare close, what is left now.
   const closeLeft = postClose ? live.loss : a.balance_kg;
   const closePct = postClose ? live.pct : a.loss_pct;
+  /* 0917 CLOSE GATE (client 2026-11-20): past the Admin's loss / gain limit only an Admin closes.
+     Judged on `live.pct` — yarn sent less fabric and yarn returned, signed (negative = gain) — the
+     same figure `knitting_order_close` measures; a bare Close is offered only with nothing typed,
+     so there `live` is the posted documents alone. */
+  const gate = closeGate({ pct: live.pct, limit: doc.close_rule.limit_pct, isAdmin: doc.close_rule.is_admin });
   const openClose = (kind: "close" | "postClose", el: HTMLElement) => {
     setOrigin(el.getBoundingClientRect());
     setConfirm(kind);
@@ -669,7 +675,7 @@ export function KnittingReceiptPanel({
             <Button type="button" variant="outline" disabled={isPending} onClick={() => setConfirm(null)}>
               Back
             </Button>
-            <Button type="button" disabled={isPending || (closeLeft > 0.0005 && !reason.trim())} onClick={() => (postClose ? post(true) : close())}>
+            <Button type="button" disabled={isPending || !gate.allowed || (closeLeft > 0.0005 && !reason.trim())} onClick={() => (postClose ? post(true) : close())}>
               {postClose ? "Post & close" : "Close order"}
             </Button>
           </div>
@@ -692,7 +698,17 @@ export function KnittingReceiptPanel({
               <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${toneOf(closePct)}`}>{closePct == null ? "—" : `${fmtNumber(closePct)} %`}</span>
               <span className="text-xs text-muted-foreground">{allowedWords}</span>
             </dd>
+            <dt className="text-xs text-muted-foreground">Loss / gain to close</dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${gate.adminOnly ? "bg-destructive/10 text-destructive" : "bg-success/10 text-success"}`}
+              >
+                {live.pct == null ? "—" : `${live.pct < 0 ? "gain" : "loss"} ${fmtNumber(Math.abs(live.pct))} %`}
+              </span>
+              <span className="text-xs text-muted-foreground">{`limit ${fmtNumber(doc.close_rule.limit_pct)} %`}</span>
+            </dd>
           </dl>
+          {gate.message ? <p className={`text-sm ${gate.allowed ? "text-warning" : "text-destructive"}`}>{gate.message}</p> : null}
           {closeLeft > 0.0005 ? (
             <Field label="Reason for the write-off" required>
               <Input value={reason} onChange={(e) => setReason(e.target.value)} required />
