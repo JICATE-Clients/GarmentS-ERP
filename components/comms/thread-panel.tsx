@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Loader2, Maximize2, Minimize2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { deleteMessage, editMessage, hideMessage, loadThread, markThreadSeen, sendMessage, setReaction, setSaved } from "@/lib/comms/actions";
+import { sendThreadCopy } from "@/lib/comms/thread-copy-actions";
 import { applyReaction } from "@/lib/comms/reactions";
 import { cardKind } from "@/lib/comms/cards";
 import type { AttachmentInput, CommAttachment, CommMessage, ConversationDetail } from "@/lib/comms/types";
@@ -114,19 +115,16 @@ export function ThreadPanel({
       setSendError(r.error);
       return false;
     }
-    // The copy in the chat is a second, ordinary message carrying the TEXT
-    // only. Attachments are not re-posted: both messages would point at the
-    // same stored bytes, and deleting either would remove the file from the
-    // other. An attachment-only reply therefore stays in the thread.
-    if (alsoSend && body && body.trim()) {
-      const copy = await sendMessage({
+    // The copy in the chat is a second, ordinary message with the same text
+    // AND the reply's files, copied to keys of its own (sendThreadCopy, user
+    // 2026-11-20) — so a photo or a file reaches the chat too, a photo-only
+    // reply included, and deleting either message leaves the other's files.
+    if (alsoSend && ((body && body.trim()) || attachments.length > 0)) {
+      const copy = await sendThreadCopy({
+        reply_id: r.id,
         conversation_id: conversation.id,
         client_id: crypto.randomUUID(),
         body,
-        parent_id: null,
-        // 0872: tied to the reply, so the chat says "replied to a thread".
-        thread_reply_id: r.id,
-        attachments: [],
       });
       if (!copy.ok) {
         // The reply itself is in; say only that the copy is missing.

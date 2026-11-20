@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { Check, Hash, ImageIcon, Loader2, Lock, Send, Users } from "lucide-react";
+import { Check, Hash, Loader2, Lock, Send, Users } from "lucide-react";
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Truncated } from "@/components/ui/truncated";
 import { useToast } from "@/components/ui/toast";
-import { forwardPhotos, forwardTargets, type ForwardTarget } from "@/lib/comms/forward-actions";
+import { forwardMessage, forwardTargets, type ForwardTarget } from "@/lib/comms/forward-actions";
 import { nameCase } from "@/lib/comms/name-case";
-import type { CommMessage } from "@/lib/comms/types";
+import { plainText, type CommMessage } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
 import { avatarStyle } from "./conversation-list";
 import { Face } from "./person-photo";
@@ -18,14 +18,18 @@ const MAX_PICK = 10;
 
 /**
  * FORWARD TO — WhatsApp's picker (user 2026-11-05, the "forward an image"
- * board). Opened by the round ↪ beside a photo or "Forward" in its ⌄ menu.
+ * board). Opened by the round ↪ beside a photo or "Forward" in any message's
+ * ⌄ menu — text and files too since 2026-11-20 ("Pulse – Forward any message").
  * Recent chats first (the caller's own conversations, newest activity first),
  * search by name, tick up to ten, an optional caption, Send. Each chosen chat
- * gets the photos as a new message marked "Forwarded" (lib/comms/forward-actions.ts).
+ * gets the message's text and files as a new message marked "Forwarded"
+ * (lib/comms/forward-actions.ts). Several ticked messages (Select messages,
+ * 2026-11-20) go in one forward, each as its own message, oldest first.
  */
-export function ForwardSheet({ message, onClose }: { message: CommMessage | null; onClose: () => void }) {
+export function ForwardSheet({ messages, onClose }: { messages: CommMessage[]; onClose: () => void }) {
   const toast = useToast();
-  const open = !!message;
+  const open = messages.length > 0;
+  const message = messages.length === 1 ? messages[0] : null;
   const [targets, setTargets] = useState<ForwardTarget[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -56,7 +60,16 @@ export function ForwardSheet({ message, onClose }: { message: CommMessage | null
     onClose();
   }
 
-  const photos = message ? message.attachments.filter((a) => a.mime_type.toLowerCase().startsWith("image/")).length : 0;
+  // What is being sent on: the first words, then how many photos and files.
+  const all = messages.flatMap((m) => m.attachments);
+  const photos = all.filter((a) => a.mime_type.toLowerCase().startsWith("image/")).length;
+  const others = all.length - photos;
+  const snippet = message?.body ? plainText(message.body, new Map()).replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  const parts = [
+    messages.length > 1 ? `${messages.length} messages` : "",
+    photos ? (photos === 1 ? "1 photo" : `${photos} photos`) : "",
+    others ? (others === 1 ? "1 file" : `${others} files`) : "",
+  ].filter(Boolean);
   const lower = q.trim().toLowerCase();
   const shown = (targets ?? []).filter((t) => !lower || t.title.toLowerCase().includes(lower));
   const byId = new Map((targets ?? []).map((t) => [t.id, t]));
@@ -67,11 +80,11 @@ export function ForwardSheet({ message, onClose }: { message: CommMessage | null
   }
 
   function send() {
-    if (!message || picked.length === 0 || pending) return;
+    if (!open || picked.length === 0 || pending) return;
     start(async () => {
       setError(null);
-      const r = await forwardPhotos({
-        message_id: message.id,
+      const r = await forwardMessage({
+        message_ids: messages.map((m) => m.id),
         targets: picked.map((id) => ({ conversation_id: id, client_id: crypto.randomUUID() })),
         caption: caption.trim() || null,
       });
@@ -115,10 +128,11 @@ export function ForwardSheet({ message, onClose }: { message: CommMessage | null
       }
     >
       <div className="flex flex-col gap-3">
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <ImageIcon className="h-4 w-4" aria-hidden />
-          {photos === 1 ? "1 photo" : `${photos} photos`}
-        </p>
+        <div className="rounded-md border-l-[3px] border-primary bg-surface-muted px-2.5 py-1.5 text-sm">
+          {message?.author_name && <span className="block text-xs text-muted-foreground">{nameCase(message.author_name)}</span>}
+          {snippet && <span className="line-clamp-2 break-words text-foreground">{snippet}</span>}
+          {parts.length > 0 && <span className="block text-xs text-muted-foreground">{parts.join(" · ")}</span>}
+        </div>
         {/* caps-input: exempt -- a search for a chat, not a stored value */}
         <Input
           uppercase={false}
@@ -196,7 +210,7 @@ export function ForwardSheet({ message, onClose }: { message: CommMessage | null
               send();
             }
           }}
-          placeholder="Add a caption (optional)"
+          placeholder="Add a note (optional)"
           aria-label="Caption"
         />
         {error && (

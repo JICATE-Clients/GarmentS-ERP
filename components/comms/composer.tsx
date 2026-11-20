@@ -300,7 +300,7 @@ export function Composer({
             "[&_code]:rounded [&_code]:bg-surface-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
             "[&_pre]:rounded-md [&_pre]:bg-surface-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:p-0",
             "[&_a]:text-primary [&_a]:underline",
-            "[&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:float-left [&_.is-editor-empty:first-child]:before:h-0 [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
+            "[&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:float-left [&_.is-editor-empty:first-child]:before:h-0 [&_.is-editor-empty:first-child]:before:max-w-full [&_.is-editor-empty:first-child]:before:overflow-hidden [&_.is-editor-empty:first-child]:before:text-ellipsis [&_.is-editor-empty:first-child]:before:whitespace-nowrap [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
           ),
         },
         handleKeyDown: (_view, e) => keyRef.current(e),
@@ -796,7 +796,8 @@ export function Composer({
         <div
           role="toolbar"
           aria-label="Formatting"
-          className="scrollbar-none mb-1.5 flex items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-surface-muted px-1 py-0.5"
+          // A phone has no Aa to shut it again (the pill drops Aa there), so the bar stays desktop-only.
+          className="scrollbar-none mb-1.5 flex items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-surface-muted px-1 py-0.5 max-md:hidden"
         >
           {formatButtons}
         </div>
@@ -840,9 +841,11 @@ export function Composer({
           className={
             chat
               ? cn(
-                  "order-3 max-h-[200px] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[156px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[120px]",
+                  "order-3 max-h-[200px] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[156px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[120px] max-md:pr-[120px]",
                   // A phone gives the words the 📹 🎤 room back once typing starts.
-                  hasText && "max-md:pr-[84px]",
+                  // PHONE PILL (user 2026-11-20, screenshot: "Type a / message" on
+                  // two lines): no Aa on a phone, so the pill keeps 📹 🎤 📎 only.
+                  hasText && "max-md:pr-[48px]",
                   clipKind && "hidden",
                 )
               : "max-h-48 min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-28 md:text-sm"
@@ -900,7 +903,7 @@ export function Composer({
             title="Show or hide formatting"
             className={cn(
               "text-[15px] font-bold underline underline-offset-[3px]",
-              chat && "absolute bottom-[5px] right-[92px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
+              chat && "absolute bottom-[5px] right-[92px] z-10 h-[34px] w-[34px] text-[#54656f] max-md:hidden dark:text-[#aebac1]",
               chat && aaOn && "bg-primary-soft text-primary dark:text-primary",
             )}
           >
@@ -926,7 +929,7 @@ export function Composer({
               title={k === "video" ? "Record a video clip" : "Record a voice clip"}
               className={cn(
                 chat && "absolute bottom-[5px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
-                chat && (k === "video" ? "right-[164px]" : "right-[128px]"),
+                chat && (k === "video" ? "right-[164px] max-md:right-[128px]" : "right-[128px] max-md:right-[92px]"),
                 chat && hasText && "max-md:hidden",
               )}
             >

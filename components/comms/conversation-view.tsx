@@ -4,14 +4,15 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
 import { CHAT_WALL_MASK } from "@/lib/comms/chat-wall";
-import { ArrowLeft, Hash, Loader2, Lock, Megaphone, MoreVertical, Pin, RotateCw, Search, Users, WifiOff, X } from "lucide-react";
+import { cardKind } from "@/lib/comms/cards";
+import { ArrowLeft, Bookmark, Check, Copy, Forward, Hash, Info, Loader2, Lock, Megaphone, MessageSquareReply, MoreVertical, Pencil, Pin, PinOff, RotateCw, Search, Star, Trash2, Users, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/components/ui/toast";
 import { Truncated } from "@/components/ui/truncated";
 import { createClient } from "@/lib/supabase/client";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, fmtDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { usePhoneKeyboardViewport } from "@/lib/comms/use-phone-keyboard";
 import {
@@ -40,7 +41,8 @@ import { ChannelDetailsSheet } from "./channel-details-sheet";
 import { announceChannelsChanged } from "./sidebar-channels";
 import type { ChannelAbilities } from "@/lib/comms/channels";
 import { applyReaction } from "@/lib/comms/reactions";
-import { MessageItem, type MessageActions } from "./message-item";
+import { MessageItem, QUICK_REACTIONS, type MessageActions } from "./message-item";
+import { emojiName } from "@/lib/comms/emoji";
 import { MessageBody, dayKey, initials } from "./message-body";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
 import { PinnedSheet } from "./pinned-sheet";
@@ -145,7 +147,21 @@ export function ConversationView({
   // 0872: the reply to flash when a "replied to a thread" line opens its thread.
   const [threadFlash, setThreadFlash] = useState<string | null>(null);
   // 0812: the message whose photos the Forward sheet is sending on.
-  const [forwardOf, setForwardOf] = useState<CommMessage | null>(null);
+  const [forwardOf, setForwardOf] = useState<CommMessage[]>([]);
+  // SELECT MESSAGES (user 2026-11-20, artifact "Pulse – Select messages",
+  // WhatsApp's ⋮ item): null when off, else the ticked ids. While on, a tick
+  // box stands beside every message, the header reads "N selected", and the
+  // typing bar gives way to Copy · Forward · Save · Delete for all of them.
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  // HELD ON A PHONE (user 2026-11-20, "Pulse – Select messages"): a press and
+  // hold starts the selection, WhatsApp's way — no tick boxes, the header
+  // turns into ← N ★ 🗑 ⧉ ↪ (⋮ with one), the six quick reactions float over
+  // a single picked message, and unticking the last one ends it.
+  const [holdSelect, setHoldSelect] = useState(false);
+  // ⋮ ▸ Edit from that header: bumps the message's `editRequest` once the
+  // selection wrapper has gone (the row remounts when it leaves).
+  const [editAsk, setEditAsk] = useState<{ id: string; n: number } | null>(null);
+  const [confirmDeleteMany, setConfirmDeleteMany] = useState(false);
   const [infoOf, setInfoOf] = useState<CommMessage | null>(null);
   const [threadVersion, setThreadVersion] = useState(0);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -481,7 +497,7 @@ export function ConversationView({
 
   const actions: MessageActions = {
     onOpenFile: (a) => void openFile(a),
-    onForward: (m) => setForwardOf(m),
+    onForward: (m) => setForwardOf([m]),
     onInfo: (m) => setInfoOf(m),
     // 0776: a vote / an answer comes back as the message with fresh counts.
     onReplace: (fresh) => setMessages((prev) => prev.map((x) => (x.id === fresh.id ? fresh : x))),
@@ -558,6 +574,20 @@ export function ConversationView({
       return true;
     },
     onDelete: (m) => setConfirmDelete(m),
+    onSelect: (m) => {
+      if (selected !== null || !selectable(m)) return;
+      // The finger is still down: some phones send a click when it lifts,
+      // which would untick the message the hold just picked. Swallow that one
+      // click; the next touch withdraws the trap if no click ever came.
+      const swallow = (e: MouseEvent) => {
+        e.stopPropagation();
+        e.preventDefault();
+      };
+      document.addEventListener("click", swallow, { capture: true, once: true });
+      document.addEventListener("pointerdown", () => document.removeEventListener("click", swallow, true), { capture: true, once: true });
+      setHoldSelect(true);
+      setSelected(new Set([m.id]));
+    },
   };
 
   // Delete for everyone: the soft delete every member sees.
@@ -578,6 +608,102 @@ export function ConversationView({
     const r = await hideMessage(m.id);
     if (!r.ok) toastError(r.error);
     else setMessages((prev) => prev.filter((x) => x.id !== m.id));
+  }
+
+  // ---- Select messages -------------------------------------------------------
+  const selecting = selected !== null;
+  const selectable = (m: CommMessage) => !m.deleted_at && m.kind !== "system";
+  const picked = selected ? messages.filter((m) => selected.has(m.id)) : [];
+  const pickedHasCard = picked.some((m) => !!cardKind(m.body));
+  function toggleSelect(m: CommMessage) {
+    if (!selectable(m)) return;
+    const next = new Set(selected ?? []);
+    if (next.has(m.id)) next.delete(m.id);
+    else next.add(m.id);
+    if (holdSelect && next.size === 0) stopSelecting();
+    else setSelected(next);
+  }
+  function stopSelecting() {
+    setSelected(null);
+    setHoldSelect(false);
+    setConfirmDeleteMany(false);
+  }
+  // Esc leaves selection, one layer like every other Esc in Pulse.
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || confirmDeleteMany || forwardOf.length > 0) return;
+      e.preventDefault();
+      stopSelecting();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selecting, confirmDeleteMany, forwardOf.length]);
+
+  async function copySelected() {
+    const lines = picked
+      .filter((m) => m.body && !cardKind(m.body))
+      .map((m) => `[${fmtDateTime(m.created_at)}] ${m.author_id === meId ? "You" : m.author_name ?? "Former user"}: ${plainText(m.body, names)}`);
+    if (lines.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      toast(lines.length === 1 ? "Message copied." : `${lines.length} messages copied.`, "success");
+      stopSelecting();
+    } catch {
+      toastError("Copy was blocked by the browser.");
+    }
+  }
+  // ★ on every picked message already saved is Unsave, WhatsApp's star.
+  const pickedAllSaved = picked.length > 0 && picked.every((m) => m.saved);
+  async function saveSelected() {
+    const on = !pickedAllSaved;
+    const want = picked.filter((m) => m.saved !== on);
+    const results = await Promise.all(want.map((m) => setSaved(m.id, on).then((r) => ({ id: m.id, ok: r.ok }))));
+    const ok = new Set(results.filter((r) => r.ok).map((r) => r.id));
+    setMessages((prev) => prev.map((x) => (ok.has(x.id) ? { ...x, saved: on } : x)));
+    if (ok.size < want.length) toastError(`${want.length - ok.size} could not be ${on ? "saved" : "unsaved"}.`);
+    else if (!on) toast(picked.length === 1 ? "Removed from Saved messages." : `${picked.length} removed from Saved messages.`, "success");
+    else toast(picked.length === 1 ? "Saved." : `${picked.length} saved to Saved messages.`, "success");
+    stopSelecting();
+  }
+  async function pinOne(m: CommMessage) {
+    const r = await setPinned(m.id, !m.pinned);
+    if (!r.ok) toastError(r.error);
+    else void refreshLatest();
+  }
+  // ⋮ with ONE message held: what the old phone sheet offered beyond the bar.
+  const one = holdSelect && picked.length === 1 ? picked[0] : null;
+  const oneMenu: DropdownItem[] = !one
+    ? []
+    : [
+        ...(canPost && !one.parent_id ? [{ label: "Reply in thread", icon: MessageSquareReply, onClick: () => { stopSelecting(); setSearchOpen(false); setThreadFlash(null); setThreadOf(one); } }] : []),
+        ...(canPost ? [{ label: one.pinned ? "Unpin" : "Pin", icon: one.pinned ? PinOff : Pin, onClick: () => { stopSelecting(); void pinOne(one); } }] : []),
+        ...(one.author_id === meId && canPost && !cardKind(one.body)
+          ? [
+              {
+                label: "Edit",
+                icon: Pencil,
+                onClick: () => {
+                  stopSelecting();
+                  setTimeout(() => setEditAsk((cur) => ({ id: one.id, n: (cur?.n ?? 0) + 1 })), 0);
+                },
+              },
+            ]
+          : []),
+        ...(one.author_id === meId ? [{ label: "Message info", icon: Info, onClick: () => { stopSelecting(); setInfoOf(one); } }] : []),
+      ];
+  async function deleteSelected(everyone: boolean) {
+    const list = picked;
+    setConfirmDeleteMany(false);
+    const results = await Promise.all(list.map((m) => (everyone ? deleteMessage(m.id) : hideMessage(m.id)).then((r) => ({ id: m.id, ok: r.ok }))));
+    const ok = new Set(results.filter((r) => r.ok).map((r) => r.id));
+    setMessages((prev) =>
+      everyone
+        ? prev.map((x) => (ok.has(x.id) ? { ...x, deleted_at: new Date().toISOString(), body: null, attachments: [], reactions: [] } : x))
+        : prev.filter((x) => !ok.has(x.id)),
+    );
+    if (ok.size < list.length) toastError(`${list.length - ok.size} could not be deleted.`);
+    stopSelecting();
   }
 
   // TWO BLUE TICKS (user 2026-11-03, WhatsApp): a message I sent is "seen" once
@@ -633,6 +759,7 @@ export function ConversationView({
           label: conversation.kind === "direct" ? "Contact info" : conversation.kind === "channel" ? "Channel info" : "Group info",
           onClick: () => setDetailsOpen(true),
         },
+    ...(messages.some(selectable) ? [{ label: "Select messages", onClick: () => setSelected(new Set<string>()) }] : []),
     // No "Search" here (user 2026-11-13, artifact "Chat Header Search"): it is
     // the header's own 🔍 beside this ⋮, WhatsApp's way.
     // Add to favourites left this menu (user 2026-11-04); it stays on the list
@@ -743,7 +870,56 @@ export function ConversationView({
       {/* COMPACT (user 2026-11-04, the Pulse chat-header board): 44px, 12px
           margin, a 30px avatar and a 13.5px name, down from WhatsApp's 60px of
           2026-11-02. A direct chat no longer says "Direct message" under the name. */}
-      <header className={cn("flex min-h-11 items-center gap-2 py-1 pl-3 pr-2", chat ? "shadow-[0_1px_0_rgba(0,0,0,.05)]" : "border-b border-border")}>
+      <header className={cn("relative flex min-h-11 items-center gap-2 py-1 pl-3 pr-2", chat ? "shadow-[0_1px_0_rgba(0,0,0,.05)]" : "border-b border-border")}>
+        {selecting && (
+          // Select messages: the header becomes ✕ · "N selected" over the chat's own.
+          <div className="absolute inset-0 z-10 flex items-center gap-2 bg-surface pl-2 pr-2">
+            <button
+              type="button"
+              onClick={stopSelecting}
+              aria-label="Cancel selection"
+              title="Cancel (Esc)"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-control text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {holdSelect ? <ArrowLeft className="h-[18px] w-[18px]" aria-hidden /> : <X className="h-[18px] w-[18px]" aria-hidden />}
+            </button>
+            <span className={cn("font-semibold text-heading", holdSelect ? "min-w-0 flex-1 text-lg tabular-nums" : "text-[15px]")} aria-live="polite">
+              {holdSelect ? picked.length : picked.length === 0 ? "Select messages" : `${picked.length} selected`}
+            </span>
+            {holdSelect && (
+              // The phone's action bar (WhatsApp's ★ 🗑 ⧉ ↪ ⋮), in the header
+              // the hold took over; the bottom toolbar stands down meanwhile.
+              <div role="toolbar" aria-label="Selected messages" className="flex items-center">
+                {[
+                  { label: pickedAllSaved ? "Unsave" : "Save", Icon: Star, run: () => void saveSelected(), off: false, fill: pickedAllSaved },
+                  { label: "Delete", Icon: Trash2, run: () => setConfirmDeleteMany(true), off: false, fill: false },
+                  { label: "Copy", Icon: Copy, run: () => void copySelected(), off: !picked.some((m) => m.body && !cardKind(m.body)), fill: false },
+                  {
+                    label: pickedHasCard ? "A poll or an event cannot be forwarded" : "Forward",
+                    Icon: Forward,
+                    run: () => setForwardOf(picked),
+                    off: pickedHasCard,
+                    fill: false,
+                  },
+                ].map(({ label, Icon, run, off, fill }) => (
+                  // button-shape: exempt -- a 40px icon square in the phone's selection header, the same box as the back arrow beside it
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={run}
+                    disabled={off}
+                    aria-label={label}
+                    title={label}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-control text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35"
+                  >
+                    <Icon className={cn("h-5 w-5", fill && "fill-current")} aria-hidden />
+                  </button>
+                ))}
+                {oneMenu.length > 0 && <DropdownMenu items={oneMenu} label="More" compact fit />}
+              </div>
+            )}
+          </div>
+        )}
         {/* Inside Pulse's frame (`data-pulse`, comms-shell.tsx) the sidebar is
             beside the conversation once the hub is wide, so the back arrow is
             for narrow screens only; a conversation opened from outside Pulse
@@ -1054,18 +1230,100 @@ export function ConversationView({
                   <span className="h-px flex-1 bg-border" role="separator" />
                 </div>
               )}
-              <MessageItem
-                message={m}
-                memberIds={memberIds}
-                bubble={bubble}
-                grouped={!newDay && !!prev && grouped(m, prev)}
-                names={names}
-                meId={meId}
-                canAct={canPost}
-                actions={actions}
-                highlight={m.id === flashId}
-                seen={isSeen(m)}
-              />
+              {(() => {
+                const item = (
+                  <MessageItem
+                    message={m}
+                    memberIds={memberIds}
+                    bubble={bubble}
+                    grouped={!newDay && !!prev && grouped(m, prev)}
+                    names={names}
+                    meId={meId}
+                    canAct={canPost}
+                    actions={actions}
+                    highlight={m.id === flashId}
+                    seen={isSeen(m)}
+                    editRequest={editAsk?.id === m.id ? editAsk.n : 0}
+                  />
+                );
+                if (!selecting) return item;
+                const can = selectable(m);
+                const on = !!selected?.has(m.id);
+                // One message held on a phone: the six quick reactions float over it.
+                const reactBar = holdSelect && on && picked.length === 1 && canPost;
+                // While selecting, the whole row is one tick box: a click or
+                // Space / Enter toggles it, and the message's own buttons are
+                // `inert` so nothing else reacts.
+                return (
+                  <div
+                    role="checkbox"
+                    aria-checked={on}
+                    aria-disabled={!can}
+                    aria-label={`${m.author_id === meId ? "Your" : `${m.author_name ?? "Former user"}'s`} message, ${fmtDateTime(m.created_at)}`}
+                    tabIndex={can ? 0 : -1}
+                    onClick={() => toggleSelect(m)}
+                    onKeyDown={(e) => {
+                      if (e.key === " " || e.key === "Enter") {
+                        e.preventDefault();
+                        toggleSelect(m);
+                      }
+                    }}
+                    className={cn(
+                      "relative flex select-none items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      // Held on a phone: no tick boxes, the whole row tints.
+                      !holdSelect && "rounded-md pl-2",
+                      can ? "cursor-pointer" : !holdSelect && "cursor-not-allowed opacity-60",
+                      on && "bg-[color-mix(in_srgb,var(--primary)_14%,transparent)]",
+                    )}
+                  >
+                    {!holdSelect && (
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "flex h-5 w-5 shrink-0 items-center justify-center rounded border-2",
+                          on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/60 bg-surface",
+                          !can && "invisible",
+                        )}
+                      >
+                        {on && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                      </span>
+                    )}
+                    {reactBar && (
+                      <div
+                        role="group"
+                        aria-label="React"
+                        onClick={(e) => e.stopPropagation()}
+                        className={cn(
+                          "absolute bottom-full z-20 mb-1 flex gap-0.5 rounded-full bg-surface px-1.5 py-1 shadow-xl",
+                          m.author_id === meId ? "right-3" : "left-3",
+                        )}
+                      >
+                        {QUICK_REACTIONS.map((e) => {
+                          const wearing = m.reactions.some((r) => r.emoji === e && r.mine);
+                          return (
+                            // button-shape: exempt -- one emoji in the held message's quick-reaction bar, a glyph in a circle
+                            <button
+                              key={e}
+                              type="button"
+                              aria-label={`${wearing ? "Remove" : "React with"} ${emojiName(e)}`}
+                              onClick={() => {
+                                stopSelecting();
+                                void actions.onReact!(m, e, !wearing);
+                              }}
+                              className={cn("flex h-9 w-9 items-center justify-center rounded-full text-[22px] active:scale-125", wearing && "bg-primary-soft")}
+                            >
+                              {e}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div inert className="min-w-0 flex-1">
+                      {item}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           );
         })}
@@ -1119,6 +1377,39 @@ export function ConversationView({
         )}
       </div>
 
+      {selecting && !holdSelect && (
+        <div role="toolbar" aria-label="Selected messages" className="flex min-h-[52px] items-center gap-1 border-t border-border bg-surface px-3 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-heading">
+            {picked.length === 0 ? "Tap messages to select" : `${picked.length} selected`}
+          </span>
+          <Button variant="ghost" onClick={() => void copySelected()} disabled={!picked.some((m) => m.body && !cardKind(m.body))} aria-label="Copy" title="Copy">
+            <Copy aria-hidden /> <span className="max-sm:hidden">Copy</span>
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => setForwardOf(picked)}
+            disabled={picked.length === 0 || pickedHasCard}
+            aria-label="Forward"
+            title={pickedHasCard ? "A poll or an event cannot be forwarded" : "Forward"}
+          >
+            <Forward aria-hidden /> <span className="max-sm:hidden">Forward</span>
+          </Button>
+          <Button variant="ghost" onClick={() => void saveSelected()} disabled={picked.length === 0} aria-label="Save" title="Save">
+            <Bookmark aria-hidden /> <span className="max-sm:hidden">Save</span>
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => setConfirmDeleteMany(true)}
+            disabled={picked.length === 0}
+            aria-label="Delete"
+            title="Delete"
+            className="text-danger"
+          >
+            <Trash2 aria-hidden /> <span className="max-sm:hidden">Delete</span>
+          </Button>
+        </div>
+      )}
+      <div className={cn(selecting && "hidden")}>
       {canWrite && chat && (
         <QuickReplies
           conversationId={id}
@@ -1168,6 +1459,7 @@ export function ConversationView({
           )}
         </div>
       )}
+      </div>
 
       </div>
       {searchOpen && (
@@ -1199,9 +1491,11 @@ export function ConversationView({
       </div>
 
       <ForwardSheet
-        message={forwardOf}
+        messages={forwardOf}
         onClose={() => {
-          setForwardOf(null);
+          // A forward from Select messages ends the selection, sent or not.
+          if (forwardOf.length > 1 || selecting) stopSelecting();
+          setForwardOf([]);
           void refreshLatest();
         }}
       />
@@ -1275,6 +1569,14 @@ export function ConversationView({
             router.refresh();
           })
         }
+      />
+      <DeleteMessageDialog
+        open={confirmDeleteMany && picked.length > 0}
+        count={picked.length}
+        canEveryone={picked.length > 0 && picked.every(mayDelete)}
+        onEveryone={() => void deleteSelected(true)}
+        onForMe={() => void deleteSelected(false)}
+        onCancel={() => setConfirmDeleteMany(false)}
       />
       <DeleteMessageDialog
         open={!!confirmDelete}

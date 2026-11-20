@@ -55,6 +55,11 @@ export type MessageActions = {
   onReplace?: (m: CommMessage) => void;
   /** Message info (user 2026-11-14): who has read one of MY messages. */
   onInfo?: (m: CommMessage) => void;
+  /** PHONE PRESS-AND-HOLD SELECTS (user 2026-11-20, artifact "Pulse – Select
+   *  messages", WhatsApp's way): when set, a hold starts Select messages with
+   *  this message instead of opening the action sheet. The thread panel passes
+   *  nothing and keeps the sheet. */
+  onSelect?: (m: CommMessage) => void;
 };
 
 /**
@@ -72,7 +77,7 @@ export type MessageActions = {
  * there is no hover, so it is always shown.
  */
 /** WhatsApp's six quick reactions; the ＋ opens the full list. All six are in ALLOWED_EMOJI. */
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 function isImage(mime: string): boolean {
   return mime.toLowerCase().startsWith("image/");
@@ -216,9 +221,12 @@ export function MessageItem({
     : "";
 
   const canEdit = mine && canAct && !!actions.onEdit && !card && !deleted;
-  // FORWARD, PHOTOS ONLY (user 2026-11-05, the "forward an image" board): a
-  // message carrying at least one image can send those images on to other chats.
-  const canForward = !deleted && !editing && !!actions.onForward && m.attachments.some((a) => isImage(a.mime_type));
+  // FORWARD ANY MESSAGE (user 2026-11-20, artifact "Pulse – Forward any
+  // message"; photos only since 2026-11-05): the menu offers it on text, files
+  // and photos alike. Not on a poll or event card — those belong to their chat.
+  // The round hover ↪ beside the bubble stays a PHOTO affordance, as WhatsApp's is.
+  const canForward = !deleted && !editing && !!actions.onForward && !card && (!!m.body || m.attachments.length > 0);
+  const canForwardPhoto = canForward && m.attachments.some((a) => isImage(a.mime_type));
   const menuItems: DropdownItem[] =
     deleted || editing
       ? []
@@ -702,12 +710,16 @@ export function MessageItem({
             !sticker && !grouped && (mine ? "rounded-br-[4px]" : "rounded-bl-[4px]"),
           )}
           onPointerDown={(e) => {
-            if (e.pointerType !== "touch" || !canAct || menuItems.length === 0 || deleted || editing) return;
+            if (e.pointerType !== "touch" || deleted || editing) return;
+            if (!actions.onSelect && (!canAct || menuItems.length === 0)) return;
             holdFired.current = false;
             holdStart.current = { x: e.clientX, y: e.clientY };
             holdTimer.current = setTimeout(() => {
               holdFired.current = true;
-              setSheet(true);
+              if (actions.onSelect) {
+                setTapped(false);
+                actions.onSelect(m);
+              } else setSheet(true);
             }, 400);
           }}
           onPointerUp={(e) => {
@@ -744,7 +756,7 @@ export function MessageItem({
             </p>
           )}
         </div>
-        {canForward && (
+        {canForwardPhoto && (
           // button-shape: exempt -- WhatsApp's round hover Forward beside a photo bubble (user 2026-11-05), the smiley's twin
           <button
             type="button"
@@ -925,8 +937,37 @@ export function MessageItem({
     <div
       id={`msg-${m.id}`}
       ref={rowRef}
+      // A CHANNEL ROW HOLDS TOO (user 2026-11-20, "Pulse – Select messages"):
+      // press and hold selects it; a short touch still shows its tools.
+      onPointerDown={(e) => {
+        if (e.pointerType !== "touch" || deleted || editing || !actions.onSelect) return;
+        holdFired.current = false;
+        holdStart.current = { x: e.clientX, y: e.clientY };
+        holdTimer.current = setTimeout(() => {
+          holdFired.current = true;
+          holdTimer.current = null;
+          setTapped(false);
+          actions.onSelect!(m);
+        }, 400);
+      }}
+      onPointerMove={(e) => {
+        const s = holdStart.current;
+        if (!holdTimer.current || !s || Math.hypot(e.clientX - s.x, e.clientY - s.y) < 8) return;
+        clearTimeout(holdTimer.current);
+        holdTimer.current = null;
+      }}
+      onPointerCancel={() => {
+        if (holdTimer.current) clearTimeout(holdTimer.current);
+        holdTimer.current = null;
+      }}
+      onContextMenu={(e) => {
+        if (holdTimer.current || holdFired.current) e.preventDefault();
+      }}
       onPointerUp={(e) => {
-        if (e.pointerType === "touch" && !deleted) setTapped(true);
+        if (holdTimer.current) clearTimeout(holdTimer.current);
+        holdTimer.current = null;
+        if (e.pointerType === "touch" && !deleted && !holdFired.current) setTapped(true);
+        holdFired.current = false;
       }}
       className={cn(
         // SLACK SPACING, COMPACT (user 2026-11-14, artifact "Pulse Type and
