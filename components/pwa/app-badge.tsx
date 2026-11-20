@@ -136,7 +136,8 @@ async function applyTabIcon(n: number) {
 // like this, on top of the app"). Windows only ever puts an overlay bottom-right,
 // so a shell that offers `setIcon` gets the WHOLE taskbar icon redrawn instead —
 // the Raagam icon with the red count on its top-right corner, the tab icon's own
-// picture. A shell built before that still gets the bottom-right circle.
+// picture. WITHDRAWN 2026-11-20: Windows never showed the swapped icon on the
+// taskbar (see applyDesktop), so the count is the bottom-right red circle again.
 type DesktopBridge = {
   setBadge: (count: number, png: string | null) => void;
   setIcon?: (count: number, png: string | null) => void;
@@ -169,15 +170,15 @@ function redCircle(n: number): string | null {
 function applyDesktop(n: number): boolean {
   const bridge = (window as Window & { raagamDesktop?: DesktopBridge }).raagamDesktop;
   if (!bridge) return false;
+  // THE WHOLE-ICON SWAP NEVER REACHED THE TASKBAR (tested 2026-11-20 on the
+  // packaged shell): `setIcon` repainted the title bar with the red count while
+  // the taskbar kept the plain Raagam icon, so the operator saw no count at all.
+  // The overlay is what Windows actually shows — a red circle, bottom-right.
+  // Use it always, and never call the shell's `setIcon`: re-setting the window
+  // icon drops an overlay set straight after it (tested the same day), and a
+  // shell starts on its plain icon anyway.
   try {
-    if (!bridge.setIcon) bridge.setBadge(n, n > 0 ? redCircle(n) : null);
-    else if (n <= 0) bridge.setIcon(0, null);
-    else
-      void badgedIcon(n, "cut")
-        .then((png) => {
-          if (n === unread) bridge.setIcon?.(n, png); // else a newer count is drawing
-        })
-        .catch(() => bridge.setBadge(n, redCircle(n)));
+    bridge.setBadge(n, n > 0 ? redCircle(n) : null);
   } catch {
     // The shell went away; nothing to show it on.
   }
