@@ -1241,6 +1241,7 @@ export function ConversationView({
                   <MessageItem
                     message={m}
                     memberIds={memberIds}
+                    members={conversation.members}
                     bubble={bubble}
                     grouped={!newDay && !!prev && grouped(m, prev)}
                     names={names}
