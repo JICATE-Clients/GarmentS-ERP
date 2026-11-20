@@ -196,7 +196,8 @@ export function FabricProcessGrid({
   /**
    * OFFER THE MASTER'S SUB-CATEGORIES — "DYEING [WITH BIOWASH]" (0583). OPT-IN
    * because the value needs a column to land in: Fabric BOM's route table has
-   * `sub_category_id`, IWO Fabric BOM's does not, and a picker offering a
+   * `sub_category_id`, and IWO Fabric BOM's has since 0915 — a caller whose table
+   * has none must leave this off, since a picker offering a
    * choice the save then drops is the silent-loss shape AGENTS.md's "Disabled
    * rows" section is about.
    */

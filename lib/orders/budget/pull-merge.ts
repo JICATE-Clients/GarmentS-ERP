@@ -53,6 +53,7 @@ export type MergeKeyed = {
   basis?: string | null;
   style_ref_no?: string | null;
   component_id?: string | null;
+  sub_category_id?: string | null;
 };
 
 /** The BOM's facts on a line. These are the fields a refresh overwrites and
@@ -117,8 +118,9 @@ export function mergeKey(l: MergeKeyed & { description?: string | null }): strin
 
 /** A Fabric Processes group: one process on one order. The screen's
  *  `fabricGroupKey`, restated here so the server can reach it. */
-export function mergeGroupKey(l: { garment_order_id: string | null; process_id?: string | null }): string {
-  return `${l.garment_order_id ?? ""}|${l.process_id ?? ""}`;
+export function mergeGroupKey(l: { garment_order_id: string | null; process_id?: string | null; sub_category_id?: string | null }): string {
+  // 0915: a sub-process is its own group; a plain process keeps its old key.
+  return `${l.garment_order_id ?? ""}|${l.process_id ?? ""}${l.sub_category_id ? `|${l.sub_category_id}` : ""}`;
 }
 
 /** Do the BOM's facts on `held` already say what `fresh` says? */

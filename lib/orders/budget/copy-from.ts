@@ -79,6 +79,8 @@ export type CopyLine = {
   combo?: string | null;
   style_ref_no?: string | null;
   component_id?: string | null;
+  /** 0915 — DYEING and DYEING [WITH BIOWASH] copy their own rates. */
+  sub_category_id?: string | null;
   /* Travels WITH the rate — see "THE RATE TRAVELS AS ONE FACT". */
   rate_type?: string | null;
 };
@@ -91,7 +93,8 @@ const currencyOf = (v: string | null | undefined) => norm(v) || "INR";
 
 /** The identity a line is matched on, or null when it has none worth trusting. */
 function identityOf(l: CopyLine): string | null {
-  const parts = [l.item_id, l.process_id, l.cost_head_id, l.combo, l.style_ref_no, l.component_id];
+  // 0915: the sub-process only when set, so a plain line's identity is unchanged.
+  const parts = [l.item_id, l.process_id, l.cost_head_id, l.combo, l.style_ref_no, l.component_id, ...(l.sub_category_id ? [l.sub_category_id] : [])];
   if (!l.item_id && !l.process_id && !l.cost_head_id) return null;
   return [norm(l.source).toLowerCase(), ...parts.map((p) => norm(p))].join("|");
 }

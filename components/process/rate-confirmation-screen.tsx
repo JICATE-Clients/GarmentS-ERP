@@ -30,13 +30,15 @@ import {
   usedReason,
   type PricingMode,
   type RateConfirmation,
+  type SubProcessOption,
   type Validity,
 } from "@/lib/process/rate-confirmation-types";
 
 type Perms = { canCreate: boolean; canEdit: boolean; canDelete: boolean };
 type Opt = { id: string; name: string; inactive?: boolean };
 type Vendors = { all: { id: string; name: string }[]; byMode: Record<PricingMode, string[]> };
-/** `ref` is the line's key: a category id, a shade-group code or a process id — by the mode. */
+/** `ref` is the line's key: a category id, a shade-group code or a process id — by the mode — and,
+ *  for a sub-process line (0915), `|<sub-process id>` after it: "DYEING [WITH BIOWASH]" is its own line. */
 type Line = { key: string; ref: string; basic: string; gst: string; previous_net: number | null };
 
 const n = (v: string) => {
@@ -49,6 +51,11 @@ const money = (v: number) => `₹${fmtFixed(v, 2)}`;
 const READ_CELL = "flex min-h-9 items-center justify-end px-2 text-sm tabular-nums";
 const MODES: PricingMode[] = ["category", "shade", "process"];
 const VENDOR_WORD: Record<PricingMode, string> = { category: "Knitter", shade: "Dyer", process: "Processor" };
+/** A line's `ref` split back into the saved key and its sub-process (0915). */
+const splitRef = (ref: string) => {
+  const [key, sub = ""] = ref.split("|");
+  return { key, sub: sub || null };
+};
 
 /**
  * PROCESS ▸ RATE CONFIRMATION (DB 0859; spec "Rate Confirmation & Over-Budget Approval System"
@@ -73,6 +80,7 @@ export function RateConfirmationScreen({
   vendors,
   categories,
   processes,
+  subProcesses = [],
   orders,
   today,
   perms,
@@ -81,6 +89,8 @@ export function RateConfirmationScreen({
   vendors: Vendors;
   categories: Opt[];
   processes: Opt[];
+  /** 0915 — every sub-process; a dyeing card lists the dyeing ones, a process card each process's own. */
+  subProcesses?: SubProcessOption[];
   orders: { id: string; order_number: string | null }[];
   today: string;
   perms: Perms;
@@ -128,9 +138,13 @@ export function RateConfirmationScreen({
     return hit ? netOf(hit.basic_rate, hit.gst_rate_pct) : null;
   };
 
-  /** A new card's grid: the five shade groups listed (§5.2), else one row to type into. */
+  /** SHADE ROWS (0915): the five groups (§5.2), then the five again for each DYEING sub-process
+   *  ("Dark / Extra Dark [WITH BIOWASH]"). Fixed rows, named not picked; a row left blank is not priced. */
+  const dyeingSubs = subProcesses.filter((x) => x.is_dyeing);
+  const shadeRefs = [...SHADE_GROUPS.map((g) => g.value as string), ...dyeingSubs.flatMap((sp) => SHADE_GROUPS.map((g) => `${g.value}|${sp.id}`))];
+  /** A new card's grid: the shade rows listed, else one row to type into. */
   const seedLines = (m: PricingMode, vendor: string): Line[] =>
-    m === "shade" ? SHADE_GROUPS.map((g) => lineOf(g.value, "", String(DEFAULT_GST_PCT), vendor ? lastNetOf("shade", vendor, g.value) : null)) : [lineOf()];
+    m === "shade" ? shadeRefs.map((ref) => lineOf(ref, "", String(DEFAULT_GST_PCT), vendor ? lastNetOf("shade", vendor, ref) : null)) : [lineOf()];
 
   /** Each mode's vendors: those whose master links them to that kind of process; none linked yet → every approved vendor. */
   const vendorsFor = (m: PricingMode) => {
@@ -156,7 +170,7 @@ export function RateConfirmationScreen({
     let ls = r.lines.map((l) => lineOf(lineKeyOf(l), String(l.basic_rate), String(l.gst_rate_pct), l.previous_net));
     if (r.pricing_mode === "shade") {
       // Every group listed, the priced ones with their rate.
-      ls = SHADE_GROUPS.map((g) => ls.find((l) => l.ref === g.value) ?? lineOf(g.value, "", String(DEFAULT_GST_PCT), lastNetOf("shade", r.vendor_id, g.value, r)));
+      ls = shadeRefs.map((ref) => ls.find((l) => l.ref === ref) ?? lineOf(ref, "", String(DEFAULT_GST_PCT), lastNetOf("shade", r.vendor_id, ref, r)));
     }
     if (!ls.length) ls = [lineOf()];
     setEdit(r);
@@ -215,7 +229,10 @@ export function RateConfirmationScreen({
         valid_until: validity === "until_date" ? validUntil : null,
         confirmed_on: confirmedOn,
         remarks: remarks.trim() || null,
-        lines: typed.map((l) => ({ key: l.ref, basic_rate: n(l.basic) ?? 0, gst_rate_pct: n(l.gst) ?? 0 })),
+        lines: typed.map((l) => {
+          const { key, sub } = splitRef(l.ref);
+          return { key, sub_category_id: sub, basic_rate: n(l.basic) ?? 0, gst_rate_pct: n(l.gst) ?? 0 };
+        }),
       });
       if (!res.ok) return toastError(res.error);
       success(
@@ -313,7 +330,17 @@ export function RateConfirmationScreen({
   if (edit?.sales_order_id && !reOptions.some((o) => o.id === edit.sales_order_id)) {
     reOptions.push({ id: edit.sales_order_id, order_number: edit.re_no });
   }
-  const keyOptions = mode === "category" ? categories : processes;
+  /* THE PROCESS LIST CARRIES ITS SUB-PROCESSES (0915, user 2026-11-20 "the sub process will list
+     without any issue"): "WASHING" and "WASHING [BIOWASH]", one pick each — the Fabric BOM's spelling — the same shape the
+     Processing Delivery's Process picker uses. A knitting card has none. */
+  const keyOptions: Opt[] =
+    mode === "category"
+      ? categories
+      : processes.flatMap((p) => [
+          p,
+          ...subProcesses.filter((x) => x.process_id === p.id).map((x) => ({ id: `${p.id}|${x.id}`, name: `${p.name} [${x.name}]`, inactive: p.inactive })),
+        ]);
+  const subName = (id: string | null) => (id ? (subProcesses.find((x) => x.id === id)?.name ?? null) : null);
 
   // Every column a vocabulary width, `tableFrom="4xl"` on the tag (AGENTS.md "Build the UI
   // compact the first time"): party 200 + code 144 + hug 88 + range 112 + code 144 = 688px.
@@ -326,9 +353,19 @@ export function RateConfirmationScreen({
       cell: (l) =>
         mode === "shade" ? (
           // The five groups are fixed rows (§5.2) — named, not picked.
-          <span className="flex min-h-9 flex-col justify-center px-2 text-sm" title={SHADE_GROUPS.find((g) => g.value === l.ref)?.hint}>
-            <span className="font-medium">{SHADE_GROUPS.find((g) => g.value === l.ref)?.label ?? "—"}</span>
-          </span>
+          (() => {
+            const { key, sub } = splitRef(l.ref);
+            const g = SHADE_GROUPS.find((x) => x.value === key);
+            const sn = subName(sub);
+            return (
+              <span className="flex min-h-9 flex-col justify-center px-2 text-sm" title={g?.hint}>
+                <span className="font-medium">
+                  {g?.label ?? "—"}
+                  {sn ? <span className="text-primary"> [{sn}]</span> : null}
+                </span>
+              </span>
+            );
+          })()
         ) : (
           <Select
             aria-label={KEY_LABELS[mode]}

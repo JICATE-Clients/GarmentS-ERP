@@ -20,7 +20,6 @@ import type { DyeShadeOption } from "@/lib/masters/dye-shade-types";
 import { ShadePicker } from "@/components/process/shade-picker";
 import { loadDyeingConfirmedRates, loadProcessBudgetRate, loadProcessConfirmedRates } from "@/lib/process/rate-confirmation-actions";
 import {
-  SHADE_GROUPS,
   confirmedProcessRateFor,
   confirmedShadeRateFor,
   netOf,
@@ -116,6 +115,10 @@ export function ProcessingDeliveryEditor({
   const [processId, setProcessId] = useState(draft?.process_id ?? "");
   /** Sub Process (0874) — optional (user D2); "" = the plain process. */
   const [subId, setSubId] = useState(draft?.sub_category_id ?? "");
+  /* The sub-process as of NOW, for lookups that finish after an await (0915): a rate or budget
+     read started by changeProcess resolves inside the closure of the render before it, where
+     `subId` is still the old value. */
+  const subRef = useRef(draft?.sub_category_id ?? "");
   /** The REs whose current Fabric BOM routes this process + sub-process; null = not read yet. */
   const [reAllowed, setReAllowed] = useState<Set<string> | null>(null);
   /** The Shade master as this screen holds it — a shade added from one line is offered on every line. */
@@ -176,8 +179,12 @@ export function ProcessingDeliveryEditor({
       }
     });
   }
-  const confirmedFor = (c: ProcessingCandidate, l: LineState | undefined, sr = shadeRates, pr = procRates, p = proc) =>
-    p?.kind === "dyeing" ? confirmedShadeRateFor(sr, (l?.shade || null) as ShadeGroup | null, c.re_id) : confirmedProcessRateFor(pr, p?.id ?? null, c.re_id);
+  /* 0915: the delivery's sub-process picks the card line — "[WITH BIOWASH]" never takes the plain rate.
+     `sub` is the state on render; the async refill passes `subRef.current`. */
+  const confirmedFor = (c: ProcessingCandidate, l: LineState | undefined, sr = shadeRates, pr = procRates, p = proc, sub: string = subId) =>
+    p?.kind === "dyeing"
+      ? confirmedShadeRateFor(sr, (l?.shade || null) as ShadeGroup | null, c.re_id, sub || null)
+      : confirmedProcessRateFor(pr, p?.id ?? null, c.re_id, sub || null);
   /** Every line whose rate is still the card's (or blank) takes the card's rate. */
   function refillRates(sr: ShadeConfirmedRate[], pr: ProcessConfirmedRate[], p: ProcessingProcess, list: ProcessingCandidate[]) {
     setLines((ls) => {
@@ -185,7 +192,7 @@ export function ProcessingDeliveryEditor({
       for (const c of list) {
         const l = next[c.key];
         if (!l || (!l.rate_auto && (n(l.rate) ?? 0) > 0)) continue;
-        const r = confirmedFor(c, l, sr, pr, p);
+        const r = confirmedFor(c, l, sr, pr, p, subRef.current);
         next[c.key] = r ? { ...l, rate: String(r.basic_rate), rate_auto: true } : l.rate_auto ? { ...l, rate: "", rate_auto: false } : l;
       }
       return next;
@@ -263,14 +270,17 @@ export function ProcessingDeliveryEditor({
         return next;
       });
       // Budgets, line by line.
-      for (const c of res.candidates) readBudget(c, c.colour ?? "", p);
+      for (const c of res.candidates) readBudget(c, c.colour ?? "", p, sub);
       // The fresh list, not the closure's (it still holds the previous REs' lines).
       if (vendorId) loadRates(vendorId, p, res.candidates);
     });
   }
-  function readBudget(c: ProcessingCandidate, colour: string, p: ProcessingProcess) {
+  function readBudget(c: ProcessingCandidate, colour: string, p: ProcessingProcess, sub: string = subRef.current) {
     startLoad(async () => {
-      const b = p.kind === "dyeing" ? await loadDyeingBudgetRate(c.re_id, colour, c.item_id) : await loadProcessBudgetRate(c.re_id, p.id, c.item_id);
+      const b =
+        p.kind === "dyeing"
+          ? await loadDyeingBudgetRate(c.re_id, colour, c.item_id, sub || null)
+          : await loadProcessBudgetRate(c.re_id, p.id, c.item_id, sub || null);
       setLines((ls) => (ls[c.key] ? { ...ls, [c.key]: { ...ls[c.key], budget: b } } : ls));
     });
   }
@@ -284,20 +294,20 @@ export function ProcessingDeliveryEditor({
       setReAllowed(new Set(res.ids));
     });
   }
-  function changeProcess(id: string) {
+  /** `sub` arrives with the process when the operator picks "DYEING [WITH BIOWASH]" from the one list. */
+  function changeProcess(id: string, sub = "") {
     const p = processes.find((x) => x.id === id) ?? null;
     setProcessId(id);
-    setSubId("");
-    setChain((ch) => (chainType === "multiple" && ch.length === 0 && id ? [{ key: `c${keySeq.current++}`, process_id: id, sub: "", loss: "" }] : ch));
-    loadReAllowed(id, "");
-    loadCandidates(reIds, p, null, "");
-  }
-  function changeSub(id: string) {
-    setSubId(id);
-    // Step 1 of a chain is the primary process — it carries the same sub-process.
-    setChain((ch) => ch.map((x, i) => (i === 0 && x.process_id === processId ? { ...x, sub: id } : x)));
-    loadReAllowed(processId, id);
-    loadCandidates(reIds, proc, null, id);
+    setSubId(sub);
+    subRef.current = sub;
+    setChain((ch) =>
+      chainType === "multiple" && ch.length === 0 && id
+        ? [{ key: `c${keySeq.current++}`, process_id: id, sub, loss: "" }]
+        : // Step 1 of a chain is the primary process — it carries the same sub-process.
+          ch.map((x, i) => (i === 0 && x.process_id === id ? { ...x, sub } : x)),
+    );
+    loadReAllowed(id, sub);
+    loadCandidates(reIds, p, null, sub);
   }
   function changeVendor(id: string) {
     setVendorId(id);
@@ -320,7 +330,7 @@ export function ProcessingDeliveryEditor({
   }
   function pickShade(c: ProcessingCandidate, shade: ShadeGroup | "") {
     const l = lines[c.key];
-    const r = confirmedShadeRateFor(shadeRates, (shade || null) as ShadeGroup | null, c.re_id);
+    const r = confirmedShadeRateFor(shadeRates, (shade || null) as ShadeGroup | null, c.re_id, subRef.current || null);
     const typedOver = !l.rate_auto && (n(l.rate) ?? 0) > 0;
     setLine(c.key, typedOver ? { shade } : r ? { shade, rate: String(r.basic_rate), rate_auto: true } : { shade, rate: l.rate_auto ? "" : l.rate, rate_auto: false });
   }
@@ -394,7 +404,7 @@ export function ProcessingDeliveryEditor({
   if (!reIds.length) problems.push("Pick the RE No");
   if (!live.length && reIds.length && processId) problems.push("Enter a Dispatch Weight");
   if (shortOf.size) problems.push(`Stock On Hold on ${shortOf.size} line${shortOf.size === 1 ? "" : "s"}`);
-  if (dyeing && live.some((c) => !lines[c.key].colour.trim() || !lines[c.key].shade_id || !lines[c.key].shade)) problems.push("A dyeing line needs its Target Colour, Shade No and Shade Group");
+  if (dyeing && live.some((c) => !lines[c.key].colour.trim() || !lines[c.key].shade_id || !lines[c.key].shade)) problems.push("A dyeing line needs its Target Colour and Shade No");
   if (chainType === "multiple" && chain.filter((c) => c.process_id).length < 2) problems.push("A chain needs at least two steps");
   const overBudget = live.filter((c) => {
     const l = lines[c.key];
@@ -468,32 +478,38 @@ export function ProcessingDeliveryEditor({
           </Field>
           <Field label="Process" required w="term" htmlFor="pd-process">
             {/* A saved delivery keeps its process — the server refuses a change (0869). */}
-            <Select id="pd-process" required disabled={!!draft} value={processId} onChange={(e) => changeProcess(e.target.value)}>
+            {/* SUB-PROCESSES ARE IN THIS ONE LIST (user 2026-11-20, screenshot 4272: "dyeing with bio wash
+                added as sub process, it's not listing anywhere"). The master's DYEING ▸ WITH BIOWASH used to
+                appear only in a second "Sub Process" box drawn AFTER DYEING was picked, so an operator
+                scanning the Process list never found it. Each sub-process is now its own entry,
+                "DYEING [WITH BIOWASH]" — the Fabric BOM's own spelling — carrying `process|sub` and set by one pick; plain "DYEING" is
+                still the process with no sub-process (0874's D2). It still narrows the RE No list and the
+                lines to the BOM route steps naming it. */}
+            <Select
+              id="pd-process"
+              required
+              disabled={!!draft}
+              value={subId ? `${processId}|${subId}` : processId}
+              onChange={(e) => {
+                const [pid, sid = ""] = e.target.value.split("|");
+                changeProcess(pid, sid);
+              }}
+            >
               <option value=""></option>
               {processes
                 .filter((p) => !p.inactive || p.id === processId)
-                .map((p) => (
+                .flatMap((p) => [
                   <option key={p.id} value={p.id}>
                     {p.name}
-                  </option>
-                ))}
+                  </option>,
+                  ...p.sub_categories.map((x) => (
+                    <option key={`${p.id}|${x.id}`} value={`${p.id}|${x.id}`}>
+                      {`${p.name} [${x.name}]`}
+                    </option>
+                  )),
+                ])}
             </Select>
           </Field>
-          {/* SUB PROCESS (0874, client recording 2026-11-19) — the process master's sub-categories
-              (DYEING ▸ WITH BIOWASH). Optional (user D2): blank is the plain process. It narrows the RE
-              No list and the lines to the BOM route steps naming it. Only drawn when the process has one. */}
-          {proc && proc.sub_categories.length ? (
-            <Field label="Sub Process" w="term" htmlFor="pd-sub">
-              <Select id="pd-sub" value={subId} onChange={(e) => changeSub(e.target.value)}>
-                <option value="">— {proc.name} only —</option>
-                {proc.sub_categories.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          ) : null}
           <Field label="Process Chain" w="term" htmlFor="pd-chain">
             <Select
               id="pd-chain"
@@ -655,7 +671,6 @@ export function ProcessingDeliveryEditor({
                       <th className={TH}>Fabric · Category</th>
                       {dyeing ? <th className={TH}>Target Colour</th> : null}
                       {dyeing ? <th className={TH}>Shade No</th> : null}
-                      {dyeing ? <th className={TH}>Shade Group</th> : null}
                       <th className={THR}>Program kg</th>
                       {/* PROCESS ONLY SHOW, SAID ON HOVER (user 2026-11-17: the sentence above the grid could hide)
                           — which stages "Available" counts, and what the process gives back. */}
@@ -723,28 +738,9 @@ export function ProcessingDeliveryEditor({
                               />
                             </td>
                           ) : null}
-                          {dyeing ? (
-                            <td className={TD}>
-                              <Select
-                                compact
-                                aria-label="Shade group"
-                                value={l.shade}
-                                title={l.shade_remembered ? "Remembered from this colour's last dyeing — change it if this lot differs" : undefined}
-                                className={l.shade_remembered ? "italic" : undefined}
-                                onChange={(e) => {
-                                  pickShade(c, e.target.value as ShadeGroup | "");
-                                  setLine(c.key, { shade_remembered: false });
-                                }}
-                              >
-                                <option value=""></option>
-                                {SHADE_GROUPS.map((g) => (
-                                  <option key={g.value} value={g.value}>
-                                    {g.label}
-                                  </option>
-                                ))}
-                              </Select>
-                            </td>
-                          ) : null}
+                          {/* NO SHADE GROUP COLUMN (user 2026-11-20, screenshot 4273: "no need the shade group field,
+                              remove it"). The group is the Shade No's own — `dye_shades.shade_group` is NOT NULL — and
+                              `pickShadeNo` sets it, so the dyer's rate still reads it; nobody types it twice. */}
                           <td className={TD}>
                             <span className={CELLR}>{fmtNumber(c.program_kg)}</span>
                           </td>

@@ -48,7 +48,11 @@ export type RateConfirmationLine = {
   shade_group: ShadeGroup | null;
   process_id: string | null;
   process_name: string | null;
-  /** The line's key, said: the category, the shade group or the process. */
+  /** 0915 — the line's sub-process (DYEING ▸ WITH BIOWASH on a shade line, WASHING ▸ BIOWASH on a
+   *  process line). Null = the plain process. Never on a knitting (category) line. */
+  sub_category_id: string | null;
+  sub_name: string | null;
+  /** The line's key, said: the category, the shade group or the process — "[WITH BIOWASH]" appended. */
   key_label: string;
   basic_rate: number;
   gst_rate_pct: number;
@@ -99,13 +103,20 @@ export type RateConfirmationInput = {
   valid_until: string | null;
   confirmed_on: string;
   remarks: string | null;
-  /** `key` is the category id, the shade-group code or the process id — by `pricing_mode`. */
-  lines: { key: string; basic_rate: number; gst_rate_pct: number }[];
+  /** `key` is the category id, the shade-group code or the process id — by `pricing_mode`;
+   *  `sub_category_id` the line's sub-process (0915), null for the plain process. */
+  lines: { key: string; sub_category_id: string | null; basic_rate: number; gst_rate_pct: number }[];
 };
 
-/** A line's key, whatever the mode. */
-export const lineKeyOf = (l: { category_id: string | null; shade_group: string | null; process_id: string | null }) =>
-  l.category_id ?? l.shade_group ?? l.process_id ?? "";
+/** A line's key, whatever the mode — and its sub-process (0915), so "DYEING" and "DYEING [WITH BIOWASH]"
+ *  are two keys. Blank when the line names nothing. */
+export const lineKeyOf = (l: { category_id: string | null; shade_group: string | null; process_id: string | null; sub_category_id?: string | null }) => {
+  const main = l.category_id ?? l.shade_group ?? l.process_id ?? "";
+  return main && l.sub_category_id ? `${main}|${l.sub_category_id}` : main;
+};
+
+/** A process master's sub-process, for the pickers (0915). `is_dyeing` = offered on a shade (dyeing) card. */
+export type SubProcessOption = { id: string; process_id: string; name: string; is_dyeing: boolean };
 
 /** A knitter's category rate in force (`knitting_confirmed_rates`); `sales_order_id` set = "this order" only. */
 export type KnitConfirmedRate = {
@@ -119,6 +130,8 @@ export type KnitConfirmedRate = {
 /** A dyer's shade-group rate in force (0860 `dyeing_confirmed_rates`); `sales_order_id` set = "this order" only. */
 export type ShadeConfirmedRate = {
   shade_group: ShadeGroup;
+  /** 0915 — null = the plain dyeing rate. */
+  sub_category_id: string | null;
   sales_order_id: string | null;
   basic_rate: number;
   gst_rate_pct: number;
@@ -128,30 +141,39 @@ export type ShadeConfirmedRate = {
 /** A processor's Process-wise rate in force (0862 `process_confirmed_rates`); `sales_order_id` set = "this order" only. */
 export type ProcessConfirmedRate = {
   process_id: string;
+  /** 0915 — null = the plain process rate. */
+  sub_category_id: string | null;
   sales_order_id: string | null;
   basic_rate: number;
   gst_rate_pct: number;
   code: string | null;
 };
 
-/** The rate a finishing line takes: this RE's own confirmation first, else the processor's general one. */
-export function confirmedProcessRateFor(rates: readonly ProcessConfirmedRate[], processId: string | null | undefined, reId: string | null | undefined) {
+/** The rate a finishing line takes: this RE's own confirmation first, else the processor's general one.
+ *  The SUB-PROCESS MATCHES EXACTLY (0915): a WASHING [BIOWASH] line never takes the plain WASHING rate —
+ *  the same rule `rate_card_line_for` applies in the database. */
+export function confirmedProcessRateFor(
+  rates: readonly ProcessConfirmedRate[],
+  processId: string | null | undefined,
+  reId: string | null | undefined,
+  subId: string | null = null,
+) {
   if (!processId) return null;
-  return (
-    rates.find((r) => r.process_id === processId && !!reId && r.sales_order_id === reId) ??
-    rates.find((r) => r.process_id === processId && r.sales_order_id == null) ??
-    null
-  );
+  const mine = rates.filter((r) => r.process_id === processId && (r.sub_category_id ?? null) === (subId || null));
+  return mine.find((r) => !!reId && r.sales_order_id === reId) ?? mine.find((r) => r.sales_order_id == null) ?? null;
 }
 
-/** The rate a dyeing line takes: this RE's own confirmation first, else the dyer's general one. */
-export function confirmedShadeRateFor(rates: readonly ShadeConfirmedRate[], shade: ShadeGroup | null | undefined, reId: string | null | undefined) {
+/** The rate a dyeing line takes: this RE's own confirmation first, else the dyer's general one.
+ *  Exact on the sub-process (0915): a WITH BIOWASH dyeing never takes the plain shade rate. */
+export function confirmedShadeRateFor(
+  rates: readonly ShadeConfirmedRate[],
+  shade: ShadeGroup | null | undefined,
+  reId: string | null | undefined,
+  subId: string | null = null,
+) {
   if (!shade) return null;
-  return (
-    rates.find((r) => r.shade_group === shade && !!reId && r.sales_order_id === reId) ??
-    rates.find((r) => r.shade_group === shade && r.sales_order_id == null) ??
-    null
-  );
+  const mine = rates.filter((r) => r.shade_group === shade && (r.sub_category_id ?? null) === (subId || null));
+  return mine.find((r) => !!reId && r.sales_order_id === reId) ?? mine.find((r) => r.sales_order_id == null) ?? null;
 }
 
 /** The rate a KO line takes: this RE's own confirmation first, else the knitter's general one. */

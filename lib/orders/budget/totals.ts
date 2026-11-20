@@ -1213,6 +1213,9 @@ export function pulledLineKey(l: {
   basis?: string | null;
   style_ref_no?: string | null;
   component_id?: string | null;
+  /** 0915 — DYEING and DYEING [WITH BIOWASH] are two lines. Appended ONLY when set, so every
+   *  plain line keeps the exact key it had (frozen baselines are keyed by it). */
+  sub_category_id?: string | null;
 }): string {
   return [
     l.source,
@@ -1223,6 +1226,7 @@ export function pulledLineKey(l: {
     l.basis,
     l.style_ref_no,
     l.component_id,
+    ...(l.sub_category_id ? [l.sub_category_id] : []),
   ]
     .map((v) => v ?? "")
     .join("|");

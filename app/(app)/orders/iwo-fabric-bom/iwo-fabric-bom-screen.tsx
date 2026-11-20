@@ -886,6 +886,7 @@ export function IwoFabricBomScreen({
         component_id: null,
         stage_id: r.stage_id,
         process_id: r.process_id,
+        sub_category_id: r.sub_category_id ?? null,
         loss_for_id: r.loss_for_id,
         loss_pct: str(r.loss_pct),
         type_id: r.type_id,
@@ -1599,6 +1600,7 @@ export function IwoFabricBomScreen({
         sno: 0,
         stage_id: r.stage_id,
         process_id: r.process_id,
+        sub_category_id: r.sub_category_id ?? null,
         loss_for_id: r.loss_for_id,
         loss_pct: num(r.loss_pct),
         type_id: r.type_id,
@@ -3469,6 +3471,9 @@ export function IwoFabricBomScreen({
                   itemId={r.item_id}
                   colours={null}
                   components={null}
+                  /* 0915 — the IWO route now has `sub_category_id`, so the picker offers
+                     "DYEING [WITH BIOWASH]" here as on the order's Fabric BOM. */
+                  subCategories
                   rows={procs.filter((p) => p.item_id === r.item_id)}
                   onChange={(next) => setFabricProcs(r.item_id, next)}
                   processes={data.processes}
