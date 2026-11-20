@@ -574,6 +574,8 @@ export function ConversationView({
       return true;
     },
     onDelete: (m) => setConfirmDelete(m),
+    // Delete only on what you may delete (2026-11-20, "Pulse – Delete own only").
+    mayDelete,
     onSelect: (m) => {
       if (selected !== null || !selectable(m)) return;
       // The finger is still down: some phones send a click when it lifts,
@@ -615,6 +617,9 @@ export function ConversationView({
   const selectable = (m: CommMessage) => !m.deleted_at && m.kind !== "system";
   const picked = selected ? messages.filter((m) => selected.has(m.id)) : [];
   const pickedHasCard = picked.some((m) => !!cardKind(m.body));
+  // Delete only when EVERY ticked message is one you may delete (own, or a
+  // group admin's) — 2026-11-20, "Pulse – Delete own only".
+  const pickedDeletable = picked.length > 0 && picked.every(mayDelete);
   function toggleSelect(m: CommMessage) {
     if (!selectable(m)) return;
     const next = new Set(selected ?? []);
@@ -892,7 +897,8 @@ export function ConversationView({
               <div role="toolbar" aria-label="Selected messages" className="flex items-center">
                 {[
                   { label: pickedAllSaved ? "Unsave" : "Save", Icon: Star, run: () => void saveSelected(), off: false, fill: pickedAllSaved },
-                  { label: "Delete", Icon: Trash2, run: () => setConfirmDeleteMany(true), off: false, fill: false },
+                  // 🗑 only when every held message is one you may delete.
+                  ...(pickedDeletable ? [{ label: "Delete", Icon: Trash2, run: () => setConfirmDeleteMany(true), off: false, fill: false }] : []),
                   { label: "Copy", Icon: Copy, run: () => void copySelected(), off: !picked.some((m) => m.body && !cardKind(m.body)), fill: false },
                   {
                     label: pickedHasCard ? "A poll or an event cannot be forwarded" : "Forward",
@@ -1400,9 +1406,9 @@ export function ConversationView({
           <Button
             variant="ghost"
             onClick={() => setConfirmDeleteMany(true)}
-            disabled={picked.length === 0}
+            disabled={!pickedDeletable}
             aria-label="Delete"
-            title="Delete"
+            title={picked.length > 0 && !pickedDeletable ? "Only your own messages can be deleted" : "Delete"}
             className="text-danger"
           >
             <Trash2 aria-hidden /> <span className="max-sm:hidden">Delete</span>

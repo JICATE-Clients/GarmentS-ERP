@@ -65,6 +65,11 @@ export async function copyAttachments(
       mime_type: p.mime_type,
       size_bytes: p.size_bytes,
     });
+    // 0761 NOT APPLIED (production, 2026-11-20: "Could not find the table
+    // 'public.comm_upload_checks' in the schema cache"). Then comm_send_message
+    // is 0737's and asks for no check row — the same stand-down verifyUpload
+    // makes (attachment-actions.ts, `installed`). So the copy goes ahead.
+    if (chkErr && (chkErr.code === "PGRST205" || chkErr.code === "42P01")) continue;
     if (chkErr) {
       console.error("[comms] copyAttachments: upload check not recorded", dest, chkErr.message);
       await drop();

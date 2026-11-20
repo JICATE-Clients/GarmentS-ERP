@@ -256,9 +256,11 @@ export function ThreadPanel({
         onReact: (m: CommMessage, e: string, on: boolean) => void react(m, e, on),
         onEdit: edit,
         onDelete: (m: CommMessage) => setConfirmDelete(m),
+        // Delete only on what you may delete (2026-11-20, "Pulse – Delete own only").
+        mayDelete,
       }
     : // Delete for me needs no posting rights (0807: anyone who can read).
-      { onOpenFile, onSave: (m: CommMessage) => void save(m), onDelete: (m: CommMessage) => setConfirmDelete(m) };
+      { onOpenFile, onSave: (m: CommMessage) => void save(m), onDelete: (m: CommMessage) => setConfirmDelete(m), mayDelete };
   const editProps = (m: CommMessage) => ({
     quickEdit: true,
     editRequest: editReq?.id === m.id ? editReq.n : 0,
