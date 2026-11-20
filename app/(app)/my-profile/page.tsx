@@ -73,9 +73,10 @@ export default async function MyProfilePage() {
     <div className="space-y-4">
       <MyProfileClient
         row={mine.row}
-        // Edit opens the HR editor on this record — only where that route serves it to this
-        // login (a self-service staff member: `myStaffId`, lib/auth/self-service.ts).
-        editHref={user.myStaffId === mine.row.id ? `/hr/staff/${mine.row.id}?open=${mine.row.id}` : null}
+        // EDIT FOR EVERYONE WITH A RECORD (user 2026-11-20: "it should be editable anytime"),
+        // role or not — on its own route, which serves only the caller's record. Their PERSONAL
+        // details only; what the management sets stays HR's (lib/hr/self-profile.ts).
+        editHref={`/my-profile/edit?open=${mine.row.id}`}
         locations={named(locations as { id: string; name?: string | null }[], (l) => l.name)}
         departments={named(departments, (d) => d.name ?? d.short_name)}
         divisions={named(divisions, (d) => d.division_name)}

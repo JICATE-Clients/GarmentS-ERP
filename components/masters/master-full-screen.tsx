@@ -344,6 +344,7 @@ export function MasterFullScreen({
   onEnterSection,
   railCollapsed = false,
   fitRail = false,
+  wideRail = false,
   railHeading = "Sections",
   mobileNav = "strip",
   drawerTrigger = "bar",
@@ -506,6 +507,15 @@ export function MasterFullScreen({
    * spacing are the client's own (2026-08-27).
    */
   fitRail?: boolean;
+  /**
+   * A 272px RAIL, FOR A RECORD WHOSE SECTION NAMES MUST READ WHOLE (user
+   * 2026-11-20, HR Staff / Worker: "make the left side bar a little wider, the
+   * full name should show"). That rail nests three deep and its names are long
+   * ("About the Person", "Languages Known", "Conduct & Achievements"), so at
+   * 192px half of them cut to "About the Per…". Opt-in per screen: the 192px
+   * default is the client's own (2026-08-27) and stays everywhere else.
+   */
+  wideRail?: boolean;
   /**
    * What the rail calls itself. Default "Sections".
    *
@@ -1640,7 +1650,9 @@ export function MasterFullScreen({
              it goes without the rail needing that exemption revisited. */
           railCollapsed
             ? "md:grid-cols-[1fr]"
-            : fitRail
+            : wideRail
+              ? "md:grid-cols-[272px_1fr]"
+              : fitRail
               ? "md:grid-cols-[200px_1fr]"
               : "md:grid-cols-[192px_1fr]",
         )}

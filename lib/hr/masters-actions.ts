@@ -4,7 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
 // A regular staff member (My Profile) writes only through `updateMyProfile`.
 import { isOwnProfileOnly, myStaffId } from "@/lib/hr/own-profile";
-import { SELF_CHILDREN, SELF_LOCKED_COLUMNS } from "@/lib/hr/self-profile";
+import { getMyStaffId } from "@/lib/hr/my-profile";
+import { SELF_CHILDREN, SELF_COLUMNS } from "@/lib/hr/self-profile";
 import { createAdminClient } from "@/lib/supabase/server";
 import { deleteOrDeactivate } from "@/lib/masters/delete-guard";
 import { checkDuplicateName } from "@/lib/masters/dup-guard";
@@ -348,11 +349,6 @@ export async function deleteStaff(
 /** Where each self-editable child list lives — the same tables `replacePersonChildren` writes. */
 const SELF_CHILD_TABLE: Record<(typeof SELF_CHILDREN)[number], string> = {
   family: "hr_family_members",
-  experience: "hr_work_experience",
-  internalRefs: "hr_internal_references",
-  nominations: "hr_nominations",
-  bankAccounts: "hr_bank_accounts",
-  externalRefs: "hr_external_references",
   emergencyContacts: "hr_emergency_contacts",
   education: "hr_education",
   technical: "hr_technical_details",
@@ -364,7 +360,7 @@ const SELF_CHILD_TABLE: Record<(typeof SELF_CHILDREN)[number], string> = {
  *
  * The record is NEVER taken from the browser: it is the caller's own
  * `myStaffId`, resolved on the server from their login (lib/auth/self-service.ts).
- * Every column is written EXCEPT `SELF_LOCKED_COLUMNS` — the photo (the Admin's),
+ * Only `SELF_COLUMNS` are written — their PERSONAL details (2026-11-20); the photo (the Admin's),
  * and the email and employee code a login finds its record by — and every list in
  * `SELF_CHILDREN` (lib/hr/self-profile.ts; all details open since 2026-11-13). The
  * locked three are dropped however the request was built, so a hand-made POST
@@ -381,18 +377,21 @@ export async function updateMyProfile(
   data: StaffInput,
   children: Partial<StaffChildren>,
 ): Promise<Result> {
-  const id = await myStaffId();
-  if (!id || !(await can("hr_payroll", "view"))) return { ok: false, error: "Forbidden" };
+  // Any login with a staff record (user 2026-11-20), matched from the session —
+  // never from the browser. `myStaffId` first: it is already resolved for a
+  // role-less login and costs nothing.
+  const id = (await myStaffId()) ?? (await getMyStaffId());
+  if (!id) return { ok: false, error: "No staff record is linked to this login." };
   const parsed = staffInput.safeParse(data);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Validation failed" };
   }
-  // No photo rule here: the photo is the Admin's (SELF_LOCKED_COLUMNS), so the person can
+  // No photo rule here: the photo is the Admin's (not in SELF_COLUMNS), so the person can
   // neither satisfy it nor change it — HR's own saves still require it.
 
   const patch: Record<string, unknown> = {};
   for (const [c, v] of Object.entries(withoutBlankLocation(parsed.data) as Record<string, unknown>))
-    if (!SELF_LOCKED_COLUMNS.has(c)) patch[c] = v;
+    if (SELF_COLUMNS.has(c)) patch[c] = v;
 
   const admin = createAdminClient();
   const { error } = await admin.from("staff").update(patch).eq("id", id);

@@ -39,8 +39,9 @@ import {
   updateWorker,
   updateMyProfile,
 } from "@/lib/hr/masters-actions";
-import { SELF_LOCKED_SECTIONS } from "@/lib/hr/self-profile";
+import { SELF_SECTION_KEYS } from "@/lib/hr/self-profile";
 import { getPersonChildren } from "./person-children";
+import { loadMyStaffChildren } from "@/lib/hr/my-profile-actions";
 import { fmtMoney } from "@/lib/format";
 import { DataTable } from "@/components/ui/data-table";
 import { PageHeader } from "@/components/ui/page-header";
@@ -635,6 +636,7 @@ export default function PersonClient({
   canExport = false,
   canDelete = false,
   selfRow,
+  selfReturnHref,
   deptHeads = {},
 }: {
   kind: PersonKind;
@@ -662,6 +664,9 @@ export default function PersonClient({
    * `updateMyProfile`, to the caller's own row only — no list, no New, no Delete.
    */
   selfRow?: PersonRow;
+  /** Where Save / Cancel return on My Profile ▸ Edit (`/my-profile`), instead of
+   *  showing the profile a second time inside the editor's own route. */
+  selfReturnHref?: string;
   /**
    * Staff only: department id → its HOD's staff id, from Time Off Setup ▸
    * Approval Flow. Picking a Department fills Manager with that HOD (user
@@ -868,7 +873,7 @@ export default function PersonClient({
      * right for a rail whose first section is Detail, not Family.
      */
     setChildrenLoading(true);
-    getPersonChildren(kind, s.id)
+    (selfRow ? loadMyStaffChildren() : getPersonChildren(kind, s.id))
       .then((c) => {
         setFamily(
           c.family.map((r) => ({
@@ -989,6 +994,7 @@ export default function PersonClient({
   }
 
   function cancel() {
+    if (selfReturnHref) return router.push(selfReturnHref);
     setShowForm(false);
     setEditId(null);
   }
@@ -1900,10 +1906,10 @@ export default function PersonClient({
     if (selfRow && id === selfRow.id) openEdit(selfRow);
   });
 
-  // My Profile offers every section since 2026-11-13 (lib/hr/self-profile.ts); the set stays
-  // declared there so the rail and the save cannot disagree.
+  // My Profile offers the PERSONAL sections only (2026-11-20, lib/hr/self-profile.ts); the set
+  // stays declared there so the rail and the save cannot disagree.
   const railSections = selfRow
-    ? personSections(kind).filter((s) => !SELF_LOCKED_SECTIONS.has(s.key))
+    ? personSections(kind).filter((s) => SELF_SECTION_KEYS.has(s.key))
     : personSections(kind);
 
   const validity = sectionValidity({
@@ -2894,7 +2900,10 @@ export default function PersonClient({
               columns are `perm_address1..3` / `corr_address1..3` (0535), three
               free-text lines each, and always were.
             */
-            <SectionGrid>
+            // Short labels: the editor's 10.5rem label column left half of each
+            // address column empty (user 2026-11-20: "shrink this space").
+            <div data-labels="short">
+            <SectionGrid twoUpFrom="2xl">
               {/* `frameless`: the two blocks had a box each, and a box around
                   a column of lines is the grid look the lines style exists to
                   leave behind (client 2026-09-16: "there is a box over both
@@ -3068,6 +3077,7 @@ export default function PersonClient({
                 </DetailSection>
               </SectionColumn>
             </SectionGrid>
+            </div>
           ),
         };
 
@@ -4704,6 +4714,7 @@ export default function PersonClient({
         categories={categories}
         divisions={divisions}
         banks={banks}
+        loadChildren={loadMyStaffChildren}
         onEdit={() => openEdit(selfRow)}
       />
     );
@@ -4884,6 +4895,8 @@ export default function PersonClient({
                (client 2026-09-19). It follows the record's kind, so the Worker
                screen does not call itself Staff. */
             railHeading={`${copy.entity} Info`}
+            // Section names read whole (user 2026-11-20). See `wideRail`.
+            wideRail
             // Phone: the sections are the shell's chip strip. The side-menu
             // drawer was tried and its trigger removed twice (client
             // 2026-09-30: first the full-width Sections bar, then the list
