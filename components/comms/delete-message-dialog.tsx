@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils";
  */
 export function DeleteMessageDialog({
   open,
+  count = 1,
   canEveryone,
   isPending = false,
   onEveryone,
@@ -34,6 +35,8 @@ export function DeleteMessageDialog({
   onCancel,
 }: {
   open: boolean;
+  /** How many messages (Select messages, 2026-11-20); the title says so past one. */
+  count?: number;
   /** The caller may delete this message for every member. */
   canEveryone: boolean;
   isPending?: boolean;
@@ -77,7 +80,7 @@ export function DeleteMessageDialog({
         className="w-full max-w-[13rem] rounded-[14px] bg-surface px-2.5 pb-1 pt-3 text-center shadow-xl focus:outline-none"
       >
         <h2 id="delete-message-title" className="mb-2.5 text-sm font-medium text-foreground">
-          Delete message?
+          {count > 1 ? `Delete ${count} messages?` : "Delete message?"}
         </h2>
         <div className="grid gap-1">
           {canEveryone && (
