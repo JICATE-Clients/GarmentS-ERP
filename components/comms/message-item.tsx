@@ -1126,14 +1126,23 @@ function EditBox({
   // THE BOX GROWS DOWN WITH EACH LINE (user 2026-11-20: "enter key press panna
   // kela varanum"). A fixed 2-row box scrolled the new line out of sight, so
   // Enter looked like it did nothing. Measured from scrollHeight rather than
-  // `field-sizing: content`, which iOS Safari does not honour; capped so a long
-  // message scrolls inside the box instead of pushing Save off screen.
+  // `field-sizing: content`, which iOS Safari does not honour.
+  // IT FITS THE WHOLE TEXT (user 2026-11-20: "edit pannumpothum apdi aaganum",
+  // artifact "Pulse – Edit box fits the text", option A — the message box's
+  // rule). It was capped at 240px, so a long letter scrolled inside a nine-line
+  // slit. Now the cap is the chat's own height less the Save row, and the chat
+  // scrolls with the box so the line being typed and Save / Cancel stay in view.
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
+    let pane: HTMLElement | null = el.parentElement;
+    while (pane && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+    const room = (pane?.clientHeight ?? window.innerHeight / 2) - 72;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, 240)}px`;
+    el.style.height = `${Math.min(el.scrollHeight + 2, Math.max(room, 120))}px`;
+    rowRef.current?.scrollIntoView({ block: "nearest" });
   }, [text]);
 
   async function save() {
@@ -1228,9 +1237,9 @@ function EditBox({
         onBlur={() => setMention(null)}
         onKeyDown={onKeyDown}
         aria-label="Edit message"
-        className="max-h-60 resize-none overflow-y-auto text-base md:text-sm"
+        className="resize-none overflow-y-auto text-base md:text-sm"
       />
-      <div className="flex items-center gap-2">
+      <div ref={rowRef} className="flex items-center gap-2">
         <Button type="button" size="sm" onClick={() => void save()} disabled={busy}>
           Save
         </Button>

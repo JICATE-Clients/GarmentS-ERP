@@ -1,7 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, ExternalLink, FileText, ImageOff, Loader2, Maximize2, Play, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FileText,
+  ImageOff,
+  Loader2,
+  Maximize2,
+  Play,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
@@ -66,9 +79,16 @@ export function MessageAttachments({
   onOpenFile: (a: CommAttachment) => void;
 }) {
   const toast = useToast();
-  const [preview, setPreview] = useState<CommAttachment | null>(null);
+  // The viewer shows ONE of the message's photos and steps through the rest
+  // (‹ ›, ← →, the filmstrip), so "+3" opens straight onto the hidden ones.
+  const [previewAt, setPreviewAt] = useState<number | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [downloadingAll, setDownloadingAll] = useState(false);
+  const [folded, setFolded] = useState(false);
   const images = attachments.filter((a) => isImageMime(a.mime_type));
+  const preview = previewAt === null ? null : (images[previewAt] ?? null);
+  const step = (by: number) =>
+    setPreviewAt((i) => (i === null || images.length < 2 ? i : (i + by + images.length) % images.length));
   // 0776: video and audio play in the chat (📎 Photos & videos · Audio).
   const media = attachments.filter((a) => isVideoMime(a.mime_type) || isAudioMime(a.mime_type));
   const files = attachments.filter((a) => !isImageMime(a.mime_type) && !isVideoMime(a.mime_type) && !isAudioMime(a.mime_type));
@@ -86,16 +106,81 @@ export function MessageAttachments({
     window.location.assign(r.url);
   }
 
+  /** Every photo, one after another — a short gap so the browser takes each. */
+  async function downloadAll() {
+    setDownloadingAll(true);
+    for (const a of images) {
+      const r = await attachmentDownloadUrl(a.storage_path, a.file_name);
+      if (!r.ok) {
+        toast.error(r.error);
+        continue;
+      }
+      const link = document.createElement("a");
+      link.href = r.url;
+      link.rel = "noopener";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      await new Promise((done) => setTimeout(done, 400));
+    }
+    setDownloadingAll(false);
+  }
+
+  // COMPACT PHOTOS, LIKE SLACK (user 2026-11-20, artifact "Pulse – Compact
+  // photo gallery": "evlo image potalum compacted aa irukkanum"). One photo
+  // keeps its own size. Two or more become ONE strip of at most four tiles of
+  // one height (220 × 160, cropped), the fourth saying "+N" past four — so six
+  // photos are as tall as two. On a narrow chat it is a 2 × 2 grid. A header
+  // line folds the strip ("6 photos ▾") and downloads them all.
+  const extra = images.length - 4;
+  const ctl =
+    "inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
+
   return (
     <div className="mt-1 space-y-2">
-      {images.length > 0 && (
-        <ul className="flex flex-wrap gap-2" aria-label="Images">
-          {images.map((a) => (
-            <li key={a.id}>
-              <Thumb attachment={a} onOpen={() => setPreview(a)} />
-            </li>
-          ))}
-        </ul>
+      {images.length === 1 && <Thumb attachment={images[0]} onOpen={() => setPreviewAt(0)} />}
+      {images.length > 1 && (
+        <div className="@container/photos">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <button type="button" onClick={() => setFolded((f) => !f)} aria-expanded={!folded} className={ctl}>
+              {images.length} photos
+              {folded ? <ChevronRight className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
+            </button>
+            <span aria-hidden className="h-3.5 w-px bg-border" />
+            <button type="button" onClick={() => void downloadAll()} disabled={downloadingAll} className={ctl}>
+              {downloadingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Download className="h-3.5 w-3.5" aria-hidden />}
+              Download all
+            </button>
+          </div>
+          {!folded && (
+            <ul
+              aria-label="Images"
+              className="mt-1.5 grid w-full max-w-[20rem] grid-cols-2 gap-1 @[36rem]/photos:flex @[36rem]/photos:max-w-none @[36rem]/photos:gap-2"
+            >
+              {images.slice(0, 4).map((a, i) => (
+                <li
+                  key={a.id}
+                  className="relative h-[9.5rem] @[36rem]/photos:h-40 @[36rem]/photos:min-w-0 @[36rem]/photos:max-w-[220px] @[36rem]/photos:flex-1"
+                >
+                  <Thumb
+                    attachment={a}
+                    tile
+                    label={i === 3 && extra > 0 ? `Open photos 4 to ${images.length}, ${extra} more` : undefined}
+                    onOpen={() => setPreviewAt(i)}
+                  />
+                  {i === 3 && extra > 0 && (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-black/60 text-2xl font-semibold text-white"
+                    >
+                      +{extra}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {media.length > 0 && (
         <ul className="flex flex-col gap-2" aria-label="Video and audio">
@@ -148,14 +233,14 @@ export function MessageAttachments({
 
       <Sheet
         open={!!preview}
-        onClose={() => setPreview(null)}
+        onClose={() => setPreviewAt(null)}
         title={preview?.file_name ?? "Image"}
         size="md"
         alignToPane
         footer={
           preview ? (
             <div className="flex items-center justify-end gap-2">
-              <Button variant="outline" onClick={() => setPreview(null)}>
+              <Button variant="outline" onClick={() => setPreviewAt(null)}>
                 Close
               </Button>
               <Button onClick={() => void download(preview)} disabled={downloading === preview.id}>
@@ -165,14 +250,58 @@ export function MessageAttachments({
           ) : null
         }
       >
-        {preview && <FullImage key={preview.id} attachment={preview} />}
+        {preview && previewAt !== null && (
+          <div className="flex flex-col gap-3">
+            {images.length > 1 && (
+              <div className="flex items-center justify-center gap-2">
+                <Button variant="outline" size="icon" onClick={() => step(-1)} aria-label="Previous photo" title="Previous (←)">
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <span className="w-16 text-center text-sm tabular-nums text-muted-foreground" aria-live="polite">
+                  {previewAt + 1} / {images.length}
+                </span>
+                <Button variant="outline" size="icon" onClick={() => step(1)} aria-label="Next photo" title="Next (→)">
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+            <FullImage key={preview.id} attachment={preview} onStep={images.length > 1 ? step : undefined} />
+            {images.length > 1 && (
+              <ul aria-label="All photos" className="flex flex-wrap justify-center gap-1.5">
+                {images.map((a, i) => (
+                  <li
+                    key={a.id}
+                    aria-current={i === previewAt ? "true" : undefined}
+                    className={cn(
+                      "h-12 w-16 rounded-lg ring-offset-2 ring-offset-surface",
+                      i === previewAt ? "ring-2 ring-primary" : "opacity-60 hover:opacity-100",
+                    )}
+                  >
+                    <Thumb attachment={a} tile label={`Show photo ${i + 1} of ${images.length}`} onOpen={() => setPreviewAt(i)} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </Sheet>
     </div>
   );
 }
 
 /** A thumbnail: nothing is requested until it is near the screen. */
-function Thumb({ attachment: a, onOpen }: { attachment: CommAttachment; onOpen: () => void }) {
+function Thumb({
+  attachment: a,
+  onOpen,
+  tile = false,
+  label,
+}: {
+  attachment: CommAttachment;
+  onOpen: () => void;
+  /** Fill the parent box, photo cropped to it (the gallery strip, the filmstrip). */
+  tile?: boolean;
+  label?: string;
+}) {
   const ref = useRef<HTMLButtonElement>(null);
   const [link, setLink] = useState<AttachmentLink | null>(null);
   const [state, setState] = useState<"idle" | "thumb" | "full" | "failed">("idle");
@@ -208,7 +337,7 @@ function Thumb({ attachment: a, onOpen }: { attachment: CommAttachment; onOpen: 
       ref={ref}
       type="button"
       onClick={onOpen}
-      aria-label={`Preview ${a.file_name}, ${fileSize(a.size_bytes)}`}
+      aria-label={label ?? `Preview ${a.file_name}, ${fileSize(a.size_bytes)}`}
       title={a.file_name}
       // A PHOTO AT ITS OWN SIZE (user 2026-11-20, artifact "Pulse – Photo at its
       // own size": "image enna size la irukko antha size la mattum, extra empty
@@ -218,7 +347,8 @@ function Thumb({ attachment: a, onOpen }: { attachment: CommAttachment; onOpen: 
       // has drawn, a small shimmer holds the place; then nothing is around it.
       className={cn(
         "relative block max-w-full overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        !loaded && "flex h-28 w-40 items-center justify-center bg-surface-muted",
+        tile && "flex h-full w-full cursor-zoom-in items-center justify-center border border-border bg-surface-muted",
+        !tile && !loaded && "flex h-28 w-40 items-center justify-center bg-surface-muted",
         !loaded && state !== "failed" && "animate-pulse",
       )}
     >
@@ -230,7 +360,10 @@ function Thumb({ attachment: a, onOpen }: { attachment: CommAttachment; onOpen: 
           // Not `loading="lazy"`: the observer above already waits for the
           // screen, and a lazy image kept hidden at 0×0 may never be fetched.
           decoding="async"
-          className={cn("block h-auto max-h-80 w-auto max-w-[min(280px,100%)]", !loaded && "absolute h-0 w-0 opacity-0")}
+          className={cn(
+            tile ? "block h-full w-full object-cover" : "block h-auto max-h-80 w-auto max-w-[min(280px,100%)]",
+            !loaded && "absolute h-0 w-0 opacity-0",
+          )}
           onLoad={() => setLoaded(true)}
           // No thumbnail service on this project → the original; the original
           // failing too → the fallback below. Never a broken-image icon.
@@ -261,7 +394,7 @@ const ZOOMS = [1, 1.5, 2, 3, 4, 5];
  * toggle 2× and Fit, the + / − / 0 keys, and a two-finger pinch on a phone.
  * Zoomed in, the picture scrolls and can be dragged with the mouse or a finger.
  */
-function FullImage({ attachment: a }: { attachment: CommAttachment }) {
+function FullImage({ attachment: a, onStep }: { attachment: CommAttachment; onStep?: (by: number) => void }) {
   const [link, setLink] = useState<AttachmentLink | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -390,6 +523,10 @@ function FullImage({ attachment: a }: { attachment: CommAttachment }) {
           if (e.key === "+" || e.key === "=") stepIn();
           else if (e.key === "-" || e.key === "_") stepOut();
           else if (e.key === "0") zoomTo(1);
+          // ← → step to the message's other photos — only at Fit, since a
+          // zoomed picture uses the arrows to scroll.
+          else if (onStep && zoom === 1 && e.key === "ArrowLeft") onStep(-1);
+          else if (onStep && zoom === 1 && e.key === "ArrowRight") onStep(1);
           else return;
           e.preventDefault();
         }}
