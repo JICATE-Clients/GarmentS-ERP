@@ -371,14 +371,25 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
   // 0872: the copy of a thread reply is tied to it, so the chat can say
   // "replied to a thread". Before 0872 is applied the function is missing; the
   // message has still been sent, it simply reads as an ordinary one.
+  // ONE SEND, ONE ALERT (user 2026-11-20, screenshot 1000263710: three
+  // "SUDHAN mentioned you" in two minutes). A thread reply with "Also send to
+  // the chat" is TWO messages — the reply and this copy — carrying the same
+  // @mention, and each was keyed on its own id, so the person mentioned was
+  // told twice (and pushed twice). The copy now alerts under the REPLY's key:
+  // whichever lands first is the one alert, the other is refused by
+  // `unique (user_id, dedupe_key)` and pushes nothing. Only once the link is
+  // verified (comm_mark_thread_copy checks the reply is the caller's own, in
+  // this conversation) — a browser-named id never chooses a key on its own.
+  let alertKey = r.id;
   if (r.created && d.thread_reply_id && !d.parent_id) {
-    await s.rpc("comm_mark_thread_copy", { p_copy: r.id, p_reply: d.thread_reply_id });
+    const { error: linkErr } = await s.rpc("comm_mark_thread_copy", { p_copy: r.id, p_reply: d.thread_reply_id });
+    if (!linkErr) alertKey = d.thread_reply_id;
   }
   if (r.created) {
     after(() =>
       notifyForMessage({
         conversationId: d.conversation_id,
-        messageId: r.id,
+        messageId: alertKey,
         mentioned: r.mentioned ?? [],
         senderId: me.id,
         senderName: me.fullName,
