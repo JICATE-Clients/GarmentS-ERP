@@ -48,6 +48,10 @@ export type MessageActions = {
   onPin?: (m: CommMessage) => void;
   onEdit?: (m: CommMessage, body: string) => Promise<boolean>;
   onDelete?: (m: CommMessage) => void;
+  /** DELETE ONLY WHERE YOU MAY DELETE FOR EVERYONE (user 2026-11-20, artifact
+   *  "Pulse – Delete own only"): your own message, or a group admin's in their
+   *  group. Absent = Delete on every message. */
+  mayDelete?: (m: CommMessage) => boolean;
   onOpenFile: (a: CommAttachment) => void;
   /** 0812: forward this message's photos to other chats (the forward sheet). */
   onForward?: (m: CommMessage) => void;
@@ -248,10 +252,11 @@ export function MessageItem({
             ? [{ label: m.saved ? "Unsave" : "Save", icon: m.saved ? BookmarkCheck : Bookmark, onClick: () => actions.onSave!(m) }]
             : []),
           ...(!quickEdit && canEdit ? [{ label: "Edit", icon: Pencil, onClick: () => setEditing(true) }] : []),
-          // Delete is on EVERY message (user 2026-11-04): anyone may Delete for
-          // me; `mayDelete` decides only whether the dialog also offers Delete
-          // for everyone (conversation-view.tsx, DeleteMessageDialog).
-          ...(actions.onDelete
+          // Delete was on EVERY message (2026-11-04), as Delete for me on
+          // someone else's. Since 2026-11-20 ("Pulse – Delete own only") it is
+          // offered only where `mayDelete` says yes — own messages, or a group
+          // admin's — and the dialog there still offers both choices.
+          ...(actions.onDelete && (!actions.mayDelete || actions.mayDelete(m))
             ? [{ label: "Delete", icon: Trash2, danger: true, separatorBefore: true, onClick: () => actions.onDelete!(m) }]
             : []),
         ];
