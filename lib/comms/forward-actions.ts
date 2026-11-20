@@ -42,7 +42,7 @@ import { MESSAGE_MAX, type ConversationKind, type Visibility } from "./types";
 
 const MAX_TARGETS = 10;
 /** How many ticked messages one forward may carry. */
-export const MAX_FORWARD_MESSAGES = 30;
+const MAX_FORWARD_MESSAGES = 30;
 const uuid = z.string().uuid();
 const forwardInput = z.object({
   message_ids: z.array(uuid).min(1).max(MAX_FORWARD_MESSAGES),
