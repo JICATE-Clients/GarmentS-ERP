@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { can, requirePermission } from "@/lib/auth/server";
+import { requirePermission } from "@/lib/auth/server";
 import { getConversation, getMessages } from "@/lib/comms/service";
 import { channelAbilities } from "@/lib/comms/channel-service";
 import type { ChannelAbilities } from "@/lib/comms/channels";
@@ -28,9 +28,8 @@ export default async function ConversationPage({
   const focus = sp.m && UUID.test(sp.m) ? { messageId: sp.m, threadParentId: sp.t && UUID.test(sp.t) ? sp.t : null } : null;
   const [user, conversation] = await Promise.all([requirePermission("communication", "view"), getConversation(id)]);
   if (!conversation) notFound();
-  const [page, canModerate, abilities] = await Promise.all([
+  const [page, abilities] = await Promise.all([
     getMessages(id),
-    can("communication", "delete"),
     // A channel's settings are drawn from what the caller may do (0751). Before
     // 0751 is applied the read fails and the older details sheet is used.
     conversation.kind === "channel"
@@ -43,7 +42,6 @@ export default async function ConversationPage({
       conversation={conversation}
       initialPage={page}
       meId={user.id}
-      canModerate={canModerate}
       abilities={abilities}
       focus={focus}
     />

@@ -10,8 +10,9 @@ import { cn } from "@/lib/utils";
  * Cancel — WhatsApp's dialog, not the app's two-button ConfirmDialog.
  *
  * - **Delete for everyone** only when the caller may (`canEveryone`: their own
- *   message, a chat admin, a channel moderator — conversation-view's
- *   `mayDelete`). Everyone else gets Delete for me and Cancel.
+ *   message, or a group admin's — conversation-view's `mayDelete`). In a
+ *   CHANNEL only the sender gets it (0873, 2026-11-20). Everyone else gets
+ *   Delete for me and Cancel.
  * - **Delete for me** is offered on every message (0807, `hideMessage`).
  *
  * INSIDE THE CHAT, NOT OVER THE APP (user 2026-11-04: "chatting page-a vittu

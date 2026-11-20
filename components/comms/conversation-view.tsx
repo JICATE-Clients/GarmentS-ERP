@@ -109,15 +109,12 @@ export function ConversationView({
   conversation,
   initialPage,
   meId,
-  canModerate,
   abilities = null,
   focus = null,
 }: {
   conversation: ConversationDetail;
   initialPage: MessagePage;
   meId: string;
-  /** communication:delete — may delete anyone's message in a channel. */
-  canModerate: boolean;
   /** 0751: what the caller may do on this CHANNEL; null on a DM or group. */
   abilities?: ChannelAbilities | null;
   /** 0762: open AT a message (?m=) — and, for a thread reply, its thread (?t=). */
@@ -593,7 +590,11 @@ export function ConversationView({
   }
 
   function mayDelete(m: CommMessage): boolean {
-    return m.author_id === meId || conversation.can_manage || (conversation.kind === "channel" && canModerate);
+    // A CHANNEL: THE SENDER ONLY (user 2026-11-20, artifact "Pulse Channel
+    // Delete"; 0873). An admin or a communication:delete holder gets Delete for
+    // me there, like any member. A group's admin keeps Delete for everyone.
+    if (conversation.kind === "channel") return m.author_id === meId;
+    return m.author_id === meId || conversation.can_manage;
   }
 
   function join() {

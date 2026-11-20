@@ -1022,6 +1022,18 @@ function EditBox({
   });
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
+  // THE BOX GROWS DOWN WITH EACH LINE (user 2026-11-20: "enter key press panna
+  // kela varanum"). A fixed 2-row box scrolled the new line out of sight, so
+  // Enter looked like it did nothing. Measured from scrollHeight rather than
+  // `field-sizing: content`, which iOS Safari does not honour; capped so a long
+  // message scrolls inside the box instead of pushing Save off screen.
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, 240)}px`;
+  }, [text]);
 
   async function save() {
     let out = text.trim();
@@ -1033,8 +1045,13 @@ function EditBox({
     setBusy(false);
   }
 
+  // ENTER IS A NEW LINE WHILE EDITING, on every device (user 2026-11-20: "msg
+  // edit pannumbothu enter key press panna save aaga kudathu … mobile view layum
+  // enter press panna keal poganum"). Plain Enter falls through to the textarea's
+  // native newline — `enterAdvances` (lib/focus.ts) already stands down on a
+  // <textarea>. Saving is the Save button, or Ctrl/⌘+Enter on a keyboard.
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void save();
     } else if (e.key === "Escape") {
@@ -1048,15 +1065,17 @@ function EditBox({
     <div className="mt-1 space-y-1">
       {/* caps-input: exempt -- a chat message is prose (lib/comms/types.ts) */}
       <Textarea
+        ref={boxRef}
         uppercase={false}
         autoFocus
+        enterKeyHint="enter"
         rows={2}
         maxLength={MESSAGE_MAX}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         aria-label="Edit message"
-        className="resize-none"
+        className="max-h-60 resize-none overflow-y-auto text-base md:text-sm"
       />
       <div className="flex items-center gap-2">
         <Button type="button" size="sm" onClick={() => void save()} disabled={busy}>
@@ -1065,7 +1084,9 @@ function EditBox({
         <Button type="button" size="sm" variant="outline" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
-        <span className="text-[11px] text-muted-foreground">Enter to save · Esc to cancel</span>
+        <span className="hidden text-[11px] text-muted-foreground md:inline">
+          Enter for new line · Ctrl+Enter to save · Esc to cancel
+        </span>
       </div>
     </div>
   );

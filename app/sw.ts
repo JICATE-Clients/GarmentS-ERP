@@ -133,7 +133,14 @@ self.addEventListener("push", (event) => {
       // NOT WHILE YOU ARE LOOKING AT THAT CHAT (same artifact): a focused,
       // visible window already on the chat shows the message itself. Browsers
       // allow a push to go unshown only in exactly that case.
-      const looking = pulseChatId(payload.url) ? await isLookingAt(payload.url ?? "") : false;
+      //
+      // NEVER ON AN iPHONE (artifact "Raagam on iPhone", 2026-11-20). WebKit
+      // counts every push that shows nothing as a silent push and REVOKES the
+      // subscription after about three — the phone then goes quiet, red count
+      // included, until someone turns alerts on again. A duplicate pop-up is
+      // the lesser harm there; other browsers keep the courtesy.
+      const looking =
+        pulseChatId(payload.url) && !isAppleWebKit() ? await isLookingAt(payload.url ?? "") : false;
       await Promise.all([
         looking ? Promise.resolve() : self.registration.showNotification(payload.title ?? "Raagam ERP", options),
         payload.module === "Pulse" ? refreshAppBadge() : Promise.resolve(),
@@ -145,6 +152,14 @@ self.addEventListener("push", (event) => {
 /** The conversation id of a Pulse chat link (`/comms/c/<id>`), else null. */
 function pulseChatId(url: string | undefined): string | null {
   return /^\/comms\/c\/([0-9a-f-]{36})(?:[/?#]|$)/i.exec(url ?? "")?.[1] ?? null;
+}
+
+/** Safari's engine (iPhone home-screen app, Safari on a Mac): it revokes push
+ *  subscriptions that receive pushes without a shown notification. Chrome,
+ *  Edge and Firefox on desktop/Android carry "Chrome/" or "Firefox/". */
+function isAppleWebKit(): boolean {
+  const ua = self.navigator.userAgent;
+  return /AppleWebKit/.test(ua) && !/(Chrome|Chromium|Edg|Firefox)\//.test(ua);
 }
 
 async function isLookingAt(url: string): Promise<boolean> {
