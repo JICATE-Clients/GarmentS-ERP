@@ -1033,6 +1033,17 @@ body {
  * out of the tab order and must not advertise itself as a live destination.
  */
 @layer base {
+  /*
+   * The app does not zoom on a phone (user 2026-11-21). The viewport meta
+   * (app/layout.tsx) covers Android; iOS Safari ignores user-scalable, so the
+   * page allows panning only — no pinch, no double-tap zoom. A photo viewer
+   * still zooms: it reads the touches itself (message-attachments.tsx).
+   */
+  html {
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   :where(
     a[href],
     button,
