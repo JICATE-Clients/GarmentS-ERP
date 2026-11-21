@@ -1042,7 +1042,7 @@ export function ConversationList({
                 123339: "compacted") — they were three tall cards with a second
                 line; now one 36px line each, sharing the width. */}
             <ul hidden={!!folded.shortcuts} className="flex flex-col px-1 pb-1.5 pt-0.5 max-md:flex-row max-md:gap-2 max-md:px-4 max-md:pb-2 max-md:pt-0">
-              <Shortcut href="/comms" icon={House} label="Home" on={home} />
+              <Shortcut href="/comms/home" icon={House} label="Home" on={home} />
               {/* Pulse ▸ Mentions, not Notifications (user 2026-11-06): the badge
                   counts unread @mentions, so the page lists exactly those. */}
               <Shortcut href="/comms/mentions" icon={AtSign} label="Mentions" count={mentions} on={mentionsOpen} />

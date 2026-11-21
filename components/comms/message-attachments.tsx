@@ -27,6 +27,7 @@ import type { CommAttachment } from "@/lib/comms/types";
 import { useModalGuard } from "@/lib/reload-guard";
 import { cn } from "@/lib/utils";
 import { fileSize } from "./message-body";
+import { FileViewer, PdfThumb, canPreview } from "./file-viewer";
 
 // ---------------------------------------------------------------------------
 // Links, fetched in batches and only for images that scroll into view
@@ -90,6 +91,10 @@ export function MessageAttachments({
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [folded, setFolded] = useState(false);
   const [sharing, setSharing] = useState<string | null>(null);
+  // The file open in the viewer (file-viewer.tsx): PDF, Word, Excel, CSV, TXT
+  // read inside Pulse without downloading (artifact "Pulse – Open files without
+  // downloading", option C).
+  const [fileOpen, setFileOpen] = useState<CommAttachment | null>(null);
   const canShare = useCanShareFiles();
   const images = attachments.filter((a) => isImageMime(a.mime_type));
   const preview = previewAt === null ? null : (images[previewAt] ?? null);
@@ -210,16 +215,34 @@ export function MessageAttachments({
           {files.map((a) => (
             <li
               key={a.id}
-              className="flex w-full max-w-[22rem] items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-2 text-xs"
+              className="w-full max-w-[22rem] overflow-hidden rounded-md border border-border bg-surface text-xs"
             >
+              {canPreview(a) && <PdfThumb attachment={a} onOpen={() => setFileOpen(a)} />}
+              <div className="flex items-center gap-2 px-2.5 py-2">
               <FileText className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+              {canPreview(a) ? (
+                // Tapping the card opens the file inside Pulse.
+                <button
+                  type="button"
+                  onClick={() => setFileOpen(a)}
+                  aria-label={`Open ${a.file_name}`}
+                  title="Open"
+                  className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="block break-all font-medium text-foreground hover:underline">{a.file_name}</span>
+                  <span className="block text-muted-foreground">
+                    {fileKind(a.mime_type, a.file_name)} · {fileSize(a.size_bytes)}
+                  </span>
+                </button>
+              ) : (
               <span className="min-w-0 flex-1">
                 <span className="block break-all font-medium text-foreground">{a.file_name}</span>
                 <span className="block text-muted-foreground">
                   {fileKind(a.mime_type, a.file_name)} · {fileSize(a.size_bytes)}
                 </span>
               </span>
-              {isOpenableMime(a.mime_type) && (
+              )}
+              {isOpenableMime(a.mime_type) && !canPreview(a) && (
                 <button
                   type="button"
                   onClick={() => onOpenFile(a)}
@@ -252,11 +275,23 @@ export function MessageAttachments({
               >
                 {downloading === a.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               </button>
+              </div>
             </li>
           ))}
         </ul>
       )}
 
+      {fileOpen && (
+        <FileViewer
+          attachment={fileOpen}
+          onClose={() => setFileOpen(null)}
+          onDownload={(a) => void download(a)}
+          downloading={downloading === fileOpen.id}
+          onShare={canShare ? (a) => void share(a) : undefined}
+          sharing={sharing === fileOpen.id}
+          onOpenTab={isOpenableMime(fileOpen.mime_type) ? onOpenFile : undefined}
+        />
+      )}
       {preview && previewAt !== null && (
         <PhotoViewer
           images={images}

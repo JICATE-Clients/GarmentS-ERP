@@ -63,6 +63,8 @@ type Pending = {
   client_id: string;
   body: string | null;
   attachments: AttachmentInput[];
+  /** 0876: the message this reply quotes (swipe to reply). */
+  quote?: CommMessage | null;
   status: "sending" | "failed" | "sent";
   error?: string;
   server_id?: string;
@@ -146,6 +148,10 @@ export function ConversationView({
   const [liveError, setLiveError] = useState<string | null>(null);
   const [connected, setConnected] = useState(true);
   const [threadOf, setThreadOf] = useState<CommMessage | null>(null);
+  // SWIPE TO REPLY (0876, user 2026-11-21, artifact "Swipe to reply in Pulse",
+  // A): the message quoted above the box, and a counter that puts the caret in it.
+  const [quoteOf, setQuoteOf] = useState<CommMessage | null>(null);
+  const [quoteFocus, setQuoteFocus] = useState(0);
   // 0872: the reply to flash when a "replied to a thread" line opens its thread.
   const [threadFlash, setThreadFlash] = useState<string | null>(null);
   // 0812: the message whose photos the Forward sheet is sending on.
@@ -374,7 +380,7 @@ export function ConversationView({
    * ten, 400 messages — the same reach as opening AT a message) until it is
    * loaded, then centre and flash it. A thread reply opens its thread.
    */
-  async function jumpTo(m: CommMessage) {
+  async function jumpTo(m: Pick<CommMessage, "id" | "parent_id">) {
     const target = m.parent_id ?? m.id;
     let loaded = messages;
     let cur = cursor;
@@ -475,7 +481,13 @@ export function ConversationView({
   // ---- Sending ------------------------------------------------------------------
   async function deliver(p: Pending) {
     setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "sending", error: undefined } : y)));
-    const r = await sendMessage({ conversation_id: id, client_id: p.client_id, body: p.body, attachments: p.attachments });
+    const r = await sendMessage({
+      conversation_id: id,
+      client_id: p.client_id,
+      body: p.body,
+      attachments: p.attachments,
+      quote_of_id: p.quote?.id ?? null,
+    });
     if (r.ok) {
       setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "sent", server_id: r.id } : y)));
       void refreshLatest();
@@ -485,7 +497,8 @@ export function ConversationView({
   }
 
   async function send(body: string | null, attachments: AttachmentInput[]): Promise<boolean> {
-    const p: Pending = { client_id: crypto.randomUUID(), body, attachments, status: "sending" };
+    const p: Pending = { client_id: crypto.randomUUID(), body, attachments, status: "sending", quote: quoteOf };
+    setQuoteOf(null);
     stick.current = true;
     setPending((x) => [...x, p]);
     void deliver(p);
@@ -512,6 +525,14 @@ export function ConversationView({
       setThreadFlash(null);
       setThreadOf(m);
     },
+    // 0876: swipe right quotes the message in this chat's box.
+    onQuote: canPost
+      ? (m) => {
+          setQuoteOf(m);
+          setQuoteFocus((n) => n + 1);
+        }
+      : undefined,
+    onJumpToQuote: (qid) => void jumpTo({ id: qid, parent_id: null }),
     // 0872: "replied to a thread" opens that thread and flashes the reply. The
     // thread's first message may be older than the pages loaded here; the panel
     // reads the thread itself from the id, so a stand-in carrying it is enough.
@@ -1397,6 +1418,11 @@ export function ConversationView({
             <div key={p.client_id} className="flex gap-3 px-3 py-1 opacity-80">
               <div className="w-8 shrink-0" />
               <div className="min-w-0 flex-1">
+                {p.quote && (
+                  <p className="mb-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <Reply className="h-3 w-3" aria-hidden /> Replying to {p.quote.author_id === meId ? "yourself" : (p.quote.author_name ?? "Former user")}
+                  </p>
+                )}
                 {p.body && <MessageBody body={p.body} names={names} meId={meId} />}
                 {p.attachments.length > 0 && (
                   <p className="text-xs text-muted-foreground">{p.attachments.map((a) => a.file_name).join(", ")}</p>
@@ -1494,6 +1520,32 @@ export function ConversationView({
           meId={meId}
           placeholder={`Message ${conversation.title}`}
           onSend={send}
+          focusKey={quoteFocus}
+          header={
+            quoteOf ? (
+              <div className="mb-1.5 flex items-start gap-2 rounded-lg border-l-[3px] border-primary bg-primary/10 px-2.5 py-1.5" role="status" aria-label="Replying to a message">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] font-semibold leading-4 text-primary">
+                    {quoteOf.author_id === meId ? "You" : (quoteOf.author_name ?? "Former user")}
+                  </p>
+                  {/* truncate-reveal: exempt -- the quoted message itself is on screen above */}
+                  <p className="line-clamp-2 text-[12.5px] leading-[17px] text-muted-foreground">
+                    {plainText(quoteOf.body, names).replace(/\s+/g, " ").trim() ||
+                      (quoteOf.attachments[0] ? `📎 ${quoteOf.attachments[0].file_name}` : "Message")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuoteOf(null)}
+                  aria-label="Cancel reply"
+                  title="Cancel reply"
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-surface-muted hover:text-foreground"
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              </div>
+            ) : null
+          }
           onPosted={() => {
             stick.current = true;
             void refreshLatest();

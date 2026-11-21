@@ -104,13 +104,14 @@ export function CommsShell({
   // ?new=1 slides the New chat panel in over it instead of opening the sheet.
   // The sheet stays for the hub views that show no list (Channels, Search …).
   const [newChat, setNewChat] = useState<NewChatMode | null>(null);
-  /* PHONE: HOME, NO TABS (user 2026-11-21, artifact "Phone Pulse without
-     tabs", option C). On a narrow frame /comms shows only Home (the unread
-     feed) — opening Pulse and leaving any chat or channel land there. The list
-     pane comes forward only while the New chat panel (the + button) is open,
-     because that panel slides over it; closing it returns to Home. Wide, both
-     panes show as before. */
-  const phoneList = newChat !== null;
+  /* PHONE: THE LIST FIRST (user 2026-11-21, artifact "Pulse – Phone start
+     screen", option A — it replaces the same morning's "Phone Pulse without
+     tabs", which opened on Home). On a narrow frame /comms is the chat list:
+     opening Pulse and Back from any chat or channel land there, as WhatsApp
+     does. Shortcuts ▸ Home opens the feed at /comms/home, with its own ← to the
+     list. The New chat panel slides over the list, so it brings the list
+     forward from Home too. Wide, both panes show as before. */
+  const phoneList = pathname === "/comms" || newChat !== null;
   useCreateIntent(() => {
     const group = new URLSearchParams(window.location.search).get("a") === "group";
     if (chats && window.location.pathname === "/comms") {
@@ -158,7 +159,7 @@ export function CommsShell({
   }, [router, user.id, instance]);
 
   const openId = /^\/comms\/c\/([0-9a-f-]{36})/i.exec(pathname)?.[1]?.toLowerCase() ?? null;
-  const isHome = pathname === "/comms";
+  const isHome = pathname === "/comms" || pathname === "/comms/home";
   // /comms/new: the New message screen (moved off /comms on 2026-11-05, when
   // /comms became the Home feed). A pane like a conversation.
   const isNew = pathname === "/comms/new";
@@ -259,8 +260,8 @@ export function CommsShell({
           <div data-pulse="" className={cn(PANE, "group/pulse flex-1 bg-surface", isHome && phoneList ? "hidden @3xl/comms:flex" : "flex")}>
             {children}
           </div>
-          {/* The phone's + on Home: it opens New chat over the list pane. */}
-          {isHome && newChat === null && (
+          {/* The phone's + on the Home feed: it opens New chat over the list pane. */}
+          {pathname === "/comms/home" && newChat === null && (
             // button-shape: exempt -- the phone's floating + (a 56px square with a shadow), not a toolbar button
             <button
               type="button"

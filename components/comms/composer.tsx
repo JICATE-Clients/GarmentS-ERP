@@ -212,6 +212,8 @@ export function Composer({
   onPosted,
   fill,
   footer,
+  header,
+  focusKey = 0,
   draftParent = null,
 }: {
   conversationId: string;
@@ -239,6 +241,10 @@ export function Composer({
   footer?: ReactNode;
   /** A thread's reply box: the parent message, so its draft is kept apart from the chat's. */
   draftParent?: string | null;
+  /** 0876: drawn above the box — the message being quoted ("swipe to reply"). */
+  header?: ReactNode;
+  /** 0876: bump to put the caret in the box (a swipe chose a message to quote). */
+  focusKey?: number;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -322,6 +328,10 @@ export function Composer({
     // Once per box: it is keyed by conversation.
     [],
   );
+  // 0876: a swipe-to-reply puts the caret in the box, as WhatsApp does.
+  useEffect(() => {
+    if (focusKey > 0) editor?.commands.focus("end");
+  }, [focusKey, editor]);
   // Lights the bar's buttons for what is on at the caret (Bold stays lit while typing bold).
   const active = useEditorState({
     editor,
@@ -703,6 +713,7 @@ export function Composer({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
+      {header}
       {dragging && (
         <p className="pointer-events-none absolute inset-x-3 top-1 text-center text-xs font-medium text-primary" aria-live="polite">
           Drop files to attach them

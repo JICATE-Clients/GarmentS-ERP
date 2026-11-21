@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { CheckCheck, MessageCircle } from "lucide-react";
+import { ArrowLeft, CheckCheck, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Truncated } from "@/components/ui/truncated";
 import { markRead } from "@/lib/comms/actions";
@@ -74,6 +74,15 @@ export function HomeFeed({ conversations }: { conversations: ConversationSummary
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="pulse-home-title">
       <header className="flex items-center gap-3 px-5 pb-2 pt-4">
+        {/* Phone only: Home opens from Shortcuts, so ← goes back to the chat
+            list (comms-shell.tsx, "THE LIST FIRST"). Wide, the list is beside it. */}
+        <Link
+          href="/comms"
+          className="-ml-2.5 rounded-md p-2.5 text-muted-foreground hover:bg-surface-muted @3xl/comms:hidden"
+          aria-label="Back to chats"
+        >
+          <ArrowLeft className="h-5 w-5" aria-hidden />
+        </Link>
         <h1 id="pulse-home-title" className="flex-1 text-xl font-semibold text-heading">
           Home
         </h1>

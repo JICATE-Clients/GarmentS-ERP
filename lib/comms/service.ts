@@ -23,6 +23,7 @@ import {
   type ChannelListing,
   type CommMember,
   type CommMessage,
+  type MessageQuote,
   type ConversationDetail,
   type ConversationKind,
   type ConversationSummary,
@@ -486,7 +487,7 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const threaded = rows.filter((r) => !r.parent_id && r.reply_count > 0).map((r) => r.id);
-  const [names, savedR, hiddenR, fwdR, copyR, sentR, lastR] = await Promise.all([
+  const [names, savedR, hiddenR, fwdR, copyR, sentR, lastR, quoteR] = await Promise.all([
     resolveNames(s, rows.map((r) => r.author_id)),
     me
       ? s.from("comm_saved").select("message_id").eq("user_id", me).in("message_id", ids)
@@ -511,8 +512,12 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
           .order("created_at", { ascending: false })
           .limit(500)
       : Promise.resolve({ data: [], error: null }),
+    // 0876, asked separately like 0812 / 0872: which rows quote another
+    // (swipe to reply). Before 0876 the column is missing → none quote.
+    s.from("comm_messages").select("id, quote_of_id").in("id", ids).not("quote_of_id", "is", null),
   ]);
   if (lastR.error) fail("thread replies", lastR.error);
+  const quotes = await quotesOf(s, quoteR.error ? [] : ((quoteR.data ?? []) as { id: string; quote_of_id: string }[]));
   const lastReplier = new Map<string, string | null>();
   for (const r of (lastR.data ?? []) as { parent_id: string; author_id: string | null }[]) {
     if (!lastReplier.has(r.parent_id)) lastReplier.set(r.parent_id, r.author_id);
@@ -554,12 +559,58 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
       forwarded: forwarded.has(r.id),
       thread_ref: threadRefs.get(r.id) ?? null,
       also_sent: alsoSent.has(r.id),
+      quote: quotes.get(r.id) ?? null,
       last_reply_author_id: lastReplier.get(r.id) ?? null,
       reactions: foldReactions(r.comm_reactions ?? [], me),
       poll: cards.polls.get(r.id) ?? null,
       event: cards.events.get(r.id) ?? null,
     };
   });
+}
+
+/**
+ * 0876: for each reply that quotes a message, what the quote shows — author,
+ * the text (or the first file's name), or that it was deleted. RLS-scoped: a
+ * quoted message the reader cannot see is left out, and the reply reads as an
+ * ordinary message.
+ */
+async function quotesOf(
+  s: Sb,
+  links: { id: string; quote_of_id: string }[],
+): Promise<Map<string, MessageQuote>> {
+  const out = new Map<string, MessageQuote>();
+  if (links.length === 0) return out;
+  const { data, error } = await s
+    .from("comm_messages")
+    .select("id, author_id, body, deleted_at, comm_attachments!message_id(file_name)")
+    .in("id", [...new Set(links.map((l) => l.quote_of_id))]);
+  if (error) return out;
+  const rows = (data ?? []) as {
+    id: string;
+    author_id: string | null;
+    body: string | null;
+    deleted_at: string | null;
+    comm_attachments: { file_name: string }[] | null;
+  }[];
+  const names = await resolveNames(s, rows.map((r) => r.author_id));
+  const byId = new Map(
+    rows.map((r) => [
+      r.id,
+      {
+        id: r.id,
+        author_id: r.author_id,
+        author_name: r.author_id ? names.get(r.author_id) ?? null : null,
+        body: r.deleted_at ? null : r.body,
+        deleted: !!r.deleted_at,
+        file_name: r.deleted_at ? null : (r.comm_attachments?.[0]?.file_name ?? null),
+      } satisfies MessageQuote,
+    ]),
+  );
+  for (const l of links) {
+    const q = byId.get(l.quote_of_id);
+    if (q) out.set(l.id, q);
+  }
+  return out;
 }
 
 /**
