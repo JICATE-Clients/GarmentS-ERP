@@ -375,15 +375,17 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
   // "SUDHAN mentioned you" in two minutes). A thread reply with "Also send to
   // the chat" is TWO messages — the reply and this copy — carrying the same
   // @mention, and each was keyed on its own id, so the person mentioned was
-  // told twice (and pushed twice). The copy now alerts under the REPLY's key:
-  // whichever lands first is the one alert, the other is refused by
-  // `unique (user_id, dedupe_key)` and pushes nothing. Only once the link is
-  // verified (comm_mark_thread_copy checks the reply is the caller's own, in
-  // this conversation) — a browser-named id never chooses a key on its own.
-  let alertKey = r.id;
-  if (r.created && d.thread_reply_id && !d.parent_id) {
-    const { error: linkErr } = await s.rpc("comm_mark_thread_copy", { p_copy: r.id, p_reply: d.thread_reply_id });
-    if (!linkErr) alertKey = d.thread_reply_id;
+  // told twice (and pushed twice). The first fix keyed the copy's alert on the
+  // REPLY's id, but that only worked once 0872 was on the database; without it
+  // the copy still alerted under its own id (user 2026-11-21, "Raagam Admin
+  // mentioned you in #Test2" twice at 11:53; artifact "Pulse – One message,
+  // one alert", option B). So the copy now raises NO alert of its own at all — the reply it copies already
+  // told everyone it names, with the same words. That holds with or without
+  // 0872, and a browser that names a thread_reply_id it does not own can only
+  // silence its own message.
+  const isThreadCopy = !!d.thread_reply_id && !d.parent_id;
+  if (r.created && isThreadCopy) {
+    await s.rpc("comm_mark_thread_copy", { p_copy: r.id, p_reply: d.thread_reply_id });
   }
   // 0876: a swipe-to-reply ties the reply to the message it quotes. The reply
   // is already sent; before 0876 is applied (or if the quoted message was
@@ -391,11 +393,11 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
   if (r.created && d.quote_of_id && !d.parent_id) {
     await s.rpc("comm_mark_quote", { p_message: r.id, p_quoted: d.quote_of_id });
   }
-  if (r.created) {
+  if (r.created && !isThreadCopy) {
     after(() =>
       notifyForMessage({
         conversationId: d.conversation_id,
-        messageId: alertKey,
+        messageId: r.id,
         mentioned: r.mentioned ?? [],
         senderId: me.id,
         senderName: me.fullName,
