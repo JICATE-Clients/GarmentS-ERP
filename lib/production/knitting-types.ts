@@ -139,6 +139,10 @@ export type KnitFabric = {
   /** The fabric master's structure code (`circular` / `flat_knit` / `woven`, config_lookups
       kind `fabric_structure`). A flat knit has no diameter: the Fabric GRN asks it Rolls and Weight only. */
   fabric_structure?: string | null;
+  /** 0923 — FLAT KNIT ONLY: the sizes this trim is made in, from the RE's current Fabric BOM, with
+   *  the garment pieces planned per size (the receipt's size rows open from these). Empty when the
+   *  fabric is circular, or the BOM has no size rows for it. */
+  flat_sizes?: { size_id: string; size_name: string; planned_pcs: number }[];
   source_key: string | null;
   width_form: KnitWidthForm | null;
   knit_dia: string | null;

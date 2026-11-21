@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { FilterPill, type FilterPillOption } from "@/components/ui/filter-pill";
-import { FileText, Layers, LayoutGrid, Store, Tag, User } from "lucide-react";
+import { AlertTriangle, FileText, Layers, LayoutGrid, Lock, PackageCheck, Store, Tag, User } from "lucide-react";
 import { Toggle } from "@/components/ui/toggle";
 import { Field, FieldRow, FIELD_WIDTH_CSS } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
@@ -53,7 +53,12 @@ type Typed = {
   qcAction?: KnitQcAction | null;
   qcReason?: string;
   bins?: KnitBinValue[];
+  /** 0923 — FLAT KNIT: pieces and kg per size, keyed by size id ("_" = a trim with no size). */
+  sizes?: Record<string, { pcs: string; kg: string }>;
 };
+
+/** 0923 — a flat-knit line's size rows: the BOM's sizes, or one unsized row when it has none. */
+type FlatSize = { key: string; size_id: string | null; size_name: string; planned_pcs: number | null };
 
 type Row = {
   key: string;
@@ -65,9 +70,14 @@ type Row = {
       2026-11-20): they belong to the Knitting Order programme, not to what was received. */
   finDia: string | null;
   form: string | null;
-  /** FLAT KNIT (client 2026-11-20) — no diameter: the dia columns read "—" and the line asks Rolls
-      and Weight (kg), both held mandatory once either is typed. */
+  /** FLAT KNIT (client 2026-11-20) — collars, cuffs and trims: no diameter, and received in PIECES
+      AND KG, size by size (0923). The line's Weight is the sum of its size rows; Rolls are not asked. */
   flat: boolean;
+  /** 0923 — the size rows a flat line opens with, and what is typed on them. */
+  flatSizes: FlatSize[];
+  sizes: Record<string, { pcs: string; kg: string }>;
+  /** Σ pieces over the size rows (flat lines only). */
+  pieces: number;
   /** 0881 — the line's programme and what earlier receipts already brought, for Gain / To come. */
   programmed: number;
   receivedBefore: number;
@@ -157,6 +167,8 @@ function editLineGroups(lines: readonly KnitReceiptEditLine[]): Map<string, { ro
           ? "QC pending — decide it on Pending QC; kept as posted"
           : g.rows.some((r) => r.bins.length > 1)
             ? "Split across bins — kept as posted"
+            : g.rows.some((r) => r.sizes.length > 0)
+            ? "Pieces by size — kept as posted"
             : g.rows.length > 1
               ? "Posted as several lines — kept as posted"
               : null;
@@ -178,6 +190,9 @@ const asPosted = (l: KnitReceiptEditLine): KnitGrnFabricInput => ({
   qc_status: l.qc_status,
   qc_action: l.qc_action,
   qc_reason: l.qc_reason,
+  // 0923 — a flat-knit line goes back with its pieces and size rows exactly as posted.
+  sizes: l.sizes,
+  pieces: l.sizes.length ? null : l.pieces,
 });
 
 /**
@@ -257,6 +272,10 @@ export function KnitFabricGrn({
             // A one-bin line saved through the split table has its bin there, not on bin_id.
             binId: l.bin_id ?? l.bins[0]?.bin_id ?? "",
             lot: l.lot_no ?? "",
+            // 0923 — a posted flat-knit line shows its size rows as posted (held, read-only).
+            sizes: Object.fromEntries(
+              g.rows.flatMap((x) => x.sizes).map((z) => [z.size_id ?? "_", { pcs: String(z.pieces), kg: String(z.net_kg) }]),
+            ),
           },
         ];
       }),
@@ -352,10 +371,20 @@ export function KnitFabricGrn({
   // ---- rows: one block per chosen order, its fabrics narrowed by the Category ---------------
   const rowOf = (f: KnittingOrder["fabrics"][number], buyerOf: Map<string, string | null>): Row => {
     const t = typed[f.id];
-    const weight = t?.weight ?? "";
     // In an edit, the receipt being re-typed is not "before" — its own kg come out (0884).
     const before = r3(Math.max(0, f.received_kg - (editKgOf.get(f.id) ?? 0)));
     const held = editGroups.get(f.id)?.held ?? null;
+    const flat = f.fabric_structure === "flat_knit";
+    const flatSizes: FlatSize[] = !flat
+      ? []
+      : f.flat_sizes?.length
+        ? f.flat_sizes.map((z) => ({ key: z.size_id, size_id: z.size_id, size_name: z.size_name, planned_pcs: z.planned_pcs }))
+        : [{ key: "_", size_id: null, size_name: "All sizes", planned_pcs: null }];
+    const sizes = t?.sizes ?? {};
+    /* A FLAT LINE'S WEIGHT IS ITS SIZES' TOTAL (0923) — so the gain cap, the totals, the footer and the
+       post read one figure. A held (posted) flat line keeps the weight it was posted with. */
+    const flatKg = r3(flatSizes.reduce((t2, z) => t2 + n(sizes[z.key]?.kg ?? ""), 0));
+    const weight = flat && !held ? (flatKg > 0 ? String(flatKg) : "") : (t?.weight ?? "");
     return {
       key: f.id,
       fabric: f.fabric_name,
@@ -363,7 +392,10 @@ export function KnitFabricGrn({
       buyer: f.re_no ? (buyerOf.get(f.re_no) ?? null) : null,
       finDia: f.finished_dia,
       form: f.width_form ? WIDTH_FORM_LABELS[f.width_form] : null,
-      flat: f.fabric_structure === "flat_knit",
+      flat,
+      flatSizes,
+      sizes,
+      pieces: flatSizes.reduce((t2, z) => t2 + Math.trunc(n(sizes[z.key]?.pcs ?? "")), 0),
       programmed: f.programmed_kg,
       receivedBefore: before,
       // A held line is not re-typed, so the database's own check on the re-post speaks for it.
@@ -441,13 +473,22 @@ export function KnitFabricGrn({
    * nothing — the same reason Weight is not held on every line. The moment either box of a flat line
    * is typed, the other is held (Mandatory fields: `required` on the control), and Save waits on it.
    */
-  const flatAsksRolls = (r: Row) => r.flat && !r.held && n(r.weight) > 0;
-  const flatAsksWeight = (r: Row) => r.flat && !r.held && !!r.rolls.trim();
-  const flatShort = blocks.flatMap((b) => b.all).filter((r) => r.flat && !r.held && (n(r.weight) > 0 || !!r.rolls.trim()) && !(n(r.weight) > 0 && n(r.rolls) > 0));
+  /* FLAT KNIT IS PIECES AND KG, SIZE BY SIZE (client 2026-11-20, 0923 — reverses this morning's
+     "Rolls and Weight"). Requiredness is per SIZE ROW: a size that did not arrive (both blank) holds
+     nothing; the moment either of its boxes is typed, the other is held, and Save waits on it. */
+  const sizeAsksPcs = (r: Row, k: string) => !r.held && n(r.sizes[k]?.kg ?? "") > 0;
+  const sizeAsksKg = (r: Row, k: string) => !r.held && !!(r.sizes[k]?.pcs ?? "").trim();
+  const sizeShort = (r: Row, k: string) => {
+    const z = r.sizes[k];
+    const pcs = n(z?.pcs ?? "");
+    const kg = n(z?.kg ?? "");
+    return (pcs > 0 || kg > 0) && !(pcs > 0 && kg > 0 && Number.isInteger(pcs));
+  };
+  const flatShort = blocks.flatMap((b) => b.all).filter((r) => r.flat && !r.held && r.flatSizes.some((z) => sizeShort(r, z.key)));
 
   /** The one line beside Save — what it will do, or what a flat-knit line still needs. */
   const saveSummary = flatShort.length
-    ? `${flatShort.length} flat-knit line${flatShort.length === 1 ? "" : "s"} need${flatShort.length === 1 ? "s" : ""} both Rolls and Weight (kg)`
+    ? `${flatShort.length} flat-knit line${flatShort.length === 1 ? "" : "s"} need${flatShort.length === 1 ? "s" : ""} both Pcs and Weight (kg) on each size received`
     : typedRows.length
       ? [
           edit ? `Re-posts ${fmtNumber(totalNow)} kg` : `${fmtNumber(keptNow)} kg into stock`,
@@ -457,6 +498,21 @@ export function KnitFabricGrn({
           .filter(Boolean)
           .join(" · ")
       : "";
+
+  // ---- the action footer's figures (zone 1: into stock; zone 2: the close gate) ----------------
+  const stockRows = typedRows.filter((r) => r.qc === "passed");
+  const totalRolls = stockRows.reduce((t, r) => t + (rollsOf(r) ?? 0), 0);
+  /** Where the stock goes: one bin by its code, several as a count, none yet as a prompt. */
+  const binIds = [...new Set(stockRows.flatMap((r) => (r.bins.length > 1 ? r.bins.map((b) => b.bin_id) : r.binId ? [r.binId] : [])))];
+  const binLabel = !stockRows.length
+    ? ""
+    : binIds.length === 0
+      ? "Bin not chosen"
+      : binIds.length === 1
+        ? `→ ${bins.find((b) => b.id === binIds[0])?.code ?? "1 bin"}`
+        : `→ ${binIds.length} bins`;
+  const gateWords = (b: (typeof blocks)[number]) =>
+    `${blocks.length > 1 ? `${b.doc.code ?? "KO"}: ` : ""}${(b.pct ?? 0) < 0 ? "gain" : "loss"} ${fmtNumber(Math.abs(b.pct ?? 0))}% over ${fmtNumber(b.doc.close_rule.limit_pct)}%`;
 
   const canSave =
     canEdit &&
@@ -481,6 +537,19 @@ export function KnitFabricGrn({
       const reset = ("storeId" in patch || "weight" in patch || "rolls" in patch) && !("bins" in patch) ? { bins: [] } : {};
       return { ...m, [key]: { ...cur, ...reset, ...patch } };
     });
+  /** 0923 — one size row of a flat-knit line: pieces or kg typed. */
+  const setSize = (key: string, sizeKey: string, patch: Partial<{ pcs: string; kg: string }>) =>
+    setTyped((all) => {
+      const cur = all[key] ?? { rolls: "", weight: "", dia: null, storeId: null, binId: "", lot: "" };
+      const sizes = { ...(cur.sizes ?? {}) };
+      sizes[sizeKey] = { ...(sizes[sizeKey] ?? { pcs: "", kg: "" }), ...patch };
+      return { ...all, [key]: { ...cur, sizes } };
+    });
+  /** 0923 — a flat line's size rows as knitting_receipt_post takes them (only rows with both typed). */
+  const sizesOf = (r: Row) =>
+    r.flatSizes
+      .map((z) => ({ size_id: z.size_id, pieces: Math.trunc(n(r.sizes[z.key]?.pcs ?? "")), net_kg: n(r.sizes[z.key]?.kg ?? "") }))
+      .filter((z) => z.pieces > 0 && z.net_kg > 0);
 
   function rollsOf(r: Row) {
     return r.rolls.trim() ? Math.trunc(n(r.rolls)) : null;
@@ -513,8 +582,9 @@ export function KnitFabricGrn({
               : [
                   {
                     knit_fabric_id: r.key,
-                    rolls: r.rolls.trim() ? Math.trunc(n(r.rolls)) : null,
+                    rolls: r.flat ? null : r.rolls.trim() ? Math.trunc(n(r.rolls)) : null,
                     net_kg: n(r.weight),
+                    sizes: r.flat ? sizesOf(r) : [],
                     gross_kg: null,
                     received_dia: r.dia.trim() || null,
                     store_id: r.storeId,
@@ -547,8 +617,10 @@ export function KnitFabricGrn({
               const split = r.qc === "passed" && r.bins.length > 1;
               return {
                 knit_fabric_id: r.key,
-                rolls: rollsOf(r),
+                rolls: r.flat ? null : rollsOf(r),
                 net_kg: n(r.weight),
+                // 0923 — a flat knit's pieces and kg per size (Σ kg = net_kg, checked by the database).
+                sizes: r.flat ? sizesOf(r) : [],
                 gross_kg: null,
                 received_dia: r.dia.trim() || null,
                 store_id: r.qc === "failed" ? null : r.storeId || null,
@@ -724,6 +796,64 @@ export function KnitFabricGrn({
    * holding the same number. Weight is not held mandatory: a fabric that did not arrive today
    * stays blank, and Save asks for at least one line.
    */
+  /* FLAT KNIT — PIECES AND KG BY SIZE (client 2026-11-20, 0923). Opened inline under the order's
+     fabric table for every flat-knit line, no popup: Size · Planned · Pcs · Weight. Widths: hug 88 +
+     num 72 + num 72 + hug 88 = 320px (+72 grid chrome), well inside the pane. */
+  const flatSizeColumns = (r: Row): ChildGridColumn<FlatSize>[] => [
+    {
+      header: "Size",
+      width: FIELD_WIDTH_CSS.hug,
+      cell: (z) => <span className="block px-2 text-sm font-medium">{z.size_name}</span>,
+    },
+    {
+      header: "Planned",
+      width: FIELD_WIDTH_CSS.num,
+      align: "right",
+      cell: (z) => (
+        <span className="block px-2 text-right text-sm tabular-nums text-muted-foreground" title="Garment pieces planned for this size on the Fabric BOM">
+          {z.planned_pcs == null ? "—" : fmtNumber(z.planned_pcs)}
+        </span>
+      ),
+    },
+    {
+      header: "Pcs",
+      width: FIELD_WIDTH_CSS.num,
+      align: "right",
+      total: { kind: "sum", of: (z) => Math.trunc(n(r.sizes[z.key]?.pcs ?? "")) },
+      cell: (z) => (
+        <Input
+          type="number"
+          min="0"
+          step="1"
+          aria-label={`Pieces, ${r.fabric}, ${z.size_name}`}
+          value={r.sizes[z.key]?.pcs ?? ""}
+          onChange={(e) => setSize(r.key, z.key, { pcs: e.target.value })}
+          disabled={!!r.held}
+          // Held once this size's weight is typed — pieces AND kg, never one alone.
+          required={sizeAsksPcs(r, z.key)}
+        />
+      ),
+    },
+    {
+      header: "Weight (kg)",
+      width: FIELD_WIDTH_CSS.hug,
+      align: "right",
+      total: { kind: "sum", of: (z) => n(r.sizes[z.key]?.kg ?? "") },
+      cell: (z) => (
+        <Input
+          type="number"
+          min="0"
+          step="any"
+          aria-label={`Weight kg, ${r.fabric}, ${z.size_name}`}
+          value={r.sizes[z.key]?.kg ?? ""}
+          onChange={(e) => setSize(r.key, z.key, { kg: e.target.value })}
+          disabled={!!r.held}
+          required={sizeAsksKg(r, z.key)}
+        />
+      ),
+    },
+  ];
+
   const grnFabricColumns: ChildGridColumn<Row>[] = [
     {
       header: "Fabric",
@@ -781,41 +911,52 @@ export function KnitFabricGrn({
       width: FIELD_WIDTH_CSS.num,
       align: "right",
       total: { kind: "sum", of: (r) => n(r.rolls) },
-      cell: (r) => (
-        <Input
-          type="number"
-          min="0"
-          step="1"
-          aria-label={`Rolls, ${r.fabric}`}
-          value={r.rolls}
-          onChange={(e) => set(r.key, { rolls: e.target.value })}
-          disabled={!!r.held}
-          // FLAT KNIT: the roll count is mandatory once a weight is typed on the line.
-          required={flatAsksRolls(r)}
-        />
-      ),
+      cell: (r) =>
+        r.flat ? (
+          // 0923 — a flat knit is counted in PIECES, typed size by size under the table; here, its total.
+          <span className="block px-2 text-right text-sm tabular-nums" title="Flat knit — pieces are entered size by size below">
+            {r.pieces ? `${fmtNumber(r.pieces)} pcs` : "— pcs"}
+          </span>
+        ) : (
+          <Input
+            type="number"
+            min="0"
+            step="1"
+            aria-label={`Rolls, ${r.fabric}`}
+            value={r.rolls}
+            onChange={(e) => set(r.key, { rolls: e.target.value })}
+            disabled={!!r.held}
+          />
+        ),
     },
     {
       header: "Weight (kg)",
       width: FIELD_WIDTH_CSS.hug,
       align: "right",
       total: { kind: "sum", of: (r) => n(r.weight) },
-      cell: (r) => (
-        <Input
-          type="number"
-          min="0"
-          step="any"
-          aria-label={`Weight kg, ${r.fabric}`}
-          disabled={!!r.held}
-          value={r.weight}
-          onChange={(e) => set(r.key, { weight: e.target.value })}
-          // FLAT KNIT: the weight is mandatory once a roll count is typed on the line.
-          required={flatAsksWeight(r)}
-          // 0881: past programme + the allowed gain % is refused — held here, as the database will.
-          {...dupFieldProps(r.gainError)}
-          title={r.gainError ?? undefined}
-        />
-      ),
+      cell: (r) =>
+        r.flat && !r.held ? (
+          // 0923 — a flat line's weight is the sum of its size rows below; the gain cap still reads it.
+          <span
+            className={`block px-2 text-right text-sm tabular-nums ${r.gainError ? "text-danger" : ""}`}
+            title={r.gainError ?? "Flat knit — the total of the size rows below"}
+          >
+            {n(r.weight) > 0 ? fmtNumber(n(r.weight)) : "—"}
+          </span>
+        ) : (
+          <Input
+            type="number"
+            min="0"
+            step="any"
+            aria-label={`Weight kg, ${r.fabric}`}
+            disabled={!!r.held}
+            value={r.weight}
+            onChange={(e) => set(r.key, { weight: e.target.value })}
+            // 0881: past programme + the allowed gain % is refused — held here, as the database will.
+            {...dupFieldProps(r.gainError)}
+            title={r.gainError ?? undefined}
+          />
+        ),
     },
     {
       /* GAIN vs TO COME (client 2026-11-19): received MORE than programmed is a Gain, never a
@@ -1125,6 +1266,30 @@ export function KnitFabricGrn({
                       ) : (
                         <p className="text-sm text-muted-foreground">No fabric of this category on this order.</p>
                       )}
+                      {/* 0923 — every flat-knit line opens its size rows here, inline: Pcs + Weight per size. */}
+                      {b.rows
+                        .filter((r) => r.flat)
+                        .map((r) => (
+                          <div key={`${r.key}-sizes`} className="mt-2 space-y-1">
+                            <p className="text-xs font-semibold text-heading">
+                              {r.fabric} <span className="font-normal text-muted-foreground">— flat knit · pieces and weight by size</span>
+                              {r.held ? <span className="ml-1 font-normal text-muted-foreground">({r.held})</span> : null}
+                            </p>
+                            <ChildGrid<FlatSize>
+                              columns={flatSizeColumns(r)}
+                              rows={r.flatSizes}
+                              tableFrom="4xl"
+                              flatRows
+                              headerClassName={GRID_HEAD}
+                              totalsLabel="Total"
+                              hideAdd
+                              hideRemove
+                              keepOne={false}
+                              onAdd={() => false}
+                              onRemove={() => {}}
+                            />
+                          </div>
+                        ))}
                       {b.hiddenTyped ? (
                         <p role="status" className="text-xs text-warning">
                           {`${b.hiddenTyped} line${b.hiddenTyped === 1 ? "" : "s"} with a weight ${b.hiddenTyped === 1 ? "is" : "are"} hidden by the Category pill — ${b.hiddenTyped === 1 ? "it is" : "they are"} still saved. Clear Category to see ${b.hiddenTyped === 1 ? "it" : "them"}.`}
@@ -1139,49 +1304,90 @@ export function KnitFabricGrn({
           {/* Remarks — one line at the foot, as on the Knitting Order. They go on every receipt the GRN
               writes (knitting_receipts.notes, via the header). */}
           <DocRemarksLine maxWidthClass="max-w-none" value={notes} onChange={setNotes} />
-
-          {closing ? (
-            <FieldRow>
-              <Field label="Reason for the write-off" required={needReason} w="name">
-                <Input value={reason} onChange={(e) => setReason(e.target.value)} required={needReason} disabled={!needReason} placeholder={needReason ? "" : "Nothing left to write off"} />
-              </Field>
-            </FieldRow>
-          ) : null}
         </div>
         </fieldset>
 
+        {/*
+          THE ACTION FOOTER — ONE ROW (client 2026-11-20: "slim by default, inputs only when the
+          context asks"). Nothing renders for a state that is not true:
+            left   — what goes into stock (kg · rolls · bin); nothing when no kg is typed; a flat-knit
+                     line short of Rolls/Weight replaces it with the one warning.
+            centre — Close & Completion; a chip ONLY when the 0917 gate is breached (red lock for a
+                     non-Admin, amber for an Admin); the write-off reason box ONLY when closing leaves
+                     yarn at the knitter. That box used to be a full form row above the bar.
+            right  — Cancel · Save GRN.
+          Detail lives in titles, not text: the variance is already the red/green chip over the grid.
+        */}
         {canEdit ? (
           <div className={DOC_BOTTOM_BAR}>
-            {/* An edit never closes the order (0884) — Close stays on the order and on a new GRN. */}
-            {edit ? null : <Toggle checked={closing} onChange={setCloseAll} label="Close & Completion" disabled={!docs.length || anyPending || !!closeRefused} />}
-            {anyPending ? (
-              <span className="text-sm text-muted-foreground">Decide Pending QC first</span>
-            ) : !edit && closeRefused ? (
-              <span role="status" className="text-sm text-danger">{`${closeRefused.doc.code ?? "Knitting order"}: ${closeRefused.gate.message}`}</span>
-            ) : null}
-            {closing && closeOverride.length ? (
-              <span role="status" className="text-sm text-warning">
-                {closeOverride.map((b) => `${b.doc.code ?? "Knitting order"}: ${b.gate.message}`).join(" ")}
-              </span>
-            ) : null}
-            {closing ? (
-              <span className="text-sm text-muted-foreground">
-                {`Closes ${docs.length === 1 ? "the order" : `all ${docs.length} orders`} on Save${leftToWriteOff > 0.0005 ? ` — ${fmtNumber(leftToWriteOff)} kg written off` : ""}`}
-              </span>
-            ) : null}
-            {/* DIRECT SAVE (client 2026-11-20): no confirmation popup. What the dialog used to say is
-                this one line, read before Save — and the success toast repeats it after. */}
-            {saveSummary ? (
-              <span role="status" className={`text-sm ${flatShort.length ? "text-warning" : "text-muted-foreground"}`}>
-                {saveSummary}
-              </span>
-            ) : null}
+            <div role="status" className="flex min-w-0 items-center gap-2 text-sm">
+              {flatShort.length ? (
+                <span className="text-warning">{saveSummary}</span>
+              ) : typedRows.length ? (
+                <>
+                  <PackageCheck aria-hidden className="size-4 shrink-0 text-success" />
+                  <span className="font-semibold tabular-nums">{`${fmtNumber(edit ? totalNow : keptNow)} kg`}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {[
+                      `${totalRolls} roll${totalRolls === 1 ? "" : "s"}`,
+                      pendingCount ? `${pendingCount} to QC` : null,
+                      failedCount ? `${failedCount} failed` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                  {binLabel ? (
+                    <span className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">{binLabel}</span>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+
+            {/* An edit never closes the order (0884). */}
+            {edit ? null : (
+              <div className="flex min-w-0 items-center gap-2.5 md:mx-auto">
+                <Toggle checked={closing} onChange={setCloseAll} label="Close & Completion" disabled={!docs.length || anyPending || !!closeRefused} />
+                {anyPending ? (
+                  <span className="text-xs text-muted-foreground">Decide Pending QC first</span>
+                ) : closeRefused ? (
+                  <span role="status" title={closeRefused.gate.message ?? undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger/10 px-2 py-0.5 text-xs font-medium text-danger">
+                    <Lock aria-hidden className="size-3" />
+                    {gateWords(closeRefused)}
+                  </span>
+                ) : closeOverride.length ? (
+                  <span role="status" title={closeOverride.map((b) => b.gate.message).join(" ")} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning">
+                    <AlertTriangle aria-hidden className="size-3" />
+                    {closing ? `Admin override · ${closeOverride.map(gateWords).join(", ")}` : closeOverride.map(gateWords).join(", ")}
+                  </span>
+                ) : null}
+                {needReason ? (
+                  <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    {/* One-row footer: Field has no inline layout and its stacked label would double the bar.
+                        The Input below carries `required` itself, so it holds the cursor and gates Save. */}
+                    <span className="whitespace-nowrap">
+                      {`Write-off ${fmtNumber(leftToWriteOff)} kg — reason`}
+                      <span className="text-danger"> *</span>{/* required-star: exempt -- inline footer label; the Input carries required */}
+                    </span>
+                    <Input
+                      aria-label={`Reason for the write-off — ${fmtNumber(leftToWriteOff)} kg`}
+                      title={`Closes ${docs.length === 1 ? "the order" : `all ${docs.length} orders`} on Save — ${fmtNumber(leftToWriteOff)} kg written off`}
+                      className="w-56"
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      required
+                    />
+                  </label>
+                ) : null}
+              </div>
+            )}
+
+            {/* Save posts directly (no popup); Ctrl+S is the same Save. */}
             <div className="ml-auto flex items-center gap-2">
               <Button type="button" variant="outline" disabled={isPending} onClick={() => router.push("/process/knitting-receipts")}>
                 Cancel
               </Button>
-              <Button type="button" disabled={isPending || !canSave} onClick={save}>
-                Save
+              <Button type="button" disabled={isPending || !canSave} onClick={save} title="Save GRN (Ctrl+S)">
+                {isPending ? "Saving…" : "Save GRN"}
               </Button>
             </div>
           </div>

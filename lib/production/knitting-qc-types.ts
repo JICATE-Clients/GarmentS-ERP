@@ -52,7 +52,15 @@ export type KnitGrnFabricInput = {
   qc_action?: KnitQcAction | null;
   /** Required iff qc_status = "failed". */
   qc_reason?: string | null;
+  /** 0923 — FLAT KNIT: pieces received, size by size (Σ net_kg = the line's net_kg). A flat-knit line
+   *  is refused without pieces; a circular line sends neither. */
+  sizes?: KnitFabricSizeInput[];
+  /** 0923 — the line's piece count when it has no size rows. */
+  pieces?: number | null;
 };
+
+/** 0923 — one size row of a flat-knit receipt line. `size_id` null = a trim with no size. */
+export type KnitFabricSizeInput = { size_id: string | null; pieces: number; net_kg: number };
 
 export type KnitGrnOrderInput = {
   order_id: string;
