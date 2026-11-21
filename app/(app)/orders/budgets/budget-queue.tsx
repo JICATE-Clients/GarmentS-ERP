@@ -13,7 +13,7 @@ import { CardAction, CardDeleteAction, DUO } from "@/components/ui/card-action";
 import { PaginationBar } from "@/components/ui/pagination";
 import { usePagination } from "@/lib/use-pagination";
 import { GLOW_RULE } from "@/lib/ui/buyer-glow";
-import { sharedPrefix, sharedValue } from "@/lib/ui/shared-words";
+import { sharedValue } from "@/lib/ui/shared-words";
 import { cn } from "@/lib/utils";
 import { FigureCell, OrderQueueTable } from "@/components/orders/order-queue-table";
 import type { StatusTone } from "@/lib/ui/tone";
@@ -284,11 +284,10 @@ export function BudgetQueue({
   }, [ready, waiting]);
 
   const pg = usePagination(filtered);
-  /* EACH WORD ONCE, as on the costing cards: the RE series and the delivery
-     year every card on the page shares are left off the card. */
+  /* EACH WORD ONCE: the delivery year every card on the page shares is left off
+     the card (the RE No is printed whole — see the chip). */
   const shared = useMemo(
     () => ({
-      re: sharedPrefix(filtered.map((o) => o.re_no ?? o.order_code)),
       year: sharedValue(filtered.map((o) => o.delivery_date?.slice(0, 4))),
     }),
     [filtered],
@@ -309,8 +308,10 @@ export function BudgetQueue({
    */
   const card = (o: BudgetableOrder) => {
     const s = statusOf(o);
-    const reNo = o.re_no ?? o.order_code;
-    const code = reNo && shared.re && reNo.startsWith(shared.re) ? reNo.slice(shared.re.length) : reNo;
+    /* THE FULL REFERENCE IN THE CHIP (user 2026-11-21, screenshot 4290: "only showing a number … instead
+       show the actual RE No or IWO number"). The chip used to drop the RE series every card shared
+       ("HO/RE/26-27/") and print "0038", which named nothing on its own. */
+    const code = o.re_no ?? o.order_code;
     const budgetLine = o.in_budget?.code
       ? `${o.in_budget.code}${o.in_budget.in_revision && o.in_budget.status === "submitted" ? " · revision with the MD" : ""}`
       : null;
