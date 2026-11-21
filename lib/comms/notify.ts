@@ -59,10 +59,43 @@ export async function notifyForMessage(args: {
     conv.kind === "channel" ? `in #${conv.name ?? "channel"}` : conv.kind === "group" ? `in ${conv.name?.trim() || "a group"}` : "in a direct message";
 
   const mentioned = [...new Set(args.mentioned)].filter((u) => u !== senderId && active.has(u));
+
+  // ONE UNREAD MENTION PER CHAT AND SENDER (user 2026-11-21, artifact "Pulse –
+  // One message, one alert", option B; phone and laptop alike — the bell and
+  // the push both come from here). Someone still holding an UNREAD "X
+  // mentioned you" for this chat is not given a second row and is not buzzed
+  // again: that row is counted up ("mentioned you 3 times") and moved to the
+  // top. Reading it re-arms the next one — the rule direct messages follow
+  // below. An edit that adds a mention counts the same way.
+  let fresh = mentioned;
   if (mentioned.length > 0) {
+    const admin = createAdminClient();
+    const { data: openRows } = await admin
+      .from("notifications")
+      .select("id, user_id, title")
+      .eq("event_key", "comms.mention")
+      .eq("href", href)
+      .eq("actor_id", senderId)
+      .is("read_at", null)
+      .in("user_id", mentioned);
+    const open = new Map<string, { id: string; title: string }>();
+    for (const row of (openRows ?? []) as { id: string; user_id: string; title: string }[]) {
+      if (!open.has(row.user_id)) open.set(row.user_id, row);
+    }
+    await Promise.all(
+      [...open.values()].map((row) =>
+        admin
+          .from("notifications")
+          .update({ title: `${who} mentioned you ${mentionCount(row.title) + 1} times`, created_at: new Date().toISOString() })
+          .eq("id", row.id),
+      ),
+    );
+    fresh = mentioned.filter((u) => !open.has(u));
+  }
+  if (fresh.length > 0) {
     await notify(
       "comms.mention",
-      { userIds: mentioned },
+      { userIds: fresh },
       { title: `${who} mentioned you`, body: where, href, type: "info" },
       { dedupeKey: messageId, actorId: senderId, fallbackToAdmins: false },
     );
@@ -100,4 +133,10 @@ export async function notifyForMessage(args: {
     },
     { dedupeKey: messageId, actorId: senderId, fallbackToAdmins: false },
   );
+}
+
+/** "X mentioned you" → 1, "X mentioned you 3 times" → 3. */
+function mentionCount(title: string): number {
+  const m = / mentioned you (\d+) times$/.exec(title);
+  return m ? Number(m[1]) : 1;
 }
