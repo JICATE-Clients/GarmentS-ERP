@@ -16,14 +16,19 @@ export function MasterRulesScreen({ rules, canEdit }: { rules: AppRules; canEdit
   const { success, error: toastError } = useToast();
   const [isPending, start] = useTransition();
   const [gain, setGain] = useState(String(rules.max_fabric_gain_pct));
-  const dirty = gain.trim() !== String(rules.max_fabric_gain_pct);
+  // 0917 — the process loss / gain % a Knitting Order closes at without an Admin.
+  const [loss, setLoss] = useState(String(rules.max_allowed_loss_pct));
+  const dirty = gain.trim() !== String(rules.max_fabric_gain_pct) || loss.trim() !== String(rules.max_allowed_loss_pct);
   useUnsavedGuard(dirty || isPending);
   const v = Number(gain);
-  const valid = gain.trim() !== "" && Number.isFinite(v) && v >= 0 && v <= 100;
+  const gainValid = gain.trim() !== "" && Number.isFinite(v) && v >= 0 && v <= 100;
+  const l = Number(loss);
+  const lossValid = loss.trim() !== "" && Number.isFinite(l) && l >= 0 && l < 100;
+  const valid = gainValid && lossValid;
 
   function save() {
     start(async () => {
-      const res = await saveAppRules({ max_fabric_gain_pct: v });
+      const res = await saveAppRules({ max_fabric_gain_pct: v, max_allowed_loss_pct: l });
       if (!res.ok) return toastError(res.error);
       success("Master rules saved");
       router.refresh();
@@ -45,13 +50,23 @@ export function MasterRulesScreen({ rules, canEdit }: { rules: AppRules; canEdit
           label="Max Allowed Fabric Gain %"
           required
           w="range"
-          hint={valid ? `A 1,000 kg programme accepts up to ${Math.round(1000 * (1 + v / 100) * 1000) / 1000} kg` : "Between 0 and 100"}
+          hint={gainValid ? `A 1,000 kg programme accepts up to ${Math.round(1000 * (1 + v / 100) * 1000) / 1000} kg` : "Between 0 and 100"}
         >
           <Input type="number" min="0" max="100" step="any" value={gain} readOnly={!canEdit} required onChange={(e) => setGain(e.target.value)} />
         </Field>
+        <Field
+          label="Max Process Loss / Gain % to Close"
+          required
+          w="range"
+          hint={lossValid ? `Past ${l} % loss or gain, only an Admin can close the order` : "From 0 to below 100"}
+        >
+          <Input type="number" min="0" max="99.99" step="any" value={loss} readOnly={!canEdit} required onChange={(e) => setLoss(e.target.value)} />
+        </Field>
       </FieldRow>
       <p className="text-xs text-muted-foreground">
-        Fabric Receipt refuses a weight above the programme plus this %, on each fabric line (each finish dia).
+        Fabric Receipt refuses a weight above the programme plus the gain %, on each fabric line (each finish dia). A
+        Knitting Order closes directly while its process loss or gain (yarn sent less fabric and yarn returned) is within the
+        close %; an order&apos;s own Allowed Loss % can only make it tighter.
       </p>
       {canEdit ? (
         <div className="flex justify-end">

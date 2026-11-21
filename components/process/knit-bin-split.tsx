@@ -184,7 +184,7 @@ export function KnitBinSplitSheet({
     <Sheet
       open
       onClose={onClose}
-      title="Bins"
+      title="Split Bin"
       size="sm"
       alignToPane
       origin={origin}

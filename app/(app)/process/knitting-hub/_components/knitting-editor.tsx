@@ -11,6 +11,7 @@ import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { FilterPill, type FilterPillOption } from "@/components/ui/filter-pill";
 import { Field, FieldRow } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
+import { DocRefHeader } from "@/components/ui/doc-ref-header";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -1024,8 +1025,9 @@ export function KnittingEditor({
     { value: "part", label: "Part programmed", count: countOf("progress", "part") },
   ];
   // A ticked RE stays listed whatever the pills say — a filter never takes a line off the KO.
-  /* RE NO · BUYER · FABRIC CATEGORY (client 2026-11-19): the three things an operator tells two
-     REs apart by, on one line. An RE with no number is the General Work order, said in words.
+  /* RE NO · FABRIC CATEGORY (client 2026-11-19; the buyer dropped 2026-11-20 — the Buyer pill just
+     before this one already narrows it, so the name on every option was clutter). An RE with no
+     number is the General Work order, said in words.
      Typing searches the RE No ONLY (`searchOnly`), so "0029" never matches a buyer or a category and a
      General Work entry, having no number, never answers a typed RE number. */
   const catName = new Map(categories.map((c) => [c.id, c.name]));
@@ -1033,7 +1035,7 @@ export function KnittingEditor({
     .filter((o) => passes(o, null) || reIds.includes(o.id))
     .map((o) => {
       const cats = o.category_ids.map((id) => catName.get(id)).filter((x): x is string => !!x).sort();
-      const parts = [o.order_number ?? "General Work (No RE)", o.buyer_name, cats.join(", ")].filter((x): x is string => !!x);
+      const parts = [o.order_number ?? "General Work (No RE)", cats.join(", ")].filter((x): x is string => !!x);
       return { value: o.id, label: parts.join(" · "), searchOnly: o.order_number ?? "" };
     });
   const knitterOptions: ComboboxOption[] = knitters
@@ -1442,6 +1444,15 @@ export function KnittingEditor({
                   return (
                     <Fragment key={f.key}>
                     <section className="overflow-hidden rounded-lg border border-[var(--table-head-border)]" aria-label={`Fabric ${i + 1}`}>
+                      {/* REFERENCE LINE (client 2026-11-20): KO No · RE No in primary mono, the fabric's
+                          category as an outline badge — once picked, so a blank block stays a picker. */}
+                      {picked ? (
+                        <DocRefHeader
+                          className="border-b border-[var(--table-head-border)] px-3 py-1"
+                          refs={[doc?.code, reLabel(f.sales_order_id)]}
+                          badge={f.category_id ? catName.get(f.category_id) : null}
+                        />
+                      ) : null}
                       {/* TITLE LINE: number, the fabric (or its picker), its blend, what is left to do */}
                       <div className={`flex ${picked && !f.picking ? "flex-nowrap" : "flex-wrap"} items-center gap-x-3 gap-y-1 border-b border-[var(--table-head-border)] bg-[var(--table-head-bg)]/40 px-3 py-2`}>
                         <span className="text-sm font-bold">{i + 1}</span>

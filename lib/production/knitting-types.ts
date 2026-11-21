@@ -136,6 +136,13 @@ export type KnitFabric = {
   /** The fabric item's Category (0846 — the Fabric GRN filters by it). */
   category_id: string | null;
   category_name: string | null;
+  /** The fabric master's structure code (`circular` / `flat_knit` / `woven`, config_lookups
+      kind `fabric_structure`). A flat knit has no diameter: the Fabric GRN asks it Rolls and Weight only. */
+  fabric_structure?: string | null;
+  /** 0923 — FLAT KNIT ONLY: the sizes this trim is made in, from the RE's current Fabric BOM, with
+   *  the garment pieces planned per size (the receipt's size rows open from these). Empty when the
+   *  fabric is circular, or the BOM has no size rows for it. */
+  flat_sizes?: { size_id: string; size_name: string; planned_pcs: number }[];
   source_key: string | null;
   width_form: KnitWidthForm | null;
   knit_dia: string | null;
@@ -286,6 +293,13 @@ export type KnittingOrder = {
   close_pending: boolean;
   close_reason: string | null;
   close_remark: string | null;
+  /**
+   * 0917 — the CLOSE GATE's inputs (client 2026-11-20): `max_allowed_loss_pct` is the Admin rule
+   * (Master Rules), `limit_pct` the limit THIS order closes at (`knitCloseLimit`: the rule, or the
+   * order's tighter Allowed Loss %), `is_admin` whether the viewer may close past it
+   * (`system_admin:edit`). Feed `closeGate` (lib/production/knit-close-gate.ts).
+   */
+  close_rule: { max_allowed_loss_pct: number; limit_pct: number; is_admin: boolean };
   /** 0844 — why the order was cancelled. */
   cancel_reason: string | null;
   /** 0845 — GST % on the knitting charge; Net Rate is before GST. */

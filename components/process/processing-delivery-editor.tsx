@@ -2,27 +2,27 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { FileText, LayoutGrid, Plus, Store, User, X } from "lucide-react";
+import { FileText, Layers, LayoutGrid, Store, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { MultiSelect } from "@/components/ui/multi-select";
+import { Segmented } from "@/components/ui/segmented";
 import { Field, FieldRow } from "@/components/ui/field";
 import { FilterPill, type FilterPillOption } from "@/components/ui/filter-pill";
-import { StatusPill } from "@/components/ui/status-pill";
 import { Truncated } from "@/components/ui/truncated";
 import { useToast } from "@/components/ui/toast";
 import { DOC_BOTTOM_BAR, DOC_FRAME, DocRemarksLine } from "@/components/purchase/doc-surface";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
 import { diaLabel } from "@/lib/stores/dia";
-import { loadDyeingBudgetRate, loadProcessingCandidates, loadProcessingReIds, loadShadeMemory, saveProcessingDelivery } from "@/lib/process/processing-actions";
-import type { DyeShadeOption } from "@/lib/masters/dye-shade-types";
-import { ShadePicker } from "@/components/process/shade-picker";
+import { loadAllProcessingCandidates, loadBudgetHint, loadDyeingBudgetRate, loadShadeMemory, saveProcessingDelivery } from "@/lib/process/processing-actions";
 import { loadDyeingConfirmedRates, loadProcessBudgetRate, loadProcessConfirmedRates } from "@/lib/process/rate-confirmation-actions";
 import {
   confirmedProcessRateFor,
   confirmedShadeRateFor,
   netOf,
+  SHADE_GROUPS,
   type ProcessConfirmedRate,
   type ShadeConfirmedRate,
   type ShadeGroup,
@@ -38,23 +38,36 @@ import {
 import type { KnitOrderOption } from "@/lib/production/knitting-service";
 
 type Vendors = { all: { id: string; name: string }[]; byMode: { category: string[]; shade: string[]; process: string[] } };
+/** One process step of a line's route (0927). */
+type Step = { key: string; process_id: string; sub: string; loss: string };
 /** What the operator types on a candidate line. */
 type LineState = {
   dispatch: string;
+  /** Circular knit: rolls sent with the kg (0925). */
+  rolls: string;
+  /** EACH LINE ITS OWN STEPS (0927): this line's process steps in order; absent = the primary process
+   *  alone. Its step rates live in `steps`, keyed by the step's `key`. */
+  route?: Step[];
+  /** FLAT KNIT (0926): pieces + kg per size, keyed by size_id; `dispatch` is kept = Σ kg. */
+  sizes?: Record<string, { pcs: string; kg: string }>;
+  /** Flat knit whose BOM names no sizes: the pieces typed for the whole line. */
+  pieces?: string;
   colour: string;
-  /** The line's Shade No (0874) — its group fills `shade`, which prices the line. */
-  shade_id: string;
+  /** The line's Shade No — TYPED, not a master pick (user 2026-11-20: "Shade No … manual entry, not master"). */
+  shade_no: string;
   shade: ShadeGroup | "";
   rate: string;
   /** The rate came from the Rate Confirmation and was not typed over since. */
   rate_auto: boolean;
   gsm: string;
   dia: string;
-  /** The RE's approved budget rate; null = none, undefined = not read yet. */
-  budget?: number | null;
   /** The shade group was filled from the colour's last dyeing line — not picked here (yet). */
   shade_remembered?: boolean;
+  /** MULTIPLE PROCESS (0921, D1): a Basic Rate per chain step, keyed by the step's `key`. A step with
+   *  no entry — or an `auto` one — reads its own process's rate card; typing over it stores it here. */
+  steps?: Record<string, { rate: string; auto: boolean }>;
 };
+/** One row of a chain line's step-rate grid (Step · Basic · GST % · Net). */
 const n = (v: string) => {
   const x = Number(v);
   return v.trim() === "" || !Number.isFinite(x) ? null : x;
@@ -66,6 +79,7 @@ const THR = `${TH} !text-right`;
 const TD = "border border-border p-0 align-middle";
 const CELL = "block px-2 py-1.5 text-sm";
 const CELLR = `${CELL} text-right tabular-nums`;
+
 
 /**
  * PROCESS ▸ PROCESSING ▸ PROCESSING DELIVERY (DC) — spec "Dyeing & Processing Delivery Module"
@@ -90,13 +104,7 @@ export function ProcessingDeliveryEditor({
   today,
   nextDcNo = null,
   draft = null,
-  shades,
-  canAddShade = false,
 }: {
-  /** The Shade master (0874) — every dyeing line names a Shade No. */
-  shades: DyeShadeOption[];
-  /** May add a shade from the line ("+ Add Shade" — masters:create). */
-  canAddShade?: boolean;
   /** A saved draft reopened to change it (0869) — its values fill the editor; Save rewrites it in place. */
   draft?: ProcessingDraft | null;
   /** The DC No the next Job Work DC will take (0868) — shown in place of "(auto)". */
@@ -112,21 +120,6 @@ export function ProcessingDeliveryEditor({
   const [isPending, start] = useTransition();
   const [, startLoad] = useTransition();
 
-  const [processId, setProcessId] = useState(draft?.process_id ?? "");
-  /** Sub Process (0874) — optional (user D2); "" = the plain process. */
-  const [subId, setSubId] = useState(draft?.sub_category_id ?? "");
-  /* The sub-process as of NOW, for lookups that finish after an await (0915): a rate or budget
-     read started by changeProcess resolves inside the closure of the render before it, where
-     `subId` is still the old value. */
-  const subRef = useRef(draft?.sub_category_id ?? "");
-  /** The REs whose current Fabric BOM routes this process + sub-process; null = not read yet. */
-  const [reAllowed, setReAllowed] = useState<Set<string> | null>(null);
-  /** The Shade master as this screen holds it — a shade added from one line is offered on every line. */
-  const [shadeList, setShadeList] = useState<DyeShadeOption[]>(shades);
-  const [chainType, setChainType] = useState<"single" | "multiple">(draft?.chain_type ?? "single");
-  const [chain, setChain] = useState<{ key: string; process_id: string; sub: string; loss: string }[]>(
-    () => draft?.chain.map((c, i) => ({ key: `d${i}`, process_id: c.process_id, sub: c.sub_category_id ?? "", loss: c.loss_pct ? String(c.loss_pct) : "" })) ?? [],
-  );
   const [vendorId, setVendorId] = useState(draft?.vendor_id ?? "");
   const [reIds, setReIds] = useState<string[]>(draft?.re_ids ?? []);
   const [buyers, setBuyers] = useState<string[]>([]);
@@ -134,6 +127,19 @@ export function ProcessingDeliveryEditor({
   const [dcDate, setDcDate] = useState(draft?.dc_date ?? today);
   const [expected, setExpected] = useState(draft?.expected_return_date ?? "");
   const [vehicle, setVehicle] = useState("");
+  const [transporter, setTransporter] = useState("");
+  const [lrNo, setLrNo] = useState("");
+  const [driverPhone, setDriverPhone] = useState("");
+  /** PROCESS TYPE (user 2026-11-20, screenshot 4285: "single or multi … in the details, near Allowed Loss %"):
+   *  Single = each line takes ONE process; Multiple = each line may take several steps, in order. */
+  /** + MULTI-VENDOR (client spec "Mode 3", 2026-11-20): each vendor has its own DC — this one carries only the
+   *  steps THIS processor does (its confirmed rate card), the rest go on the next vendor's DC after the GRN. */
+  const [processMode, setProcessMode] = useState<"single" | "multiple" | "vendor">(draft?.chain_type ?? "single");
+  /** Group = ORDER group (user 2026-11-20): Garment Order · Sample · IWO. Only garment REs are routed today. */
+  const [group, setGroup] = useState<string[]>([]);
+  /** The problems line shows only after the first Save / Delivery Now (client 2026-11-20: "error fires
+   *  before the operator finishes"). Until then the buttons stay live, so the click is what reveals it. */
+  const [tried, setTried] = useState(false);
   const [gstPct, setGstPct] = useState(draft?.gst_rate_pct != null ? String(draft.gst_rate_pct) : "5");
   const [allowedLoss, setAllowedLoss] = useState(draft?.allowed_loss_pct != null ? String(draft.allowed_loss_pct) : "");
   const [notes, setNotes] = useState(draft?.notes ?? "");
@@ -148,60 +154,35 @@ export function ProcessingDeliveryEditor({
   /** Colour (capitals) → the shade group last saved for it on a dyeing line. */
   const [shadeMemory, setShadeMemory] = useState<Record<string, ShadeGroup>>({});
   const keySeq = useRef(0);
+  /** BUDGET PER STEP (plan "one rule each"): approved rate, else the Draft / Rejected one (0928), keyed
+   *  RE | fabric | process | sub | colour-for-dyeing. A line's budget is the SUM over its steps. */
+  const [budgetCache, setBudgetCache] = useState<Record<string, { approved: number | null; hint: { rate: number; status: string; code: string | null } | null; failed?: boolean }>>({});
+  const budgetAsked = useRef(new Set<string>());
 
-  const proc = processes.find((p) => p.id === processId) ?? null;
-  const subName = proc?.sub_categories.find((x) => x.id === subId)?.name ?? null;
-  /** "DYEING [WITH BIOWASH]" — the way the Fabric BOM prints a route step. */
-  const procLabel = proc ? (subName ? `${proc.name} [${subName}]` : proc.name) : "";
-  const dyeing = proc?.kind === "dyeing";
   const stageName = useMemo(() => new Map(stages.map((s) => [s.id, s.label])), [stages]);
   const typedAny = Object.values(lines).some((l) => (n(l.dispatch) ?? 0) > 0);
   useUnsavedGuard((draft ? touched : typedAny) || isPending);
 
-  // ---------- rates: the processor's confirmed card for this kind of process ----------
-  function loadRates(vendor: string, p: ProcessingProcess | null, list: ProcessingCandidate[] = candidates) {
-    if (!vendor || !p) {
+  // ---------- rates: the processor's confirmed cards, both kinds (a line may dye AND compact) ----------
+  function loadRates(vendor: string) {
+    if (!vendor) {
       setShadeRates([]);
       setProcRates([]);
       return;
     }
     startLoad(async () => {
-      if (p.kind === "dyeing") {
-        const r = await loadDyeingConfirmedRates(vendor);
-        setShadeRates(r);
-        setProcRates([]);
-        refillRates(r, [], p, list);
-      } else {
-        const r = await loadProcessConfirmedRates(vendor);
-        setProcRates(r);
-        setShadeRates([]);
-        refillRates([], r, p, list);
-      }
-    });
-  }
-  /* 0915: the delivery's sub-process picks the card line — "[WITH BIOWASH]" never takes the plain rate.
-     `sub` is the state on render; the async refill passes `subRef.current`. */
-  const confirmedFor = (c: ProcessingCandidate, l: LineState | undefined, sr = shadeRates, pr = procRates, p = proc, sub: string = subId) =>
-    p?.kind === "dyeing"
-      ? confirmedShadeRateFor(sr, (l?.shade || null) as ShadeGroup | null, c.re_id, sub || null)
-      : confirmedProcessRateFor(pr, p?.id ?? null, c.re_id, sub || null);
-  /** Every line whose rate is still the card's (or blank) takes the card's rate. */
-  function refillRates(sr: ShadeConfirmedRate[], pr: ProcessConfirmedRate[], p: ProcessingProcess, list: ProcessingCandidate[]) {
-    setLines((ls) => {
-      const next = { ...ls };
-      for (const c of list) {
-        const l = next[c.key];
-        if (!l || (!l.rate_auto && (n(l.rate) ?? 0) > 0)) continue;
-        const r = confirmedFor(c, l, sr, pr, p, subRef.current);
-        next[c.key] = r ? { ...l, rate: String(r.basic_rate), rate_auto: true } : l.rate_auto ? { ...l, rate: "", rate_auto: false } : l;
-      }
-      return next;
+      const [sr, pr] = await Promise.all([loadDyeingConfirmedRates(vendor), loadProcessConfirmedRates(vendor)]);
+      setShadeRates(sr);
+      setProcRates(pr);
     });
   }
 
-  // ---------- candidates: what the picked REs need processed, and the stock they may draw ----------
-  function loadCandidates(nextRes: string[], p: ProcessingProcess | null, seed: ProcessingDraft["lines"] | null = null, sub: string = subId) {
-    if (!p || !nextRes.length) {
+  // ---------- candidates: every fabric the picked REs' Fabric BOMs route, with its route ----------
+  /* PROCESS IS A COLUMN OF THE LINES (user 2026-11-20, screenshot 4284). There is no header process to
+     narrow by: every fabric of the RE that its BOM sends through any process is a line, and the line's
+     Process cell starts from that fabric's BOM route. */
+  function loadCandidates(nextRes: string[], seed: ProcessingDraft["lines"] | null = null) {
+    if (!nextRes.length) {
       setCandidates([]);
       setStock([]);
       setLines({});
@@ -209,10 +190,7 @@ export function ProcessingDeliveryEditor({
       return;
     }
     startLoad(async () => {
-      const [res, memory] = await Promise.all([
-        loadProcessingCandidates(nextRes, p.id, draft?.id ?? null, sub || null),
-        p.kind === "dyeing" ? loadShadeMemory() : Promise.resolve({} as Record<string, ShadeGroup>),
-      ]);
+      const [res, memory] = await Promise.all([loadAllProcessingCandidates(nextRes, draft?.id ?? null), loadShadeMemory()]);
       if (!res.ok) return toastError(res.error);
       setShadeMemory(memory);
       setCandidates(res.candidates);
@@ -229,20 +207,31 @@ export function ProcessingDeliveryEditor({
           if (i < 0) return;
           used.add(i);
           const l = seed[i];
+          // Its steps: the saved step rows (0927), else the delivery's one process at the saved rate.
+          const steps = l.step_rates?.length
+            ? [...l.step_rates].sort((a, b) => a.sno - b.sno)
+            : draft
+              ? [{ sno: 1, process_id: draft.process_id, sub_category_id: draft.sub_category_id, basic_rate: l.rate, rate_auto: false, loss_pct: 0 }]
+              : [];
           fromDraft.set(c.key, {
             dispatch: l.dispatch_kg ? String(l.dispatch_kg) : "",
+            rolls: l.rolls != null ? String(l.rolls) : "",
+            pieces: l.pieces != null && !l.sizes?.length ? String(l.pieces) : "",
+            sizes: l.sizes?.length ? Object.fromEntries(l.sizes.map((z) => [z.size_id, { pcs: String(z.pieces), kg: String(z.net_kg) }])) : undefined,
             colour: l.color_name ?? c.colour ?? "",
-            shade_id: l.shade_id ?? "",
+            shade_no: l.shade_no ?? "",
             shade: (l.shade_group ?? "") as ShadeGroup | "",
-            rate: l.rate ? String(l.rate) : "",
+            rate: "",
             rate_auto: false,
             gsm: l.target_gsm != null ? String(l.target_gsm) : "",
             dia: l.target_dia ?? c.dia ?? "",
+            route: steps.length ? steps.map((x) => ({ key: `r${x.sno}`, process_id: x.process_id, sub: x.sub_category_id ?? "", loss: x.loss_pct ? String(x.loss_pct) : "" })) : undefined,
+            steps: steps.length ? Object.fromEntries(steps.map((x) => [`r${x.sno}`, { rate: String(x.basic_rate), auto: x.rate_auto }])) : undefined,
           });
         };
         res.candidates.forEach(take);
         const lost = seed.length - used.size;
-        if (lost > 0) res.notes.push(`${lost} saved line${lost === 1 ? " is" : "s are"} no longer in the RE's Fabric BOM for this process — saving drops ${lost === 1 ? "it" : "them"}.`);
+        if (lost > 0) res.notes.push(`${lost} saved line${lost === 1 ? " is" : "s are"} no longer in the RE's Fabric BOM — saving drops ${lost === 1 ? "it" : "them"}.`);
       }
       setLoadNotes(res.notes);
       setLines((prev) => {
@@ -257,8 +246,9 @@ export function ProcessingDeliveryEditor({
           const remembered = c.colour ? memory[c.colour.trim().toUpperCase()] : undefined;
           next[c.key] = prev[c.key] ?? {
             dispatch: "",
+            rolls: "",
             colour: c.colour ?? "",
-            shade_id: "",
+            shade_no: "",
             shade: remembered ?? "",
             shade_remembered: !!remembered,
             rate: "",
@@ -269,70 +259,22 @@ export function ProcessingDeliveryEditor({
         }
         return next;
       });
-      // Budgets, line by line.
-      for (const c of res.candidates) readBudget(c, c.colour ?? "", p, sub);
-      // The fresh list, not the closure's (it still holds the previous REs' lines).
-      if (vendorId) loadRates(vendorId, p, res.candidates);
     });
-  }
-  function readBudget(c: ProcessingCandidate, colour: string, p: ProcessingProcess, sub: string = subRef.current) {
-    startLoad(async () => {
-      const b =
-        p.kind === "dyeing"
-          ? await loadDyeingBudgetRate(c.re_id, colour, c.item_id, sub || null)
-          : await loadProcessBudgetRate(c.re_id, p.id, c.item_id, sub || null);
-      setLines((ls) => (ls[c.key] ? { ...ls, [c.key]: { ...ls[c.key], budget: b } } : ls));
-    });
-  }
-
-  /** RE No narrows to the REs whose current Fabric BOM routes this process + sub-process (0874). */
-  function loadReAllowed(pid: string, sub: string) {
-    if (!pid) return setReAllowed(null);
-    startLoad(async () => {
-      const res = await loadProcessingReIds(pid, sub || null);
-      if (!res.ok) return toastError(res.error);
-      setReAllowed(new Set(res.ids));
-    });
-  }
-  /** `sub` arrives with the process when the operator picks "DYEING [WITH BIOWASH]" from the one list. */
-  function changeProcess(id: string, sub = "") {
-    const p = processes.find((x) => x.id === id) ?? null;
-    setProcessId(id);
-    setSubId(sub);
-    subRef.current = sub;
-    setChain((ch) =>
-      chainType === "multiple" && ch.length === 0 && id
-        ? [{ key: `c${keySeq.current++}`, process_id: id, sub, loss: "" }]
-        : // Step 1 of a chain is the primary process — it carries the same sub-process.
-          ch.map((x, i) => (i === 0 && x.process_id === id ? { ...x, sub } : x)),
-    );
-    loadReAllowed(id, sub);
-    loadCandidates(reIds, p, null, sub);
   }
   function changeVendor(id: string) {
     setVendorId(id);
-    loadRates(id, proc);
+    loadRates(id);
   }
   function pickOrders(next: string[]) {
     setReIds(next);
-    loadCandidates(next, proc);
+    loadCandidates(next);
   }
   function setLine(key: string, patch: Partial<LineState>) {
     setLines((ls) => ({ ...ls, [key]: { ...ls[key], ...patch } }));
   }
-  /** A Shade No fills its group from the Shade master, and through it the confirmed rate (0874, D1). */
-  function pickShadeNo(c: ProcessingCandidate, x: DyeShadeOption | null) {
-    setLine(c.key, { shade_id: x?.id ?? "" });
-    if (x) {
-      pickShade(c, x.shade_group);
-      setLine(c.key, { shade_remembered: false });
-    }
-  }
+  /** A Shade Group reprices the line's DYEING step from the shade card — `stepCard` reads it. */
   function pickShade(c: ProcessingCandidate, shade: ShadeGroup | "") {
-    const l = lines[c.key];
-    const r = confirmedShadeRateFor(shadeRates, (shade || null) as ShadeGroup | null, c.re_id, subRef.current || null);
-    const typedOver = !l.rate_auto && (n(l.rate) ?? 0) > 0;
-    setLine(c.key, typedOver ? { shade } : r ? { shade, rate: String(r.basic_rate), rate_auto: true } : { shade, rate: l.rate_auto ? "" : l.rate, rate_auto: false });
+    setLine(c.key, { shade });
   }
 
   // A REOPENED DRAFT loads its REs' lines and the processor's rates once, on open.
@@ -340,9 +282,14 @@ export function ProcessingDeliveryEditor({
   useEffect(() => {
     if (!draft || opened.current) return;
     opened.current = true;
-    const p = processes.find((x) => x.id === draft.process_id) ?? null;
-    loadReAllowed(draft.process_id, draft.sub_category_id ?? "");
-    loadCandidates(draft.re_ids, p, draft.lines, draft.sub_category_id ?? "");
+    loadCandidates(draft.re_ids, draft.lines);
+    const vendor = draft.vendor_id;
+    if (vendor)
+      startLoad(async () => {
+        const [sr, pr] = await Promise.all([loadDyeingConfirmedRates(vendor), loadProcessConfirmedRates(vendor)]);
+        setShadeRates(sr);
+        setProcRates(pr);
+      });
     // loadCandidates is redefined each render; the draft is read once, on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -354,39 +301,86 @@ export function ProcessingDeliveryEditor({
     label,
     count: orders.filter((o) => (o.buyer_id ?? "__none__") === value).length,
   }));
-  // ROUTED REs ONLY (0874): with a process picked, an RE is offered only when its current Fabric BOM
-  // routes fabric through that process + sub-process. One already picked that falls out stays, said.
-  const routed = (o: KnitOrderOption) => !reAllowed || reAllowed.has(o.id);
+  // An RE is offered when it has an approved Fabric BOM — nothing to route without one.
+  const routed = (o: KnitOrderOption) => o.has_bom;
+  /* THE PROCESSOR NARROWS THE ORDERS (user 2026-11-20, U3): an RE is offered when the processor holds an
+     in-force confirmed rate — a card line for the RE itself, or a general one (no RE = every order) — on
+     ANY of its cards. A processor with no card at all narrows nothing (said in a note): the rate is then
+     typed, and refusing every RE would read as "nothing to send". Picking the processor never clears Buyer. */
+  const vendorReScope: { all: boolean; ids: Set<string> } | null = (() => {
+    if (!vendorId) return null;
+    const cards = [...shadeRates.map((r) => r.sales_order_id), ...procRates.map((r) => r.sales_order_id)];
+    if (!cards.length) return null;
+    if (cards.some((r) => !r)) return { all: true, ids: new Set() };
+    return { all: false, ids: new Set(cards as string[]) };
+  })();
+  const vendorHasNoCard = !!vendorId && vendorReScope === null;
+  const ratedBy = (o: KnitOrderOption) => !vendorReScope || vendorReScope.all || vendorReScope.ids.has(o.id);
+  /* GROUP = ORDER GROUP (U2). Only Garment Order REs are routed for processing today; Sample and IWO are
+     listed greyed with the reason, never as an empty pick that reads as "nothing to send". */
+  const inGroup = () => !group.length || group.includes("garment");
+  const groupOptions: FilterPillOption[] = [
+    { value: "garment", label: "Garment Order", count: orders.length },
+    { value: "sample", label: "Sample", sublabel: "Not routed for processing yet", count: 0 },
+    { value: "iwo", label: "IWO", sublabel: "Not routed for processing yet", count: 0 },
+  ];
   const orderOptions: FilterPillOption[] = orders
-    .filter((o) => (passes(o) && routed(o)) || reIds.includes(o.id))
+    .filter((o) => (inGroup() && passes(o) && routed(o) && ratedBy(o)) || reIds.includes(o.id))
     .map((o) => ({
       value: o.id,
       label: o.order_number ?? "(no RE No)",
-      sublabel: routed(o) ? (o.buyer_name ?? undefined) : `Not routed through ${procLabel || "this process"}`,
+      // The RE No alone (2026-11-20): the Buyer pill beside it already says whose it is.
+      sublabel: !routed(o) ? "No approved Fabric BOM" : !ratedBy(o) ? "No rate from this processor" : undefined,
     }));
 
+  const gst = n(gstPct) ?? 0;
+  /* ---------- EACH LINE ITS PROCESS(ES) (0927 + user 2026-11-20: Process is a column of the lines) ----------
+     A line's route is what its Process cell holds: picked steps, else its Fabric BOM route narrowed to the
+     steps this processor has a confirmed rate for, else the BOM's first step. Every step reads ITS OWN
+     card — a dyeing step the shade card at the line's Shade Group, any other its process card — exact on
+     the sub-process (0915); typed over = amber; the line's Basic is the sum of its steps. */
+  const vendorPrices = (pid: string, sub: string | null) =>
+    processes.find((p) => p.id === pid)?.kind === "dyeing"
+      ? shadeRates.some((r) => (r.sub_category_id ?? null) === sub)
+      : procRates.some((r) => r.process_id === pid && (r.sub_category_id ?? null) === sub);
+  /** Does the picked processor hold ANY confirmed card? Without one, Multi-vendor cannot narrow anything. */
+  const vendorHasCards = shadeRates.length + procRates.length > 0;
+  const routeOf = (c: ProcessingCandidate | undefined, l: LineState | undefined): Step[] => {
+    if (l?.route) return l.route.filter((s) => s.process_id).slice(0, processMode === "single" ? 1 : undefined);
+    const bom = (c?.bom_route ?? []).map((x, i) => ({ key: `b${i}`, process_id: x.process_id, sub: x.sub_category_id ?? "", loss: "" }));
+    const priced = bom.filter((x) => vendorPrices(x.process_id, x.sub || null));
+    if (processMode === "single") return (priced.length ? priced : bom).slice(0, 1);
+    // MULTI-VENDOR: only this processor's steps — none of them on this fabric = nothing for this DC.
+    if (processMode === "vendor") return vendorHasCards ? priced : [];
+    return priced.length ? priced : bom.slice(0, 1);
+  };
   // ---------- the figures each line answers ----------
-  const availOf = (c: ProcessingCandidate) => r3(stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id).reduce((t, b) => t + b.qty, 0));
-  /** Stock is per RE · fabric; two colours of one fabric share it, so the shortfall is cumulative in line order. */
-  const shortOf = useMemo(() => {
+  /* STOCK AT THE LINE'S STAGE (client spec Mode 3, 2026-11-20: "processed stock … available for DC-02"). A
+     line counts only the RE's stock at a stage its FIRST step takes as input (plus unstaged stock) — so after
+     GRN-01 brings dyed fabric back, a Compacting line sees the dyed kg and a Dyeing line does not. */
+  const lineStock = (c: ProcessingCandidate) => {
+    const first = routeOf(c, lines[c.key])[0];
+    const takes = new Set(first ? (processes.find((p) => p.id === first.process_id)?.input_stage_ids ?? []) : []);
+    return stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id && (!takes.size || b.stage_id == null || takes.has(b.stage_id)));
+  };
+  const availOf = (c: ProcessingCandidate) => r3(lineStock(c).reduce((t, b) => t + b.qty, 0));
+  /** Stock is per RE · fabric · stage; two colours of one fabric share it, so the shortfall is cumulative in line order. */
+  const shortOf = (() => {
     const out = new Map<string, number>();
     const used = new Map<string, number>();
     for (const c of candidates) {
       const want = n(lines[c.key]?.dispatch ?? "") ?? 0;
       if (want <= 0) continue;
-      const k = `${c.re_id}#${c.item_id}`;
-      const have = r3(stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id).reduce((t, b) => t + b.qty, 0)) - (used.get(k) ?? 0);
+      const k = `${c.re_id}#${c.item_id}#${routeOf(c, lines[c.key])[0]?.process_id ?? ""}`;
+      const have = availOf(c) - (used.get(k) ?? 0);
       used.set(k, (used.get(k) ?? 0) + want);
       if (want > have + 0.0005) out.set(c.key, r3(want - Math.max(0, have)));
     }
     return out;
-  }, [candidates, lines, stock]);
-  const availableNote = proc
-    ? `Stock at ${proc.input_stage_ids.map((id) => stageName.get(id) ?? "?").join(" / ") || "any stage"} (and unstaged stock) for ${proc.name}. ` +
-      (proc.output_stage_id ? `It comes back ${stageName.get(proc.output_stage_id) ?? ""}.` : "It comes back at the stage it was sent.")
-    : undefined;
+  })();
+  const availableNote = "Stock at a stage the line's first process takes (and unstaged stock).";
   const stagesOf = (c: ProcessingCandidate) => {
-    const mine = stock.filter((b) => b.re_id === c.re_id && b.item_id === c.item_id);
+    const mine = lineStock(c);
     const set = new Set(mine.map((b) => (b.stage_id ? (stageName.get(b.stage_id) ?? "?") : "Unstaged")));
     // 0890: the kg by fabric dia, when the stock is dia-tracked — "Fin 74 · Knit 30: 120".
     const byDia = new Map<string, number>();
@@ -396,35 +390,211 @@ export function ProcessingDeliveryEditor({
     }
     return [[...set].join(" · "), ...[...byDia].map(([d, kg]) => `${d}: ${fmtNumber(kg)}`)].filter(Boolean).join("\n");
   };
-  const gst = n(gstPct) ?? 0;
+  const isDye = (pid: string) => processes.find((p) => p.id === pid)?.kind === "dyeing";
+  const lineDyes = (c: ProcessingCandidate, l: LineState | undefined) => routeOf(c, l).some((s) => isDye(s.process_id));
+  /** "DYEING [WITH BIOWASH]" — a step as the Fabric BOM prints it. */
+  const stepName = (pid: string, sub: string) => {
+    const p = processes.find((x) => x.id === pid);
+    const sn = p?.sub_categories.find((x) => x.id === sub)?.name;
+    return p ? (sn ? `${p.name} [${sn}]` : p.name) : "?";
+  };
+  /** Available, said with its stage — and where the rest of the RE's fabric is, when it is elsewhere (fix 5). */
+  const availText = (c: ProcessingCandidate) => {
+    const first = routeOf(c, lines[c.key])[0];
+    const p = first ? processes.find((x) => x.id === first.process_id) : undefined;
+    const at = p?.input_stage_ids.map((id) => stageName.get(id) ?? "?").join(" / ") || "any stage";
+    const mine = new Set(lineStock(c));
+    const others = new Map<string, number>();
+    for (const b of stock) {
+      if (b.re_id !== c.re_id || b.item_id !== c.item_id || mine.has(b)) continue;
+      const k = b.stage_id ? (stageName.get(b.stage_id) ?? "?") : "Unstaged";
+      others.set(k, r3((others.get(k) ?? 0) + b.qty));
+    }
+    return [`${fmtNumber(availOf(c))} at ${at}`, ...[...others].map(([k, q]) => `${fmtNumber(q)} at ${k}`)].join(" · ");
+  };
+  const budgetKey = (c: ProcessingCandidate, s: Step, l: LineState | undefined) =>
+    `${c.re_id}|${c.item_id}|${s.process_id}|${s.sub}|${isDye(s.process_id) ? (l?.colour ?? "").trim().toUpperCase() : ""}`;
+  /** A line's budget = Σ its steps' budget rates; all approved → approved; else, if every step has at least a
+   *  draft, the draft sum (still to the MD); else none. */
+  const budgetOf = (c: ProcessingCandidate, l: LineState | undefined) => {
+    const steps = routeOf(c, l);
+    const facts = steps.map((s) => budgetCache[budgetKey(c, s, l)]);
+    if (!steps.length) return { state: "none" as const, approved: null, hint: null };
+    if (facts.some((f) => !f)) return { state: "loading" as const, approved: null, hint: null };
+    const fs = facts as NonNullable<(typeof facts)[number]>[];
+    if (fs.some((f) => f.failed)) return { state: "failed" as const, approved: null, hint: null };
+    if (fs.every((f) => f.approved != null)) return { state: "ok" as const, approved: r3(fs.reduce((t, f) => t + (f.approved ?? 0), 0)), hint: null };
+    if (fs.every((f) => f.approved != null || f.hint)) {
+      return {
+        state: "hint" as const,
+        approved: null,
+        hint: { rate: r3(fs.reduce((t, f) => t + (f.approved ?? f.hint?.rate ?? 0), 0)), status: fs.some((f) => f.hint?.status === "rejected") ? "rejected" : "draft", code: fs.find((f) => f.hint)?.hint?.code ?? null },
+      };
+    }
+    return { state: "none" as const, approved: null, hint: null };
+  };
+  /* The budget facts not read yet — one key per RE · fabric · step (· colour), joined so the effect below
+     re-runs only when the SET of needed keys changes (a step picked, a colour typed, an RE added). */
+  const budgetNeed = [...new Set(candidates.flatMap((c) => routeOf(c, lines[c.key]).map((s) => budgetKey(c, s, lines[c.key]))))].filter((k) => !(k in budgetCache)).join("\n");
+  useEffect(() => {
+    const keys = budgetNeed ? budgetNeed.split("\n").filter((k) => !budgetAsked.current.has(k)) : [];
+    if (!keys.length) return;
+    for (const k of keys) budgetAsked.current.add(k);
+    /* EACH STEP ANSWERS ON ITS OWN (user 2026-11-20: "budget …" never cleared). The reads used to run as one
+       Promise.all inside a transition: one failed server call dropped every answer, and the keys were never
+       asked again — so the line waited forever. Now each key settles by itself; a failure is recorded (the
+       cell says "budget ?") and logged, and the key is released so the next change asks again. */
+    for (const k of keys) {
+      const [re, item, pid, sub, colour] = k.split("|");
+      const p = processes.find((x) => x.id === pid);
+      void (async () => {
+        try {
+          const approved = p?.kind === "dyeing" ? await loadDyeingBudgetRate(re, colour, item, sub || null) : await loadProcessBudgetRate(re, pid, item, sub || null);
+          const hint = approved == null ? await loadBudgetHint(re, pid, item, sub || null, colour || null) : null;
+          setBudgetCache((prev) => ({ ...prev, [k]: { approved, hint } }));
+        } catch (err) {
+          console.warn("[processing-delivery] budget read failed", k, err);
+          budgetAsked.current.delete(k);
+          setBudgetCache((prev) => ({ ...prev, [k]: { approved: null, hint: null, failed: true } }));
+        }
+      })();
+    }
+    // `processes` is a prop that does not change; the effect is keyed on the needed keys alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [budgetNeed]);
+  const stepCard = (c: ProcessingCandidate, l: LineState | undefined, s: Step) =>
+    processes.find((p) => p.id === s.process_id)?.kind === "dyeing"
+      ? confirmedShadeRateFor(shadeRates, (l?.shade || null) as ShadeGroup | null, c.re_id, s.sub || null)
+      : confirmedProcessRateFor(procRates, s.process_id, c.re_id, s.sub || null);
+  /* A step's Basic Rate is the processor's confirmed card for that step (a dyeing step: the line's Shade
+     Group card) until typed on the step's row; typed over = amber. */
+  const stepRatesOf = (c: ProcessingCandidate, l: LineState | undefined) =>
+    routeOf(c, l).map((s, i) => {
+      const card = stepCard(c, l, s)?.basic_rate ?? null;
+      const own = l?.steps?.[s.key];
+      const typed = !!own && !own.auto;
+      // An auto step with no card keeps what the draft saved, rather than reading blank.
+      const rate = typed ? own.rate : card != null ? String(card) : (own?.rate ?? "");
+      return { key: s.key, sno: i + 1, process_id: s.process_id, sub: s.sub, loss: s.loss, card, typed, rate };
+    });
+  /** The line's Basic ₹/kg: the sum of its steps (one step = that step's rate). */
+  const rateOf = (c: ProcessingCandidate, l: LineState | undefined) => r3(stepRatesOf(c, l).reduce((t, s) => t + (n(s.rate) ?? 0), 0));
+  function setStepRate(lineKey: string, stepKey: string, v: string) {
+    setLines((ls) => {
+      const l = ls[lineKey];
+      if (!l) return ls;
+      const steps = { ...(l.steps ?? {}) };
+      // Clearing the box hands the step back to its card.
+      if (v.trim() === "") delete steps[stepKey];
+      else steps[stepKey] = { rate: v, auto: false };
+      return { ...ls, [lineKey]: { ...l, steps } };
+    });
+  }
+  /* FLAT KNIT (redesign phase 3, 0926): a collar or cuff goes out in pieces AND kg, size by size, on rows
+     open beneath its line — no popup. Typing a size's kg keeps the line's Dispatch kg = Σ sizes. */
+  function setSize(c: ProcessingCandidate, sizeId: string, patch: Partial<{ pcs: string; kg: string }>) {
+    setLines((ls) => {
+      const l = ls[c.key];
+      if (!l) return ls;
+      const sizes = { ...(l.sizes ?? {}) };
+      sizes[sizeId] = { ...(sizes[sizeId] ?? { pcs: "", kg: "" }), ...patch };
+      const kg = r3(Object.values(sizes).reduce((t, z) => t + (n(z.kg) ?? 0), 0));
+      return { ...ls, [c.key]: { ...l, sizes, dispatch: kg > 0 ? String(kg) : "" } };
+    });
+  }
+  function flatPayload(c: ProcessingCandidate, l: LineState) {
+    const sizes = (c.flat_sizes ?? [])
+      .map((z) => ({ size_id: z.size_id, pieces: Math.round(n(l.sizes?.[z.size_id]?.pcs ?? "") ?? 0), net_kg: r3(n(l.sizes?.[z.size_id]?.kg ?? "") ?? 0) }))
+      .filter((z) => z.pieces > 0 || z.net_kg > 0);
+    const pieces = sizes.length ? sizes.reduce((t, z) => t + z.pieces, 0) : Math.round(n(l.pieces ?? "") ?? 0);
+    return { sizes, pieces: pieces > 0 ? pieces : null };
+  }
+  /** The Process Steps dropdown: every process, and each sub-process as its own entry ("DYEING [WITH BIOWASH]"). */
+  const allStepOptions = processes
+    .filter((p) => !p.inactive || Object.values(lines).some((l) => l.route?.some((c) => c.process_id === p.id)))
+    .flatMap((p) => [{ id: `${p.id}|`, label: p.name }, ...p.sub_categories.map((x) => ({ id: `${p.id}|${x.id}`, label: `${p.name} [${x.name}]` }))]);
+  const stepOptions =
+    processMode === "vendor" && vendorHasCards
+      ? allStepOptions.filter((o) => {
+          const [pid, sid = ""] = o.id.split("|");
+          return vendorPrices(pid, sid || null);
+        })
+      : allStepOptions;
+  /** A line's Process Steps cell: picked in order = its steps in order; a step kept keeps its loss % and rate. */
+  function pickSteps(lineKey: string, next: string[]) {
+    const l = lines[lineKey];
+    if (!l) return;
+    const c = candidates.find((x) => x.key === lineKey);
+    const prev = routeOf(c, l);
+    const route = next.map((v) => {
+      const [pid, sid = ""] = v.split("|");
+      return prev.find((x) => x.process_id === pid && x.sub === sid) ?? { key: `s${keySeq.current++}`, process_id: pid, sub: sid, loss: "" };
+    });
+    setLine(lineKey, { route });
+  }
+  function changeMode(m: "single" | "multiple" | "vendor") {
+    setProcessMode(m);
+    if (m === "single") setLines((ls) => Object.fromEntries(Object.entries(ls).map(([k, l]) => [k, l.route ? { ...l, route: l.route.slice(0, 1) } : l])));
+    // Multi-vendor starts every line again from the processor's own steps.
+    if (m === "vendor") setLines((ls) => Object.fromEntries(Object.entries(ls).map(([k, l]) => [k, { ...l, route: undefined }])));
+  }
+  /** A step's Loss % on THIS line. */
+  function setStepLoss(lineKey: string, stepKey: string, v: string) {
+    setLines((ls) => {
+      const l = ls[lineKey];
+      if (!l) return ls;
+      const c = candidates.find((x) => x.key === lineKey);
+      return { ...ls, [lineKey]: { ...l, route: routeOf(c, l).map((x) => (x.key === stepKey ? { ...x, loss: v } : x)) } };
+    });
+  }
   const live = candidates.filter((c) => (n(lines[c.key]?.dispatch ?? "") ?? 0) > 0);
+  /* THE DELIVERY'S PROCESS IS DERIVED (no header field): the first line's first step; a Multiple Process
+     delivery as soon as a line has two steps or two lines take different routes. The server re-derives it. */
+  const routeKey = (c: ProcessingCandidate) => routeOf(c, lines[c.key]).map((s) => `${s.process_id}|${s.sub}`).join(">");
+  const primary = live.length ? (routeOf(live[0], lines[live[0].key])[0] ?? null) : null;
+  const isChain = live.some((c) => routeOf(c, lines[c.key]).length > 1) || new Set(live.map(routeKey)).size > 1;
+  const anyDye = candidates.some((c) => lineDyes(c, lines[c.key]));
   const problems: string[] = [];
-  if (!processId) problems.push("Pick the process");
   if (!vendorId) problems.push("Pick the processor");
   if (!reIds.length) problems.push("Pick the RE No");
-  if (!live.length && reIds.length && processId) problems.push("Enter a Dispatch Weight");
+  if (!live.length && reIds.length) problems.push("Enter a Dispatch Weight");
+  if (live.some((c) => !routeOf(c, lines[c.key]).length)) problems.push("Pick the process on every line you send");
   if (shortOf.size) problems.push(`Stock On Hold on ${shortOf.size} line${shortOf.size === 1 ? "" : "s"}`);
-  if (dyeing && live.some((c) => !lines[c.key].colour.trim() || !lines[c.key].shade_id || !lines[c.key].shade)) problems.push("A dyeing line needs its Target Colour and Shade No");
-  if (chainType === "multiple" && chain.filter((c) => c.process_id).length < 2) problems.push("A chain needs at least two steps");
+  if (live.some((c) => lineDyes(c, lines[c.key]) && (!lines[c.key].colour.trim() || !lines[c.key].shade_no.trim() || !lines[c.key].shade)))
+    problems.push("A dyeing line needs its Target Colour, Shade No and Shade Group");
+  if (live.some((c) => c.is_flat_knit && !(flatPayload(c, lines[c.key]).pieces ?? 0))) problems.push("A flat-knit line needs its pieces");
   const overBudget = live.filter((c) => {
-    const l = lines[c.key];
-    return l.budget != null && netOf(n(l.rate) ?? 0, gst) > l.budget + 1e-5;
+    const b = budgetOf(c, lines[c.key]);
+    return b.approved != null && netOf(rateOf(c, lines[c.key]), gst) > b.approved + 1e-5;
   });
-  const chainLoss = compoundedLoss(chain.map((c) => n(c.loss) ?? 0));
+  /* NO BUDGET IS ALSO THE MD'S (client 2026-11-20, "Budget Net Rate & unbudgeted item rate"): a line
+     whose RE carries no approved budget rate for this process still gets its Net Rate from the typed
+     Basic + GST, and `process_rate_lines` (0863) already counts `budget_rate is null` as over budget —
+     so Delivery Now sends it to the MD. Said on screen BEFORE the click, not only by the redirect. */
+  const noBudget = live.filter((c) => {
+    const b = budgetOf(c, lines[c.key]);
+    return b.state === "hint" || b.state === "none" || b.state === "failed";
+  });
+  /** The highest compounded loss any line's route allows — the Allowed Loss % hint. */
+  const chainLoss = Math.max(0, ...live.map((c) => compoundedLoss(routeOf(c, lines[c.key]).map((s) => n(s.loss) ?? 0))));
 
   function payload() {
     return {
       draft_id: draft?.id ?? null,
       vendor_id: vendorId,
-      process_id: processId,
-      sub_category_id: subId || null,
-      chain_type: chainType,
-      chain: chain.filter((c) => c.process_id).map((c) => ({ process_id: c.process_id, sub_category_id: c.sub || null, loss_pct: n(c.loss) ?? 0 })),
+      process_id: primary?.process_id ?? "",
+      sub_category_id: primary?.sub || null,
+      chain_type: (isChain ? "multiple" : "single") as "single" | "multiple",
+      // 0927: the server derives the order's chain from the lines' own steps.
+      chain: [],
       dc_date: dcDate || today,
       expected_return_date: expected || null,
       vehicle_no: vehicle.trim() || null,
+      transporter: transporter.trim() || null,
+      lr_no: lrNo.trim() || null,
+      driver_phone: driverPhone.trim() || null,
       gst_rate_pct: gst,
-      allowed_loss_pct: n(allowedLoss),
+      allowed_loss_pct: processMode === "single" ? n(allowedLoss) : chainLoss > 0 ? r3(chainLoss) : null,
       notes: notes.trim() || null,
       lines: live.map((c) => {
         const l = lines[c.key];
@@ -434,17 +604,23 @@ export function ProcessingDeliveryEditor({
           description: `${c.fabric_name}${l.colour.trim() ? ` — ${l.colour.trim()}` : ""}`,
           program_kg: c.program_kg || null,
           dispatch_kg: n(l.dispatch) ?? 0,
-          rate: n(l.rate) ?? 0,
+          rate: rateOf(c, l),
+          // Always the line's steps — the server keeps them on a Multiple Process delivery and reads the
+          // line's one process from them on a single one.
+          step_rates: stepRatesOf(c, l).map((s) => ({ sno: s.sno, process_id: s.process_id, sub_category_id: s.sub || null, basic_rate: n(s.rate) ?? 0, rate_auto: !s.typed && s.card != null, loss_pct: n(s.loss) ?? 0 })),
           color_name: l.colour.trim() || null,
           shade_group: (l.shade || null) as ShadeGroup | null,
-          shade_id: l.shade_id || null,
+          shade_no: l.shade_no.trim().toUpperCase() || null,
           target_gsm: n(l.gsm),
           target_dia: l.dia.trim() || null,
+          rolls: c.is_flat_knit ? null : l.rolls.trim() ? Math.max(0, Math.round(n(l.rolls) ?? 0)) : null,
+          ...(c.is_flat_knit ? flatPayload(c, l) : {}),
         };
       }),
     };
   }
   function submit(deliverNow: boolean) {
+    setTried(true);
     if (problems.length) return;
     start(async () => {
       const res = await saveProcessingDelivery(payload(), deliverNow);
@@ -457,8 +633,9 @@ export function ProcessingDeliveryEditor({
     });
   }
 
+  // Approved processors of either kind — a line may dye or finish.
   const vendorList = (() => {
-    const ids = new Set(proc ? (proc.kind === "dyeing" ? vendors.byMode.shade : vendors.byMode.process) : []);
+    const ids = new Set([...vendors.byMode.shade, ...vendors.byMode.process]);
     return ids.size ? vendors.all.filter((v) => ids.has(v.id)) : vendors.all;
   })();
   const byRe = reIds.map((re) => ({ re, label: orders.find((o) => o.id === re)?.order_number ?? "RE", rows: candidates.filter((c) => c.re_id === re) }));
@@ -476,145 +653,41 @@ export function ProcessingDeliveryEditor({
           <Field label="DC Date" required w="code" htmlFor="pd-date">
             <Input id="pd-date" type="date" required value={dcDate} onChange={(e) => setDcDate(e.target.value)} />
           </Field>
-          <Field label="Process" required w="term" htmlFor="pd-process">
-            {/* A saved delivery keeps its process — the server refuses a change (0869). */}
-            {/* SUB-PROCESSES ARE IN THIS ONE LIST (user 2026-11-20, screenshot 4272: "dyeing with bio wash
-                added as sub process, it's not listing anywhere"). The master's DYEING ▸ WITH BIOWASH used to
-                appear only in a second "Sub Process" box drawn AFTER DYEING was picked, so an operator
-                scanning the Process list never found it. Each sub-process is now its own entry,
-                "DYEING [WITH BIOWASH]" — the Fabric BOM's own spelling — carrying `process|sub` and set by one pick; plain "DYEING" is
-                still the process with no sub-process (0874's D2). It still narrows the RE No list and the
-                lines to the BOM route steps naming it. */}
-            <Select
-              id="pd-process"
-              required
-              disabled={!!draft}
-              value={subId ? `${processId}|${subId}` : processId}
-              onChange={(e) => {
-                const [pid, sid = ""] = e.target.value.split("|");
-                changeProcess(pid, sid);
-              }}
-            >
-              <option value=""></option>
-              {processes
-                .filter((p) => !p.inactive || p.id === processId)
-                .flatMap((p) => [
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>,
-                  ...p.sub_categories.map((x) => (
-                    <option key={`${p.id}|${x.id}`} value={`${p.id}|${x.id}`}>
-                      {`${p.name} [${x.name}]`}
-                    </option>
-                  )),
-                ])}
-            </Select>
-          </Field>
-          <Field label="Process Chain" w="term" htmlFor="pd-chain">
-            <Select
-              id="pd-chain"
-              value={chainType}
-              onChange={(e) => {
-                const v = e.target.value as "single" | "multiple";
-                setChainType(v);
-                if (v === "multiple" && !chain.length) {
-                  setChain([
-                    { key: `c${keySeq.current++}`, process_id: processId, sub: subId, loss: "" },
-                    { key: `c${keySeq.current++}`, process_id: "", sub: "", loss: "" },
-                  ]);
-                }
-              }}
-            >
-              <option value="single">Single Process</option>
-              <option value="multiple">Multiple Process</option>
-            </Select>
-          </Field>
           <Field label="GST %" w="num" htmlFor="pd-gst">
             <Input id="pd-gst" type="number" min="0" max="28" step="any" value={gstPct} onChange={(e) => setGstPct(e.target.value)} />
           </Field>
           <Field label="Expected Return" w="code" htmlFor="pd-exp">
             <Input id="pd-exp" type="date" min={dcDate} value={expected} onChange={(e) => setExpected(e.target.value)} />
           </Field>
-          <Field label="Vehicle No" w="range" htmlFor="pd-veh">
-            <Input id="pd-veh" value={vehicle} onChange={(e) => setVehicle(e.target.value)} />
+          {/* LOSS % — ONE PLACE (plan): typed here on Single; on Multiple / Multi-vendor each step carries its own
+              on its row, and this shows their compounded figure, read-only (fix 7: "Allowed Loss %" wrapped). */}
+          <Field label="Loss %" w="hug" htmlFor="pd-loss">
+            {processMode === "single" ? (
+              <Input id="pd-loss" type="number" min="0" max="99" step="any" value={allowedLoss} onChange={(e) => setAllowedLoss(e.target.value)} />
+            ) : (
+              <Input id="pd-loss" readOnly value={chainLoss > 0 ? fmtNumber(chainLoss) : ""} title="The steps' losses, compounded — set each step's Loss % on its row" />
+            )}
           </Field>
-          <Field label="Allowed Loss %" w="hug" htmlFor="pd-loss" hint={chainType === "multiple" && chainLoss > 0 && !allowedLoss.trim() ? `Chain: ${fmtNumber(chainLoss)}%` : undefined}>
-            <Input id="pd-loss" type="number" min="0" max="99" step="any" value={allowedLoss} onChange={(e) => setAllowedLoss(e.target.value)} />
+          <Field label="Process Type" w="name">
+            <Segmented
+              name="pd-mode"
+              value={processMode}
+              onChange={changeMode}
+              options={[
+                { value: "single", label: "Single" },
+                { value: "multiple", label: "Multiple" },
+                { value: "vendor", label: "Multi-vendor" },
+              ]}
+            />
           </Field>
         </FieldRow>
 
-        {/* MULTIPLE PROCESS (spec §4.2) — the steps in order; the loss compounds. */}
-        {chainType === "multiple" ? (
-          <div className="rounded-lg border border-border bg-muted/30 p-3">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Process steps — one DC, received once after the last step</p>
-            <div className="flex flex-wrap items-end gap-2">
-              {chain.map((c, i) => (
-                <Fragment key={c.key}>
-                  {i > 0 ? <span className="pb-2 text-muted-foreground">→</span> : null}
-                  <div className="flex items-end gap-1">
-                    <Field label={`Step ${i + 1}`} w="party">
-                      <Select aria-label={`Step ${i + 1}`} value={c.process_id} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, process_id: e.target.value, sub: "" } : x)))}>
-                        <option value=""></option>
-                        {processes
-                          .filter((p) => !p.inactive || p.id === c.process_id)
-                          .map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                      </Select>
-                    </Field>
-                    {(() => {
-                      const sp = processes.find((p) => p.id === c.process_id);
-                      return sp && sp.sub_categories.length ? (
-                        <Field label="Sub Process" w="code">
-                          <Select aria-label={`Step ${i + 1} sub process`} value={c.sub} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, sub: e.target.value } : x)))}>
-                            <option value="">—</option>
-                            {sp.sub_categories.map((x) => (
-                              <option key={x.id} value={x.id}>
-                                {x.name}
-                              </option>
-                            ))}
-                          </Select>
-                        </Field>
-                      ) : null;
-                    })()}
-                    <Field label="Loss %" w="num">
-                      <Input type="number" min="0" max="99" step="any" aria-label={`Step ${i + 1} loss %`} value={c.loss} onChange={(e) => setChain((ch) => ch.map((x) => (x.key === c.key ? { ...x, loss: e.target.value } : x)))} />
-                    </Field>
-                    {chain.length > 2 ? (
-                      <button type="button" aria-label={`Remove step ${i + 1}`} data-row-remove className="mb-2 rounded p-1 text-muted-foreground hover:text-danger" onClick={() => setChain((ch) => ch.filter((x) => x.key !== c.key))}>
-                        <X className="h-4 w-4" aria-hidden />
-                      </button>
-                    ) : null}
-                  </div>
-                </Fragment>
-              ))}
-              <Button type="button" variant="outline" data-row-add onClick={() => setChain((ch) => [...ch, { key: `c${keySeq.current++}`, process_id: "", sub: "", loss: "" }])}>
-                <Plus className="h-4 w-4" aria-hidden /> Add step
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {/* THE PILL ROW — Order Type → Buyer → RE No (several) · Processor. */}
+        {/* THE PILL ROW — Group → Order Type → Buyer → Processor → Order No (client 2026-11-20): each narrows
+            the next, left to right. The Processor sits BEFORE the orders because it narrows them (U3). */}
         <div className="flex flex-wrap items-center gap-x-1 gap-y-2 rounded-xl border border-[#dde4eb] bg-[#fafbfc] px-3 py-2.5">
+          <FilterPill id="pd-group" label="Group" family="order" icon={Layers} multiple options={groupOptions} value={group} onChange={setGroup} />
           <FilterPill id="pd-kind" label="Order Type" family="order" icon={LayoutGrid} multiple options={[{ value: "re", label: "RE", count: orders.length }]} value={kind} onChange={setKind} />
           <FilterPill id="pd-buyer" label="Buyer" family="order" icon={User} wide multiple options={buyerOptions} value={buyers} emptyText="No open order" onChange={setBuyers} />
-          <FilterPill
-            id="pd-re"
-            label="Orders"
-            family="order"
-            icon={FileText}
-            required
-            wide
-            multiple
-            placeholder="Choose the RE No"
-            options={orderOptions}
-            value={reIds}
-            emptyText="No open order is left by the pills before it"
-            onChange={pickOrders}
-          />
           <span aria-hidden className="mx-0.5 hidden h-5 w-px shrink-0 bg-[#dde4eb] sm:block" />
           <FilterPill
             id="pd-vendor"
@@ -629,92 +702,176 @@ export function ProcessingDeliveryEditor({
             emptyText="No approved vendor"
             onChange={changeVendor}
           />
+          <FilterPill
+            id="pd-re"
+            label="Order No"
+            family="order"
+            icon={FileText}
+            required
+            wide
+            multiple
+            placeholder="Choose the RE No"
+            options={orderOptions}
+            value={reIds}
+            emptyText={vendorReScope && !vendorReScope.all ? "This processor has no confirmed rate for any open RE" : "No open order is left by the pills before it"}
+            onChange={pickOrders}
+          />
         </div>
+        {vendorHasNoCard ? (
+          <p className="text-xs text-muted-foreground">
+            {vendorList.find((v) => v.id === vendorId)?.name ?? "This processor"} has no confirmed rate — every RE is listed and the rates are typed.
+          </p>
+        ) : null}
         {loadNotes.map((t, i) => (
           <p key={i} className="text-xs text-warning">
             {t}
           </p>
         ))}
 
-        {/* ONE BLOCK PER RE — its fabrics the Fabric BOM routes through this process. */}
+        {/* ONE BLOCK PER RE — every fabric its Fabric BOM routes through a process; each line picks its own. */}
         {byRe.map(({ re, label, rows }) => (
           <section key={re} className="rounded-lg border border-border">
             <div className="flex items-center gap-3 border-b border-border bg-muted/30 px-3 py-2">
               <span className="font-mono text-sm font-semibold text-primary">{label}</span>
-              <span className="text-xs text-muted-foreground">{rows.length ? `${rows.length} line${rows.length === 1 ? "" : "s"} to ${procLabel.toLowerCase() || "process"}` : proc ? `The Fabric BOM routes no fabric of this RE through ${procLabel}` : "Pick the process"}</span>
+              <span className="text-xs text-muted-foreground">
+                {rows.length
+                  ? processMode === "vendor" && vendorHasCards
+                    ? `${rows.filter((c) => routeOf(c, lines[c.key]).length).length} of ${rows.length} fabric lines are this processor's`
+                    : `${rows.length} fabric line${rows.length === 1 ? "" : "s"} — pick each line's process`
+                  : "Its Fabric BOM routes no fabric through a process"}
+              </span>
             </div>
             {rows.length ? (
               <div className="overflow-x-auto" data-grid-style="sheet" data-grid-cells="flat">
-                {/* FIT, NOT FOLD, NO SCROLL (user 2026-11-17, screenshots 4245 / 4246: "like knitting, without
-                    scrolling"). The Knitting Order's rule: a fixed table whose columns take SHARES of the pane,
-                    so the row always fits it — rem widths scrolled, since this app's root font is above 16px.
-                    Category rides under the fabric; Net and Budget share a cell; Status says On Hold with
-                    its shortfall beneath. Shares sum to 100 % with and without the two dyeing columns (dyeing:
-                    14 + 11 + 10 + 9 + 7 × 4 + 8 + 6 + 8 + 8; Shade No added 0874). */}
                 <table className="w-full table-fixed border-collapse">
                   <colgroup>
-                    <col style={{ width: dyeing ? "14%" : "24%" }} />
-                    {dyeing ? <col style={{ width: "11%" }} /> : null}
-                    {dyeing ? <col style={{ width: "10%" }} /> : null}
-                    {dyeing ? <col style={{ width: "9%" }} /> : null}
-                    <col style={{ width: dyeing ? "7%" : "9%" }} />
-                    <col style={{ width: dyeing ? "7%" : "9%" }} />
-                    <col style={{ width: dyeing ? "7%" : "9%" }} />
-                    <col style={{ width: dyeing ? "7%" : "9%" }} />
-                    <col style={{ width: dyeing ? "8%" : "10%" }} />
-                    <col style={{ width: dyeing ? "6%" : "8%" }} />
-                    <col style={{ width: dyeing ? "8%" : "10%" }} />
-                    <col style={{ width: dyeing ? "8%" : "12%" }} />
+                    {/* GROUPED HEADER, ONE VALUE PER CELL (user 2026-11-20, chose from two mock-ups after screenshot 4289):
+                        Excel-style — "Colour · Shade" heads Colour | Shade No | Group, "Target" heads GSM | Dia. Every value
+                        sits on one line in its own column and lines up down the table; the short sub-headings never break.
+                        With dyeing 16+14+8+7+8+9+7+5+7+8+5+6 = 100; without 23+18+11+9+7+8+10+7+7 = 100. */}
+                    <col style={{ width: anyDye ? "16%" : "23%" }} />
+                    <col style={{ width: anyDye ? "14%" : "18%" }} />
+                    {anyDye ? <col style={{ width: "8%" }} /> : null}
+                    {anyDye ? <col style={{ width: "7%" }} /> : null}
+                    {anyDye ? <col style={{ width: "8%" }} /> : null}
+                    <col style={{ width: anyDye ? "9%" : "11%" }} />
+                    <col style={{ width: anyDye ? "7%" : "9%" }} />
+                    <col style={{ width: anyDye ? "5%" : "7%" }} />
+                    <col style={{ width: anyDye ? "7%" : "8%" }} />
+                    <col style={{ width: anyDye ? "8%" : "10%" }} />
+                    <col style={{ width: anyDye ? "5%" : "7%" }} />
+                    <col style={{ width: anyDye ? "6%" : "7%" }} />
                   </colgroup>
                   <thead>
                     <tr>
-                      <th className={TH}>Fabric · Category</th>
-                      {dyeing ? <th className={TH}>Target Colour</th> : null}
-                      {dyeing ? <th className={TH}>Shade No</th> : null}
-                      <th className={THR}>Program kg</th>
-                      {/* PROCESS ONLY SHOW, SAID ON HOVER (user 2026-11-17: the sentence above the grid could hide)
-                          — which stages "Available" counts, and what the process gives back. */}
-                      <th className={THR} title={availableNote}>
-                        Available kg
+                      <th className={TH} rowSpan={2}>Fabric · Category</th>
+                      <th className={TH} rowSpan={2}>Process</th>
+                      {anyDye ? (
+                        <th className={`${TH} !text-center`} colSpan={3}>
+                          Colour · Shade
+                        </th>
+                      ) : null}
+                      {/* PROCESS ONLY SHOW, SAID ON HOVER — which stages "Available" counts. */}
+                      <th className={THR} rowSpan={2} title={availableNote}>
+                        Program / Available
                       </th>
-                      <th className={THR}>Dispatch kg</th>
-                      <th className={THR}>Basic ₹/kg</th>
-                      <th className={THR}>Net · Budget</th>
+                      <th className={THR} rowSpan={2}>Dispatch kg</th>
+                      <th className={THR} rowSpan={2}>Rolls / Pcs</th>
+                      <th className={THR} rowSpan={2}>Basic ₹/kg</th>
+                      <th className={THR} rowSpan={2}>Net · Budget</th>
+                      <th className={`${TH} !text-center`} colSpan={2}>
+                        Target
+                      </th>
+                    </tr>
+                    <tr>
+                      {anyDye ? <th className={TH}>Colour</th> : null}
+                      {anyDye ? <th className={TH}>Shade No</th> : null}
+                      {anyDye ? <th className={TH}>Group</th> : null}
                       <th className={THR}>GSM</th>
-                      <th className={TH}>Dia / Width</th>
-                      <th className={TH}>Status</th>
+                      <th className={TH}>Dia</th>
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map((c) => {
                       const l = lines[c.key];
                       if (!l) return null;
-                      const conf = confirmedFor(c, l);
-                      const overridden = !!conf && l.rate.trim() !== "" && Math.abs((n(l.rate) ?? 0) - conf.basic_rate) > 1e-6;
-                      const net = netOf(n(l.rate) ?? 0, gst);
-                      const over = l.budget != null && net > l.budget + 1e-5;
+                      const rate = rateOf(c, l);
+                      const net = netOf(rate, gst);
+                      const bud = budgetOf(c, l);
+                      const over = bud.approved != null && net > bud.approved + 1e-5;
                       const want = n(l.dispatch) ?? 0;
                       const short = shortOf.get(c.key);
+                      const flatRows = c.is_flat_knit ? (c.flat_sizes ?? []) : [];
+                      const flatPcs = flatRows.reduce((t, z) => t + Math.round(n(l.sizes?.[z.size_id]?.pcs ?? "") ?? 0), 0);
+                      const steps = stepRatesOf(c, l);
+                      const dyes = lineDyes(c, l);
+                      const stepTyped = steps.some((s) => s.typed && s.card != null && Math.abs((n(s.rate) ?? 0) - s.card) > 1e-6);
+                      const locked = processMode === "vendor" && vendorHasCards;
+                      const lead = anyDye ? 6 : 3; // the cells left of Dispatch kg — what a sub-row's label spans
                       return (
-                        <tr key={c.key} data-grid-row>
+                        <Fragment key={c.key}>
+                        <tr data-grid-row>
                           <td className={TD}>
-                            {/* FABRIC · CATEGORY IS THE ONE CELL THAT CUTS (user 2026-11-17: "this field only we can
-                                give as …, a single row") — one line each, the whole name on hover (Truncated).
-                                Every other cell and heading wraps in full (screenshot 4247). */}
+                            {/* FABRIC · CATEGORY — two lines, the whole name on hover (Truncated). */}
                             <Truncated className="block px-2 pt-1.5 text-sm font-medium" text={c.fabric_name} />
                             <Truncated
                               className="block px-2 pb-1.5 text-xs text-muted-foreground"
                               text={[c.category_name, c.placed_kg > 0 ? `${fmtNumber(c.placed_kg)} kg on other deliveries` : null].filter(Boolean).join(" · ") || "—"}
                             />
                           </td>
-                          {dyeing ? (
+                          {/* PROCESS, PER LINE. Single: one dropdown. Multiple: the steps in order, the trigger only
+                              COUNTS them (their names are the rows beneath — shown once). Multi-vendor: LOCKED to the
+                              processor's own steps (its rate card); a fabric with none of them is not on this DC. */}
+                          <td className={TD}>
+                            {locked ? (
+                              <span className={`${CELL} ${steps.length ? "" : "text-muted-foreground"}`} title="Multi-vendor: this processor's own steps, from its rate card">
+                                {steps.length === 0 ? "Not this processor's step" : steps.length === 1 ? stepName(steps[0].process_id, steps[0].sub) : `${steps.length} steps`}
+                                <span className="block text-xs text-muted-foreground">{steps.length ? "this processor's · locked" : "goes on the next vendor's DC"}</span>
+                              </span>
+                            ) : processMode === "single" ? (
+                              <Select
+                                compact
+                                aria-label={`${c.fabric_name} process`}
+                                required={want > 0}
+                                value={steps[0] ? `${steps[0].process_id}|${steps[0].sub}` : ""}
+                                onChange={(e) => pickSteps(c.key, e.target.value ? [e.target.value] : [])}
+                              >
+                                <option value=""></option>
+                                {stepOptions.map((o) => (
+                                  <option key={o.id} value={o.id}>
+                                    {o.label}
+                                  </option>
+                                ))}
+                              </Select>
+                            ) : (
+                              <MultiSelect
+                                label={`${c.fabric_name} process`}
+                                compact
+                                hideChips
+                                summaryNoun="steps"
+                                required={want > 0}
+                                options={stepOptions}
+                                values={steps.map((s) => `${s.process_id}|${s.sub}`)}
+                                onChange={(next) => pickSteps(c.key, next)}
+                                placeholder="Pick the steps in order"
+                              />
+                            )}
+                          </td>
+                          {/* COLOUR · SHADE — THREE CELLS UNDER ONE HEADING. A line with no dyeing step says so once,
+                              across the three. Shade No is typed (0924); the Group prices the dyeing step and is pre-filled
+                              (italic) from the colour's last dyeing. */}
+                          {anyDye && !dyes ? (
+                            <td className={TD} colSpan={3}>
+                              <span className={`${CELL} text-center text-muted-foreground`}>not dyed</span>
+                            </td>
+                          ) : null}
+                          {anyDye && dyes ? (
                             <td className={TD}>
                               <Input
                                 aria-label="Target colour"
                                 value={l.colour}
                                 onChange={(e) => setLine(c.key, { colour: e.target.value })}
                                 onBlur={() => {
-                                  if (proc) readBudget(c, l.colour, proc);
                                   // A typed colour dyed before takes its remembered shade — only into an empty pick.
                                   const remembered = shadeMemory[l.colour.trim().toUpperCase()];
                                   if (remembered && !l.shade) {
@@ -725,67 +882,198 @@ export function ProcessingDeliveryEditor({
                               />
                             </td>
                           ) : null}
-                          {dyeing ? (
+                          {anyDye && dyes ? (
                             <td className={TD}>
-                              <ShadePicker
-                                shades={shadeList}
-                                value={l.shade_id}
-                                colour={l.colour}
-                                canCreate={canAddShade}
-                                invalid={want > 0 && !l.shade_id}
-                                onChange={(x) => pickShadeNo(c, x)}
-                                onCreated={(x) => setShadeList((ls) => [...ls, x])}
-                              />
+                              <Input aria-label="Shade No" required={want > 0} value={l.shade_no} onChange={(e) => setLine(c.key, { shade_no: e.target.value })} />
                             </td>
                           ) : null}
-                          {/* NO SHADE GROUP COLUMN (user 2026-11-20, screenshot 4273: "no need the shade group field,
-                              remove it"). The group is the Shade No's own — `dye_shades.shade_group` is NOT NULL — and
-                              `pickShadeNo` sets it, so the dyer's rate still reads it; nobody types it twice. */}
-                          <td className={TD}>
-                            <span className={CELLR}>{fmtNumber(c.program_kg)}</span>
-                          </td>
+                          {anyDye && dyes ? (
+                            <td className={TD}>
+                              <Select
+                                compact
+                                aria-label="Shade group"
+                                required={want > 0}
+                                value={l.shade}
+                                title={l.shade_remembered ? "Remembered from this colour's last dyeing — change it if this lot differs" : undefined}
+                                className={l.shade_remembered ? "italic" : undefined}
+                                onChange={(e) => {
+                                  pickShade(c, e.target.value as ShadeGroup | "");
+                                  setLine(c.key, { shade_remembered: false });
+                                }}
+                              >
+                                <option value=""></option>
+                                {SHADE_GROUPS.map((g) => (
+                                  <option key={g.value} value={g.value}>
+                                    {g.label}
+                                  </option>
+                                ))}
+                              </Select>
+                            </td>
+                          ) : null}
+                          {/* PROGRAM / AVAILABLE (fixes 1, 5): the plan's kg on top; beneath it the stock at the stage the
+                              line's first step takes — and, when that is short, where the rest of the RE's fabric is. */}
                           <td className={TD} title={stagesOf(c) || undefined}>
-                            <span className={`${CELLR} ${availOf(c) > 0 ? "" : "text-danger"}`}>{fmtNumber(availOf(c))}</span>
-                          </td>
-                          <td className={`${TD} ${short ? "bg-danger/10" : ""}`}>
-                            <Input type="number" min="0" step="any" aria-label="Dispatch weight (kg)" className="text-right" value={l.dispatch} onChange={(e) => setLine(c.key, { dispatch: e.target.value })} />
-                          </td>
-                          <td className={TD} title={conf ? `Confirmed ₹${fmtFixed(conf.basic_rate, 2)}/kg (${conf.code ?? "rate card"})` : "No confirmed rate"}>
-                            <Input
-                              type="number"
-                              min="0"
-                              step="any"
-                              aria-label="Basic rate per kg"
-                              className={`text-right ${overridden ? "font-semibold text-warning" : ""}`}
-                              value={l.rate}
-                              onChange={(e) => setLine(c.key, { rate: e.target.value, rate_auto: false })}
-                            />
-                          </td>
-                          <td className={`${TD} ${over ? "bg-danger/10" : ""}`}>
-                            <span className={`block px-2 pt-1.5 text-right text-sm font-semibold tabular-nums ${over ? "text-danger" : ""}`}>{l.rate ? fmtMoney(net) : "—"}</span>
-                            <span className="block px-2 pb-1.5 text-right text-xs tabular-nums text-muted-foreground">
-                              {l.budget === undefined ? "budget …" : l.budget === null ? "no budget" : `budget ${fmtMoney(l.budget)}`}
+                            <span className={CELLR}>
+                              {fmtNumber(c.program_kg)}
+                              <span className={`block text-xs ${short || availOf(c) <= 0 ? "text-danger" : "text-muted-foreground"}`}>{availText(c)}</span>
                             </span>
                           </td>
+                          <td className={`${TD} ${short ? "bg-danger/10" : ""}`}>
+                            {flatRows.length ? (
+                              /* Flat knit by size: the kg is the sizes' sum, typed on the rows beneath. */
+                              <span className={CELLR} title="Σ the sizes below">
+                                {want > 0 ? fmtNumber(want) : "—"}
+                                <span className="block text-xs text-muted-foreground">per size ▾</span>
+                              </span>
+                            ) : (
+                              <Input type="number" min="0" step="any" aria-label="Dispatch weight (kg)" className="text-right" value={l.dispatch} onChange={(e) => setLine(c.key, { dispatch: e.target.value })} />
+                            )}
+                            {short ? <span className="block px-2 pb-1 text-right text-xs font-semibold text-danger">On hold · short {fmtNumber(short)}</span> : null}
+                          </td>
+                          <td className={TD}>
+                            {flatRows.length ? (
+                              <span className={CELLR}>
+                                {fmtNumber(flatPcs)}
+                                <span className="block text-xs text-muted-foreground">pcs</span>
+                              </span>
+                            ) : c.is_flat_knit ? (
+                              <Input type="number" min="1" step="1" aria-label="Pieces" placeholder="pcs" className="text-right" required={want > 0} value={l.pieces ?? ""} onChange={(e) => setLine(c.key, { pieces: e.target.value })} />
+                            ) : (
+                              <Input type="number" min="0" step="1" aria-label="Rolls" className="text-right" value={l.rolls} onChange={(e) => setLine(c.key, { rolls: e.target.value })} />
+                            )}
+                          </td>
+                          {/* BASIC — TYPED WHERE THE STEP IS (plan "one rule each"): one step → here; two or more →
+                              on each step row, and this cell is their sum, read-only. */}
+                          {steps.length > 1 ? (
+                            <td className={TD} title="Σ the steps' Basic Rates below">
+                              <span className={`${CELLR} ${stepTyped ? "font-semibold text-warning" : ""}`}>
+                                {rate > 0 ? fmtFixed(rate, 2) : "—"}
+                                <span className="block text-xs font-normal text-muted-foreground">Σ {steps.length} steps</span>
+                              </span>
+                            </td>
+                          ) : (
+                            <td className={TD} title={steps[0]?.card != null ? `Confirmed ₹${fmtFixed(steps[0].card, 2)}/kg — clear the box to take it back` : "No confirmed rate — type it"}>
+                              <Input
+                                type="number"
+                                min="0"
+                                step="any"
+                                aria-label="Basic rate per kg"
+                                className={`text-right ${stepTyped ? "font-semibold text-warning" : ""}`}
+                                disabled={!steps[0]}
+                                value={steps[0]?.rate ?? ""}
+                                onChange={(e) => steps[0] && setStepRate(c.key, steps[0].key, e.target.value)}
+                              />
+                            </td>
+                          )}
+                          {/* NET · BUDGET — ONCE, ON THE LINE: Net = Σ Basic × (1 + GST); the budget is the SUM of the
+                              steps' budget rates (a 2-step line is no longer weighed against its first step alone). */}
+                          <td className={`${TD} ${over ? "bg-danger/10" : ""}`}>
+                            <span className={`block px-2 pt-1.5 text-right text-sm font-semibold tabular-nums ${over ? "text-danger" : ""}`}>{rate > 0 ? fmtMoney(net) : "—"}</span>
+                            <span className="block px-2 pb-1.5 text-right text-xs tabular-nums text-muted-foreground">
+                              {bud.state === "loading" ? (
+                                "budget …"
+                              ) : bud.state === "failed" ? (
+                                <span className="font-semibold text-warning" title="The budget could not be read — change the line or reload to ask again">
+                                  budget ?
+                                </span>
+                              ) : bud.approved != null ? (
+                                `budget ${fmtMoney(bud.approved)}`
+                              ) : bud.hint ? (
+                                <span className="font-semibold text-warning" title={`Budget ${bud.hint.code ?? ""} is ${bud.hint.status} — not approved, so Delivery Now still goes to the MD`}>
+                                  {bud.hint.status === "rejected" ? "Rejected" : "Draft"} budget {fmtMoney(bud.hint.rate)}
+                                </span>
+                              ) : (
+                                <span className="font-semibold text-warning">No Budget</span>
+                              )}
+                            </span>
+                          </td>
+                          {/* GSM · DIA — ONE CELL (fix 1). */}
                           <td className={TD}>
                             <Input type="number" min="0" step="any" aria-label="Target GSM" className="text-right" value={l.gsm} onChange={(e) => setLine(c.key, { gsm: e.target.value })} />
                           </td>
                           <td className={TD}>
                             <Input aria-label="Target dia / width" value={l.dia} onChange={(e) => setLine(c.key, { dia: e.target.value })} />
                           </td>
-                          <td className={`${TD} px-2`}>
-                            {want <= 0 ? (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            ) : short ? (
-                              <span className="flex flex-col items-start gap-0.5 py-1">
-                                <StatusPill tone="danger">On Hold</StatusPill>
-                                <span className="text-xs text-danger">short {fmtNumber(short)} kg</span>
-                              </span>
-                            ) : (
-                              <StatusPill tone="success">Available</StatusPill>
-                            )}
-                          </td>
                         </tr>
+                        {/* FLAT KNIT SIZE ROWS — always open under their line (client: "inline, no popup"). */}
+                        {flatRows.map((z) => {
+                          const v = l.sizes?.[z.size_id] ?? { pcs: "", kg: "" };
+                          return (
+                            <tr key={`${c.key}#${z.size_id}`} data-grid-row className="bg-muted/10">
+                              <td className={TD} colSpan={lead}>
+                                <span className={`${CELL} pl-6 text-muted-foreground`}>
+                                  └ Size <span className="font-semibold text-foreground">{z.size_name}</span>
+                                  {z.planned_pcs > 0 ? ` · planned ${fmtNumber(z.planned_pcs)} pcs` : ""}
+                                </span>
+                              </td>
+                              <td className={TD}>
+                                <Input type="number" min="0" step="any" aria-label={`${z.size_name} weight (kg)`} className="text-right" value={v.kg} onChange={(e) => setSize(c, z.size_id, { kg: e.target.value })} />
+                              </td>
+                              <td className={TD}>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  aria-label={`${z.size_name} pieces`}
+                                  className="text-right"
+                                  required={(n(v.kg) ?? 0) > 0}
+                                  value={v.pcs}
+                                  onChange={(e) => setSize(c, z.size_id, { pcs: e.target.value })}
+                                />
+                              </td>
+                              <td className={TD} colSpan={4} />
+                            </tr>
+                          );
+                        })}
+                        {/* STEP ROWS (2+ steps): name and its Loss %, the kg left after it (←), its Basic. Nothing
+                            else — no Net, no GST: those are the line's, shown once above. */}
+                        {(steps.length > 1 ? steps : []).map((st, si) => {
+                          const lossPcts = steps.slice(0, si + 1).map((x) => n(x.loss) ?? 0);
+                          const left = r3(lossPcts.reduce((kg, p) => kg * (1 - p / 100), want));
+                          const typedOver = st.typed && st.card != null && Math.abs((n(st.rate) ?? 0) - st.card) > 1e-6;
+                          return (
+                            <tr key={`${c.key}#${st.key}`} data-grid-row className="bg-muted/10">
+                              <td className={TD} colSpan={lead}>
+                                <span className="flex items-center gap-2 pr-2">
+                                  <span className={`${CELL} pl-6 text-muted-foreground`}>
+                                    └ {si + 1}. <span className="font-semibold text-foreground">{stepName(st.process_id, st.sub)}</span>
+                                  </span>
+                                  <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+                                    Loss
+                                    <Input
+                                      type="number"
+                                      min="0"
+                                      max="99"
+                                      step="any"
+                                      aria-label={`Step ${si + 1} loss %`}
+                                      className="h-7 w-16 text-right"
+                                      value={st.loss}
+                                      onChange={(e) => setStepLoss(c.key, st.key, e.target.value)}
+                                    />
+                                    %
+                                  </span>
+                                </span>
+                              </td>
+                              <td className={TD} title="Kg left after this step's loss">
+                                <span className={`${CELLR} text-muted-foreground`}>{want > 0 ? `${fmtNumber(left)} ←` : "—"}</span>
+                              </td>
+                              <td className={TD} />
+                              <td className={TD} title={st.card != null ? `Confirmed ₹${fmtFixed(st.card, 2)}/kg — clear the box to take it back` : "No confirmed rate for this step — type it"}>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  aria-label={`Step ${si + 1} basic rate per kg`}
+                                  className={`text-right ${typedOver ? "font-semibold text-warning" : ""}`}
+                                  value={st.rate}
+                                  onChange={(e) => setStepRate(c.key, st.key, e.target.value)}
+                                />
+                              </td>
+                              <td className={TD} colSpan={3} />
+                            </tr>
+                          );
+                        })}
+                        </Fragment>
                       );
                     })}
                   </tbody>
@@ -795,24 +1083,49 @@ export function ProcessingDeliveryEditor({
           </section>
         ))}
 
-        <DocRemarksLine maxWidthClass="max-w-none" value={notes} onChange={setNotes} />
+        {/* REMARKS & TRANSPORT (client 2026-11-20): Vehicle No left the header to sit with the other transport
+            facts, beside Remarks; LR No and Driver Phone (0925) print on the DC. */}
+        <section className="space-y-2 rounded-lg border border-border p-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Remarks &amp; transport</p>
+          <FieldRow>
+            <Field label="Vehicle No" w="range" htmlFor="pd-veh">
+              <Input id="pd-veh" value={vehicle} onChange={(e) => setVehicle(e.target.value)} />
+            </Field>
+            <Field label="Transporter" w="party" htmlFor="pd-transporter">
+              <Input id="pd-transporter" value={transporter} onChange={(e) => setTransporter(e.target.value)} />
+            </Field>
+            <Field label="LR / Lorry No" w="range" htmlFor="pd-lr">
+              <Input id="pd-lr" value={lrNo} onChange={(e) => setLrNo(e.target.value)} />
+            </Field>
+            <Field label="Driver Phone" w="code" htmlFor="pd-driver">
+              <Input id="pd-driver" type="tel" value={driverPhone} onChange={(e) => setDriverPhone(e.target.value)} />
+            </Field>
+          </FieldRow>
+          <DocRemarksLine maxWidthClass="max-w-none" value={notes} onChange={setNotes} />
+        </section>
       </div>
 
       <div className={`${DOC_BOTTOM_BAR} mt-auto`} data-focus-region="footer" style={{ paddingRight: "5rem" }}>
-        {overBudget.length && !problems.length ? (
+        {(overBudget.length || noBudget.length) && !problems.length ? (
           <span className="text-sm text-danger">
-            {overBudget.length} line{overBudget.length === 1 ? "" : "s"} above the RE budget — Delivery Now sends it to the MD
+            {[
+              overBudget.length ? `${overBudget.length} line${overBudget.length === 1 ? "" : "s"} above the RE budget` : null,
+              noBudget.length ? `${noBudget.length} line${noBudget.length === 1 ? "" : "s"} without an approved budget` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}{" "}
+            — Delivery Now sends it to the MD
           </span>
         ) : null}
-        {problems.length ? <span className="text-sm font-medium text-danger">{problems.join(" · ")}</span> : null}
+        {tried && problems.length ? <span className="text-sm font-medium text-danger">{problems.join(" · ")}</span> : null}
         <div className="ml-auto flex items-center gap-2">
           <Button type="button" variant="outline" disabled={isPending} onClick={() => router.push(draft ? `/process/processing-delivery/${draft.id}` : "/process/processing-delivery")}>
             Cancel
           </Button>
-          <Button type="button" variant="outline" disabled={isPending || !!problems.length} onClick={() => submit(false)}>
+          <Button type="button" variant="outline" disabled={isPending || (tried && !!problems.length)} onClick={() => submit(false)}>
             {draft ? "Save Changes" : "Save Draft"}
           </Button>
-          <Button type="button" disabled={isPending || !!problems.length} onClick={() => submit(true)}>
+          <Button type="button" disabled={isPending || (tried && !!problems.length)} onClick={() => submit(true)}>
             {isPending ? "Working…" : "Delivery Now"}
           </Button>
         </div>
@@ -820,3 +1133,4 @@ export function ProcessingDeliveryEditor({
     </div>
   );
 }
+

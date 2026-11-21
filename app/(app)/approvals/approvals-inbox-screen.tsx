@@ -456,8 +456,16 @@ export function ApprovalsInboxScreen({
         run={{ id: decideRow.run_id, lock_version: decideRow.lock_version, status: "in_progress" }}
         verdict={decideVerdict}
         subjectPath="/approvals"
-        /* An order budget and a PO read Approve · Request Rework (client 2026-09-29). */
-        rework={decideRow.workflow_key === WORKFLOWS.order_budget.key || decideRow.workflow_key === WORKFLOWS.purchase_order.key}
+        /* An order budget and a PO read Approve · Request Rework (client 2026-09-29). A CONFIRMED
+           ORDER'S budget (an open revision) reads Approve · Revise — never reject (client directive
+           2026-11-20; 0916 keeps the revision open instead of restoring V0). */
+        rework={
+          decideRow.workflow_key === WORKFLOWS.order_budget.key
+            ? budgets[decideRow.subject_id]?.revision
+              ? "revise"
+              : true
+            : decideRow.workflow_key === WORKFLOWS.purchase_order.key
+        }
         /* A SAMPLE PD REQUEST IS ANSWERED IN THE SAMPLE DEPARTMENT'S WORDS (client spec
            2026-10-14) — Acknowledged · Not Acknowledged · File Not Received. */
         acknowledge={decideRow.workflow_key === WORKFLOWS.sample_pd_request.key}

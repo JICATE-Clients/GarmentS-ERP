@@ -42,15 +42,17 @@ const yarnIssueOf = (r: KnittingOrderListRow): YarnIssueState =>
 const listOptions = (rows: KnittingOrderListRow[], get: (r: KnittingOrderListRow) => string[]) =>
   [...new Set(rows.flatMap(get))].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: v }));
 
-/* RE OPTIONS READ "RE No · Buyer · Fabric Category" (client 2026-11-19), and an order knitted for no
-   RE reads "General Work (No RE)" — never a blank or "(no RE No)". The VALUE stays the RE number, so
-   picking an RE matches on the number alone and a no-RE order never matches one. */
+/* RE OPTIONS READ "RE No · Fabric Category" (client 2026-11-19, buyer dropped 2026-11-20: the Buyer
+   filter sits beside every list this label feeds, so repeating the buyer on each option was clutter),
+   and an order knitted for no RE reads "General Work (No RE)" — never a blank or "(no RE No)". The
+   VALUE stays the RE number, so picking an RE matches on the number alone and a no-RE order never
+   matches one. */
 export const NO_RE_LABEL = "General Work (No RE)";
 const NO_RE = "__no_re__";
 export type KnitReInfo = { re_no: string; buyer: string | null; categories: string[] };
 /** One entry per RE on the order, with its buyer (the garment order's customer) and its fabric categories. */
 export const reInfosOf = (r: KnittingOrderListRow): KnitReInfo[] => r.re_details;
-export const reInfoLabel = (i: KnitReInfo) => [i.re_no, i.buyer, i.categories.join(", ") || null].filter(Boolean).join(" · ");
+export const reInfoLabel = (i: KnitReInfo) => [i.re_no, i.categories.join(", ") || null].filter(Boolean).join(" · ");
 /** Buyers of an order — per RE when known, else the row's list. */
 const buyersOf = (r: KnittingOrderListRow) => {
   const per = reInfosOf(r).map((i) => i.buyer).filter((b): b is string => !!b);

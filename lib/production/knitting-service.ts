@@ -1,5 +1,8 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { can } from "@/lib/auth/server";
+import { getAppRules } from "@/lib/admin/app-rules";
+import { knitCloseLimit } from "./knit-close-gate";
 import { withCreators } from "@/lib/created-by";
 import { getCurrentLocation } from "@/lib/auth/location";
 import { isInactive } from "@/lib/masters/inactive";
@@ -22,7 +25,7 @@ import {
   type KnitYarnAtKnitter,
 } from "./knitting-types";
 import { knitPlacedKg, knitReceivedKg, knitYarnBackKg, type KnitReceivedRow } from "./knit-placed";
-import type { KnitFabricBinInput, KnitQcAction, KnitQcStatus } from "./knitting-qc-types";
+import type { KnitFabricBinInput, KnitFabricSizeInput, KnitQcAction, KnitQcStatus } from "./knitting-qc-types";
 
 /** 0882: a QC-FAILED fabric line never counts as received — passed and pending do. Every net_kg sum filters by it. */
 const qcCounts = (f: { qc_status?: string | null }) => f.qc_status !== "failed";
@@ -254,6 +257,70 @@ async function unitStockByItem(s: Sb): Promise<Map<string, number>> {
   return out;
 }
 
+/**
+ * 0923 — THE SIZES A FLAT-KNIT TRIM IS MADE IN (client 2026-11-20): a collar or cuff is knitted per
+ * garment size, so its receipt opens one row per size asking Pieces and Weight. The sizes and the
+ * garment pieces planned per size come from the RE's CURRENT Fabric BOM (latest sent Order Entry
+ * document → its latest non-draft BOM) — the requirement rows for that fabric, summed over colourways.
+ * Keyed by the knitting-order line. An empty list means the receipt asks one row of pieces + kg.
+ */
+async function flatKnitSizes(
+  s: Awaited<ReturnType<typeof createClient>>,
+  lines: { id: string; item_id: string; sales_order_id: string | null }[],
+): Promise<Map<string, { size_id: string; size_name: string; planned_pcs: number }[]>> {
+  const out = new Map<string, { size_id: string; size_name: string; planned_pcs: number }[]>();
+  const soIds = [...new Set(lines.map((l) => l.sales_order_id).filter((x): x is string => !!x))];
+  if (!soIds.length) return out;
+  const { data: gos, error: gErr } = await s
+    .from("garment_order_amendments")
+    .select("id, sales_order_id, created_at")
+    .in("sales_order_id", soIds)
+    .eq("is_draft", false)
+    .order("created_at", { ascending: false });
+  if (gErr) throw new Error(`Could not read the orders for the flat-knit sizes: ${gErr.message}`);
+  const goOfSo = new Map<string, string>();
+  for (const g of (gos ?? []) as { id: string; sales_order_id: string }[]) if (!goOfSo.has(g.sales_order_id)) goOfSo.set(g.sales_order_id, g.id);
+  if (!goOfSo.size) return out;
+  const { data: boms, error: bErr } = await s
+    .from("order_fabric_boms")
+    .select("id, garment_order_id, bom_date")
+    .in("garment_order_id", [...goOfSo.values()])
+    .eq("is_draft", false)
+    .order("bom_date", { ascending: false });
+  if (bErr) throw new Error(`Could not read the Fabric BOMs for the flat-knit sizes: ${bErr.message}`);
+  const bomOfGo = new Map<string, string>();
+  for (const b of (boms ?? []) as { id: string; garment_order_id: string }[]) if (!bomOfGo.has(b.garment_order_id)) bomOfGo.set(b.garment_order_id, b.id);
+  const bomIds = [...new Set(bomOfGo.values())];
+  if (!bomIds.length) return out;
+  const { data: reqs, error: rErr } = await s
+    .from("order_fabric_bom_requirements")
+    // Sizes have no sort column of their own; the BOM's row order (`sno`) follows the order's size run.
+    .select("bom_id, item_id, size_id, basis_qty, sno, size:config_lookups!size_id(name)")
+    .in("bom_id", bomIds)
+    .in("item_id", [...new Set(lines.map((l) => l.item_id))]);
+  if (rErr) throw new Error(`Could not read the flat-knit sizes: ${rErr.message}`);
+  type Req = { bom_id: string; item_id: string; size_id: string | null; basis_qty: number | null; sno: number | null; size: unknown };
+  for (const l of lines) {
+    const go = l.sales_order_id ? goOfSo.get(l.sales_order_id) : undefined;
+    const bom = go ? bomOfGo.get(go) : undefined;
+    if (!bom) continue;
+    const bySize = new Map<string, { size_id: string; size_name: string; planned_pcs: number; sort: number }>();
+    for (const q of (reqs ?? []) as Req[]) {
+      if (q.bom_id !== bom || q.item_id !== l.item_id || !q.size_id) continue;
+      const sz = one(q.size as { name: string | null } | null);
+      const cur = bySize.get(q.size_id) ?? { size_id: q.size_id, size_name: sz?.name ?? "—", planned_pcs: 0, sort: q.sno ?? 9999 };
+      cur.planned_pcs += Number(q.basis_qty ?? 0);
+      cur.sort = Math.min(cur.sort, q.sno ?? 9999);
+      bySize.set(q.size_id, cur);
+    }
+    out.set(
+      l.id,
+      [...bySize.values()].sort((a, b) => a.sort - b.sort || a.size_name.localeCompare(b.size_name)).map(({ sort: _sort, ...x }) => x),
+    );
+  }
+  return out;
+}
+
 export async function getKnittingOrder(id: string): Promise<KnittingOrder | null> {
   const s = await createClient();
   const { data, error } = await s
@@ -262,7 +329,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
       "id, code, status, process_type, vendor_id, sales_order_id, order_date, expected_date, allowed_loss_pct, notes, total_amount, created_at, created_by, close_pending, close_reason, close_remark, cancel_reason, gst_rate_pct, is_by_vendor, rate_approval, rate_approval_note, " +
         "vendor:master_vendors!vendor_id(name), so:sales_orders!sales_order_id(order_number), " +
         "fabrics:process_order_knit_fabrics(id, sno, sales_order_id, fabric_item_id, source_key, width_form, knit_dia, finished_dia, gsm, knit_gsm, loop_length, loop_length_ref, gauge_id, ply, programmed_kg, roll_weight_kg, expected_rolls, rate_per_kg, " +
-        "fabric:items!fabric_item_id(name, category_id, category:categories!category_id(name)), fso:sales_orders!sales_order_id(order_number), gauge:config_lookups!gauge_id(name), " +
+        "fabric:items!fabric_item_id(name, category_id, category:categories!category_id(name), structure:config_lookups!fabric_structure_id(code)), fso:sales_orders!sales_order_id(order_number), gauge:config_lookups!gauge_id(name), " +
         "yarns:process_order_knit_yarns(id, sno, yarn_item_id, blend_pct, allowance_pct, required_kg, bag_weight_kg, required_bags, dc_cap_override_kg, process_order_line_id, by_vendor, yarn:items!yarn_item_id(name)))",
     )
     .eq("id", id)
@@ -278,7 +345,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
     by_vendor: boolean | null;
     yarn: { name: string } | { name: string }[] | null;
   };
-  type FabricItem = { name: string; category_id?: string | null; category?: { name: string | null } | { name: string | null }[] | null };
+  type FabricItem = { name: string; category_id?: string | null; category?: { name: string | null } | { name: string | null }[] | null; structure?: { code: string | null } | { code: string | null }[] | null };
   type FabricRow = Omit<KnitFabric, "fabric_name" | "yarns" | "re_no" | "category_id" | "category_name"> & {
     fabric: FabricItem | FabricItem[] | null;
     fso: { order_number: string | null } | { order_number: string | null }[] | null;
@@ -330,7 +397,7 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
   }
 
   // Phase 3 (0830): what came back, and where each kilo of yarn went.
-  const [rcRes, kyRes, rateRes] = await Promise.all([
+  const [rcRes, kyRes, rateRes, rules, isAdmin] = await Promise.all([
     s
       .from("knitting_receipts")
       .select("id, kind, code, receipt_date, vendor_dc_no, created_at, payable_id, fabrics:knitting_receipt_fabrics(knit_fabric_id, rolls, net_kg, qc_status)")
@@ -339,6 +406,9 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
     s.from("knitting_receipt_yarns").select("receipt_id, knit_yarn_id, kind, qty_kg").eq("process_order_id", id),
     // 0845 — each fabric line's approved budget Knitting rate (null = none to compare).
     s.rpc("knitting_rate_lines", { p_order_id: id }),
+    // 0917 — the close gate: the Admin's loss / gain limit, and whether this viewer is an Admin.
+    getAppRules(),
+    can("system_admin", "edit"),
   ]);
   // A read failure here only hides the budget column; it never blocks opening the order.
   const budgetRate = new Map(
@@ -346,6 +416,12 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
   );
   if (rcRes.error) throw new Error(`Could not read the fabric receipts: ${rcRes.error.message}`);
   if (kyRes.error) throw new Error(`Could not read the yarn accounting: ${kyRes.error.message}`);
+  const flatSizes = await flatKnitSizes(
+    s,
+    fabricRows
+      .filter((f) => one(one(f.fabric)?.structure ?? null)?.code === "flat_knit")
+      .map((f) => ({ id: f.id, item_id: f.fabric_item_id, sales_order_id: f.sales_order_id ?? ((r.sales_order_id as string | null) ?? null) })),
+  );
   type RcRow = { id: string; kind: "fabric" | "yarn_return"; code: string | null; receipt_date: string; vendor_dc_no: string | null; payable_id: string | null; fabrics: { knit_fabric_id: string; rolls: number | null; net_kg: number; qc_status: string | null }[] | null };
   // 0882: a QC-FAILED line went back to the knitter — it is never "received" (passed + pending are).
   const receiptsRaw = ((rcRes.data ?? []) as unknown as RcRow[]).map((rc) => ({ ...rc, fabrics: (rc.fabrics ?? []).filter(qcCounts) }));
@@ -429,6 +505,8 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
       fabric_name: one(f.fabric)?.name ?? "",
       category_id: one(f.fabric)?.category_id ?? null,
       category_name: one(one(f.fabric)?.category ?? null)?.name ?? null,
+      fabric_structure: one(one(f.fabric)?.structure ?? null)?.code ?? null,
+      flat_sizes: flatSizes.get(f.id) ?? [],
       source_key: f.source_key,
       width_form: (f.width_form as KnitWidthForm | null) ?? null,
       knit_dia: f.knit_dia,
@@ -484,6 +562,11 @@ export async function getKnittingOrder(id: string): Promise<KnittingOrder | null
     close_pending: !!r.close_pending,
     close_reason: (r.close_reason as string | null) ?? null,
     close_remark: (r.close_remark as string | null) ?? null,
+    close_rule: {
+      max_allowed_loss_pct: rules.max_allowed_loss_pct,
+      limit_pct: knitCloseLimit(rules.max_allowed_loss_pct, numN(r.allowed_loss_pct)),
+      is_admin: isAdmin,
+    },
     cancel_reason: (r.cancel_reason as string | null) ?? null,
     gst_rate_pct: numN(r.gst_rate_pct),
     is_by_vendor: !!r.is_by_vendor,
@@ -582,7 +665,7 @@ export async function getKnitOrderOptions(): Promise<KnitOrderChoices> {
       .order("order_number", { ascending: false }),
     s
       .from("garment_order_amendments")
-      .select("id, sales_order_id, created_at, delivery_date, customer_id, customer:customers!customer_id(name)")
+      .select("id, sales_order_id, created_at, delivery_date, customer_id, is_draft, customer:customers!customer_id(name)")
       .order("created_at", { ascending: false }),
     s.from("order_fabric_boms").select("id, garment_order_id, bom_date").eq("is_draft", false).order("bom_date", { ascending: false }),
     s.from("process_order_knit_fabrics").select("sales_order_id, po:process_orders!inner(status)"),
@@ -596,8 +679,20 @@ export async function getKnitOrderOptions(): Promise<KnitOrderChoices> {
      `sales_orders.buyer_id` — every Raagam HO RE has a customer there and no buyer, so the pill
      offered "No buyer" alone. Read the latest garment order's customer first. */
   const goParty = new Map<string, { id: string; name: string | null; delivery: string | null }>();
-  for (const g of (go.data ?? []) as { id: string; sales_order_id: string | null; delivery_date: string | null; customer_id: string | null; customer: unknown }[]) {
+  /* A DRAFT IS NOT AN ORDER YET (user 2026-11-20, screenshot 4277: three "General Work (No RE)" rows,
+     all AARSAN). Since 0700 a draft takes no RE No, so its sales order has a NULL number — and this
+     list labels a NULL number "General Work", which made three saved-but-unsent Order Entry drafts
+     look like the General Work order. An RE whose every document is a draft is left off. */
+  const liveSo = new Set<string>();
+  const draftSo = new Set<string>();
+  for (const g of (go.data ?? []) as { sales_order_id: string | null; is_draft: boolean | null }[]) {
+    if (!g.sales_order_id) continue;
+    if (g.is_draft) draftSo.add(g.sales_order_id);
+    else liveSo.add(g.sales_order_id);
+  }
+  for (const g of (go.data ?? []) as { id: string; sales_order_id: string | null; delivery_date: string | null; customer_id: string | null; is_draft: boolean | null; customer: unknown }[]) {
     if (!g.sales_order_id || goOf.has(g.sales_order_id)) continue;
+    if (g.is_draft) continue; // the latest LIVE document is the order's; a draft beside it is work in progress
     goOf.set(g.sales_order_id, g.id);
     if (g.customer_id || g.delivery_date)
       goParty.set(g.sales_order_id, {
@@ -635,7 +730,9 @@ export async function getKnitOrderOptions(): Promise<KnitOrderChoices> {
 
   const orders = (
     (so.data ?? []) as { id: string; order_number: string | null; buyer_id: string | null; ship_date: string | null; delivery_date: string | null; buyer: unknown }[]
-  ).map((r) => {
+  )
+    .filter((r) => liveSo.has(r.id) || !draftSo.has(r.id))
+    .map((r) => {
     const g = goOf.get(r.id);
     const bom = g ? bomOfGo.get(g) : undefined;
     const party = goParty.get(r.id);
@@ -1275,6 +1372,9 @@ export type KnitReceiptEditLine = {
   qc_reason: string | null;
   /** knitting_receipt_fabric_bins — empty for a single-bin line (its bin is `bin_id`). */
   bins: KnitFabricBinInput[];
+  /** 0923 — a flat-knit line's pieces, and its size rows (empty on a circular line). */
+  pieces: number | null;
+  sizes: KnitFabricSizeInput[];
 };
 
 /** A posted Fabric Receipt as the entry screen re-opens it for EDIT (0884/0892, D2) — ids, not names. */
@@ -1302,7 +1402,8 @@ export async function getKnitReceiptForEdit(id: string): Promise<KnitReceiptEdit
       "id, kind, code, process_order_id, grn_id, receipt_date, vendor_dc_no, vendor_dc_date, vehicle_no, transporter, notes, " +
         "grn:knitting_grns(receipts:knitting_receipts(id)), " +
         "fabrics:knitting_receipt_fabrics!receipt_id(knit_fabric_id, rolls, net_kg, gross_kg, received_dia, store_id, bin_id, lot_no, sort_order, " +
-        "qc_status, qc_action, qc_reason, bins:knitting_receipt_fabric_bins(bin_id, rolls, net_kg, sort_order))",
+        "qc_status, qc_action, qc_reason, pieces, bins:knitting_receipt_fabric_bins(bin_id, rolls, net_kg, sort_order), " +
+        "sizes:knitting_receipt_fabric_sizes(size_id, pieces, net_kg, sort_order))",
     )
     .eq("id", id)
     .maybeSingle();
@@ -1313,6 +1414,8 @@ export async function getKnitReceiptForEdit(id: string): Promise<KnitReceiptEdit
     store_id: string | null; bin_id: string | null; lot_no: string | null; sort_order: number;
     qc_status: KnitQcStatus | null; qc_action: KnitQcAction | null; qc_reason: string | null;
     bins: { bin_id: string; rolls: number | null; net_kg: number; sort_order: number }[] | null;
+    pieces: number | null;
+    sizes: { size_id: string | null; pieces: number; net_kg: number; sort_order: number }[] | null;
   };
   type R = {
     id: string; kind: string; code: string | null; process_order_id: string; grn_id: string | null; receipt_date: string;
@@ -1351,6 +1454,10 @@ export async function getKnitReceiptForEdit(id: string): Promise<KnitReceiptEdit
         bins: [...(f.bins ?? [])]
           .sort((a, b) => a.sort_order - b.sort_order)
           .map((b) => ({ bin_id: b.bin_id, rolls: b.rolls, net_kg: num(b.net_kg) })),
+        pieces: f.pieces ?? null,
+        sizes: [...(f.sizes ?? [])]
+          .sort((a, b) => a.sort_order - b.sort_order)
+          .map((z) => ({ size_id: z.size_id, pieces: z.pieces, net_kg: num(z.net_kg) })),
       })),
   };
 }

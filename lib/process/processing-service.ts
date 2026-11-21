@@ -16,6 +16,13 @@ import {
   type ProcessingProcess,
   type ProcessingStock,
   type StageLabel,
+  type ChainStepRate,
+  type ProcessingReceiptSheet,
+  type ReceiptStage,
+  type RouteHop,
+  type ProcessingPendingQcLine,
+  type FlatSize,
+  type LineSize,
 } from "./processing-types";
 
 const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
@@ -82,17 +89,17 @@ export async function getProcessingDraft(id: string): Promise<ProcessingDraft | 
     .from("process_orders")
     .select(
       "id, code, status, rate_approval, vendor_id, process_id, sub_category_id, chain_type, order_date, expected_date, gst_rate_pct, allowed_loss_pct, notes, sales_order_id, " +
-        "chain:process_order_chain_steps(sno, process_id, sub_category_id, loss_pct), " +
-        "lines:process_order_lines(item_id, sent_qty, rate, color_name, shade_group, shade_id, sales_order_id, target_gsm, target_dia, sort_order, dcs:dc_line_items(id))",
+        "chain:process_order_chain_steps(sno, process_id, sub_category_id, loss_pct, basic_rate, rate_auto), " +
+        "lines:process_order_lines(id, item_id, sent_qty, rate, color_name, shade_group, shade_no, sales_order_id, target_gsm, target_dia, rolls, pieces, sort_order, dcs:dc_line_items(id))",
     )
     .eq("id", id)
     .maybeSingle();
   if (error || !data) return null;
-  type L = { item_id: string | null; sent_qty: number | string; rate: number | string | null; color_name: string | null; shade_group: string | null; shade_id: string | null; sales_order_id: string | null; target_gsm: number | string | null; target_dia: string | null; sort_order: number; dcs: { id: string }[] | null };
+  type L = { id: string; item_id: string | null; sent_qty: number | string; rate: number | string | null; color_name: string | null; shade_group: string | null; shade_no: string | null; sales_order_id: string | null; target_gsm: number | string | null; target_dia: string | null; rolls: number | null; pieces: number | null; sort_order: number; dcs: { id: string }[] | null };
   const o = data as unknown as {
     id: string; code: string | null; status: string; rate_approval: string | null; vendor_id: string | null; process_id: string | null; sub_category_id: string | null; chain_type: string | null;
     order_date: string | null; expected_date: string | null; gst_rate_pct: number | string | null; allowed_loss_pct: number | string | null; notes: string | null; sales_order_id: string | null;
-    chain: { sno: number; process_id: string; sub_category_id: string | null; loss_pct: number | string | null }[] | null;
+    chain: { sno: number; process_id: string; sub_category_id: string | null; loss_pct: number | string | null; basic_rate: number | string | null; rate_auto: boolean | null }[] | null;
     lines: L[] | null;
   };
   if (!o.process_id) return null;
@@ -106,6 +113,34 @@ export async function getProcessingDraft(id: string): Promise<ProcessingDraft | 
           ? `A DC has been raised on ${o.code ?? "this delivery"} — it can no longer be changed.`
           : null;
   const nul = (v: number | string | null) => (v == null || v === "" ? null : Number(v));
+  // 0921: a chain line's Basic Rate per step. Read on its own (not embedded) so a database without 0921
+  // yet still opens the draft — the editor then falls back to the line's one rate.
+  const stepRates = new Map<string, ChainStepRate[]>();
+  if (o.chain_type === "multiple" && lines.length) {
+    const { data: sr } = await s
+      .from("process_order_line_step_rates")
+      .select("line_id, sno, process_id, sub_category_id, basic_rate, rate_auto, loss_pct")
+      .in("line_id", lines.map((l) => l.id));
+    for (const r of (sr ?? []) as { line_id: string; sno: number; process_id: string; sub_category_id: string | null; basic_rate: number | string; rate_auto: boolean; loss_pct: number | string | null }[]) {
+      const list = stepRates.get(r.line_id) ?? [];
+      list.push({ sno: r.sno, process_id: r.process_id, sub_category_id: r.sub_category_id, basic_rate: Number(r.basic_rate ?? 0), rate_auto: !!r.rate_auto, loss_pct: Number(r.loss_pct ?? 0) });
+      stepRates.set(r.line_id, list);
+    }
+  }
+  // 0926: a flat-knit line's sizes (pieces + kg). Read on its own, like the step rates above.
+  const sizesOf = new Map<string, LineSize[]>();
+  if (lines.length) {
+    const { data: sz } = await s
+      .from("process_order_line_sizes")
+      .select("line_id, size_id, pieces, net_kg, sort_order")
+      .in("line_id", lines.map((l) => l.id))
+      .order("sort_order");
+    for (const r of (sz ?? []) as { line_id: string; size_id: string; pieces: number; net_kg: number | string }[]) {
+      const list = sizesOf.get(r.line_id) ?? [];
+      list.push({ size_id: r.size_id, pieces: r.pieces, net_kg: Number(r.net_kg) });
+      sizesOf.set(r.line_id, list);
+    }
+  }
   return {
     id: o.id,
     code: o.code,
@@ -113,7 +148,7 @@ export async function getProcessingDraft(id: string): Promise<ProcessingDraft | 
     process_id: o.process_id,
     sub_category_id: o.sub_category_id,
     chain_type: o.chain_type === "multiple" ? "multiple" : "single",
-    chain: [...(o.chain ?? [])].sort((a, b) => a.sno - b.sno).map((c) => ({ process_id: c.process_id, sub_category_id: c.sub_category_id, loss_pct: Number(c.loss_pct ?? 0) })),
+    chain: [...(o.chain ?? [])].sort((a, b) => a.sno - b.sno).map((c) => ({ process_id: c.process_id, sub_category_id: c.sub_category_id, loss_pct: Number(c.loss_pct ?? 0), basic_rate: nul(c.basic_rate), rate_auto: c.rate_auto ?? true })),
     dc_date: o.order_date,
     expected_return_date: o.expected_date,
     gst_rate_pct: nul(o.gst_rate_pct),
@@ -129,9 +164,13 @@ export async function getProcessingDraft(id: string): Promise<ProcessingDraft | 
         rate: Number(l.rate ?? 0),
         color_name: l.color_name,
         shade_group: l.shade_group,
-        shade_id: l.shade_id,
+        shade_no: l.shade_no,
         target_gsm: nul(l.target_gsm),
         target_dia: l.target_dia,
+        rolls: l.rolls,
+        pieces: l.pieces,
+        ...(sizesOf.has(l.id) ? { sizes: sizesOf.get(l.id)! } : {}),
+        ...(stepRates.has(l.id) ? { step_rates: stepRates.get(l.id)!.sort((a, b) => a.sno - b.sno) } : {}),
       })),
     locked,
   };
@@ -160,7 +199,9 @@ export async function listStageLabels(): Promise<StageLabel[]> {
  */
 export async function getProcessingCandidates(
   reId: string,
-  processId: string,
+  /** null = EVERY process the BOM routes (Process is a column of the lines, user 2026-11-20): each candidate
+   *  then carries its fabric's whole route in `bom_route`, and its program / placed kg are its FIRST step's. */
+  processId: string | null,
   /** A draft being changed: its own lines are not "on other deliveries". */
   exceptOrderId: string | null = null,
   /** The sub-process (0874) — only the route steps naming it; null = the plain process's. */
@@ -170,42 +211,58 @@ export async function getProcessingCandidates(
   if (isFabricSheetRefusal(cur)) return { ok: false, error: cur.refused };
   const rep = await yarnFabricRequirementReport(cur.bom.id, { allocation: false });
   if (isReportRefusal(rep)) return { ok: false, error: rep.refused };
-  const group = rep.stageBreakdown.find((g) => g.processId === processId);
-  if (!group) return { ok: true, candidates: [] };
+  const groups = processId == null ? rep.stageBreakdown : rep.stageBreakdown.filter((g) => g.processId === processId);
+  if (!groups.length) return { ok: true, candidates: [] };
 
   const s = await createClient();
   const [soRes, placedRes] = await Promise.all([
     s.from("sales_orders").select("order_number").eq("id", reId).maybeSingle(),
-    s
-      .from("process_order_lines")
-      .select("item_id, color_name, sent_qty, sales_order_id, process_order_id, po:process_orders!process_order_id(process_id, sub_category_id, status, sales_order_id)")
-      .eq("po.process_id", processId),
+    processId == null
+      ? s
+          .from("process_order_lines")
+          .select("item_id, color_name, sent_qty, sales_order_id, process_order_id, po:process_orders!process_order_id(process_id, sub_category_id, status, sales_order_id)")
+          .eq("sales_order_id", reId)
+      : s
+          .from("process_order_lines")
+          .select("item_id, color_name, sent_qty, sales_order_id, process_order_id, po:process_orders!process_order_id(process_id, sub_category_id, status, sales_order_id)")
+          .eq("po.process_id", processId),
   ]);
   const reNo = (soRes.data as { order_number: string | null } | null)?.order_number ?? null;
   type Placed = { item_id: string | null; color_name: string | null; sent_qty: number | string; sales_order_id: string | null; process_order_id: string; po: { process_id: string | null; sub_category_id: string | null; status: string; sales_order_id: string | null } | { process_id: string | null; sub_category_id: string | null; status: string; sales_order_id: string | null }[] | null };
   const placed = new Map<string, number>();
   for (const p of (placedRes.data ?? []) as unknown as Placed[]) {
     const po = one(p.po);
-    if (!po || po.process_id !== processId || po.status === "cancelled" || p.process_order_id === exceptOrderId) continue;
+    if (!po || po.status === "cancelled" || p.process_order_id === exceptOrderId) continue;
+    if (processId != null && po.process_id !== processId) continue;
     // A Biowash delivery does not eat the plain Dyeing program, nor the other way round (0874).
-    if ((po.sub_category_id ?? null) !== subCategoryId) continue;
+    if (processId != null && (po.sub_category_id ?? null) !== subCategoryId) continue;
     if ((p.sales_order_id ?? po.sales_order_id) !== reId || !p.item_id) continue;
-    const k = `${p.item_id}#${(p.color_name ?? "").toUpperCase()}`;
+    // Keyed by the delivery's process too, so "all processes" can read each step's own placed kg.
+    const k = `${p.item_id}#${(p.color_name ?? "").toUpperCase()}${processId == null ? `@${po.process_id ?? ""}|${po.sub_category_id ?? ""}` : ""}`;
     placed.set(k, (placed.get(k) ?? 0) + num(p.sent_qty));
   }
 
   const byKey = new Map<string, ProcessingCandidate>();
+  for (const group of groups)
   for (const l of group.lines) {
     if (!l.itemId) continue;
-    if ((l.subCategoryId ?? null) !== subCategoryId) continue;
+    if (processId != null && (l.subCategoryId ?? null) !== subCategoryId) continue;
     const colour = (l.combo ?? l.fabricColour ?? "").trim().toUpperCase() || null;
     const k = `${l.itemId}#${colour ?? ""}`;
+    const step = { process_id: group.processId, sub_category_id: l.subCategoryId ?? null };
     const prev = byKey.get(k);
     if (prev) {
-      prev.program_kg = r3(prev.program_kg + num(l.toOrderedWt));
+      const route = prev.bom_route ?? [];
+      const known = route.some((x) => x.process_id === step.process_id && x.sub_category_id === step.sub_category_id);
+      if (!known) route.push(step);
+      prev.bom_route = route;
+      // The plan's weight is the FIRST step's (what goes out on this DC); later steps' rows are not added.
+      const first = route[0];
+      if (first.process_id === step.process_id && first.sub_category_id === step.sub_category_id) prev.program_kg = r3(prev.program_kg + num(l.toOrderedWt));
       continue;
     }
     byKey.set(k, {
+      bom_route: [step],
       key: `${reId}#${k}`,
       re_id: reId,
       re_no: reNo,
@@ -215,7 +272,7 @@ export async function getProcessingCandidates(
       colour,
       dia: l.dia,
       program_kg: r3(num(l.toOrderedWt)),
-      placed_kg: r3(placed.get(k) ?? 0),
+      placed_kg: r3(placed.get(processId == null ? `${k}@${step.process_id}|${step.sub_category_id ?? ""}` : k) ?? 0),
     });
   }
   const list = [...byKey.values()];
@@ -223,6 +280,39 @@ export async function getProcessingCandidates(
     const { data: items } = await s.from("items").select("id, category:categories!category_id(name)").in("id", [...new Set(list.map((c) => c.item_id))]);
     const cat = new Map(((items ?? []) as unknown as { id: string; category: { name: string | null } | { name: string | null }[] | null }[]).map((i) => [i.id, one(i.category)?.name ?? null]));
     for (const c of list) c.category_name = cat.get(c.item_id) ?? null;
+    /* FLAT KNIT (redesign phase 3, 0926): a collar or cuff goes out in pieces AND kg, size by size. The
+       sizes and planned pieces are this RE's current Fabric BOM requirement rows for the fabric — the
+       same source the knitting GRN reads (0923). A flat item with no sized rows still asks one row. */
+    const { data: flat } = await s
+      .from("items")
+      .select("id, fs:config_lookups!fabric_structure_id(code)")
+      .in("id", [...new Set(list.map((c) => c.item_id))]);
+    const flatIds = new Set(
+      ((flat ?? []) as unknown as { id: string; fs: { code: string | null } | { code: string | null }[] | null }[])
+        .filter((i) => (one(i.fs)?.code ?? "").toLowerCase() === "flat_knit")
+        .map((i) => i.id),
+    );
+    if (flatIds.size) {
+      const { data: reqs } = await s
+        .from("order_fabric_bom_requirements")
+        .select("item_id, size_id, basis_qty, sno, size:config_lookups!size_id(name)")
+        .eq("bom_id", cur.bom.id)
+        .in("item_id", [...flatIds]);
+      type Req = { item_id: string; size_id: string | null; basis_qty: number | null; sno: number | null; size: { name: string | null } | { name: string | null }[] | null };
+      for (const c of list) {
+        if (!flatIds.has(c.item_id)) continue;
+        const bySize = new Map<string, FlatSize & { sort: number }>();
+        for (const q of (reqs ?? []) as unknown as Req[]) {
+          if (q.item_id !== c.item_id || !q.size_id) continue;
+          const cur2 = bySize.get(q.size_id) ?? { size_id: q.size_id, size_name: one(q.size)?.name ?? "—", planned_pcs: 0, sort: q.sno ?? 9999 };
+          cur2.planned_pcs += num(q.basis_qty);
+          cur2.sort = Math.min(cur2.sort, q.sno ?? 9999);
+          bySize.set(q.size_id, cur2);
+        }
+        c.is_flat_knit = true;
+        c.flat_sizes = [...bySize.values()].sort((a, b) => a.sort - b.sort || a.size_name.localeCompare(b.size_name)).map(({ sort: _s, ...x }) => x);
+      }
+    }
   }
   return { ok: true, candidates: list };
 }
@@ -680,3 +770,229 @@ export async function listProcessingReIds(processId: string, subCategoryId: stri
   if (error) throw new Error(`Could not read the RE Nos for this process: ${error.message}`);
   return ((data ?? []) as unknown as (string | { processing_re_options: string })[]).map((x) => (typeof x === "string" ? x : x.processing_re_options));
 }
+
+/**
+ * THE PROCESSING GRN SHEET (0922) — what the receive form needs beyond `getProcessDc`: whether the DC is
+ * a chain (one DC, N steps at one vendor), its steps with the loss each is allowed, and per DC line the kg
+ * already accounted for and one blank stage row per step. The RPC (`process_receipt_post`) checks the same
+ * chain: step 1 received = used kg, step k+1 received = step k delivered, last delivered = received kg.
+ */
+export async function getProcessingReceiptSheet(dcId: string): Promise<ProcessingReceiptSheet | null> {
+  const s = await createClient();
+  const { data: dc, error } = await s
+    .from("delivery_challans")
+    .select("id, code, dc_kind, process_order_id")
+    .eq("id", dcId)
+    .maybeSingle();
+  if (error) throw new Error(`Could not read the DC: ${error.message}`);
+  const d = dc as { id: string; code: string | null; dc_kind: string | null; process_order_id: string | null } | null;
+  if (!d || d.dc_kind !== "process" || !d.process_order_id) return null;
+
+  const [oRes, cRes, lRes] = await Promise.all([
+    s.from("process_orders").select("id, code, chain_type, allowed_loss_pct, vendor_id, process_id").eq("id", d.process_order_id).maybeSingle(),
+    s.from("process_order_chain_steps").select("sno, process_id, loss_pct").eq("process_order_id", d.process_order_id).order("sno"),
+    s.from("dc_line_items").select("id, process_order_line_id, item_id, description, lot_no, sent_qty, sort_order").eq("delivery_challan_id", dcId).order("sort_order"),
+  ]);
+  if (oRes.error) throw new Error(`Could not read the delivery: ${oRes.error.message}`);
+  if (cRes.error) throw new Error(`Could not read the chain: ${cRes.error.message}`);
+  if (lRes.error) throw new Error(`Could not read the DC lines: ${lRes.error.message}`);
+  const o = oRes.data as { id: string; code: string | null; chain_type: string | null; allowed_loss_pct: number | string | null; vendor_id: string | null; process_id: string | null } | null;
+  if (!o) return null;
+  const chainType = o.chain_type === "multiple" ? "multiple" : "single";
+  const chain = chainType === "multiple" ? ((cRes.data ?? []) as { sno: number; process_id: string; loss_pct: number | string | null }[]) : [];
+  const dlines = (lRes.data ?? []) as { id: string; process_order_line_id: string | null; item_id: string | null; description: string; lot_no: string | null; sent_qty: number | string; sort_order: number }[];
+
+  // 0927: EACH LINE ITS OWN STEPS — the delivery line's step rows are its route; a line without any (saved
+  // before 0927) takes the order's chain.
+  const polIds = [...new Set(dlines.map((l) => l.process_order_line_id).filter((x): x is string => !!x))];
+  const { data: lsr } =
+    chainType === "multiple" && polIds.length
+      ? await s.from("process_order_line_step_rates").select("line_id, sno, process_id, loss_pct").in("line_id", polIds).order("sno")
+      : { data: [] };
+  const lineSteps = new Map<string, { sno: number; process_id: string; loss_pct: number | string | null }[]>();
+  for (const r of (lsr ?? []) as { line_id: string; sno: number; process_id: string; loss_pct: number | string | null }[]) {
+    const list = lineSteps.get(r.line_id) ?? [];
+    list.push(r);
+    lineSteps.set(r.line_id, list);
+  }
+  const procIds = [...new Set([o.process_id, ...chain.map((c) => c.process_id), ...[...lineSteps.values()].flat().map((c) => c.process_id)].filter((x): x is string => !!x))];
+  const itemIds = [...new Set(dlines.map((l) => l.item_id).filter((x): x is string => !!x))];
+  const [pRes, vRes, iRes, rRes] = await Promise.all([
+    procIds.length ? s.from("processes").select("id, name").in("id", procIds) : Promise.resolve({ data: [], error: null }),
+    o.vendor_id ? s.from("master_vendors").select("id, name").eq("id", o.vendor_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    itemIds.length ? s.from("items").select("id, name").in("id", itemIds) : Promise.resolve({ data: [], error: null }),
+    // `*` so a database without 0922's qc_status still answers (every line then counts).
+    dlines.length ? s.from("dc_receipt_lines").select("*").in("dc_line_id", dlines.map((l) => l.id)) : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (rRes.error) throw new Error(`Could not read the earlier receipts: ${rRes.error.message}`);
+  const pName = new Map(((pRes.data ?? []) as { id: string; name: string }[]).map((p) => [p.id, p.name]));
+  const iName = new Map(((iRes.data ?? []) as { id: string; name: string }[]).map((i) => [i.id, i.name]));
+  const done = new Map<string, { used: number; recv: number }>();
+  for (const r of (rRes.data ?? []) as { dc_line_id: string; input_used_qty: number | string; received_qty: number | string; qc_status?: string | null }[]) {
+    if (r.qc_status === "failed") continue; // its used kg went back on the processor (0922)
+    const t = done.get(r.dc_line_id) ?? { used: 0, recv: 0 };
+    t.used += num(r.input_used_qty);
+    t.recv += num(r.received_qty);
+    done.set(r.dc_line_id, t);
+  }
+  const steps = chain.map((c) => ({ sno: c.sno, process_id: c.process_id, process_name: pName.get(c.process_id) ?? "—", loss_pct: num(c.loss_pct) }));
+  return {
+    dc_id: d.id,
+    dc_code: d.code,
+    order_id: o.id,
+    order_code: o.code,
+    vendor_name: ((vRes.data ?? null) as { name: string } | null)?.name ?? null,
+    process_name: o.process_id ? (pName.get(o.process_id) ?? null) : null,
+    chain_type: chainType,
+    allowed_loss_pct: o.allowed_loss_pct == null || o.allowed_loss_pct === "" ? null : Number(o.allowed_loss_pct),
+    steps,
+    lines: dlines.map((l) => ({
+      dc_line_id: l.id,
+      process_order_line_id: l.process_order_line_id,
+      item_id: l.item_id ?? "",
+      item_name: (l.item_id && iName.get(l.item_id)) || l.description,
+      lot_no: l.lot_no,
+      sent_kg: num(l.sent_qty),
+      used_so_far_kg: r3(done.get(l.id)?.used ?? 0),
+      received_so_far_kg: r3(done.get(l.id)?.recv ?? 0),
+      stages: (l.process_order_line_id && lineSteps.get(l.process_order_line_id)
+        ? lineSteps.get(l.process_order_line_id)!.map((c) => ({ sno: c.sno, process_id: c.process_id, process_name: pName.get(c.process_id) ?? "—", loss_pct: num(c.loss_pct) }))
+        : steps
+      ).map((st): ReceiptStage => ({
+        sno: st.sno,
+        process_id: st.process_id,
+        process_name: st.process_name,
+        received_kg: 0,
+        delivered_kg: 0,
+        loss_pct_allowed: st.loss_pct,
+      })),
+    })),
+  };
+}
+
+/**
+ * THE LINKED ROUTE (0922 `processing_route_hops`) — every processing hop of every lot this delivery sent,
+ * in DC order: Dyeing at A, then the same lot (GRN 1's) on to Stenter at B. Derived through the lot; no
+ * column links the deliveries. Empty before 0922 is applied, never an error the page has to handle.
+ */
+// created-by: exempt -- the hops of one document's lots, read on its own detail page; not a listing of records.
+export async function listRouteHops(orderId: string): Promise<RouteHop[]> {
+  const s = await createClient();
+  const { data: dcs, error: dErr } = await s.from("delivery_challans").select("id").eq("process_order_id", orderId);
+  if (dErr) throw new Error(`Could not read the DCs of this delivery: ${dErr.message}`);
+  const dcIds = ((dcs ?? []) as { id: string }[]).map((d) => d.id);
+  if (!dcIds.length) return [];
+  const { data: mine, error } = await s.from("dc_line_items").select("lot_no").in("delivery_challan_id", dcIds).not("lot_no", "is", null);
+  if (error) throw new Error(`Could not read the lots of this delivery: ${error.message}`);
+  const lots = [...new Set(((mine ?? []) as { lot_no: string | null }[]).map((r) => (r.lot_no ?? "").trim().toUpperCase()).filter(Boolean))];
+  if (!lots.length) return [];
+  const { data, error: hErr } = await s
+    .from("processing_route_hops")
+    .select("lot_no, hop, order_id, order_code, vendor_name, process_name, sent_kg, received_kg, loss_kg")
+    .in("lot_no", lots)
+    .order("lot_no")
+    .order("hop");
+  if (hErr) {
+    if (/processing_route_hops/.test(hErr.message)) return []; // 0922 not applied yet
+    throw new Error(`Could not read the route: ${hErr.message}`);
+  }
+  return ((data ?? []) as { lot_no: string; hop: number; order_id: string; order_code: string | null; vendor_name: string | null; process_name: string | null; sent_kg: number | string; received_kg: number | string; loss_kg: number | string }[]).map((h) => ({
+    lot_no: h.lot_no,
+    hop: Number(h.hop),
+    order_id: h.order_id,
+    order_code: h.order_code,
+    vendor_name: h.vendor_name,
+    process_name: h.process_name ?? "—",
+    sent_kg: r3(num(h.sent_kg)),
+    received_kg: r3(num(h.received_kg)),
+    loss_kg: r3(num(h.loss_kg)),
+  }));
+}
+
+/**
+ * PROCESSING ▸ PENDING QC (0922) — every processing GRN line of this unit still waiting on QC, oldest first.
+ * RLS on dc_receipt_lines already keeps it to the current unit.
+ */
+export async function listProcessingPendingQcLines(): Promise<ProcessingPendingQcLine[]> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("dc_receipt_lines")
+    .select("id, receipt_id, dc_line_id, process_order_line_id, input_item_id, output_item_id, received_qty, input_used_qty, store_id, qc_status")
+    .eq("qc_status", "pending");
+  if (error) {
+    if (/qc_status/.test(error.message)) return []; // 0922 not applied yet
+    throw new Error(`Could not read the lines pending QC: ${error.message}`);
+  }
+  const rows = (data ?? []) as { id: string; receipt_id: string; dc_line_id: string; process_order_line_id: string | null; input_item_id: string | null; output_item_id: string | null; received_qty: number | string; input_used_qty: number | string; store_id: string | null }[];
+  if (!rows.length) return [];
+  const receiptIds = [...new Set(rows.map((r) => r.receipt_id))];
+  const dcLineIds = [...new Set(rows.map((r) => r.dc_line_id))];
+  const itemIds = [...new Set(rows.map((r) => r.output_item_id ?? r.input_item_id).filter((x): x is string => !!x))];
+  const polIds = [...new Set(rows.map((r) => r.process_order_line_id).filter((x): x is string => !!x))];
+  const [rRes, dRes, iRes, pRes] = await Promise.all([
+    s.from("dc_receipts").select("id, code, receipt_date, process_order_id, created_at, created_by, dc:delivery_challans!delivery_challan_id(code)").in("id", receiptIds),
+    s.from("dc_line_items").select("id, lot_no, description").in("id", dcLineIds),
+    itemIds.length ? s.from("items").select("id, name").in("id", itemIds) : Promise.resolve({ data: [], error: null }),
+    polIds.length ? s.from("process_order_lines").select("id, sales_order_id").in("id", polIds) : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (rRes.error) throw new Error(`Could not read the receipts: ${rRes.error.message}`);
+  const receipts = new Map(((rRes.data ?? []) as unknown as { id: string; code: string | null; receipt_date: string | null; process_order_id: string | null; created_at: string; created_by: string | null; dc: { code: string | null } | { code: string | null }[] | null }[]).map((r) => [r.id, r]));
+  const orderIds = [...new Set([...receipts.values()].map((r) => r.process_order_id).filter((x): x is string => !!x))];
+  const { data: orders, error: oErr } = orderIds.length
+    ? await s.from("process_orders").select("id, code, vendor_id, process_id, process_type, sales_order_id").in("id", orderIds)
+    : { data: [], error: null };
+  if (oErr) throw new Error(`Could not read the deliveries: ${oErr.message}`);
+  // Processing deliveries only — a general Job Work order (no process) and a knitting order are not this queue.
+  const oMap = new Map(
+    ((orders ?? []) as { id: string; code: string | null; vendor_id: string | null; process_id: string | null; process_type: string | null; sales_order_id: string | null }[])
+      .filter((o) => o.process_id && o.process_type !== "knitting")
+      .map((o) => [o.id, o]),
+  );
+  const vendorIds = [...new Set([...oMap.values()].map((o) => o.vendor_id).filter((x): x is string => !!x))];
+  const procIds = [...new Set([...oMap.values()].map((o) => o.process_id).filter((x): x is string => !!x))];
+  const polRe = new Map(((pRes.data ?? []) as { id: string; sales_order_id: string | null }[]).map((p) => [p.id, p.sales_order_id]));
+  const reIds = [...new Set([...polRe.values(), ...[...oMap.values()].map((o) => o.sales_order_id)].filter((x): x is string => !!x))];
+  const [vRes, prRes, soRes] = await Promise.all([
+    vendorIds.length ? s.from("master_vendors").select("id, name").in("id", vendorIds) : Promise.resolve({ data: [], error: null }),
+    procIds.length ? s.from("processes").select("id, name").in("id", procIds) : Promise.resolve({ data: [], error: null }),
+    reIds.length ? s.from("sales_orders").select("id, order_number").in("id", reIds) : Promise.resolve({ data: [], error: null }),
+  ]);
+  const vName = new Map(((vRes.data ?? []) as { id: string; name: string }[]).map((v) => [v.id, v.name]));
+  const pName = new Map(((prRes.data ?? []) as { id: string; name: string }[]).map((p) => [p.id, p.name]));
+  const reNo = new Map(((soRes.data ?? []) as { id: string; order_number: string | null }[]).map((x) => [x.id, x.order_number]));
+  const iName = new Map(((iRes.data ?? []) as { id: string; name: string }[]).map((i) => [i.id, i.name]));
+  const dl = new Map(((dRes.data ?? []) as { id: string; lot_no: string | null; description: string }[]).map((d) => [d.id, d]));
+  const out = rows
+    .filter((r) => {
+      const rc = receipts.get(r.receipt_id);
+      return !!rc?.process_order_id && oMap.has(rc.process_order_id);
+    })
+    .map((r) => {
+      const rc = receipts.get(r.receipt_id)!;
+      const o = oMap.get(rc.process_order_id!);
+      const re = (r.process_order_line_id ? polRe.get(r.process_order_line_id) : null) ?? o?.sales_order_id ?? null;
+      const itemId = r.output_item_id ?? r.input_item_id;
+      return {
+        id: r.id,
+        receipt_id: r.receipt_id,
+        receipt_code: rc.code,
+        receipt_date: rc.receipt_date,
+        dc_code: one(rc.dc)?.code ?? null,
+        order_id: o?.id ?? null,
+        order_code: o?.code ?? null,
+        re_no: re ? (reNo.get(re) ?? null) : null,
+        vendor_name: o?.vendor_id ? (vName.get(o.vendor_id) ?? null) : null,
+        process_name: o?.process_id ? (pName.get(o.process_id) ?? null) : null,
+        item_name: (itemId && iName.get(itemId)) || dl.get(r.dc_line_id)?.description || "—",
+        lot_no: dl.get(r.dc_line_id)?.lot_no ?? null,
+        received_kg: r3(num(r.received_qty)),
+        used_kg: r3(num(r.input_used_qty)),
+        store_id: r.store_id,
+        created_at: rc.created_at,
+        created_by: rc.created_by,
+      };
+    })
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  return withCreators(out);
+}
+
