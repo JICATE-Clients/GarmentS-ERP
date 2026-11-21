@@ -16,10 +16,12 @@ import {
   Play,
   Plus,
   RotateCw,
+  Share2,
   X,
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { attachmentDownloadUrl, attachmentLinks, type AttachmentLink } from "@/lib/comms/attachment-actions";
+import { shareAttachment, useCanShareFiles } from "@/lib/comms/share-file";
 import { fileKind, isAudioMime, isImageMime, isOpenableMime, isVideoMime } from "@/lib/comms/attachments";
 import type { CommAttachment } from "@/lib/comms/types";
 import { useModalGuard } from "@/lib/reload-guard";
@@ -87,6 +89,8 @@ export function MessageAttachments({
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [folded, setFolded] = useState(false);
+  const [sharing, setSharing] = useState<string | null>(null);
+  const canShare = useCanShareFiles();
   const images = attachments.filter((a) => isImageMime(a.mime_type));
   const preview = previewAt === null ? null : (images[previewAt] ?? null);
   // 0776: video and audio play in the chat (📎 Photos & videos · Audio).
@@ -104,6 +108,16 @@ export function MessageAttachments({
     // A same-tab navigation to an attachment-disposition link downloads
     // without leaving the conversation.
     window.location.assign(r.url);
+  }
+
+  /** Hand the file to another app through the phone's share sheet (lib/comms/share-file.ts). */
+  async function share(a: CommAttachment) {
+    setSharing(a.id);
+    const r = await shareAttachment(a, attachmentDownloadUrl);
+    setSharing(null);
+    if (r.ok) return;
+    if (r.again) toast.toast("Ready to share. Tap Share once more.", "info");
+    else if (r.error) toast.error(r.error);
   }
 
   /** Every photo, one after another — a short gap so the browser takes each. */
@@ -216,6 +230,18 @@ export function MessageAttachments({
                   <ExternalLink className="h-4 w-4" />
                 </button>
               )}
+              {canShare && (
+                <button
+                  type="button"
+                  onClick={() => void share(a)}
+                  disabled={sharing === a.id}
+                  aria-label={`Share ${a.file_name}`}
+                  title="Share to another app"
+                  className="rounded p-2 text-muted-foreground hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:p-1"
+                >
+                  {sharing === a.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void download(a)}
@@ -239,6 +265,8 @@ export function MessageAttachments({
           onClose={() => setPreviewAt(null)}
           onDownload={(a) => void download(a)}
           downloading={downloading === preview.id}
+          onShare={canShare ? (a) => void share(a) : undefined}
+          sharing={sharing === preview.id}
         />
       )}
     </div>
@@ -369,6 +397,8 @@ function PhotoViewer({
   onClose,
   onDownload,
   downloading,
+  onShare,
+  sharing = false,
 }: {
   images: CommAttachment[];
   index: number;
@@ -376,6 +406,9 @@ function PhotoViewer({
   onClose: () => void;
   onDownload: (a: CommAttachment) => void;
   downloading: boolean;
+  /** Absent where the browser cannot share a file. */
+  onShare?: (a: CommAttachment) => void;
+  sharing?: boolean;
 }) {
   const a = images[index];
   const many = images.length > 1;
@@ -655,6 +688,11 @@ function PhotoViewer({
           </span>
         </div>
         <div className="flex-1" />
+        {onShare && (
+          <button type="button" onClick={() => onShare(a)} disabled={sharing} aria-label="Share to another app" title="Share" className={icon}>
+            {sharing ? <Loader2 className="h-[18px] w-[18px] animate-spin" /> : <Share2 className="h-[18px] w-[18px]" />}
+          </button>
+        )}
         <button type="button" onClick={() => onDownload(a)} disabled={downloading} aria-label="Download" title="Download" className={icon}>
           {downloading ? <Loader2 className="h-[18px] w-[18px] animate-spin" /> : <Download className="h-[18px] w-[18px]" />}
         </button>
