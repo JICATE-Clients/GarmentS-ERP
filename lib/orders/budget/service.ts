@@ -782,6 +782,21 @@ export async function pullCostLines(
   if (garmentOrderIds.length === 0) return { lines: [], skipped: 0 };
   const s = await createClient();
 
+  /* READ ONLY THESE ORDERS' PLANS (user 2026-11-21, RE 0038: "the budget is not pulling data from the
+     material plan"). Every source below used to read its WHOLE table and filter in code — and a read
+     returns at most 1000 rows. `material_bom_amendment_requirements` passed that (1129 rows on the day),
+     so the newest orders' Accessories Plan rows were cut off before the filter ever saw them: RE 0038's
+     52 requirements, all of them, and the budget pulled no accessories with nothing saying why. The
+     Fabric Plan (679) was next. Each read is now narrowed to the plans of the orders being budgeted. */
+  const [fbRes, mbRes] = await Promise.all([
+    s.from("order_fabric_boms").select("id").in("garment_order_id", [...garmentOrderIds]),
+    s.from("material_bom_amendments").select("id").in("garment_order_id", [...garmentOrderIds]),
+  ]);
+  if (fbRes.error) throw new Error(`Could not read the Fabric Plans: ${fbRes.error.message}`);
+  if (mbRes.error) throw new Error(`Could not read the Accessories Plans: ${mbRes.error.message}`);
+  const fabricBomIds = ((fbRes.data ?? []) as { id: string }[]).map((r) => r.id);
+  const materialBomIds = ((mbRes.data ?? []) as { id: string }[]).map((r) => r.id);
+
   const [fabricRes, yarnRes, yarnStageRes, materialRes, materialProcRes, garmentProcRes] =
     await Promise.all([
     s
@@ -790,7 +805,8 @@ export async function pullCostLines(
         "item_id, required_qty, consumption_uom_id, slice_label, " +
           "line:order_fabric_bom_lines(rate), " +
           "bom:order_fabric_boms(id, garment_order_id, is_draft)",
-      ),
+      )
+      .in("bom_id", fabricBomIds),
     /* THE YARN PURCHASE (0493). A third pulled source, from the Fabric BOM's
        Yarn Process tab — one row per yarn its fabrics are made of, carrying a
        weight the BOM computed. `process:processes(name)` rides along for the
@@ -800,7 +816,8 @@ export async function pullCostLines(
       .select(
         "item_id, purchase_qty, uom_id, refusal_reason, " +
           "bom:order_fabric_boms(garment_order_id, is_draft)",
-      ),
+      )
+      .in("bom_id", fabricBomIds),
     /* THE YARN PROCESSES (0504 · 0520 · 0529) — the tab's SECOND budget
        section. One line per step that names a process, quantified by what that
        step handles. Read from the stage rather than recomputed, for the reason
@@ -827,9 +844,10 @@ export async function pullCostLines(
           "stage:config_lookups!stage_id(name, code), " +
           /* `bom_id` (2026-09-26) — which BOM a CONVERSION step belongs to, to
              ask whether that BOM's loose fabric route still carries one. */
-          "yarn:order_fabric_bom_yarns(item_id, bom_id, " +
+          "yarn:order_fabric_bom_yarns!inner(item_id, bom_id, " +
           "bom:order_fabric_boms(garment_order_id, is_draft))",
-      ),
+      )
+      .in("yarn.bom_id", fabricBomIds),
     s
       .from("material_bom_amendment_requirements")
       .select(
@@ -841,7 +859,8 @@ export async function pullCostLines(
              (named, per AGENTS.md) — FOC and supply type live there. */
           "line:material_bom_amendment_items!item_line_id(is_foc, supply_type, estimated_rate), " +
           "amendment_id, bom:material_bom_amendments(garment_order_id, is_draft)",
-      ),
+      )
+      .in("amendment_id", materialBomIds),
     /* THE ACCESSORIES PROCESSES (0573) — the Material BOM's Process grid. No
        quantity or unit of its own: it is weighed below by the item's stored
        requirement. */
@@ -851,7 +870,8 @@ export async function pullCostLines(
         "amendment_id, item_id, process_id, description, for_scope, " +
           "process:processes!process_id(name), " +
           "bom:material_bom_amendments(garment_order_id, is_draft)",
-      ),
+      )
+      .in("amendment_id", materialBomIds),
     /* THE GARMENT PROCESSES (0573) — Style(s) ▸ Process on the order itself
        (0411). `amendment_id` IS the garment order a budget picks up. */
     s
