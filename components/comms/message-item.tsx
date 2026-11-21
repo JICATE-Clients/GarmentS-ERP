@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { MentionList, mentionCandidates } from "./mention-list";
+
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
   Bookmark,
   BookmarkCheck,
@@ -15,6 +17,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Reply,
   Smile,
   SmilePlus,
   Trash2,
@@ -38,9 +41,15 @@ import { ContactCard, EventCard, PollCard } from "./message-cards";
 import { cardKind, contactOf } from "@/lib/comms/cards";
 import { emojiName } from "@/lib/comms/emoji";
 import { reactorNames } from "@/lib/comms/reactions";
+import { useSwipeReply } from "./use-swipe-reply";
 
 export type MessageActions = {
   onReply?: (m: CommMessage) => void;
+  /** 0876: swipe right to quote this message in the chat's box (WhatsApp's
+   *  reply). Only the main chat passes it; a thread does not. */
+  onQuote?: (m: CommMessage) => void;
+  /** 0876: tap a quote — scroll to the message it quotes and flash it. */
+  onJumpToQuote?: (id: string) => void;
   /** 0872: open the thread a "replied to a thread" message came from (`m.thread_ref`). */
   onOpenThread?: (m: CommMessage) => void;
   /** Set the caller's `emoji` on this message to `on` (0760 — a set, not a flip). */
@@ -176,7 +185,12 @@ export function MessageItem({
   // touch elsewhere or a scroll of the pane hides them. At rest a phone shows
   // no icon on any row (the always-visible ⌄ is gone).
   const [tapped, setTapped] = useState(false);
-  const rowRef = useRef<HTMLDivElement>(null);
+  // SWIPE TO REPLY (0876, user 2026-11-21): the row slides right and ↩ comes in.
+  const swipeOn = !!actions.onQuote && canAct && !m.deleted_at && !m.parent_id && m.kind === "message" && !editing;
+  const { ref: rowRef, iconRef: swipeIconRef } = useSwipeReply(swipeOn, () => {
+    setTapped(false);
+    actions.onQuote?.(m);
+  });
   useEffect(() => {
     if (!tapped) return;
     const onDown = (e: PointerEvent) => {
@@ -192,7 +206,7 @@ export function MessageItem({
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("scroll", onScroll, true);
     };
-  }, [tapped]);
+  }, [tapped, rowRef]);
   useModalGuard(sheet);
   useEffect(() => {
     if (!sheet) return;
@@ -464,6 +478,21 @@ export function MessageItem({
           <p className="text-[12.5px] leading-[18px] text-muted-foreground">replied to a thread</p>
         )
       )}
+      {/* 0876: the message this one quotes, WhatsApp's way — tap to go to it. */}
+      {m.quote && !deleted && (
+        <button
+          type="button"
+          onClick={() => actions.onJumpToQuote?.(m.quote!.id)}
+          title="Go to the message"
+          className="mb-1 mt-0.5 block w-full min-w-[8rem] rounded-md border-l-[3px] border-primary bg-primary/10 px-2 py-1 text-left hover:bg-primary/15"
+        >
+          <span className="block text-[12px] font-semibold leading-4 text-primary">
+            {m.quote.author_id === meId ? "You" : (m.quote.author_name ?? "Former user")}
+          </span>
+          {/* truncate-reveal: exempt -- the tap scrolls to the whole message */}
+          <span className="line-clamp-2 text-[12.5px] leading-[17px] text-muted-foreground">{quoteSnippet(m.quote, names)}</span>
+        </button>
+      )}
       {m.also_sent && alsoSentLabel && !deleted && (
         <p className="mb-0.5 flex items-center gap-1 px-0.5 text-[11px] text-muted-foreground">
           <Hash className="h-3 w-3 text-primary" aria-hidden /> {alsoSentLabel}
@@ -683,8 +712,10 @@ export function MessageItem({
           // Thread reply without the yellow band": "apply"). The click flash
           // below still marks the reply a "replied to a thread" line opened.
           highlight && "rounded-md bg-warning-soft ring-2 ring-warning/60 transition-colors",
+          swipeOn && "touch-pan-y",
         )}
       >
+        {swipeOn && <SwipeIcon iconRef={swipeIconRef} />}
         {showWho && (
           <div className="w-[26px] shrink-0">
             {!grouped && (
@@ -992,8 +1023,10 @@ export function MessageItem({
         grouped ? "py-px" : "pb-px pt-2.5",
         tapped && "bg-surface-muted/60",
         highlight && "bg-warning-soft ring-2 ring-warning/60 transition-colors",
+        swipeOn && "touch-pan-y",
       )}
     >
+      {swipeOn && <SwipeIcon iconRef={swipeIconRef} />}
       <div className="w-[34px] shrink-0 max-md:w-9">
         {/* A follow-on line's time in the gutter, on hover (artifact "Pulse Flat Messages"). */}
         {grouped && (
@@ -1091,17 +1124,8 @@ function EditBox({
   const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
   const [hi, setHi] = useState(0);
   const [picked, setPicked] = useState<Map<string, string>>(() => new Map());
-  const candidates = !mention
-    ? []
-    : members
-        .filter(
-          (x) =>
-            !x.removed_at &&
-            x.mentionable !== false &&
-            x.user_id !== meId &&
-            (x.full_name ?? "").toLowerCase().includes(mention.query.toLowerCase()),
-        )
-        .slice(0, 6);
+  // Every member, scrolled (mention-list.tsx) — no longer the first six.
+  const candidates = !mention ? [] : mentionCandidates(members, mention.query, meId);
   function readMention(el: HTMLTextAreaElement) {
     if (el.selectionStart !== el.selectionEnd) {
       setMention(null);
@@ -1202,29 +1226,7 @@ function EditBox({
   return (
     <div className="relative mt-1 space-y-1">
       {mention && candidates.length > 0 && (
-        <ul
-          role="listbox"
-          aria-label="Mention someone"
-          className="absolute bottom-full left-0 z-30 mb-1 w-64 overflow-hidden rounded-lg border border-border bg-surface shadow-lg"
-        >
-          {candidates.map((x, i) => (
-            <li
-              key={x.user_id}
-              role="option"
-              aria-selected={i === hi}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pickMention(x);
-              }}
-              className={cn(
-                "cursor-pointer px-3 py-2 text-sm max-md:py-3",
-                i === hi ? "bg-primary-soft text-primary" : "text-foreground",
-              )}
-            >
-              @{x.full_name ?? "someone"}
-            </li>
-          ))}
-        </ul>
+        <MentionList candidates={candidates} hi={hi} onPick={pickMention} className="absolute bottom-full left-0 z-30 mb-1" />
       )}
       {/* caps-input: exempt -- a chat message is prose (lib/comms/types.ts) */}
       <Textarea
@@ -1400,4 +1402,31 @@ function QuickReactBar({
       </button>
     </div>
   );
+}
+
+/** 0876: the ↩ that slides in from the left while a message is swiped. Hidden at rest. */
+function SwipeIcon({ iconRef }: { iconRef: RefObject<HTMLSpanElement | null> }) {
+  return (
+    <span
+      ref={iconRef}
+      aria-hidden
+      style={{ opacity: 0, transform: "scale(.6)" }}
+      className="pointer-events-none absolute -left-9 top-1/2 -mt-3.5 flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground shadow-sm"
+    >
+      <Reply className="h-3.5 w-3.5" />
+    </span>
+  );
+}
+
+/** 0876: one or two lines of what a quote shows. */
+function quoteSnippet(q: NonNullable<CommMessage["quote"]>, names: Map<string, string | null>): string {
+  if (q.deleted) return "This message was deleted";
+  const kind = cardKind(q.body);
+  if (kind === "poll") return "📊 Poll";
+  if (kind === "event") return "📅 Event";
+  if (kind === "contact") return "👤 Contact";
+  if (kind === "sticker") return "Sticker";
+  const text = plainText(q.body, names).replace(/\s+/g, " ").trim();
+  if (text) return text.slice(0, 160);
+  return q.file_name ? `📎 ${q.file_name}` : "Message";
 }

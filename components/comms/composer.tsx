@@ -1,5 +1,7 @@
 "use client";
 
+import { MentionList, mentionCandidates } from "./mention-list";
+
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -210,6 +212,8 @@ export function Composer({
   onPosted,
   fill,
   footer,
+  header,
+  focusKey = 0,
   draftParent = null,
 }: {
   conversationId: string;
@@ -237,6 +241,10 @@ export function Composer({
   footer?: ReactNode;
   /** A thread's reply box: the parent message, so its draft is kept apart from the chat's. */
   draftParent?: string | null;
+  /** 0876: drawn above the box — the message being quoted ("swipe to reply"). */
+  header?: ReactNode;
+  /** 0876: bump to put the caret in the box (a swipe chose a message to quote). */
+  focusKey?: number;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -320,6 +328,10 @@ export function Composer({
     // Once per box: it is keyed by conversation.
     [],
   );
+  // 0876: a swipe-to-reply puts the caret in the box, as WhatsApp does.
+  useEffect(() => {
+    if (focusKey > 0) editor?.commands.focus("end");
+  }, [focusKey, editor]);
   // Lights the bar's buttons for what is on at the caret (Bold stays lit while typing bold).
   const active = useEditorState({
     editor,
@@ -379,10 +391,8 @@ export function Composer({
 
   const candidates = useMemo(() => {
     if (!mention) return [];
-    const q = mention.query.toLowerCase();
-    return members
-      .filter((m) => !m.removed_at && m.mentionable !== false && m.user_id !== meId && (m.full_name ?? "").toLowerCase().includes(q))
-      .slice(0, 6);
+    // Every member, scrolled (mention-list.tsx) — no longer the first six.
+    return mentionCandidates(members, mention.query, meId);
   }, [mention, members, meId]);
 
   /** Opens the member list while the caret sits just after "@name" on its line. */
@@ -703,6 +713,7 @@ export function Composer({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
+      {header}
       {dragging && (
         <p className="pointer-events-none absolute inset-x-3 top-1 text-center text-xs font-medium text-primary" aria-live="polite">
           Drop files to attach them
@@ -748,26 +759,7 @@ export function Composer({
         </form>
       )}
       {mention && candidates.length > 0 && (
-        <ul
-          role="listbox"
-          aria-label="Mention someone"
-          className="absolute bottom-full left-3 z-20 mb-1 w-64 overflow-hidden rounded-lg border border-border bg-surface shadow-lg"
-        >
-          {candidates.map((m, i) => (
-            <li
-              key={m.user_id}
-              role="option"
-              aria-selected={i === hi}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pickMention(m);
-              }}
-              className={cn("cursor-pointer px-3 py-2 text-sm", i === hi ? "bg-primary-soft text-primary" : "text-foreground")}
-            >
-              @{m.full_name ?? "someone"}
-            </li>
-          ))}
-        </ul>
+        <MentionList candidates={candidates} hi={hi} onPick={pickMention} className="absolute bottom-full left-3 z-20 mb-1" />
       )}
 
       {uploads.length > 0 && (

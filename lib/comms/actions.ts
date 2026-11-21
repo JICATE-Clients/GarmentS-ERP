@@ -385,6 +385,12 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
     const { error: linkErr } = await s.rpc("comm_mark_thread_copy", { p_copy: r.id, p_reply: d.thread_reply_id });
     if (!linkErr) alertKey = d.thread_reply_id;
   }
+  // 0876: a swipe-to-reply ties the reply to the message it quotes. The reply
+  // is already sent; before 0876 is applied (or if the quoted message was
+  // deleted meanwhile) it simply reads as an ordinary message.
+  if (r.created && d.quote_of_id && !d.parent_id) {
+    await s.rpc("comm_mark_quote", { p_message: r.id, p_quoted: d.quote_of_id });
+  }
   if (r.created) {
     after(() =>
       notifyForMessage({

@@ -304,11 +304,25 @@ export interface CommMessage {
   thread_ref?: { parent_id: string; reply_id: string; parent_body: string | null } | null;
   /** 0872: this thread reply was also sent to the chat. */
   also_sent?: boolean;
+  /** 0876: the message this one quotes (swipe to reply). Absent before 0876. */
+  quote?: MessageQuote | null;
   /** Who replied last in this message's thread (the picture beside "2 replies"). */
   last_reply_author_id?: string | null;
   /** 0776: the poll / event this message carries (lib/comms/cards.ts). */
   poll?: PollData | null;
   event?: EventData | null;
+}
+
+/** 0876: what a quoted reply shows of the message it quotes. */
+export interface MessageQuote {
+  id: string;
+  author_id: string | null;
+  author_name: string | null;
+  /** Null when deleted or when the message is only files. */
+  body: string | null;
+  deleted: boolean;
+  /** The first file's name, for a message that is only files. */
+  file_name: string | null;
 }
 
 export interface MessagePage {
@@ -373,6 +387,8 @@ export const sendMessageInput = z.object({
   parent_id: uuid.nullable().default(null),
   /** 0872: the thread reply this top-level message repeats ("Also send to …"). */
   thread_reply_id: uuid.nullable().default(null),
+  /** 0876: the message this one quotes (swipe to reply). */
+  quote_of_id: uuid.nullable().default(null),
   attachments: z.array(attachmentInput).max(ATTACHMENTS_PER_MESSAGE).default([]),
 });
 export type SendMessageInput = z.input<typeof sendMessageInput>;
