@@ -18,6 +18,7 @@ import {
   Pin,
   PinOff,
   Reply,
+  Share2,
   Smile,
   SmilePlus,
   Trash2,
@@ -65,6 +66,10 @@ export type MessageActions = {
   onOpenFile: (a: CommAttachment) => void;
   /** 0812: forward this message's photos to other chats (the forward sheet). */
   onForward?: (m: CommMessage) => void;
+  /** Share this message's files and text to another app (lib/comms/share-file.ts). */
+  onShare?: (m: CommMessage) => void;
+  /** Whether Share is offered on this message (browser can share; not a card, not deleted, not empty). */
+  mayShare?: (m: CommMessage) => boolean;
   /** 0776: a poll / event the server just re-read (a vote, an answer) replaces the one on screen. */
   onReplace?: (m: CommMessage) => void;
   /** Message info (user 2026-11-14): who has read one of MY messages. */
@@ -266,6 +271,8 @@ export function MessageItem({
             : []),
           ...(m.body ? [{ label: "Copy", icon: Copy, onClick: copy }] : []),
           ...(canForward ? [{ label: "Forward", icon: Forward, onClick: () => actions.onForward!(m) }] : []),
+          // ⌄ ▸ Share (user 2026-11-21): to WhatsApp / Gmail / any app, as the phone's hold → ⋮ ▸ Share.
+          ...(actions.onShare && actions.mayShare?.(m) ? [{ label: "Share", icon: Share2, onClick: () => actions.onShare!(m) }] : []),
           ...(canAct && actions.onReact ? [{ label: "React", icon: SmilePlus, onClick: () => setReacting("quick") }] : []),
           ...(canAct && actions.onPin
             ? [{ label: m.pinned ? "Unpin" : "Pin", icon: m.pinned ? PinOff : Pin, onClick: () => actions.onPin!(m) }]

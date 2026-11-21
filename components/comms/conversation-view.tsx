@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
 import { CHAT_WALL_MASK } from "@/lib/comms/chat-wall";
 import { cardKind } from "@/lib/comms/cards";
-import { ArrowLeft, Bookmark, Check, Copy, Forward, Hash, Info, Loader2, Lock, Megaphone, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Star, Trash2, Users, WifiOff, X } from "lucide-react";
+import { ArrowLeft, Bookmark, Check, Copy, Forward, Hash, Info, Loader2, Lock, Megaphone, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Share2, Star, Trash2, Users, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
@@ -34,6 +34,8 @@ import {
   setMuted,
   clearChatForMe,
 } from "@/lib/comms/actions";
+import { attachmentDownloadUrl } from "@/lib/comms/attachment-actions";
+import { shareMessage, useCanShare } from "@/lib/comms/share-file";
 import { plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
 import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
@@ -513,9 +515,26 @@ export function ConversationView({
     if (!w) toastError("Allow pop-ups for this site to open attachments.");
   }
 
+  // SHARE TO ANOTHER APP (user 2026-11-21, WhatsApp's long-press ⋮ ▸ Share;
+  // "apply mobile and laptop view"): a message's photos and files, with its
+  // text, through the phone's or laptop's own share sheet
+  // (lib/comms/share-file.ts). The phone reaches it by hold → ⋮, the laptop by
+  // the message's ⌄ menu — one function behind both.
+  const canShareOut = useCanShare();
+  const shareable = (m: CommMessage) =>
+    canShareOut && !m.deleted_at && !cardKind(m.body) && (m.attachments.length > 0 || !!plainText(m.body ?? "", names).trim());
+  async function shareMsg(m: CommMessage) {
+    const r = await shareMessage(m, plainText(m.body ?? "", names), attachmentDownloadUrl);
+    if (r.ok) return;
+    if (r.again) toast("Ready to share. Tap Share once more.", "info");
+    else if (r.error) toastError(r.error);
+  }
+
   const actions: MessageActions = {
     onOpenFile: (a) => void openFile(a),
     onForward: (m) => setForwardOf([m]),
+    mayShare: shareable,
+    onShare: (m) => void shareMsg(m),
     onInfo: (m) => setInfoOf(m),
     // 0776: a vote / an answer comes back as the message with fresh counts.
     onReplace: (fresh) => setMessages((prev) => prev.map((x) => (x.id === fresh.id ? fresh : x))),
@@ -734,9 +753,13 @@ export function ConversationView({
     stopSelecting();
     setTimeout(() => setEditAsk((cur) => ({ id, n: (cur?.n ?? 0) + 1 })), 0);
   }
+  // ⋮ ▸ SHARE (user 2026-11-21, WhatsApp's long-press ⋮ ▸ Share): the held
+  // message's photos and files, with its text, to WhatsApp / Gmail / any app
+  // through the phone's own share sheet (lib/comms/share-file.ts).
   const oneMenu: DropdownItem[] = !one
     ? []
     : [
+        ...(shareable(one) ? [{ label: "Share", icon: Share2, onClick: () => { stopSelecting(); void shareMsg(one); } }] : []),
         ...(canPost ? [{ label: one.pinned ? "Unpin" : "Pin", icon: one.pinned ? PinOff : Pin, onClick: () => { stopSelecting(); void pinOne(one); } }] : []),
         ...(one.author_id === meId ? [{ label: "Message info", icon: Info, onClick: () => { stopSelecting(); setInfoOf(one); } }] : []),
       ];
