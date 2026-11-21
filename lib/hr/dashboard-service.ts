@@ -292,7 +292,8 @@ async function enrolledPeople(): Promise<{ people: Person[]; noCategory: number;
   const sel =
     "id, name, code, photo_url, biometric_id, category_id, category:employee_categories!category_id(name), department_id, department:departments!department_id(name, short_name)";
   const [staff, workers] = await Promise.all([
-    s.from("staff").select(sel).eq("is_active", true).not("biometric_id", "is", null),
+    // Management (owners) are not in the HR counts (user 2026-11-21).
+    s.from("staff").select(sel).eq("is_active", true).neq("employment_type", "Management").not("biometric_id", "is", null),
     s.from("workers").select(sel).eq("is_active", true).not("biometric_id", "is", null),
   ]);
   if (staff.error) console.error("[hr-dashboard] staff failed", staff.error);
@@ -653,7 +654,7 @@ async function rosterOf(): Promise<RosterPerson[]> {
   const sel =
     "id, name, code, photo_url, gender, date_of_birth, joined_date, department_id, department:departments!department_id(name), designation:designations!designation_id(name)";
   const [staff, workers] = await Promise.all([
-    s.from("staff").select(sel).eq("is_active", true),
+    s.from("staff").select(sel).eq("is_active", true).neq("employment_type", "Management"),
     s.from("workers").select(sel).eq("is_active", true),
   ]);
   if (staff.error) console.error("[hr-dashboard] roster staff failed", staff.error);

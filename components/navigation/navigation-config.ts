@@ -107,6 +107,7 @@ type NavUser = Pick<AppUser, "isSuperAdmin" | "permissions" | "moduleMode" | "sc
  */
 const STAFF_LIST = "/hr/staff";
 export const MY_PROFILE_LABEL = "My Profile";
+const MANAGEMENT_LIST = "/hr/management";
 
 /** The row a nav surface should draw for `{href, label}` for this user. */
 export function navEntry<T extends { href: string; label: string }>(user: NavUser, row: T): T {
@@ -128,6 +129,9 @@ export function navLabel(user: NavUser, pathname: string, label: string): string
 /** May the user open this href — its screen's View (0658)? A hub / group row
  *  is not a screen and answers true; its children decide whether it shows. */
 export function screenVisible(user: NavUser, href: string): boolean {
+  // People ▸ Management is a list of the owners — like the Staff list, never offered to a
+  // regular staff member, whose Staff row is their own My Profile (and the page redirects).
+  if (user?.myStaffId && (href === MANAGEMENT_LIST || href.startsWith(`${MANAGEMENT_LIST}/`))) return false;
   const screen = screenOfPath(href);
   if (!screen) return true;
   return hasPermission(user, screen.module, "view", screen);

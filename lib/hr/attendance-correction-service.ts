@@ -188,6 +188,8 @@ export async function getAttendanceSheet(
 
   // One person (their own Calendar) is read whether or not the record is active.
   let peopleQ = only ? s.from(table).select(sel) : s.from(table).select(sel).eq("is_active", true);
+  // Management (owners) do not punch — never on the register (user 2026-11-21).
+  if (kind === "staff" && !only) peopleQ = peopleQ.neq("employment_type", "Management");
   let offQ = s
     .from("timeoff_requests")
     .select(

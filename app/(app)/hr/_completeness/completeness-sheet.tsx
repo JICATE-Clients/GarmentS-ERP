@@ -16,6 +16,7 @@ import {
 } from "@/lib/hr/completeness-actions";
 import {
   PAY_MODES,
+  AC_TYPES,
   STATUTORY_STATUSES,
   type StatutoryStatus,
 } from "@/lib/hr/types";
@@ -280,11 +281,22 @@ export default function CompletenessSheet({
               />
             </Field>
             <Field label="A/c Type" size="sm" htmlFor="bd-ac-type">
-              <Input
+              <Select
                 id="bd-ac-type"
                 value={account.ac_type ?? ""}
                 onChange={(e) => setA({ ac_type: e.target.value })}
-              />
+              >
+                <option value=""></option>
+                {/* A value saved before the list keeps its place on the record. */}
+                {[
+                  ...AC_TYPES,
+                  ...(account.ac_type && !(AC_TYPES as readonly string[]).includes(account.ac_type) ? [account.ac_type] : []),
+                ].map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </Select>
             </Field>
             <Field label="A/c No" size="sm" htmlFor="bd-ac-no">
               <Input
