@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { salesValuesByOrder } from "@/lib/orders/budget/service";
 import { addDays, today } from "./range";
 import type { DashboardCaps } from "./types";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * THE BOARD — the figures behind the dashboard's ring row, its two order
@@ -183,8 +184,9 @@ async function loadMilestones(): Promise<Part<{ done: number; total: number }>> 
 async function loadPurchase(): Promise<Part<PurchaseBoard>> {
   const sb = await createClient();
   const [pos, lines] = await Promise.all([
-    sb.from("purchase_orders").select("id, status"),
-    sb.from("po_line_items").select("purchase_order_id, item_class, amount"),
+    // EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word.
+    fetchAll((a, b) => sb.from("purchase_orders").select("id, status").order("id").range(a, b)),
+    fetchAll((a, b) => sb.from("po_line_items").select("purchase_order_id, item_class, amount").order("id").range(a, b)),
   ]);
   if (pos.error || lines.error) return "error";
 

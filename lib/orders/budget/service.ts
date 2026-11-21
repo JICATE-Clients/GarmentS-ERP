@@ -43,6 +43,7 @@ import type {
   BudgetStatus,
   OrderBudget,
 } from "./types";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export type PickerRow = { id: string; code: string | null; name: string; inactive: boolean };
 /** An item with the units its master declares — see `getItemRows`. */
@@ -473,7 +474,8 @@ export async function listBudgetableOrders(): Promise<BudgetableOrder[]> {
     /* EACH ORDER'S COLOURWAYS (0590) — Yarn Purchases' Colour dropdown, the
        same list the Fabric BOM's Yarn Process offers. `amendment_id` IS the
        garment order. */
-    s.from("garment_order_amendment_combos").select("amendment_id, combo").order("sno"),
+    // EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word.
+    fetchAll((a, b) => s.from("garment_order_amendment_combos").select("amendment_id, combo").order("sno").order("id").range(a, b)),
   ]);
 
   /* THE ORDER LIST ITSELF IS NOT ALLOWED TO FAIL QUIETLY. `?? []` here would

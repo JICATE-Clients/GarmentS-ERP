@@ -60,7 +60,13 @@ draft hint) — fixes multi-step lines being weighed against the first step only
 **GROUPED HEADER (user 2026-11-20, screenshot 4289 → picked from two mock-ups).** The in-cell Colour · Shade and
 GSM · Dia read as one value (sheet cells hide input borders, the app shows no placeholders). Now a two-row
 Excel header: "Colour · Shade" over Colour | Shade No | Group, "Target" over GSM | Dia; every value in its own
-one-line column. A non-dyeing line reads "not dyed" across the three. 12 columns with dyeing, 9 without. Source: client review of Screenshot 4281 + recordings
+one-line column. A non-dyeing line reads "not dyed" across the three. 12 columns with dyeing, 9 without.
+**PROCESSING GRN FLAT KNIT (0930 APPLIED, 2026-11-21).** The third leg after the knitting GRN (0923) and the
+delivery (0926): a flat-knit DC line (item fabric structure `flat_knit`) comes back in pieces AND kg by the
+sizes its delivery sent — a "Pieces by size" section under the receipt grid (Size · Sent pcs · Pcs · Kg);
+Received = Σ size kg; one pieces box when the DC had no sizes. `dc_receipt_lines.pieces`,
+`dc_receipt_line_sizes`; process_receipt_post patched by anchor: Σ kg must equal received, a flat line with
+fabric back and no pieces is refused. Live data: 0 items are Flat Knit yet — the master must be set first. Source: client review of Screenshot 4281 + recordings
 `record-1795151312516.wav`, `record-1795156998454.wav` (pasted analysis 2026-11-20). Builds on
 `processing-multi-stage-plan.md` (0921/0922) and 0924 (Shade No typed).
 

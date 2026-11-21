@@ -67,7 +67,13 @@ type Line = {
   qcReason: string;
   /** More than one = a bin split; a single bin lives on `binId`. */
   bins: ReceiptBin[];
+  /** 0930 FLAT KNIT: pieces + kg per size (keyed by size id, "_" = unsized); `pieces` when the DC sent no sizes. */
+  sizes: Record<string, { pcs: string; kg: string }>;
+  pieces: string;
 };
+
+/** A flat-knit DC line's size rows, as the delivery sent them (0926). */
+type FlatSent = { size_id: string | null; size_name: string; pieces: number }[];
 
 type StepRow = StageCalc & { key: string; lineKey: string; index: number; item: string };
 
@@ -84,6 +90,7 @@ export function ProcessingReceiptForm({
   bins,
   steps,
   lineSteps,
+  flat,
   home = "/process/processing-receipts",
 }: {
   dc: ProcessDc;
@@ -94,6 +101,9 @@ export function ProcessingReceiptForm({
   steps: StageStep[];
   /** 0927: each DC line's OWN steps (its fabric line's route), keyed by DC line id; absent = `steps`. */
   lineSteps?: Record<string, StageStep[]>;
+  /** 0930: the FLAT-KNIT DC lines (keyed by DC line id) and the sizes their delivery sent — they come back
+   *  in pieces AND kg, size by size. A line absent here is circular: kg (and rolls) as before. */
+  flat?: Record<string, FlatSent>;
   /** Where Cancel and a posted receipt go back to. */
   home?: string;
 }) {
@@ -127,6 +137,8 @@ export function ProcessingReceiptForm({
         qcAction: null,
         qcReason: "",
         bins: [],
+        sizes: {},
+        pieces: "",
       }))
       .filter((l) => l.left > 0),
   );
@@ -146,7 +158,7 @@ export function ProcessingReceiptForm({
       prev.map((l) => {
         if (l.key !== key) return l;
         // A split holds THIS store and THIS kg — change either and it starts again.
-        const reset = ("storeId" in patch || "received" in patch || "delivered" in patch || "used" in patch || "close" in patch) && !("bins" in patch) ? { bins: [] } : {};
+        const reset = ("storeId" in patch || "received" in patch || "sizes" in patch || "delivered" in patch || "used" in patch || "close" in patch) && !("bins" in patch) ? { bins: [] } : {};
         return { ...l, ...reset, ...patch };
       }),
     );
@@ -159,7 +171,16 @@ export function ProcessingReceiptForm({
       usedOf(l),
       l.delivered.map((d) => (d.trim() === "" ? null : num(d))),
     );
-  const receivedOf = (l: Line) => (chain ? chainReceived(stagesOf(l)) : num(l.received));
+  /* FLAT KNIT (0930): the line's size rows — the delivery's sizes, or one unsized row when it sent none. */
+  const flatOf = (l: Line): FlatSent | null => (flat && l.key in flat ? (flat[l.key].length ? flat[l.key] : []) : null);
+  const sizeKey = (z: { size_id: string | null }) => z.size_id ?? "_";
+  const sizesKg = (l: Line) => r3(Object.values(l.sizes).reduce((t, z) => t + num(z.kg), 0));
+  const flatPieces = (l: Line) => {
+    const f = flatOf(l);
+    if (!f) return 0;
+    return f.length ? Object.values(l.sizes).reduce((t, z) => t + Math.round(num(z.pcs)), 0) : Math.round(num(l.pieces));
+  };
+  const receivedOf = (l: Line) => (chain ? chainReceived(stagesOf(l)) : flatOf(l)?.length ? sizesKg(l) : num(l.received));
   const lossOf = (l: Line) => r3(usedOf(l) - receivedOf(l));
   const pctOf = (l: Line) => (usedOf(l) > 0 ? Math.round((lossOf(l) / usedOf(l)) * 10000) / 100 : 0);
   const allowed = chain ? compoundedLoss(orderedSteps.map((s) => s.loss_pct_allowed)) : dc.allowed_loss_pct;
@@ -175,6 +196,12 @@ export function ProcessingReceiptForm({
     if (usedOf(l) > l.left + 1e-9) return `Only ${fmtNumber(l.left)} is at the vendor`;
     if (lossOf(l) < -1e-9) return "More back than was used";
     if (receivedOf(l) > 0) {
+      const f = flatOf(l);
+      if (f) {
+        if (flatPieces(l) <= 0) return "Flat knit comes back in pieces too — enter the pieces";
+        if (f.length && Object.values(l.sizes).some((z) => (num(z.kg) > 0) !== (num(z.pcs) > 0))) return "Each size needs both pieces and kg";
+        if (f.length && chain && Math.abs(sizesKg(l) - receivedOf(l)) > 0.001) return `The sizes add up to ${fmtNumber(sizesKg(l))} kg, not the ${fmtNumber(receivedOf(l))} kg received`;
+      }
       if (l.qc === "passed" && !l.storeId) return "Pick a store";
       if (l.qc === "passed") {
         const bp = splitProblem(l);
@@ -219,6 +246,16 @@ export function ProcessingReceiptForm({
             qc_action: qc === "failed" ? l.qcAction : null,
             qc_reason: qc === "failed" ? l.qcReason.trim().toUpperCase() : null,
             bins: split ? l.bins : [],
+            // 0930: a flat-knit line goes back with its pieces, by size where the DC sent sizes.
+            ...(flatOf(l) && rec > 0
+              ? flatOf(l)!.length
+                ? {
+                    sizes: flatOf(l)!
+                      .map((z) => ({ size_id: z.size_id, pieces: Math.round(num(l.sizes[sizeKey(z)]?.pcs ?? "")), net_kg: r3(num(l.sizes[sizeKey(z)]?.kg ?? "")) }))
+                      .filter((z) => z.pieces > 0 && z.net_kg > 0),
+                  }
+                : { pieces: flatPieces(l) || null }
+              : {}),
           };
         }),
       });
@@ -376,7 +413,13 @@ export function ProcessingReceiptForm({
       header: "Received",
       width: FIELD_WIDTH_CSS.hug,
       cell: (l) =>
-        chain ? (
+        !chain && flatOf(l)?.length ? (
+          // FLAT KNIT (0930): the kg is the sizes' sum — typed on the size rows below.
+          <span className="block px-2 text-right tabular-nums text-sm" title="Σ the sizes below">
+            {receivedOf(l) > 0 ? fmtNumber(receivedOf(l)) : "—"}
+            <span className="block text-[11px] text-muted-foreground">{fmtNumber(flatPieces(l))} pcs</span>
+          </span>
+        ) : chain ? (
           // The last step's Delivered IS the line's Received (D2) — typed once, in the step grid below.
           <span className="block px-2 text-right tabular-nums text-sm" title="The last step's Vendor Delivered — enter it in the steps below">
             {receivedOf(l) > 0 ? fmtNumber(receivedOf(l)) : "—"}
@@ -596,6 +639,69 @@ export function ProcessingReceiptForm({
             </>
           )}
         </div>
+
+        {/* PIECES BY SIZE (0930, client: flat knit — collars, cuffs, trims — comes back in pieces AND kg, size
+            by size, inline, no popup). One small table per flat-knit line: the sizes the delivery sent with
+            their pieces, then the pieces and kg received. Circular lines are not listed (kg and rolls only). */}
+        {lines.some((l) => flatOf(l)) ? (
+          <div className={cn(DOC_RULE, "space-y-2 p-2", DENSE)}>
+            <p className="px-1 text-xs font-semibold text-muted-foreground">Pieces by size — flat knit comes back in pieces and kg</p>
+            {lines
+              .filter((l) => flatOf(l))
+              .map((l) => {
+                const f = flatOf(l)!;
+                return (
+                  <section key={l.key} className="overflow-hidden rounded-lg border border-[#dde4eb]">
+                    <div className="flex items-center gap-2 bg-muted/40 px-2.5 py-1.5 text-sm">
+                      <Truncated className="min-w-0 flex-1 font-medium">{l.item}</Truncated>
+                      <span className="shrink-0 tabular-nums text-xs text-muted-foreground">
+                        {fmtNumber(flatPieces(l))} pcs · {fmtNumber(f.length ? sizesKg(l) : receivedOf(l))} kg
+                      </span>
+                    </div>
+                    {f.length ? (
+                      <div className="overflow-x-auto" data-grid-style="sheet" data-grid-cells="flat">
+                        <table className="w-full max-w-[34rem] border-collapse text-sm">
+                          <thead>
+                            <tr>
+                              <th className="border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1 text-left text-xs font-semibold text-[var(--table-head-fg)]">Size</th>
+                              <th className="border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1 text-right text-xs font-semibold text-[var(--table-head-fg)]">Sent pcs</th>
+                              <th className="border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1 text-right text-xs font-semibold text-[var(--table-head-fg)]">Pcs</th>
+                              <th className="border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1 text-right text-xs font-semibold text-[var(--table-head-fg)]">Kg</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {f.map((z) => {
+                              const v = l.sizes[sizeKey(z)] ?? { pcs: "", kg: "" };
+                              const setZ = (patch: Partial<{ pcs: string; kg: string }>) =>
+                                update(l.key, { sizes: { ...l.sizes, [sizeKey(z)]: { ...v, ...patch } } });
+                              return (
+                                <tr key={sizeKey(z)} data-grid-row>
+                                  <td className="border border-border px-2 py-1 font-medium">{z.size_name}</td>
+                                  <td className="border border-border px-2 py-1 text-right tabular-nums text-muted-foreground">{fmtNumber(z.pieces)}</td>
+                                  <td className="border border-border p-0">
+                                    <Input type="number" min={0} step={1} inputMode="numeric" aria-label={`${l.item}, ${z.size_name} pieces`} className="h-8 text-right tabular-nums" required={num(v.kg) > 0} value={v.pcs} onChange={(e) => setZ({ pcs: e.target.value })} />
+                                  </td>
+                                  <td className="border border-border p-0">
+                                    <Input type="number" min={0} inputMode="decimal" aria-label={`${l.item}, ${z.size_name} kg`} className="h-8 text-right tabular-nums" value={v.kg} onChange={(e) => setZ({ kg: e.target.value })} />
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 px-2.5 py-2 text-sm">
+                        <span className="text-muted-foreground">The delivery sent no sizes — pieces for the whole line:</span>
+                        <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${l.item}, pieces`} className="h-8 w-28 text-right tabular-nums" required={receivedOf(l) > 0} value={l.pieces} onChange={(e) => update(l.key, { pieces: e.target.value })} />
+                        <span className="text-muted-foreground">pcs</span>
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+          </div>
+        ) : null}
 
         {chain && lines.length > 0 ? (
           <div className={cn(DOC_RULE, "space-y-1.5 p-2", DENSE)}>

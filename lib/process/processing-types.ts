@@ -41,7 +41,8 @@ export type ProcessingCandidate = {
   placed_kg: number;
   /** The fabric's Fabric BOM route, in order (Process is a column of the lines, user 2026-11-20) —
    *  what a line's Process cell is pre-filled from. */
-  bom_route?: { process_id: string; sub_category_id: string | null }[];
+  bom_route?: { process_id: string; sub_category_id: string | null; /** The BOM's own name for the step — shown when the
+   *  process is not in the delivery's Process list (not `for_fabric`), so the cell never prints a raw id. */ name?: string }[];
   /** FLAT KNIT (collars, cuffs — item fabric structure `flat_knit`): sent in PIECES and kg, size by size
    *  (redesign phase 3, 0926). The sizes and planned pieces are the RE's current Fabric BOM's. */
   is_flat_knit?: boolean;
@@ -219,6 +220,11 @@ export type ProcessingReceiptSheetLine = {
   received_so_far_kg: number;
   /** Chain DCs: one row per step, weights 0 — the form fills them. Empty on a single-process DC. */
   stages: ReceiptStage[];
+  /** 0930 FLAT KNIT: the item comes back in pieces AND kg, size by size. */
+  is_flat_knit: boolean;
+  /** The sizes the delivery SENT (0926), with their pieces — the rows the receipt opens with. Empty =
+   *  the DC carried no sizes: one box of pieces for the whole line. */
+  sent_sizes: { size_id: string | null; size_name: string; pieces: number }[];
 };
 
 /** Everything the processing GRN form needs beyond `getProcessDc` (0922). */

@@ -1033,11 +1033,10 @@ export function KnittingEditor({
   const catName = new Map(categories.map((c) => [c.id, c.name]));
   const orderOptions: FilterPillOption[] = orders
     .filter((o) => passes(o, null) || reIds.includes(o.id))
-    .map((o) => {
-      const cats = o.category_ids.map((id) => catName.get(id)).filter((x): x is string => !!x).sort();
-      const parts = [o.order_number ?? "General Work (No RE)", cats.join(", ")].filter((x): x is string => !!x);
-      return { value: o.id, label: parts.join(" · "), searchOnly: o.order_number ?? "" };
-    });
+    /* THE RE No ALONE (user 2026-11-21, screenshot 4292: "Order filter — just show RE No, now it's
+       showing the category too"). The fabric categories rode after it and cut every option to
+       "HO/RE/26-27/0039 · 1X1 LYCRA RIB, SI…"; the Category pill beside it is where they are chosen. */
+    .map((o) => ({ value: o.id, label: o.order_number ?? "General Work (No RE)", searchOnly: o.order_number ?? "" }));
   const knitterOptions: ComboboxOption[] = knitters
     .filter((k) => !k.inactive || k.id === vendorId)
     .map((k) => ({ value: k.id, label: k.inactive ? `${k.name} (not a knitter)` : k.name }));
@@ -1407,11 +1406,12 @@ export function KnittingEditor({
 
             <div className="min-w-0 space-y-3">
               {shownRe ? (
+                /* THE RE No ONCE (user 2026-11-21: "RE number three times duplicated, fix it one time"):
+                   it lives in the RE list on the left, with its customer; this heading keeps only what the
+                   list does not say — the fabrics and their kg. */
                 <div className="flex flex-wrap items-baseline gap-x-3 border-b-2 border-primary/60 pb-1">
-                  <span className="font-mono text-sm font-bold text-primary">{reLabel(shownRe)}</span>
                   <span className="text-xs text-muted-foreground">
                     {[
-                      customerByRe[shownRe],
                       shownFabrics.length ? `${shownFabrics.length} fabric${shownFabrics.length === 1 ? "" : "s"}` : null,
                       shownFabrics.length ? `${fmtNumber(shownFabrics.reduce((t, x) => t + (n(x.programmed) ?? 0), 0))} kg` : null,
                     ]
@@ -1444,12 +1444,13 @@ export function KnittingEditor({
                   return (
                     <Fragment key={f.key}>
                     <section className="overflow-hidden rounded-lg border border-[var(--table-head-border)]" aria-label={`Fabric ${i + 1}`}>
-                      {/* REFERENCE LINE (client 2026-11-20): KO No · RE No in primary mono, the fabric's
-                          category as an outline badge — once picked, so a blank block stays a picker. */}
+                      {/* REFERENCE LINE (client 2026-11-20): the KO No in primary mono, the fabric's category
+                          as an outline badge — once picked, so a blank block stays a picker. The RE No is
+                          NOT repeated here (user 2026-11-21: it already heads the RE list on the left). */}
                       {picked ? (
                         <DocRefHeader
                           className="border-b border-[var(--table-head-border)] px-3 py-1"
-                          refs={[doc?.code, reLabel(f.sales_order_id)]}
+                          refs={[doc?.code]}
                           badge={f.category_id ? catName.get(f.category_id) : null}
                         />
                       ) : null}
@@ -1510,10 +1511,16 @@ export function KnittingEditor({
                             <span>Total RE Qty <b className="tabular-nums">{fmtNumber(c.bom_kg)} kg</b></span>
                             <span>Already Placed <b className="tabular-nums">{fmtNumber(c.placed_kg)} kg</b>{c.placed_on ? <span className="text-muted-foreground"> ({c.placed_on})</span> : null}</span>
                             <span className={overBalance(f) ? "text-danger" : ""}>Available Balance <b className="tabular-nums">{fmtNumber(bal)} kg</b></span>
-                            <span className={overBudget(f) ? "text-danger" : ""}>
-                              Budget Rate <b className="tabular-nums">{f.budget_rate == null ? "none" : `${fmtMoney(f.budget_rate)}/kg`}</b>
-                              {overBudget(f) ? ` — Net Rate ${fmtMoney(netRate(f))} goes to the MD` : ""}
-                            </span>
+                            {/* A WARNING, NOT A RATE (user 2026-11-21: "no need to tell the budget rate, just the
+                                warning message — excess above the budget"; then "within budget message also can show").
+                                A message either way, never the figure: red when the MD must approve, green within. */}
+                            {overBudget(f) ? (
+                              <span className="font-semibold text-danger">
+                                {f.budget_rate == null ? "No approved budget — goes to the MD for approval" : "Excess above the budget — goes to the MD for approval"}
+                              </span>
+                            ) : f.rate ? (
+                              <span className="font-semibold text-success">Within the budget</span>
+                            ) : null}
                             {vendorId ? (
                               <span className={rateOverridden(f) ? "text-warning" : "text-muted-foreground"}>
                                 {confirmedOf(f)
@@ -1737,7 +1744,7 @@ export function KnittingEditor({
                                   </td>
                                   <td
                                     className={`${TD} ${overBudget(f) ? "bg-danger/10" : ""}`}
-                                    title={`Basic + ${fmtNumber(n(gstPct) ?? 0)}% GST (header) · ${f.budget_rate == null ? "no approved budget rate" : `budget ${fmtMoney(f.budget_rate)}/kg`}`}
+                                    title={`Basic + ${fmtNumber(n(gstPct) ?? 0)}% GST (header)${overBudget(f) ? (f.budget_rate == null ? " · no approved budget" : " · excess above the budget") : ""}`}
                                   >
                                     <span className={`${CELLR} font-semibold ${overBudget(f) ? "text-danger" : ""}`}>{f.rate ? fmtMoney(netRate(f)) : "—"}</span>
                                   </td>

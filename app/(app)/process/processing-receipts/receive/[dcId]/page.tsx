@@ -28,6 +28,10 @@ export default async function ReceiveProcessedFabricPage({ params }: { params: P
     sheet?.chain_type === "multiple"
       ? Object.fromEntries(sheet.lines.map((l) => [l.dc_line_id, l.stages.map((s) => ({ sno: s.sno, process_id: s.process_id, process_name: s.process_name, loss_pct_allowed: s.loss_pct_allowed }))]))
       : undefined;
+  // 0930: flat-knit DC lines — they come back in pieces and kg, size by size.
+  const flat = sheet
+    ? Object.fromEntries(sheet.lines.filter((l) => l.is_flat_knit).map((l) => [l.dc_line_id, l.sent_sizes]))
+    : undefined;
   return (
     <div className="space-y-4">
       <PageHeader
@@ -35,7 +39,7 @@ export default async function ReceiveProcessedFabricPage({ params }: { params: P
         description="Processed fabric back from the processor — weighed step by step, QC'd, into a store and bin at its new stage"
         actions={<BackLink target={{ href: "/process/processing-receipts", label: "Fabric Receipt (GRN)" }} />}
       />
-      <ProcessingReceiptForm dc={dc} items={items} stores={setup.stores} bins={setup.bins} steps={steps} lineSteps={lineSteps} home="/process/processing-receipts" />
+      <ProcessingReceiptForm dc={dc} items={items} stores={setup.stores} bins={setup.bins} steps={steps} lineSteps={lineSteps} flat={flat} home="/process/processing-receipts" />
     </div>
   );
 }

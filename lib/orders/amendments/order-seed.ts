@@ -33,6 +33,7 @@ import type {
   AmendmentAssortLineSize,
   AmendmentQuantity,
 } from "./types";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * Orders ▸ Garment Order Amendment — seeding the child tabs from the order.
@@ -543,7 +544,8 @@ export async function seedAmendmentFromOrder(
     // ambiguous and fails the WHOLE query — the trap `getFabricRows` spells its
     // constraint names out to avoid. Joined in JS below against the `items` rows
     // already fetched above, which is where each yarn's category is.
-    s.from("material_mixings").select("item_id, component_item_id, blend_pct"),
+    // EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word.
+    fetchAll((a, b) => s.from("material_mixings").select("item_id, component_item_id, blend_pct").order("id").range(a, b)),
     s.from("compositions").select("id, inactive, lines:composition_lines(category_id, mixing_pct)"),
   ]);
 

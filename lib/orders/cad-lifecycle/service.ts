@@ -18,6 +18,7 @@ import {
   type StyleComponent,
   type PatternMakerRow,
 } from "./types";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * Orders ▸ CAD ▸ CAD Lifecycle — the reads (0628).
@@ -306,13 +307,17 @@ export async function listCadStyles(orderIds?: readonly string[]): Promise<CadSt
 
   let orderQ = s.from("garment_order_amendments").select(ORDER_SELECT);
   orderQ = orderIds ? orderQ.in("id", [...orderIds]) : orderQ.eq("is_draft", false);
-  let verQ = s.from("order_cad_allocations").select(VERSION_SELECT);
-  if (orderIds) verQ = verQ.in("garment_order_id", [...orderIds]);
+  /* EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word. */
+  const verPage = (a: number, b: number) => {
+    let q = s.from("order_cad_allocations").select(VERSION_SELECT);
+    if (orderIds) q = q.in("garment_order_id", [...orderIds]);
+    return q.order("version_no", { ascending: true }).order("id").range(a, b);
+  };
 
   const [ordersRes, versionsRes] = await Promise.all([
     // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22).
     orderQ.order("created_at", { ascending: true }),
-    verQ.order("version_no", { ascending: true }),
+    fetchAll(verPage),
   ]);
   if (ordersRes.error) throw new Error(`CAD lifecycle: reading orders failed — ${ordersRes.error.message}`);
   if (versionsRes.error) throw new Error(`CAD lifecycle: reading CAD versions failed — ${versionsRes.error.message}`);

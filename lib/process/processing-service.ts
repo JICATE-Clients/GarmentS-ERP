@@ -249,7 +249,7 @@ export async function getProcessingCandidates(
     if (processId != null && (l.subCategoryId ?? null) !== subCategoryId) continue;
     const colour = (l.combo ?? l.fabricColour ?? "").trim().toUpperCase() || null;
     const k = `${l.itemId}#${colour ?? ""}`;
-    const step = { process_id: group.processId, sub_category_id: l.subCategoryId ?? null };
+    const step = { process_id: group.processId, sub_category_id: l.subCategoryId ?? null, name: group.processName };
     const prev = byKey.get(k);
     if (prev) {
       const route = prev.bom_route ?? [];
@@ -815,6 +815,26 @@ export async function getProcessingReceiptSheet(dcId: string): Promise<Processin
     list.push(r);
     lineSteps.set(r.line_id, list);
   }
+  // 0930: FLAT KNIT — which items are flat, and the sizes each delivery line sent (0926 process_order_line_sizes).
+  const flatItems = new Set<string>();
+  const sentSizes = new Map<string, { size_id: string | null; size_name: string; pieces: number }[]>();
+  {
+    const itemIdsAll = [...new Set(dlines.map((l) => l.item_id).filter((x): x is string => !!x))];
+    const [flatRes, sizeRes] = await Promise.all([
+      itemIdsAll.length ? s.from("items").select("id, fs:config_lookups!fabric_structure_id(code)").in("id", itemIdsAll) : Promise.resolve({ data: [] }),
+      polIds.length
+        ? s.from("process_order_line_sizes").select("line_id, size_id, pieces, sort_order, size:config_lookups!size_id(name)").in("line_id", polIds).order("sort_order")
+        : Promise.resolve({ data: [] }),
+    ]);
+    for (const i of (flatRes.data ?? []) as unknown as { id: string; fs: { code: string | null } | { code: string | null }[] | null }[]) {
+      if ((one(i.fs)?.code ?? "").toLowerCase() === "flat_knit") flatItems.add(i.id);
+    }
+    for (const z of (sizeRes.data ?? []) as unknown as { line_id: string; size_id: string | null; pieces: number; size: { name: string | null } | { name: string | null }[] | null }[]) {
+      const list = sentSizes.get(z.line_id) ?? [];
+      list.push({ size_id: z.size_id, size_name: one(z.size)?.name ?? "—", pieces: Number(z.pieces) });
+      sentSizes.set(z.line_id, list);
+    }
+  }
   const procIds = [...new Set([o.process_id, ...chain.map((c) => c.process_id), ...[...lineSteps.values()].flat().map((c) => c.process_id)].filter((x): x is string => !!x))];
   const itemIds = [...new Set(dlines.map((l) => l.item_id).filter((x): x is string => !!x))];
   const [pRes, vRes, iRes, rRes] = await Promise.all([
@@ -866,6 +886,8 @@ export async function getProcessingReceiptSheet(dcId: string): Promise<Processin
         delivered_kg: 0,
         loss_pct_allowed: st.loss_pct,
       })),
+      is_flat_knit: !!l.item_id && flatItems.has(l.item_id),
+      sent_sizes: (l.process_order_line_id && sentSizes.get(l.process_order_line_id)) || [],
     })),
   };
 }
