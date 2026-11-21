@@ -291,6 +291,14 @@ export async function saveProcessingDelivery(
       p_chain: chain.map((c) => ({ process_id: c.process_id, sub_category_id: c.sub_category_id, loss_pct: c.loss_pct || 0, basic_rate: c.basic_rate, rate_auto: c.rate_auto })),
     });
     if (rErr) return { ok: false, error: rErr.message };
+    // 0932: the over-budget reason the MD will read (the draft RPC does not carry it).
+    {
+      const { error: brErr } = await s
+        .from("process_orders")
+        .update({ budget_reason: input.budget_reason?.trim() ? input.budget_reason.trim().toUpperCase().slice(0, 300) : null })
+        .eq("id", was.id);
+      if (brErr) return { ok: false, error: brErr.message };
+    }
     await writeAudit({ action: "processing_delivery.updated", entityType: "process_order", entityId: was.id, metadata: { process: proc.name, lines: lines.length } });
     revalidateProcessing(was.id);
     if (!deliverNow) return { ok: true, id: was.id, code: was.code };
@@ -314,6 +322,7 @@ export async function saveProcessingDelivery(
       allowed_loss_pct: allowed,
       gst_rate_pct: input.gst_rate_pct,
       notes: input.notes?.trim() ? input.notes.trim().toUpperCase() : null,
+      budget_reason: input.budget_reason?.trim() ? input.budget_reason.trim().toUpperCase().slice(0, 300) : null,
       status: "draft",
       total_amount: Math.round(total * 100) / 100,
     })

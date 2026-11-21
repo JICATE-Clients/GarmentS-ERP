@@ -56,7 +56,10 @@ export default async function KnittingAnalysisPage({ params }: { params: Promise
 
   return (
     <div>
-      <PoPrintToolbar backHref={`/process/knitting-hub/${doc.id}`} backLabel={doc.code ?? "Knitting Order"} />
+      {/* ONE CLICK BACK (user 2026-11-21: "make it single click back"). The report is opened from the
+          Knitting Orders list's report icon, so Back returns THERE — it used to open the order's editor,
+          and the operator had to press Back again (and again from a DC print) to get out. */}
+      <PoPrintToolbar backHref="/process/knitting-hub" backLabel="Knitting Orders" />
       {/* THE ORDER'S PRINTS, ONE STRIP (user 2026-11-12: "if the report icon is clicked show the
           knitting analysis and this dc"). The list's report icon lands here; every yarn DC sent on
           this order is one click away as its Job Work DC print. Never printed itself. */}

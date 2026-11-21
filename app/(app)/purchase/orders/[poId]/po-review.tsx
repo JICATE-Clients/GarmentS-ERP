@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { approvePo, declinePo, rejectPo, submitPo } from "@/lib/purchase/po-actions";
+import { approvePo, rejectPo, submitPo } from "@/lib/purchase/po-actions";
 import type { PoWithDetails } from "@/lib/purchase/po-service";
 import type { PoVariance } from "@/lib/purchase/po-escalation";
 import { poBudgetImpact } from "@/lib/purchase/re-po/types";
@@ -32,8 +32,7 @@ import { cn } from "@/lib/utils";
  * THE THREE WORDS:
  * - **Approve** → approved; printing opens.
  * - **Revise** → back to draft with the MD's note (`rejectPo`, its old name kept).
- * - **Reject** → closed for good (`declinePo`), reason required; the requirement
- *   goes back on Raise PO's Pending list.
+ * - **Reject** was removed (client 2026-11-21, Revise-only): the MD approves or sends it back to revise.
  *
  * POs made on Purchase Orders keep the tabbed `PoDetail` — they have item groups,
  * deliveries and lines added on the page, which this screen does not.
@@ -322,7 +321,7 @@ export function PoReview({
       >
         <div className="min-w-64 flex-1">
           {pendingMd && canApprove ? (
-            <Field label="Remarks — needed to Revise or Reject" htmlFor="po-md-note">
+            <Field label="Remarks — needed to Revise" htmlFor="po-md-note">
               <Textarea id="po-md-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
           ) : (
@@ -348,16 +347,7 @@ export function PoReview({
               >
                 Revise
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="text-danger"
-                disabled={isPending || !note.trim()}
-                title={note.trim() ? undefined : "Write the reason in the remarks"}
-                onClick={() => run(() => declinePo(po.id, note), "Purchase order rejected")}
-              >
-                Reject
-              </Button>
+              {/* NO REJECT (client 2026-11-21, Revise-only): Revise or Approve. */}
               <Button type="button" disabled={isPending} onClick={() => run(() => approvePo(po.id), "Purchase order approved")}>
                 Approve
               </Button>

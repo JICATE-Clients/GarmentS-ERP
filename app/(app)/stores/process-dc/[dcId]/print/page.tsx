@@ -185,9 +185,17 @@ async function loadProcessingExtras(
  * masthead → company line → facts (blank ones left off) → items with a Total row →
  * one-row sign-off. A DC carries no money, so there is no Amount card.
  */
-export default async function ProcessDcPrintPage({ params }: { params: Promise<{ dcId: string }> }) {
+export default async function ProcessDcPrintPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ dcId: string }>;
+  /** `?print=1` — opened by Delivery Now: print at once, then back to the queue. */
+  searchParams: Promise<{ print?: string }>;
+}) {
   await requirePermission("stores", "view");
   const { dcId } = await params;
+  const autoPrint = (await searchParams).print === "1";
   const dc = await getProcessDc(dcId);
   if (!dc) notFound();
 
@@ -254,8 +262,10 @@ export default async function ProcessDcPrintPage({ params }: { params: Promise<{
         {/* Reached from the Knitting Analysis' report strip (user 2026-11-12), so Back returns there
             when the DC carries one knitting order; a DC for several orders goes back to the DC list. */}
         <PoPrintToolbar
-          backHref={koList.length ? `/process/knitting-hub/${koList[0].order_id}/report` : "/stores/process-dc"}
-          backLabel={koList.length ? "Knitting Analysis" : "Job Work DC"}
+          // A knitting order's DC goes back to the Knitting Orders list in ONE click (user 2026-11-21) —
+          // via the Knitting Analysis it took three Backs. A Purchase Job Work DC is unchanged.
+          backHref={koList.length ? "/process/knitting-hub" : "/stores/process-dc"}
+          backLabel={koList.length ? "Knitting Orders" : "Job Work DC"}
           printable={dc.status !== "draft"}
         />
         <DocumentPrintStyles scope="po" />
@@ -322,6 +332,7 @@ export default async function ProcessDcPrintPage({ params }: { params: Promise<{
         backHref={proc ? "/process/processing-delivery" : "/stores/process-dc"}
         backLabel={proc ? "Processing Delivery" : "Job Work DC"}
         printable={dc.status !== "draft"}
+        autoPrint={autoPrint}
       />
       <DocumentPrintStyles scope="po" />
       <article className="po-sheet mx-auto max-w-[1100px] space-y-3 bg-white pb-6 text-[12px] text-[#17202b]">
