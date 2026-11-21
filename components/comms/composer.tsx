@@ -1,5 +1,7 @@
 "use client";
 
+import { MentionList, mentionCandidates } from "./mention-list";
+
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -379,10 +381,8 @@ export function Composer({
 
   const candidates = useMemo(() => {
     if (!mention) return [];
-    const q = mention.query.toLowerCase();
-    return members
-      .filter((m) => !m.removed_at && m.mentionable !== false && m.user_id !== meId && (m.full_name ?? "").toLowerCase().includes(q))
-      .slice(0, 6);
+    // Every member, scrolled (mention-list.tsx) — no longer the first six.
+    return mentionCandidates(members, mention.query, meId);
   }, [mention, members, meId]);
 
   /** Opens the member list while the caret sits just after "@name" on its line. */
@@ -748,26 +748,7 @@ export function Composer({
         </form>
       )}
       {mention && candidates.length > 0 && (
-        <ul
-          role="listbox"
-          aria-label="Mention someone"
-          className="absolute bottom-full left-3 z-20 mb-1 w-64 overflow-hidden rounded-lg border border-border bg-surface shadow-lg"
-        >
-          {candidates.map((m, i) => (
-            <li
-              key={m.user_id}
-              role="option"
-              aria-selected={i === hi}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pickMention(m);
-              }}
-              className={cn("cursor-pointer px-3 py-2 text-sm", i === hi ? "bg-primary-soft text-primary" : "text-foreground")}
-            >
-              @{m.full_name ?? "someone"}
-            </li>
-          ))}
-        </ul>
+        <MentionList candidates={candidates} hi={hi} onPick={pickMention} className="absolute bottom-full left-3 z-20 mb-1" />
       )}
 
       {uploads.length > 0 && (

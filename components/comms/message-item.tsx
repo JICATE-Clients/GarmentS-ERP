@@ -1,5 +1,7 @@
 "use client";
 
+import { MentionList, mentionCandidates } from "./mention-list";
+
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Bookmark,
@@ -1091,17 +1093,8 @@ function EditBox({
   const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
   const [hi, setHi] = useState(0);
   const [picked, setPicked] = useState<Map<string, string>>(() => new Map());
-  const candidates = !mention
-    ? []
-    : members
-        .filter(
-          (x) =>
-            !x.removed_at &&
-            x.mentionable !== false &&
-            x.user_id !== meId &&
-            (x.full_name ?? "").toLowerCase().includes(mention.query.toLowerCase()),
-        )
-        .slice(0, 6);
+  // Every member, scrolled (mention-list.tsx) — no longer the first six.
+  const candidates = !mention ? [] : mentionCandidates(members, mention.query, meId);
   function readMention(el: HTMLTextAreaElement) {
     if (el.selectionStart !== el.selectionEnd) {
       setMention(null);
@@ -1202,29 +1195,7 @@ function EditBox({
   return (
     <div className="relative mt-1 space-y-1">
       {mention && candidates.length > 0 && (
-        <ul
-          role="listbox"
-          aria-label="Mention someone"
-          className="absolute bottom-full left-0 z-30 mb-1 w-64 overflow-hidden rounded-lg border border-border bg-surface shadow-lg"
-        >
-          {candidates.map((x, i) => (
-            <li
-              key={x.user_id}
-              role="option"
-              aria-selected={i === hi}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pickMention(x);
-              }}
-              className={cn(
-                "cursor-pointer px-3 py-2 text-sm max-md:py-3",
-                i === hi ? "bg-primary-soft text-primary" : "text-foreground",
-              )}
-            >
-              @{x.full_name ?? "someone"}
-            </li>
-          ))}
-        </ul>
+        <MentionList candidates={candidates} hi={hi} onPick={pickMention} className="absolute bottom-full left-0 z-30 mb-1" />
       )}
       {/* caps-input: exempt -- a chat message is prose (lib/comms/types.ts) */}
       <Textarea
