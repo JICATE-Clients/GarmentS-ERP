@@ -1705,6 +1705,15 @@ function Caption({ children }: { children: string }) {
   return <p className="px-3 pb-1 pt-1 text-xs font-bold uppercase tracking-[0.06em] text-muted-foreground">{children}</p>;
 }
 
+/** A draft as one line: formatting markers dropped, line breaks as spaces. */
+function draftLine(text: string): string {
+  return text
+    .replace(/<@[0-9a-f-]{36}>/gi, "@…")
+    .replace(/\*\*|__|~~|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** What a row's second line says: the last message, WhatsApp's way. */
 export function preview(c: ConversationSummary): string {
   const name = c.last_author_name;
@@ -1850,7 +1859,9 @@ function Row({
           // LAPTOP, ONE NEAT COLUMN (user 2026-11-14, artifact "Pulse Laptop
           // Sidebar"): 30px rows, every icon in one 20px column 12px in, every
           // name 42px in; the open chat a filled theme-colour row.
-          "flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2 pr-2 transition-colors md:h-[30px] md:rounded-md max-md:h-9 max-md:gap-3.5 max-md:rounded-none max-md:px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2 pr-2 transition-colors md:rounded-md max-md:gap-3.5 max-md:rounded-none max-md:px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          // A row with a draft grows to two lines (the "Draft: …" line below); every other row keeps its height.
+          draft ? "py-1" : "h-8 md:h-[30px] max-md:h-9",
           // The row stays lit while its ⌄ menu is open (artifact "row ⌄ on hover").
           active ? "bg-primary-soft md:bg-primary" : "hover:bg-surface-muted group-has-[[aria-expanded=true]]/row:bg-surface-muted",
           c.muted && !active && "opacity-60",
@@ -1871,15 +1882,27 @@ function Row({
         ) : (
           <ChatAvatar c={c} size="row" />
         )}
-        <Truncated
-          text={label}
-          className={cn(
-            // SLACK-STYLE LETTERS, COMPACT (user 2026-11-14, artifact "Pulse Type and Spacing", compact row):
-            // 15px / 20px, regular when read, bold when unread.
-            "min-w-0 flex-1 text-[15px] leading-5 max-md:text-[16px] max-md:leading-5",
-            active ? "font-bold max-md:text-primary md:text-primary-foreground" : unread > 0 || mentions > 0 ? "font-extrabold text-heading" : "font-normal text-foreground",
+        {/* DRAFT: A SECOND LINE (user 2026-11-21, artifact "Pulse – Drafts on
+            the laptop", option B — WhatsApp's way, laptop and phone alike):
+            "Draft: …" in green under the name, only on a row that has one.
+            Never on the open chat — its box already shows the text. */}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <Truncated
+            text={label}
+            className={cn(
+              // SLACK-STYLE LETTERS, COMPACT (user 2026-11-14, artifact "Pulse Type and Spacing", compact row):
+              // 15px / 20px, regular when read, bold when unread.
+              "min-w-0 text-[15px] leading-5 max-md:text-[16px] max-md:leading-5",
+              active ? "font-bold max-md:text-primary md:text-primary-foreground" : unread > 0 || mentions > 0 ? "font-extrabold text-heading" : "font-normal text-foreground",
+            )}
+          />
+          {draft && (
+            <span className="flex min-w-0 items-baseline gap-1 text-[13px] leading-[18px]">
+              <span className="shrink-0 font-semibold text-success">Draft:</span>
+              <Truncated text={draftLine(draft)} className="min-w-0 flex-1 text-muted-foreground" />
+            </span>
           )}
-        />
+        </span>
         {tag && (
           // A community's name can be long; it is cut at 40% of the row and
           // reads whole on hover / press (Truncated).
@@ -1898,17 +1921,6 @@ function Row({
         {c.kind !== "channel" && c.mention_count > 0 && !active && (
           <span className={cn("shrink-0 text-xs font-extrabold", UNREAD_TEXT)} aria-hidden>
             @
-          </span>
-        )}
-        {/* DRAFT (user 2026-11-21, artifact "Pulse – Message drafts"): the
-            row is one line, so the mark is a small green tag; the text reads
-            on hover. Never on the open chat — its box already shows it. */}
-        {draft && (
-          <span
-            className="shrink-0 rounded px-1.5 text-[10px] font-extrabold bg-success-soft text-success"
-            title={`Draft: ${draft.slice(0, 120)}`}
-          >
-            Draft
           </span>
         )}
         {c.muted && <BellOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Muted" />}
