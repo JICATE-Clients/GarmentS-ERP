@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
 import { CHAT_WALL_MASK } from "@/lib/comms/chat-wall";
 import { cardKind } from "@/lib/comms/cards";
-import { ArrowLeft, Bookmark, Check, Copy, Forward, Hash, Info, Loader2, Lock, Megaphone, MessageSquareReply, MoreVertical, Pencil, Pin, PinOff, RotateCw, Search, Star, Trash2, Users, WifiOff, X } from "lucide-react";
+import { ArrowLeft, Bookmark, Check, Copy, Forward, Hash, Info, Loader2, Lock, Megaphone, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Star, Trash2, Users, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
@@ -43,6 +43,7 @@ import { announceChannelsChanged } from "./sidebar-channels";
 import type { ChannelAbilities } from "@/lib/comms/channels";
 import { applyReaction } from "@/lib/comms/reactions";
 import { MessageItem, QUICK_REACTIONS, type MessageActions } from "./message-item";
+import { EmojiPicker } from "./emoji-picker";
 import { emojiName } from "@/lib/comms/emoji";
 import { MessageBody, dayKey, initials } from "./message-body";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
@@ -159,6 +160,9 @@ export function ConversationView({
   // turns into ← N ★ 🗑 ⧉ ↪ (⋮ with one), the six quick reactions float over
   // a single picked message, and unticking the last one ends it.
   const [holdSelect, setHoldSelect] = useState(false);
+  // The held message's ＋ (user 2026-11-21, screenshot: "mobile la + option kaanom"):
+  // the button that opened the full emoji list, null while it is shut.
+  const [moreReact, setMoreReact] = useState<HTMLButtonElement | null>(null);
   // ⋮ ▸ Edit from that header: bumps the message's `editRequest` once the
   // selection wrapper has gone (the row remounts when it leaves).
   const [editAsk, setEditAsk] = useState<{ id: string; n: number } | null>(null);
@@ -630,6 +634,7 @@ export function ConversationView({
     else setSelected(next);
   }
   function stopSelecting() {
+    setMoreReact(null);
     setSelected(null);
     setHoldSelect(false);
     setConfirmDeleteMany(false);
@@ -687,23 +692,31 @@ export function ConversationView({
   }
   // ⋮ with ONE message held: what the old phone sheet offered beyond the bar.
   const one = holdSelect && picked.length === 1 ? picked[0] : null;
+  // ✏ IN THE BAR, NOT UNDER ⋮ (user 2026-11-21, Pulse feedback: "editing an
+  // already sent message is difficult … easier to find"). One of my own text
+  // messages held → the pencil is the first icon in the header.
+  const oneEditable = !!one && one.author_id === meId && canPost && !one.deleted_at && !cardKind(one.body);
+  // ↩ IN THE BAR TOO (user 2026-11-21, WhatsApp's long-press bar): Reply was
+  // under ⋮. One message held → ↩ opens its thread, as the ⋮ item did.
+  const oneReplyable = !!one && canPost && !one.parent_id && !one.deleted_at;
+  function replyOne() {
+    if (!one) return;
+    const m = one;
+    stopSelecting();
+    setSearchOpen(false);
+    setThreadFlash(null);
+    setThreadOf(m);
+  }
+  function editOne() {
+    if (!one) return;
+    const id = one.id;
+    stopSelecting();
+    setTimeout(() => setEditAsk((cur) => ({ id, n: (cur?.n ?? 0) + 1 })), 0);
+  }
   const oneMenu: DropdownItem[] = !one
     ? []
     : [
-        ...(canPost && !one.parent_id ? [{ label: "Reply in thread", icon: MessageSquareReply, onClick: () => { stopSelecting(); setSearchOpen(false); setThreadFlash(null); setThreadOf(one); } }] : []),
         ...(canPost ? [{ label: one.pinned ? "Unpin" : "Pin", icon: one.pinned ? PinOff : Pin, onClick: () => { stopSelecting(); void pinOne(one); } }] : []),
-        ...(one.author_id === meId && canPost && !cardKind(one.body)
-          ? [
-              {
-                label: "Edit",
-                icon: Pencil,
-                onClick: () => {
-                  stopSelecting();
-                  setTimeout(() => setEditAsk((cur) => ({ id: one.id, n: (cur?.n ?? 0) + 1 })), 0);
-                },
-              },
-            ]
-          : []),
         ...(one.author_id === meId ? [{ label: "Message info", icon: Info, onClick: () => { stopSelecting(); setInfoOf(one); } }] : []),
       ];
   async function deleteSelected(everyone: boolean) {
@@ -905,6 +918,8 @@ export function ConversationView({
               // the hold took over; the bottom toolbar stands down meanwhile.
               <div role="toolbar" aria-label="Selected messages" className="flex items-center">
                 {[
+                  ...(oneReplyable ? [{ label: "Reply", Icon: Reply, run: replyOne, off: false, fill: false }] : []),
+                  ...(oneEditable ? [{ label: "Edit message", Icon: Pencil, run: editOne, off: false, fill: false }] : []),
                   { label: pickedAllSaved ? "Unsave" : "Save", Icon: Star, run: () => void saveSelected(), off: false, fill: pickedAllSaved },
                   // 🗑 only when every held message is one you may delete.
                   ...(pickedDeletable ? [{ label: "Delete", Icon: Trash2, run: () => setConfirmDeleteMany(true), off: false, fill: false }] : []),
@@ -917,7 +932,7 @@ export function ConversationView({
                     fill: false,
                   },
                 ].map(({ label, Icon, run, off, fill }) => (
-                  // button-shape: exempt -- a 40px icon square in the phone's selection header, the same box as the back arrow beside it
+                  // button-shape: exempt -- a 36×40 icon in the phone's selection header (36 wide so seven fit a 360px phone), the same box as the back arrow beside it
                   <button
                     key={label}
                     type="button"
@@ -925,7 +940,7 @@ export function ConversationView({
                     disabled={off}
                     aria-label={label}
                     title={label}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-control text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35"
+                    className="inline-flex h-10 w-9 items-center justify-center rounded-control text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35"
                   >
                     <Icon className={cn("h-5 w-5", fill && "fill-current")} aria-hidden />
                   </button>
@@ -939,13 +954,16 @@ export function ConversationView({
             beside the conversation once the hub is wide, so the back arrow is
             for narrow screens only; a conversation opened from outside Pulse
             (a channel the person has not joined) keeps it always. */}
+        {/* EVERY WAY OUT LANDS ON PULSE HOME (user 2026-11-21, artifact
+            "Leaving a chat lands on Home", A) — a channel's arrow used to open
+            the Channels page. On a phone /comms opens on its Home tab. */}
         <Link
-          href={conversation.kind === "channel" ? "/comms/channels" : "/comms"}
+          href="/comms"
           className={cn(
             "rounded-md p-2.5 text-muted-foreground hover:bg-surface-muted [@media(hover:hover)]:p-1.5",
             "group-data-[pulse]/pulse:@3xl/comms:hidden",
           )}
-          aria-label={conversation.kind === "channel" ? "Back to channels" : "Back to chats"}
+          aria-label="Back to Pulse Home"
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
@@ -1333,6 +1351,34 @@ export function ConversationView({
                             </button>
                           );
                         })}
+                        {/* button-shape: exempt -- the ＋ that opens the full emoji list from the held message's bar, as on a laptop */}
+                        <button
+                          type="button"
+                          aria-label="More emoji"
+                          aria-expanded={!!moreReact}
+                          onClick={(ev) => {
+                            const btn = ev.currentTarget;
+                            setMoreReact((cur) => (cur ? null : btn));
+                          }}
+                          className="ml-0.5 flex h-9 w-9 items-center justify-center rounded-full bg-surface-muted text-xl text-muted-foreground active:scale-110"
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
+                    {reactBar && moreReact && (
+                      // `contents`: the picker hangs off the row, as the bar does; the
+                      // wrapper only keeps its taps from ticking the row underneath.
+                      <div className="contents" onClick={(e) => e.stopPropagation()}>
+                        <EmojiPicker
+                          anchor={moreReact}
+                          onClose={() => setMoreReact(null)}
+                          onPick={(e) => {
+                            const wearing = m.reactions.some((r) => r.emoji === e && r.mine);
+                            stopSelecting();
+                            void actions.onReact!(m, e, !wearing);
+                          }}
+                        />
                       </div>
                     )}
                     <div inert className="min-w-0 flex-1">

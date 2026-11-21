@@ -242,8 +242,11 @@ export function MessageItem({
       : [
           // MESSAGE INFO FIRST, ON MY OWN MESSAGES ONLY (user 2026-11-14,
           // WhatsApp's order): who has read it, and when it was delivered.
+          // EDIT FIRST ON MY OWN MESSAGE (user 2026-11-21, Pulse feedback:
+          // "editing an already sent message is difficult") — it sat near the
+          // bottom, under Pin and Save, and was missed.
+          ...(canEdit ? [{ label: "Edit message", icon: Pencil, onClick: () => setEditing(true) }] : []),
           ...(mine && actions.onInfo ? [{ label: "Message info", icon: Info, onClick: () => actions.onInfo!(m) }] : []),
-          ...(quickEdit && canEdit ? [{ label: "Edit message", icon: Pencil, onClick: () => setEditing(true) }] : []),
           ...(canAct && actions.onReply && !m.parent_id
             ? [{ label: "Reply in thread", icon: MessageSquareReply, onClick: () => actions.onReply!(m) }]
             : []),
@@ -256,7 +259,6 @@ export function MessageItem({
           ...(actions.onSave
             ? [{ label: m.saved ? "Unsave" : "Save", icon: m.saved ? BookmarkCheck : Bookmark, onClick: () => actions.onSave!(m) }]
             : []),
-          ...(!quickEdit && canEdit ? [{ label: "Edit", icon: Pencil, onClick: () => setEditing(true) }] : []),
           // Delete was on EVERY message (2026-11-04), as Delete for me on
           // someone else's. Since 2026-11-20 ("Pulse – Delete own only") it is
           // offered only where `mayDelete` says yes — own messages, or a group

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Bug, Check, ChevronDown, ChevronRight, LogOut, MapPin, MessageCircle, Monitor, Moon, Search, Sun, Type, UserRound } from "lucide-react";
 import Link from "next/link";
 import { signOut } from "@/lib/auth/actions";
+import { clearDeviceDrafts } from "@/lib/comms/drafts";
 import { setCurrentLocation } from "@/lib/auth/location-actions";
 import { setRolePreview } from "@/lib/auth/role-simulation-actions";
 import type { PreviewableRole } from "@/lib/auth/role-simulation";
@@ -574,7 +575,7 @@ export function Topbar({
                     reads the same store as the toast, so it can never claim
                     "installed" while the toast is still offering to. */}
                 <InstallMenuItem onDone={() => setMenuOpen(false)} />
-                <form action={signOut}>
+                <form action={signOut} onSubmit={clearDeviceDrafts}>
                   <button
                     type="submit"
                     className={cn(

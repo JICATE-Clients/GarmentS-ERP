@@ -70,6 +70,7 @@ import type { ChannelListing, CommunitySummary, ConversationSummary, MessageHit 
 import { fmtDate } from "@/lib/format";
 import { glowVars } from "@/lib/ui/buyer-glow";
 import { cn } from "@/lib/utils";
+import { useChatDrafts } from "@/lib/comms/drafts";
 import { clockTime, fileSize, initials } from "./message-body";
 import { CommunityAvatar } from "./community-avatar";
 import { NewCommunitySheet } from "./new-community-sheet";
@@ -217,6 +218,8 @@ export function ConversationList({
   const router = useRouter();
   const toast = useToast();
   const me = useAppUser();
+  // Chats with a half-typed message (lib/comms/drafts.ts): the row says "Draft".
+  const drafts = useChatDrafts();
 
   // YOUR OWN SECTIONS (user 2026-11-05, artifact "section ⋮ menu": "Create new
   // section"). Kept in THIS BROWSER, per login — there is no table for them
@@ -664,6 +667,7 @@ export function ConversationList({
       sectioned={sectioned}
       when={when(c.last_message_at)}
       active={c.id === activeId}
+      draft={c.id === activeId ? null : drafts.get(c.id) ?? null}
       community={c.community_id ? communityName.get(c.community_id) ?? null : null}
       menu={rowMenu(c)}
     />
@@ -1800,10 +1804,13 @@ function Row({
   community,
   menu,
   sectioned = false,
+  draft = null,
 }: {
   c: ConversationSummary;
   when: string;
   active: boolean;
+  /** The text left unsent in this chat's box (lib/comms/drafts.ts), or null. */
+  draft?: string | null;
   /** Under a Groups / Channels heading: the heading says the kind, so the row drops its Group / Channel tag. */
   sectioned?: boolean;
   /** 0775: the community this group is in — its name replaces the Group tag. */
@@ -1834,7 +1841,7 @@ function Row({
       <Link
         href={`/comms/c/${c.id}`}
         aria-current={active ? "page" : undefined}
-        aria-label={`${label}${unread ? `, ${unread} unread` : ""}${c.mention_count && !active ? `, ${c.mention_count} mentioning you` : ""}${c.favorite ? ", favourite" : ""}`}
+        aria-label={`${label}${unread ? `, ${unread} unread` : ""}${c.mention_count && !active ? `, ${c.mention_count} mentioning you` : ""}${c.favorite ? ", favourite" : ""}${draft ? ", draft" : ""}`}
         // ONE LINE, A PILL (user 2026-11-05, chat-app mockup): avatar, name,
         // marks, count and time on a single 36px row; 44px on a phone for the thumb.
         className={cn(
@@ -1891,6 +1898,17 @@ function Row({
         {c.kind !== "channel" && c.mention_count > 0 && !active && (
           <span className={cn("shrink-0 text-xs font-extrabold", UNREAD_TEXT)} aria-hidden>
             @
+          </span>
+        )}
+        {/* DRAFT (user 2026-11-21, artifact "Pulse – Message drafts"): the
+            row is one line, so the mark is a small green tag; the text reads
+            on hover. Never on the open chat — its box already shows it. */}
+        {draft && (
+          <span
+            className="shrink-0 rounded px-1.5 text-[10px] font-extrabold bg-success-soft text-success"
+            title={`Draft: ${draft.slice(0, 120)}`}
+          >
+            Draft
           </span>
         )}
         {c.muted && <BellOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Muted" />}
