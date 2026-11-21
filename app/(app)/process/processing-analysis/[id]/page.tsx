@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requirePermission } from "@/lib/auth/server";
 import { createClient } from "@/lib/supabase/server";
-import { getProcessingSheet } from "@/lib/process/processing-service";
+import { getProcessingSheet, listRouteHops } from "@/lib/process/processing-service";
+import type { RouteHop } from "@/lib/process/processing-types";
 import { letterheadLogoOf } from "@/lib/orders/fabric-bom/letterhead";
 import { PoPrintToolbar } from "@/components/purchase/po-print-toolbar";
 import { DocumentPrintStyles } from "@/components/orders/document-print-styles";
@@ -27,8 +28,9 @@ import { compoundedLoss } from "@/lib/process/processing-types";
 export default async function ProcessingAnalysisSheetPage({ params }: { params: Promise<{ id: string }> }) {
   await requirePermission("stores", "view");
   const { id } = await params;
-  const sheet = await getProcessingSheet(id);
+  const [sheet, hops] = await Promise.all([getProcessingSheet(id), listRouteHops(id)]);
   if (!sheet) notFound();
+  const route = routeByLot(hops, sheet.id);
 
   const s = await createClient();
   const { data: co } = await s.from("company_profile").select("*").limit(1).maybeSingle();
@@ -106,6 +108,52 @@ export default async function ProcessingAnalysisSheetPage({ params }: { params: 
                     <Td right>{fmtNumber(x.loss_pct)}%</Td>
                   </tr>
                 ))}
+              </tbody>
+            </ReportTable>
+          </SectionCard>
+        ) : null}
+
+        {route.length ? (
+          <SectionCard
+            dense
+            title="Route across processors"
+            total={route.length === 1 ? route[0].hops.map((h) => h.process_name).join(" → ") : `${route.length} lots`}
+            totalLabel={route.length === 1 ? `Lot ${route[0].lot}` : "Lots"}
+            note="Each processor is its own delivery and GRN; the lot carried through our store links them. This delivery's hop is in bold."
+          >
+            <ReportTable bare>
+              <thead>
+                <tr>
+                  <Th>Lot</Th>
+                  <Th right>Hop</Th>
+                  <Th>Delivery</Th>
+                  <Th>Processor</Th>
+                  <Th>Process</Th>
+                  <Th right>Sent</Th>
+                  <Th right>Received</Th>
+                  <Th right>Loss</Th>
+                  <Th right>Cumulative loss</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {route.flatMap((r) =>
+                  r.hops.map((h, i) => (
+                    <tr key={`${r.lot}-${h.hop}-${h.order_id}`} style={stripeRow(i)} className={`po-keep ${h.order_id === sheet.id ? "font-semibold" : ""}`}>
+                      <Td mono>{i === 0 ? r.lot : ""}</Td>
+                      <Td right>{h.hop}</Td>
+                      <Td mono>{h.order_code ?? ""}</Td>
+                      <Td>{h.vendor_name ?? ""}</Td>
+                      <Td>{h.process_name}</Td>
+                      <Td right>{fmtNumber(h.sent_kg)}</Td>
+                      <Td right>{h.received_kg ? fmtNumber(h.received_kg) : ""}</Td>
+                      <Td right>
+                        {h.received_kg ? fmtNumber(h.loss_kg) : ""}
+                        {h.received_kg && h.sent_kg > 0 ? <span className={muted}> ({fmtNumber(pct(h.loss_kg, h.sent_kg))}%)</span> : null}
+                      </Td>
+                      <Td right>{h.cumulative_pct == null ? "" : `${fmtNumber(h.cumulative_pct)}%`}</Td>
+                    </tr>
+                  )),
+                )}
               </tbody>
             </ReportTable>
           </SectionCard>
@@ -244,4 +292,30 @@ export default async function ProcessingAnalysisSheetPage({ params }: { params: 
       </article>
     </div>
   );
+}
+
+const pct = (loss: number, base: number) => (base > 0 ? Math.round((loss / base) * 100 * 100) / 100 : 0);
+
+/**
+ * THE END-TO-END ROUTE (D3, user 2026-11-20): every processing hop of every lot this delivery touched,
+ * in hop order — Dyeing at one processor, Stenter at the next, Compact at a third — each its own
+ * delivery and GRN, linked only by the lot carried through our store (no new column). Cumulative loss
+ * is measured from the FIRST hop's sent kg to each hop's received kg, so the last row is the whole
+ * route's loss. A hop still out (nothing received) shows no loss and no cumulative figure.
+ */
+function routeByLot(hops: readonly RouteHop[], orderId: string): { lot: string; hops: (RouteHop & { cumulative_pct: number | null })[] }[] {
+  const byLot = new Map<string, RouteHop[]>();
+  for (const h of hops) byLot.set(h.lot_no, [...(byLot.get(h.lot_no) ?? []), h]);
+  return [...byLot.entries()]
+    .map(([lot, hs]) => {
+      const ordered = [...hs].sort((a, b) => a.hop - b.hop);
+      const first = ordered[0]?.sent_kg ?? 0;
+      return {
+        lot,
+        hops: ordered.map((h) => ({ ...h, cumulative_pct: h.received_kg > 0 && first > 0 ? pct(first - h.received_kg, first) : null })),
+      };
+    })
+    // A route of one hop that is this delivery says nothing the Lines table does not.
+    .filter((r) => r.hops.length > 1 || r.hops.some((h) => h.order_id !== orderId))
+    .sort((a, b) => a.lot.localeCompare(b.lot));
 }

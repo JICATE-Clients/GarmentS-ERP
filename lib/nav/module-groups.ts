@@ -1418,6 +1418,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         children: [
           { href: "/process/processing-delivery", label: "Processing Delivery (DC)", description: "Send fabric to a processor — one process or a chain, rates and stock checked" },
           { href: "/process/processing-receipts", label: "Fabric Receipt (GRN)", description: "Processed fabric back from the processor, at its new stage" },
+          { href: "/process/processing-qc-pending", label: "Pending QC", description: "Processed fabric waiting for inspection — pass into bins or send back" },
           { href: "/process/processing-analysis", label: "Processing Analysis", description: "Sent, received and lost at each processor, against the allowed loss" },
         ],
       },

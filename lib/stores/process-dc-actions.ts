@@ -40,6 +40,9 @@ const dcInput = z.object({
   vehicle_no: capsTextNullable(),
   transporter: capsTextNullable(),
   eway_bill_no: capsTextNullable(),
+  /** 0925 — sent only by Processing Delivery; absent = untouched. */
+  lr_no: capsTextNullable(),
+  driver_phone: z.string().trim().max(20).optional().nullable(),
   lines: z.array(lineInput).min(1, "Enter a qty on at least one line"),
 });
 export type ProcessDcInput = z.input<typeof dcInput>;
