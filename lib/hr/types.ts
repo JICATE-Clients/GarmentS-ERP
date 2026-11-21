@@ -476,12 +476,28 @@ export type ContractorInput = z.infer<typeof contractorInput>;
  * rejects every row that uses it.
  */
 export const EMPLOYMENT_TYPES = ["Permanent", "Temporary", "Contract", "Probation", "Trainee"] as const;
+/**
+ * STAFF ONLY: "Management" — the owners and directors (user 2026-11-21: "management staff,
+ * the owner people, still need to come inside the ERP, just basic details"). They log in, so
+ * they need a staff record, but they do not punch and are not paid through payroll: the
+ * editor asks only the basics (`isManagement`), and Attendance, payroll and the HR headcounts
+ * leave them out. Workers keep `EMPLOYMENT_TYPES` (0853 widens the staff check only).
+ */
+export const STAFF_EMPLOYMENT_TYPES = [...EMPLOYMENT_TYPES, "Management"] as const;
+export const MANAGEMENT = "Management" as const;
+/** True for an owner / director record — see `STAFF_EMPLOYMENT_TYPES`. */
+export const isManagement = (r: { employment_type?: string | null } | null | undefined): boolean =>
+  r?.employment_type === MANAGEMENT;
 export const PAY_FREQUENCIES = ["Monthly", "Weekly", "Daily", "Piece Rate"] as const;
 export const WEEK_DAYS = [
   "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
 ] as const;
 export const GUARDIAN_RELATIONS = ["S/O", "D/O", "W/O", "C/O"] as const;
 export const PAY_MODES = ["Cash", "Bank"] as const;
+/** A bank account's type — a pick, not free text (user 2026-11-21: "for A/c type you can
+ *  give a type"). `hr_bank_accounts.ac_type` is plain text with no check, so a value saved
+ *  before this list stays on its record and is still shown (see the pickers). */
+export const AC_TYPES = ["Savings", "Current", "Salary"] as const;
 /** Legacy offers L / H / V / No — "No" is the ABSENCE of a type, i.e. null. */
 export const DISABILITY_TYPES = ["L", "H", "V"] as const;
 export const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
@@ -495,7 +511,7 @@ export const MARITAL_STATUSES = ["Single", "Married", "Divorced", "Widow"] as co
  */
 export const STATUTORY_STATUSES = ["Yes", "No", "Exempted"] as const;
 
-export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
+export type EmploymentType = (typeof STAFF_EMPLOYMENT_TYPES)[number];
 export type PayFrequency = (typeof PAY_FREQUENCIES)[number];
 export type WeekDay = (typeof WEEK_DAYS)[number];
 export type GuardianRelation = (typeof GUARDIAN_RELATIONS)[number];
@@ -923,7 +939,10 @@ export type PersonInput = z.infer<typeof personInput>;
  * this schema and `hr_assign_person_code` fills a row that brings none; the
  * screen's door requires it (`personCodeProblem` in masters-actions.ts).
  */
-export const staffInput = personInput.extend({ code: capsTextNullable() });
+export const staffInput = personInput.extend({
+  code: capsTextNullable(),
+  employment_type: z.enum(STAFF_EMPLOYMENT_TYPES).default("Permanent"),
+});
 export type StaffInput = z.infer<typeof staffInput>;
 
 // `workerInput` MUST FOLLOW `personInput`: it extends it, and a `const` is

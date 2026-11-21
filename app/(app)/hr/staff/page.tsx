@@ -9,6 +9,7 @@ import { listBanks } from "@/lib/masters/bank-service";
 import { listDesignations } from "@/lib/masters/designation-service";
 import { listConfigLookups } from "@/lib/masters/extras-service";
 import { isInactive } from "@/lib/masters/inactive";
+import { isManagement } from "@/lib/hr/types";
 import PersonClient from "../_person/person-client";
 import { redirect } from "next/navigation";
 import { myStaffId } from "@/lib/hr/own-profile";
@@ -92,7 +93,8 @@ export default async function StaffPage() {
   return (
     <PersonClient
       kind="staff"
-      rows={staff}
+      // The owners have their own list, People ▸ Management (user 2026-11-21).
+      rows={staff.filter((r) => !isManagement(r))}
       takenCodes={takenCodes}
       locations={locations}
       departments={opt(departments, (d) => d.name ?? d.short_name)}

@@ -49,6 +49,9 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
       .select(
         "id, code, name, department_id, is_active, stat_gross, act_gross, esi_status, pf_status, pay_mode, created_at, created_by, stat_gross, stat_basic, stat_da, stat_hra, act_gross, act_basic, act_da, act_hra, esi_status, esi_no, esi_date_of_joining, esi_date_of_leaving, esi_dispensary, pf_status, pf_no, pf_date_of_joining, pf_date_of_leaving",
       )
+      // Management Staff enter salary and bank on their own record (user 2026-11-21),
+      // so they are not counted as owing either here.
+      .neq("employment_type", "Management")
       .order("code"),
     supabase
       .from("workers")

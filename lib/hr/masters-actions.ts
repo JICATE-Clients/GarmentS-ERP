@@ -6,6 +6,7 @@ import { can } from "@/lib/auth/server";
 import { isOwnProfileOnly, myStaffId } from "@/lib/hr/own-profile";
 import { getMyStaffId } from "@/lib/hr/my-profile";
 import { SELF_CHILDREN, SELF_COLUMNS } from "@/lib/hr/self-profile";
+import { isManagement } from "@/lib/hr/types";
 import { createAdminClient } from "@/lib/supabase/server";
 import { deleteOrDeactivate } from "@/lib/masters/delete-guard";
 import { checkDuplicateName } from "@/lib/masters/dup-guard";
@@ -65,8 +66,9 @@ export async function updateContractor(id: string, data: ContractorInput): Promi
  * CAN STILL BRING IN A ROW WITH NO FACE: do not read the column as never-null
  * until that hole is closed on purpose.
  */
-function missingPhoto(data: { photo_url?: string | null }): Result | null {
-  return String(data.photo_url ?? "").trim()
+function missingPhoto(data: { photo_url?: string | null; employment_type?: string | null }): Result | null {
+  // Management (owners) give only the basics — no photograph (user 2026-11-21).
+  return isManagement(data) || String(data.photo_url ?? "").trim()
     ? null
     : { ok: false, error: "Photo is required." };
 }
@@ -180,7 +182,7 @@ export async function updateWorker(
  * The same treatment on UPDATE: the column cannot hold null, so a blank there
  * means "leave it as it is" rather than "clear it".
  */
-function withoutBlankLocation(data: PersonInput): Record<string, unknown> {
+function withoutBlankLocation(data: PersonInput | StaffInput): Record<string, unknown> {
   const out: Record<string, unknown> = { ...data };
   if (out.location_id == null) delete out.location_id;
   return out;

@@ -258,7 +258,8 @@ export async function getPieceAggregates(
 /** Active staff, optionally filtered by location. */
 export async function getActiveStaff(locationId?: string | null): Promise<Staff[]> {
   const supabase = await createClient();
-  let q = supabase.from("staff").select("*").eq("is_active", true);
+  // Management (owners) are not paid through payroll (user 2026-11-21).
+  let q = supabase.from("staff").select("*").eq("is_active", true).neq("employment_type", "Management");
   if (locationId) q = q.eq("location_id", locationId);
   const { data, error } = await q.order("name");
   if (error) throw new Error(error.message);

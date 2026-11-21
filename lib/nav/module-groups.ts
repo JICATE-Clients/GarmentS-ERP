@@ -1461,6 +1461,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         children: [
           { href: "/hr/workers", label: "Workers", description: "Worker master and bulk import" },
           { href: "/hr/staff", label: "Staff", description: "Staff master" },
+          // The owners, apart from Staff (user 2026-11-21).
+          { href: "/hr/management", label: "Management Staff", description: "Owners and directors — basic details only" },
           { href: "/hr/contractors", label: "Contractors", description: "Contractor master" },
           // Lifecycle REMOVED (user 2026-11-04: "remove lifecycle from people").
           // Team Lifecycle (joining, documents, exits, full & final) does the

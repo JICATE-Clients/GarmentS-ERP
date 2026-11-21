@@ -18,7 +18,11 @@ import {
   MARITAL_STATUSES,
   PAY_FREQUENCIES,
   GENDERS,
+  PAY_MODES,
+  AC_TYPES,
   EMPLOYMENT_TYPES,
+  STAFF_EMPLOYMENT_TYPES,
+  isManagement,
   WEEK_DAYS,
   WORKER_TYPES,
   WORKER_TYPE_LABELS,
@@ -40,6 +44,19 @@ import {
   updateMyProfile,
 } from "@/lib/hr/masters-actions";
 import { SELF_SECTION_KEYS } from "@/lib/hr/self-profile";
+import type { PersonSectionKey } from "./person-sections";
+
+/** The short form a Management (owner) record gets — see `isManagement`. */
+const MANAGEMENT_SECTION_KEYS: ReadonlySet<PersonSectionKey> = new Set<PersonSectionKey>([
+  "detail",
+  "detail-person",
+  "detail-posting",
+  "employment",
+  "employment-engagement",
+  "addresses",
+  "mgmt-salary",
+  "mgmt-bank",
+]);
 import { getPersonChildren } from "./person-children";
 import { loadMyStaffChildren } from "@/lib/hr/my-profile-actions";
 import { fmtMoney } from "@/lib/format";
@@ -590,6 +607,19 @@ const COPY = {
     payFrequency: "Salary Paid",
     gross: "Gross Salary",
   },
+  /** People ▸ Management (user 2026-11-21): the owners' list — staff records whose
+   *  Employment Type is Management, on a screen of their own. */
+  management: {
+    entity: "Management Staff",
+    tab: "Management Staff",
+    pageTitle: "Management Staff",
+    pageDescription: "Owners and directors — basic details only, so they can sign in to the ERP.",
+    lower: "management staff",
+    ioKey: "staff",
+    empty: "No management staff yet.",
+    payFrequency: "Salary Paid",
+    gross: "Gross Salary",
+  },
   worker: {
     entity: "Worker",
     tab: "Workers",
@@ -637,6 +667,7 @@ export default function PersonClient({
   canDelete = false,
   selfRow,
   selfReturnHref,
+  management = false,
   deptHeads = {},
 }: {
   kind: PersonKind;
@@ -667,6 +698,8 @@ export default function PersonClient({
   /** Where Save / Cancel return on My Profile ▸ Edit (`/my-profile`), instead of
    *  showing the profile a second time inside the editor's own route. */
   selfReturnHref?: string;
+  /** People ▸ Management: the list is the owners, and New starts as Management. */
+  management?: boolean;
   /**
    * Staff only: department id → its HOD's staff id, from Time Off Setup ▸
    * Approval Flow. Picking a Department fills Manager with that HOD (user
@@ -675,7 +708,7 @@ export default function PersonClient({
   deptHeads?: Record<string, string>;
 }) {
   const isWorker = kind === "worker";
-  const copy = COPY[kind];
+  const copy = management ? COPY.management : COPY[kind];
   const DEFAULTS = (
     isWorker ? WORKER_DEFAULTS : PERSON_DEFAULTS
   ) as PersonInput;
@@ -709,6 +742,8 @@ export default function PersonClient({
   const freshForm = (): PersonInput => ({
     ...DEFAULTS,
     location_id: currentLocationId ?? DEFAULTS.location_id,
+    // A new record on People ▸ Management IS an owner (cast: the staff schema widens the type).
+    ...(management ? { employment_type: "Management" as PersonInput["employment_type"] } : {}),
   });
   const [editId, setEditId] = useState<string | null>(null);
   /**
@@ -1009,7 +1044,8 @@ export default function PersonClient({
     }
     const children = childPayload;
     const workerPayload = { ...(form as WorkerInput), code: editCode };
-    const staffPayload = { ...form, code: editCode };
+    // Management has no Manager (2026-11-21) — drop one a Department pick filled in unseen.
+    const staffPayload = { ...form, code: editCode, ...(isManagement(form) ? { manager_id: null } : {}) };
     startTransition(async () => {
       /**
        * THE ONE PLACE THE TWO TABLES PART. `personInput` is the shared shape;
@@ -1908,9 +1944,14 @@ export default function PersonClient({
 
   // My Profile offers the PERSONAL sections only (2026-11-20, lib/hr/self-profile.ts); the set
   // stays declared there so the rail and the save cannot disagree.
+  // MANAGEMENT (owners, user 2026-11-21: "just basic details for them"): the editor offers
+  // Identity, Engagement (where the Type is, so it can be switched back) and Address only.
+  const mgmt = !isWorker && isManagement(form);
   const railSections = selfRow
     ? personSections(kind).filter((s) => SELF_SECTION_KEYS.has(s.key))
-    : personSections(kind);
+    : mgmt
+      ? personSections(kind, { management: true }).filter((s) => MANAGEMENT_SECTION_KEYS.has(s.key))
+      : personSections(kind);
 
   const validity = sectionValidity({
     sections: railSections.map((s) => ({ key: s.key })),
@@ -1946,7 +1987,8 @@ export default function PersonClient({
         label: "Photo",
         // Not on My Profile: the person cannot upload it (the Admin's, 2026-11-13), so
         // requiring it would leave a record with no photo unsaveable by its owner.
-        required: !selfRow,
+        // Nor for Management (owners): basic details only (user 2026-11-21).
+        required: !selfRow && !mgmt,
         empty: (f) => !String(f.photo_url ?? "").trim(),
       },
     ],
@@ -2347,7 +2389,7 @@ export default function PersonClient({
                       })
                     }
                   >
-                    {EMPLOYMENT_TYPES.map((t) => (
+                    {(isWorker ? EMPLOYMENT_TYPES : STAFF_EMPLOYMENT_TYPES).map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>
@@ -2378,6 +2420,8 @@ export default function PersonClient({
                   </Select>
                 </Field>
 
+                {/* No Manager for the owners — nobody is above them (user 2026-11-21). */}
+                {!mgmt && (
                 <Field label="Manager" size="sm" htmlFor="st-manager">
                   {/*
                     A manager is another staff member, so the options are this
@@ -2403,6 +2447,7 @@ export default function PersonClient({
                       ))}
                   </Select>
                 </Field>
+                )}
 
                 <Field label="Week Off" size="sm" htmlFor="st-week-off">
                   <Select
@@ -2875,6 +2920,112 @@ export default function PersonClient({
             </div>
           ),
         };
+
+      /* MANAGEMENT STAFF ▸ SALARY (2026-11-21) — the actual pay, on the record itself. The same
+         columns Salary Registry edits for everyone else; an owner has no ESI / PF to declare. */
+      case "mgmt-salary": {
+        const money = (label: string, key: "act_gross" | "act_basic" | "act_da" | "act_hra", id: string) => (
+          <Field label={label} size="sm" htmlFor={id}>
+            <Input
+              id={id}
+              type="number"
+              inputMode="decimal"
+              min={0}
+              value={form[key] ? String(form[key]) : ""}
+              onChange={(e) => set({ [key]: Number(e.target.value || 0) } as Partial<PersonInput>)}
+            />
+          </Field>
+        );
+        return {
+          ...base,
+          done: !!form.act_gross,
+          content: (
+            // Short labels and short lines (user 2026-11-21: "shrink the gap … shorten the
+            // answer lines"): a 116px label column, the pane capped at 26rem.
+            <div data-labels="short" className="max-w-[26rem]">
+            <DetailSection label="Pay — Actual" cols={12} frameless>
+              {money("Gross Salary", "act_gross", "mg-act-gross")}
+              {money("Basic", "act_basic", "mg-act-basic")}
+              {money("DA", "act_da", "mg-act-da")}
+              {money("HRA", "act_hra", "mg-act-hra")}
+            </DetailSection>
+            </div>
+          ),
+        };
+      }
+
+      /* MANAGEMENT STAFF ▸ BANK (2026-11-21) — pay mode and ONE account, the first of the
+         record's bank-account list (the same list Bank Details edits for everyone else). */
+      case "mgmt-bank": {
+        const acct: BankAccountRow = bankAccounts[0] ?? {
+          key: "mg-bank",
+          bank_type: "",
+          bank_id: "",
+          ac_type: "",
+          ac_no: "",
+          ifsc_code: "",
+          branch: "",
+        };
+        const setA = (patch: Partial<BankAccountRow>) => {
+          setBankAccounts((xs) => [{ ...acct, ...patch }, ...xs.slice(1)]);
+        };
+        const text = (label: string, key: "branch" | "bank_type" | "ac_no" | "ifsc_code", id: string) => (
+          <Field label={label} size="sm" htmlFor={id}>
+            <Input id={id} value={acct[key]} onChange={(e) => setA({ [key]: e.target.value })} />
+          </Field>
+        );
+        return {
+          ...base,
+          done: !!(acct.ac_no.trim() || acct.bank_id),
+          content: (
+            // Same short shape as Salary above (user 2026-11-21).
+            <div data-labels="short" className="max-w-[26rem]">
+            <DetailSection label="Bank Account" cols={12} frameless>
+              <Field label="Pay Mode" size="sm" htmlFor="mg-pay-mode">
+                <Select
+                  id="mg-pay-mode"
+                  value={form.pay_mode ?? "Cash"}
+                  onChange={(e) => set({ pay_mode: e.target.value as PersonInput["pay_mode"] })}
+                >
+                  {PAY_MODES.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Bank" size="lg" htmlFor="mg-bank">
+                <Select id="mg-bank" value={acct.bank_id} onChange={(e) => setA({ bank_id: e.target.value })}>
+                  <option value=""></option>
+                  {banks
+                    .filter((b) => !b.inactive || b.id === acct.bank_id)
+                    .map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                </Select>
+              </Field>
+              {text("Branch", "branch", "mg-branch")}
+              {text("Bank Type", "bank_type", "mg-bank-type")}
+              <Field label="A/c Type" size="sm" htmlFor="mg-ac-type">
+                <Select id="mg-ac-type" value={acct.ac_type} onChange={(e) => setA({ ac_type: e.target.value })}>
+                  <option value=""></option>
+                  {/* A value saved before the list keeps its place on the record. */}
+                  {[...AC_TYPES, ...(acct.ac_type && !(AC_TYPES as readonly string[]).includes(acct.ac_type) ? [acct.ac_type] : [])].map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {text("A/c No", "ac_no", "mg-ac-no")}
+              {text("IFSC Code", "ifsc_code", "mg-ifsc")}
+            </DetailSection>
+            </div>
+          ),
+        };
+      }
 
       case "addresses":
         return {

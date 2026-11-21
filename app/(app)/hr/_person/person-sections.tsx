@@ -17,7 +17,9 @@ import {
   UserRound,
   Users,
   UsersRound,
-  type LucideIcon
+  Landmark,
+  Wallet,
+  type LucideIcon,
 } from "lucide-react";
 
 import type { PersonKind } from "@/lib/hr/types";
@@ -104,7 +106,9 @@ export type PersonSectionKey =
   | "education-technical-training"
   | "background-how-they-joined"
   | "background-home-and-family"
-  | "background-conduct-and-achievements";
+  | "background-conduct-and-achievements"
+  | "mgmt-salary"
+  | "mgmt-bank";
 
 /**
  * ONE RAIL FOR BOTH. The client asked for a worker's record to be the staff
@@ -155,6 +159,12 @@ const ALL_SECTIONS: {
   { key: "shifts", label: "Shift Assignment", icon: Clock },
   // Both addresses on one pane, side by side (client 2026-09-16).
   { key: "addresses", label: "Address", icon: Home },
+  // MANAGEMENT STAFF ONLY (user 2026-11-21: "for these people only we can get the bank and
+  // salary details here itself, not in a separate field like other"). Everyone else's pay and
+  // bank are entered on Pay ▸ Salary Registry / Bank Details; an owner's are on the record.
+  // Filtered out by `personSections` unless asked for.
+  { key: "mgmt-salary", label: "Salary", icon: Wallet },
+  { key: "mgmt-bank", label: "Bank", icon: Landmark },
   { key: "personal", label: "About the Person", icon: UserRound, groupOnly: true },
   { key: "personal-basics", label: "Basics", icon: UserRound, sub: true },
   { key: "personal-physical", label: "Physical", icon: UserRound, sub: true },
@@ -211,9 +221,10 @@ const ALL_SECTIONS: {
  * had them, from a screen that no longer shows them. It skips the table
  * outright for staff instead.
  */
-export function personSections(kind: PersonKind) {
+export function personSections(kind: PersonKind, opts?: { management?: boolean }) {
   const workerOnly = new Set<PersonSectionKey>(["shifts", "employment-worker-terms-and-wages"]);
-  return kind === "worker"
-    ? ALL_SECTIONS
-    : ALL_SECTIONS.filter((s) => !workerOnly.has(s.key));
+  const managementOnly = new Set<PersonSectionKey>(["mgmt-salary", "mgmt-bank"]);
+  return ALL_SECTIONS.filter(
+    (s) => (kind === "worker" || !workerOnly.has(s.key)) && (opts?.management || !managementOnly.has(s.key)),
+  );
 }
