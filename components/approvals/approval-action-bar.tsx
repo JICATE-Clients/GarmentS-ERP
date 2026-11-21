@@ -85,6 +85,7 @@ export function ApprovalActionBar({
   onRejectForGood,
   onRework,
   forward,
+  approveLabel,
 }: {
   run: ActionBarRun;
   verdict: CanActVerdict;
@@ -160,6 +161,13 @@ export function ApprovalActionBar({
    * earlier stage to return to. The note is optional.
    */
   forward?: { to: string; send: (note: string) => Promise<DocResult> };
+  /**
+   * APPROVE SAYS WHAT IT DOES (Knitting rate, client 2026-11-21): when approving also releases the
+   * document — 0931: the MD's Approve issues the Knitting Order — the button says so ("Approve Rate
+   * & Issue KO"). `done` is the toast; leave it out where a flow may have a later step, since only the
+   * run's LAST approve releases the document. Still the engine's approve, still one click.
+   */
+  approveLabel?: { verb: string; done?: string };
 }) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
@@ -184,7 +192,7 @@ export function ApprovalActionBar({
   const COPY: Record<BarAction, { title: string; verb: string; needsComment: boolean }> = {
     approve: acknowledge
       ? { title: "Acknowledge this request?", verb: "Acknowledge", needsComment: false }
-      : { title: "Approve this request?", verb: "Approve", needsComment: false },
+      : { title: "Approve this request?", verb: approveLabel?.verb ?? "Approve", needsComment: false },
     return: { title: "Return for changes?", verb: "Return", needsComment: true },
     reject: acknowledge
       ? fileMissing
@@ -274,7 +282,7 @@ export function ApprovalActionBar({
           action === "approve"
             ? acknowledge
               ? "Acknowledged"
-              : "Approved"
+              : (approveLabel?.done ?? "Approved")
             : action === "reject"
               ? acknowledge
                 ? fileMissing

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { FilterPill, type FilterPillOption } from "@/components/ui/filter-pill";
-import { AlertTriangle, FileText, Layers, LayoutGrid, Lock, PackageCheck, Store, Tag, User } from "lucide-react";
+import { AlertTriangle, CalendarDays, FileText, Layers, LayoutGrid, Lock, PackageCheck, Store, Tag, User } from "lucide-react";
 import { Toggle } from "@/components/ui/toggle";
 import { Field, FieldRow, FIELD_WIDTH_CSS } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
@@ -16,6 +16,7 @@ import { useToast } from "@/components/ui/toast";
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
 import { DENSE, DOC_BOTTOM_BAR, DOC_FRAME, DocRemarksLine, GRID_HEAD } from "@/components/purchase/doc-surface";
 import { fmtNumber } from "@/lib/format";
+import { DATE_PRESETS, decodeDateFilter, encodeDateFilter, matchesCreatedDate } from "@/lib/date-filter";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { dupFieldProps } from "@/lib/masters/use-duplicate-check";
 import { knitBalance, knitGainProblem } from "@/lib/production/knit-gain";
@@ -29,10 +30,8 @@ import { KnitQcFailedSheet } from "@/components/process/knit-qc-failed";
 import { knitBinRowsFrom, knitBinsProblem, type KnitBinValue } from "@/lib/production/knit-bin-split";
 import {
   KNIT_GROUP_TYPE_LABELS,
-  KNIT_ORDER_TYPE_LABELS,
   WIDTH_FORM_LABELS,
   knitAnalysis,
-  type KnitGroupType,
   type KnitOrderType,
   type KnittingOrder,
   type KnittingOrderListRow,
@@ -111,30 +110,50 @@ const SPLIT = "__split__";
  * knitter's open orders actually hold; an upstream change clears a downstream value it put out of
  * scope. Knitter is the header's own field (it is saved); these four only find orders.
  */
-type FacetKey = "group" | "type" | "category" | "buyer";
+/*
+ * THE FILTER ROW, 2026-11-21 (client spec "Updated Filter Toolbar"):
+ *   * GROUP TYPE AND ORDER TYPE ARE ONE PILL — "Order / Group Type". They were two pills over one
+ *     fact: the group is DERIVED from the order types (knitting-service: RE → Bulk, Sample → Sample,
+ *     IWO only → General), so every Group choice had exactly one Order Type twin. One pill, worded
+ *     with both names ("Bulk · RE").
+ *   * RE NO IS ITS OWN PILL, and the Knitting Orders pill (now "KO No") lists KO numbers only — an
+ *     RE is found on the RE pill, a KO on the KO pill. Typing an RE in the KO search still finds its
+ *     orders (`searchOnly`).
+ *   * ORDER DATE — the KO's order date: Today … Last Month, or a custom From – To (lib/date-filter,
+ *     the same presets as every Created Date filter).
+ * The chain runs in the PILL ROW's order (QA 2026-11-19 — a facet never narrows one LEFT of it):
+ * Type → Buyer → RE No → Order Date → Category; KO No reads all of them.
+ */
+type FacetKey = "type" | "buyer" | "re" | "date" | "category";
 type Facets = Record<FacetKey, string>;
-/* The chain runs in the PILL ROW's order (QA 2026-11-19): Group → Order Type → Buyer → Category.
-   It ran category → buyer while Buyer sat left of Category, so picking a Category quietly
-   narrowed — and could clear — a Buyer already chosen. */
-const FACET_ORDER: FacetKey[] = ["group", "type", "buyer", "category"];
-const NO_FACETS: Facets = { group: "", type: "", category: "", buyer: "" };
-const GROUP_ORDER: KnitGroupType[] = ["bulk", "sample", "general"];
-const TYPE_ORDER: KnitOrderType[] = ["re", "iwo", "sample"];
+const FACET_ORDER: FacetKey[] = ["type", "buyer", "re", "date", "category"];
+const NO_FACETS: Facets = { type: "", buyer: "", re: "", date: "", category: "" };
+const TYPE_ORDER: KnitOrderType[] = ["re", "sample", "iwo"];
+/** The merged pill's words: the group it means, and the order type it is. */
+const TYPE_GROUP_LABEL: Record<KnitOrderType, string> = {
+  re: `${KNIT_GROUP_TYPE_LABELS.bulk} · RE`,
+  sample: `${KNIT_GROUP_TYPE_LABELS.sample} · SIW`,
+  iwo: `${KNIT_GROUP_TYPE_LABELS.general} · IWO`,
+};
 const facetMatches = (o: KnittingOrderListRow, k: FacetKey, v: string) =>
   !v ||
-  (k === "group"
-    ? o.group_type === v
-    : k === "type"
-      ? o.order_types.includes(v as KnitOrderType)
-      : k === "category"
-        ? o.categories.some((c) => c.id === v)
-        : o.buyer_names.includes(v));
+  (k === "type"
+    ? o.order_types.includes(v as KnitOrderType)
+    : k === "re"
+      ? o.re_details.some((d) => d.re_no === v)
+      : k === "date"
+        ? matchesCreatedDate(o.order_date, v)
+        : k === "category"
+          ? o.categories.some((c) => c.id === v)
+          : o.buyer_names.includes(v));
 /** The options facet `i` offers: what the orders passing every facet ABOVE it hold. */
 function facetOptions(pool: KnittingOrderListRow[], f: Facets, i: number): [string, string][] {
   const k = FACET_ORDER[i];
   const scope = pool.filter((o) => FACET_ORDER.slice(0, i).every((u) => facetMatches(o, u, f[u])));
-  if (k === "group") return GROUP_ORDER.filter((g) => scope.some((o) => o.group_type === g)).map((g) => [g, KNIT_GROUP_TYPE_LABELS[g]]);
-  if (k === "type") return TYPE_ORDER.filter((t) => scope.some((o) => o.order_types.includes(t))).map((t) => [t, KNIT_ORDER_TYPE_LABELS[t]]);
+  if (k === "type") return TYPE_ORDER.filter((t) => scope.some((o) => o.order_types.includes(t))).map((t) => [t, TYPE_GROUP_LABEL[t]]);
+  if (k === "re") return [...new Set(scope.flatMap((o) => o.re_details.map((d) => d.re_no)))].sort((a, b) => a.localeCompare(b)).map((r) => [r, r]);
+  // Presets that leave at least one order, and Custom always (its window is typed after).
+  if (k === "date") return DATE_PRESETS.filter((p) => p.value === "custom" || scope.some((o) => matchesCreatedDate(o.order_date, p.value))).map((p) => [p.value, p.label]);
   if (k === "category") return [...new Map(scope.flatMap((o) => o.categories.map((c) => [c.id, c.name] as const))).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   return [...new Set(scope.flatMap((o) => o.buyer_names))].sort((a, b) => a.localeCompare(b)).map((b) => [b, b]);
 }
@@ -306,12 +325,12 @@ export function KnitFabricGrn({
   // The filters narrow the orders offered; an order already chosen is never filtered away.
   const orderOptions = ofKnitter
     .filter((o) => FACET_ORDER.every((k) => facetMatches(o, k, facets[k])) || chosenIds.includes(o.id))
-    // "KO · RE No · Buyer · Fabric Category" (client 2026-11-19); an order for no RE and no IWO
-    // reads "General Work (No RE)".
+    // KO NO ONLY (client 2026-11-21: RE No has its own pill). The old "KO · RE · Buyer · Category"
+    // line stays as the SEARCH text, so typing an RE or buyer in the KO search still finds the order.
     .map((o) => {
       const res = reInfosOf(o).map(reInfoLabel);
-      const label = [o.code ?? "(no number)", ...res, o.iwo_code, !res.length && !o.iwo_code ? NO_RE_LABEL : null].filter(Boolean).join(" · ");
-      return { id: o.id, label };
+      const search = [o.code ?? "(no number)", ...res, o.iwo_code, !res.length && !o.iwo_code ? NO_RE_LABEL : null].filter(Boolean).join(" · ");
+      return { id: o.id, label: o.code ?? "(no number)", search };
     });
   const setFacet = (k: FacetKey, v: string) =>
     setFacets((cur) => {
@@ -319,6 +338,8 @@ export function KnitFabricGrn({
       // A downstream value the new choice put out of scope is cleared — only when it really is.
       for (let i = FACET_ORDER.indexOf(k) + 1; i < FACET_ORDER.length; i++) {
         const d = FACET_ORDER[i];
+        // A date is a window, not a value from a list — narrowing above it never puts it "out of scope".
+        if (d === "date") continue;
         if (next[d] && !facetOptions(ofKnitter, next, i).some(([id]) => id === next[d])) next[d] = "";
       }
       return next;
@@ -349,7 +370,10 @@ export function KnitFabricGrn({
   // An edit's knitter may have no other open order — still name it on the pill.
   if (vendorId && !knitterPill.some((k) => k.value === vendorId) && docs[0]?.vendor_name)
     knitterPill.push({ value: vendorId, label: docs[0].vendor_name });
-  const orderPill: FilterPillOption[] = orderOptions.map((o) => ({ value: o.id, label: o.label, searchOnly: o.label }));
+  const orderPill: FilterPillOption[] = orderOptions.map((o) => ({ value: o.id, label: o.label, searchOnly: o.search }));
+  // The Order Date pill shows the PRESET; the stored value is lib/date-filter's encoding ("custom:from:to").
+  const dateParts = decodeDateFilter(facets.date);
+  const setOrderDateRange = (from: string, to: string) => setFacet("date", encodeDateFilter({ preset: "custom", from, to }));
   if (edit) for (const d of docs) if (!orderPill.some((o) => o.value === d.id)) orderPill.push({ value: d.id, label: d.code ?? "(no number)" });
 
   /* THE ORDER RAIL — one Knitting Order on screen at a time, as the Knitting Order's RE rail. What is
@@ -1102,20 +1126,9 @@ export function KnitFabricGrn({
               <>
                 <span aria-hidden className="mx-0.5 hidden h-5 w-px shrink-0 bg-[#dde4eb] sm:block" />
                 <FilterPill
-                  label="Group Type"
+                  label="Order / Group Type"
                   family="order"
                   icon={Layers}
-                  disabled={!vendorId}
-                  options={facetPill("group")}
-                  anyCount={facetScope("group")}
-                  value={facets.group}
-                  emptyText={vendorId ? "Nothing to narrow on these orders" : "Choose the knitter first"}
-                  onChange={(v) => setFacet("group", v)}
-                />
-                <FilterPill
-                  label="Order Type"
-                  family="order"
-                  icon={LayoutGrid}
                   disabled={!vendorId}
                   options={facetPill("type")}
                   anyCount={facetScope("type")}
@@ -1135,11 +1148,23 @@ export function KnitFabricGrn({
                   emptyText={vendorId ? "No buyer on this knitter's orders — General Work has none" : "Choose the knitter first"}
                   onChange={(v) => setFacet("buyer", v)}
                 />
+                <FilterPill
+                  label="RE No"
+                  family="order"
+                  icon={LayoutGrid}
+                  wide
+                  disabled={!vendorId}
+                  options={facetPill("re")}
+                  anyCount={facetScope("re")}
+                  value={facets.re}
+                  emptyText={vendorId ? "No RE on these orders — General Work and IWO orders have none" : "Choose the knitter first"}
+                  onChange={(v) => setFacet("re", v)}
+                />
               </>
             )}
             <FilterPill
               id="grn-orders"
-              label="Knitting Orders"
+              label="KO No"
               family="order"
               icon={FileText}
               required
@@ -1153,6 +1178,26 @@ export function KnitFabricGrn({
               onChange={pickOrders}
             />
             {edit ? null : (
+              <>
+                <FilterPill
+                  label="Order Date"
+                  family="status"
+                  icon={CalendarDays}
+                  disabled={!vendorId}
+                  options={facetPill("date")}
+                  anyCount={facetScope("date")}
+                  value={dateParts.preset}
+                  emptyText={vendorId ? "No order dates to narrow" : "Choose the knitter first"}
+                  onChange={(v) => setFacet("date", v === "custom" ? encodeDateFilter({ preset: "custom", from: "", to: "" }) : v)}
+                />
+                {dateParts.preset === "custom" ? (
+                  // The custom window, inline beside its pill — no popup.
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Input type="date" aria-label="Order date from" className="w-36" value={dateParts.from} max={dateParts.to || undefined} onChange={(e) => setOrderDateRange(e.target.value, dateParts.to)} />
+                    –
+                    <Input type="date" aria-label="Order date to" className="w-36" value={dateParts.to} min={dateParts.from || undefined} onChange={(e) => setOrderDateRange(dateParts.from, e.target.value)} />
+                  </span>
+                ) : null}
               <FilterPill
                 label="Category"
                 family="item"
@@ -1164,6 +1209,7 @@ export function KnitFabricGrn({
                 emptyText={vendorId ? "No fabric category on these orders" : "Choose the knitter first"}
                 onChange={(v) => setFacet("category", v)}
               />
+              </>
             )}
           </div>
 

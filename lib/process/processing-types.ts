@@ -115,6 +115,8 @@ export type ProcessingDeliveryInput = {
   /** 0925 — LR / lorry receipt no and the driver's phone, printed on the DC. */
   lr_no?: string | null;
   driver_phone?: string | null;
+  /** 0932 — why a rate is more than budget (or has none); asked before Delivery Now goes to the MD. */
+  budget_reason?: string | null;
   gst_rate_pct: number;
   allowed_loss_pct: number | null;
   notes: string | null;

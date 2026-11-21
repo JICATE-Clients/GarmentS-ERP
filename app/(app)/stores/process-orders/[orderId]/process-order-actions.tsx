@@ -59,8 +59,12 @@ export function ProcessOrderActions({
     startTransition(async () => {
       const result = await deliverProcessingOrder(orderId, today());
       if (!result.ok) toastError(result.error);
-      else if (result.sentToMd) success("A Net Rate is above the RE budget — sent to the MD. Deliver once approved.");
-      else success("Delivered — the Job Work DC is out.");
+      else if (result.sentToMd) success("More than budget — sent to the MD. Deliver once approved.");
+      else {
+        success("Delivered — the Job Work DC is out.");
+        // Same as the editor's Delivery Now (client 2026-11-21): print the DC, then back to the queue.
+        if (result.dcId) return router.push(`/stores/process-dc/${result.dcId}/print?print=1`);
+      }
       router.refresh();
     });
   }

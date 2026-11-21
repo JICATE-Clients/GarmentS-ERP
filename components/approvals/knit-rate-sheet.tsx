@@ -19,8 +19,48 @@ const money = (n: number) => `₹${fmtFixed(n, 2)}`;
 const signed = (n: number) => `${n >= 0 ? "+" : "−"}₹${fmtFixed(Math.abs(n), 2)}`;
 
 export function KnitRateSheet({ card }: { card: KnitRateCard }) {
+  const totalKg = card.lines.reduce((t, l) => t + l.kg, 0);
+  const res = [...new Set(card.lines.map((l) => l.reNo).filter(Boolean))];
   return (
     <div className="space-y-4">
+      {/* THE ORDER AT A GLANCE (client 2026-11-21, modelled on the Budget screen's header): which KO,
+          for which RE(s), to which knitter, how much — and what Approve does. Knitting only: a
+          process order's approve does not issue it. */}
+      {card.kind === "knitting" ? (
+        <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm">
+          <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+            <span>
+              <span className="text-xs text-muted-foreground">KO </span>
+              <span className="font-mono font-semibold">{card.code ?? "—"}</span>
+            </span>
+            <span>
+              <span className="text-xs text-muted-foreground">RE </span>
+              <span className="font-mono">{res.join(", ") || "General Work"}</span>
+            </span>
+            <span>
+              <span className="text-xs text-muted-foreground">Knitter </span>
+              <span className="font-medium">{card.vendor ?? "—"}</span>
+            </span>
+            <span className="tabular-nums">
+              <span className="text-xs text-muted-foreground">Program </span>
+              <span className="font-semibold">{fmtNumber(totalKg)} kg</span>
+              <span className="text-xs text-muted-foreground">{` · ${card.lines.length} fabric${card.lines.length === 1 ? "" : "s"} · GST ${fmtNumber(card.gstPct)}%`}</span>
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Approving authorises these rates <b className="text-foreground">and issues the knitting order</b> in the same step. Revise sends it back to change the rate.
+          </p>
+        </div>
+      ) : null}
+
+      {/* THE OPERATOR'S REASON (0932, client 2026-11-21) — why the rate is more than budget, read before deciding. */}
+      {card.reason ? (
+        <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
+          <span className="font-semibold text-warning">More than budget — reason: </span>
+          {card.reason}
+        </p>
+      ) : null}
+
       <SheetSection title={`Rate vs budget, per ${card.kind === "process" ? "line" : "fabric"} (GST included)`}>
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full border-collapse text-sm">

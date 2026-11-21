@@ -66,7 +66,14 @@ delivery (0926): a flat-knit DC line (item fabric structure `flat_knit`) comes b
 sizes its delivery sent — a "Pieces by size" section under the receipt grid (Size · Sent pcs · Pcs · Kg);
 Received = Σ size kg; one pieces box when the DC had no sizes. `dc_receipt_lines.pieces`,
 `dc_receipt_line_sizes`; process_receipt_post patched by anchor: Σ kg must equal received, a flat line with
-fabric back and no pieces is refused. Live data: 0 items are Flat Knit yet — the master must be set first. Source: client review of Screenshot 4281 + recordings
+fabric back and no pieces is refused. Live data: 0 items are Flat Knit yet — the master must be set first.
+**FILTER ROW + NAMES (client spec 2026-11-21).** Process Type moved from the header into the filter row after
+Order No, renamed Single Process · Multi-Process · Multi-Vendor. New **Process** filter (every BOM step of the
+picked REs): shows only fabrics routed through it and starts each untouched line ON it (its route from that step);
+new **Colour** filter: enabled only for a DYEING process — the planned colours with their remembered shade group;
+"N/A (finish stage)" otherwise. A line the filters hide is not sent. Expected Return defaults to today. The
+spec's "process fetching mismatch" (by-name matching) does not apply here — steps match exactly on
+process + sub (0915) in BOM order. Source: client review of Screenshot 4281 + recordings
 `record-1795151312516.wav`, `record-1795156998454.wav` (pasted analysis 2026-11-20). Builds on
 `processing-multi-stage-plan.md` (0921/0922) and 0924 (Shade No typed).
 

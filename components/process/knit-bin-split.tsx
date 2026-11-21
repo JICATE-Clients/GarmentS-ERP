@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CheckCircle2, AlertCircle, X } from "lucide-react";
 import { Sheet, type SheetOrigin } from "@/components/ui/sheet";
 import { SubSheetFooter } from "@/components/orders/sub-sheet-footer";
 import { Input } from "@/components/ui/input";
@@ -60,14 +61,36 @@ export function KnitBinRows({ description, storeId, bins, rows, onRows, kg, roll
   const askRolls = !!rolls && rolls > 0;
   const patch = (key: string, p: Partial<KnitBinRow>) =>
     onRows(reshapeKnitBins(rows.map((x) => (x.key === key ? { ...x, ...p } : x)), kg, rolls));
-  const cols = askRolls ? "grid-cols-[6rem_4rem_5.5rem]" : "grid-cols-[6rem_5.5rem]";
+  /* REMOVE A BIN (client spec 2026-11-20, Split Bin box): the row goes and the bins re-shape — what it
+     held flows back as the balance, onto the end row. Bin 1 is never removed (it is the line's bin). */
+  const remove = (key: string) => onRows(reshapeKnitBins(rows.filter((x) => x.key !== key), kg, rolls));
+  const cols = askRolls ? "grid-cols-[6rem_4rem_5.5rem_1.75rem]" : "grid-cols-[6rem_5.5rem_1.75rem]";
+  /* THE ALLOCATION LINE (client spec 2026-11-20): Allocated X / Y kg and what is left — green when the
+     bins hold the line exactly, amber until then. The red problem sentence below stays the refusal. */
+  const allocated = Math.max(0, kg - balance);
+  const balanced = Math.abs(balance) < 0.0005;
 
   return (
     <div className="space-y-2">
+      <p
+        role="status"
+        className={`flex items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs font-medium ${
+          balanced ? "border-success/40 bg-success-soft text-success" : "border-warning/40 bg-warning-soft text-warning"
+        }`}
+      >
+        <span className="inline-flex items-center gap-1.5">
+          {balanced ? <CheckCircle2 className="size-3.5" aria-hidden /> : <AlertCircle className="size-3.5" aria-hidden />}
+          <span className="tabular-nums text-foreground">
+            Allocated {fmtNumber(allocated)} / {fmtNumber(kg)} kg
+          </span>
+        </span>
+        <span className="tabular-nums">{balanced ? "Balanced" : `${fmtNumber(Math.abs(balance))} kg ${balance > 0 ? "left" : "over"}`}</span>
+      </p>
       <div className={`grid ${cols} items-center gap-1.5 text-xs font-medium text-muted-foreground`}>
         <span>Bin</span>
         {askRolls ? <span className="text-right">Rolls</span> : null}
         <span className="text-right">Kg</span>
+        <span aria-hidden />
       </div>
       <div className="grid gap-1">
         {rows.map((b, i) => {
@@ -119,6 +142,22 @@ export function KnitBinRows({ description, storeId, bins, rows, onRows, kg, roll
                 <span className={`${askRolls ? "col-span-2" : ""} text-right text-xs tabular-nums text-muted-foreground`}>
                   {isTail && balance > 0 ? `${fmtNumber(balance)} kg left` : ""}
                 </span>
+              )}
+              {/* Off the Tab path (AGENTS.md "Tab lands on fields"); Ctrl+Del reaches it by its marker. */}
+              {i > 0 && b.binId ? (
+                <button
+                  type="button"
+                  data-row-remove
+                  tabIndex={-1}
+                  aria-label={`Remove bin ${i + 1}, ${description}`}
+                  title="Remove this bin"
+                  className="grid size-7 place-items-center rounded-control text-muted-foreground hover:bg-danger-soft hover:text-danger"
+                  onClick={() => remove(b.key)}
+                >
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              ) : (
+                <span aria-hidden />
               )}
             </div>
           );
@@ -188,8 +227,8 @@ export function KnitBinSplitSheet({
       size="sm"
       alignToPane
       origin={origin}
-      /* Bin 96 + Rolls 64 + Kg 88 + 2×6 gap = 260px; + px-5 and the border = 302 → 19rem. */
-      maxWidthClass="max-w-[19rem]"
+      /* Bin 96 + Rolls 64 + Kg 88 + Remove 28 + 3×6 gap = 294px; + px-5 and the border = 336 → 21rem. */
+      maxWidthClass="max-w-[21rem]"
       footer={<SubSheetFooter parent={parent} blockedReason={problem} onDone={() => onDone(knitBinValues(rows))} />}
     >
       <div className="space-y-3">

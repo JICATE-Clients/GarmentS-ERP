@@ -27,6 +27,9 @@ import { KnitAtKnitterPanel } from "./knit-at-knitter-panel";
 import { reopenKnitBalance, shortCloseKnitBalance } from "@/lib/production/knitting-actions";
 import { loadKnitConfirmedRates } from "@/lib/process/rate-confirmation-actions";
 import { confirmedRateFor, type KnitConfirmedRate } from "@/lib/process/rate-confirmation-types";
+import { BudgetReasonField } from "@/components/process/budget-reason-field";
+import { setBudgetReason } from "@/lib/process/budget-reason-actions";
+import { budgetReasonText, OTHER_REASON } from "@/lib/process/budget-reasons";
 import { cancelKnittingOrder, undoKnittingDc, dispatchKnittingYarn, issueKnittingOrder, loadKnitCandidates, saveKnittingOrder, setKnittingDcCap } from "@/lib/production/knitting-actions";
 import type { KnitOrderOption } from "@/lib/production/knitting-service";
 import { ORDER_BY_BANDS, type OrderByBand } from "@/lib/purchase/re-po/filters";
@@ -402,6 +405,9 @@ export function KnittingEditor({
      each fabric line's Net Rate = its Basic Rate × (1 + this GST %), and the Net Rate meets the budget. */
   const [gstPct, setGstPct] = useState(doc ? str(doc.gst_rate_pct) : "5");
   const [notes, setNotes] = useState(doc?.notes ?? "");
+  /** MORE THAN BUDGET — why (0932, client 2026-11-21): asked only while a line is above its budget. */
+  const [reasonPick, setReasonPick] = useState("");
+  const [reasonNote, setReasonNote] = useState("");
   const [candidates, setCandidates] = useState<KnitCandidate[]>(initialCandidates);
   const [customerByRe, setCustomerByRe] = useState<Record<string, string | null>>(initialCustomers);
   const customer = [...new Set(reIds.map((id) => customerByRe[id]).filter((x): x is string => !!x))].join(", ") || null;
@@ -893,16 +899,21 @@ export function KnittingEditor({
         id = saved.id;
         setBaseline(current);
       }
+      // The over-budget reason rides with the order to the MD (0932) — written before Issue asks for approval.
+      if (anyOverBudget) {
+        const r = await setBudgetReason(id, budgetReasonText(reasonPick, reasonNote));
+        if (!r.ok) return toastError(r.error);
+      }
       const res = await issueKnittingOrder(id);
       if (!res.ok) {
         toastError(res.error);
         if (!doc) router.replace(`${BASE}/${id}`);
         return;
       }
-      /* NET RATE ABOVE BUDGET (0845): not issued — sent to the MD in My Approvals. Nothing is
-         sent until the MD approves; Issue again afterwards. */
+      /* NET RATE ABOVE BUDGET (0845): not issued — sent to the MD in My Approvals. ONE STEP (0931,
+         client 2026-11-21): the MD's Approve issues the order itself; nobody presses Issue twice. */
       if (res.sentToMd) {
-        success("A Net Rate is above the approved budget — sent to the MD for approval. Issue again once approved.");
+        success("Rate above budget — sent to the MD. The order issues itself when the MD approves.");
         if (!doc) router.replace(`${BASE}/${id}`);
         else router.refresh();
         return;
@@ -1121,6 +1132,7 @@ export function KnittingEditor({
 
   /* WHY ISSUE IS GREYED (plan step 4), said beside the button in the footer. Blocking items only —
      the rail's "Before you issue" list (with warnings) was removed on request (user 2026-11-12). */
+  const anyOverBudget = typed.some(overBudget);
   const blocking: string[] = [];
   if (!readOnly) {
     if (!reIds.length) blocking.push("Pick the RE No");
@@ -1131,6 +1143,7 @@ export function KnittingEditor({
       if (st?.tone === "bad") blocking.push(`${reLabel(r.sales_order_id)} · fabric ${fabricNo(r)}: ${st.text}`);
     }
     if (sendBad) blocking.push("A Send Qty needs fixing (see the red rows)");
+    if (anyOverBudget && (!reasonPick || (reasonPick === OTHER_REASON && !reasonNote.trim()))) blocking.push("Say why the rate is more than budget");
   }
   const TH = "whitespace-nowrap border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1.5 text-left text-[11px] font-semibold text-[var(--table-head-fg)]";
   const THR = `${TH} text-right`;
@@ -1222,7 +1235,7 @@ export function KnittingEditor({
           {/* THE MD'S WORD ON THE NET RATE (0845) — said once, above the fabrics it is about. */}
           {doc?.rate_approval === "pending" ? (
             <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-              A Net Rate is above the approved budget (or the RE has no approved budget) — waiting for the MD in My Approvals. Nothing can be issued or sent until then.
+              A Net Rate is above the approved budget (or the RE has no approved budget) — waiting for the MD in My Approvals. When the MD approves, this order is issued automatically; nothing is sent until then.
             </p>
           ) : doc?.rate_approval === "rejected" ? (
             <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
@@ -1230,6 +1243,7 @@ export function KnittingEditor({
             </p>
           ) : doc?.rate_approval === "approved" && doc.status === "draft" ? (
             <p className="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success">
+              {/* Only an order approved before 0931 (when approval did not issue) still reads here. */}
               The MD approved the Net Rate — it can be issued now.
             </p>
           ) : null}
@@ -1516,10 +1530,10 @@ export function KnittingEditor({
                                 A message either way, never the figure: red when the MD must approve, green within. */}
                             {overBudget(f) ? (
                               <span className="font-semibold text-danger">
-                                {f.budget_rate == null ? "No approved budget — goes to the MD for approval" : "Excess above the budget — goes to the MD for approval"}
+                                {f.budget_rate == null ? "No approved budget — goes to the MD for approval" : "More than budget — goes to the MD for approval"}
                               </span>
                             ) : f.rate ? (
-                              <span className="font-semibold text-success">Within the budget</span>
+                              <span className="font-semibold text-success">Within budget</span>
                             ) : null}
                             {vendorId ? (
                               <span className={rateOverridden(f) ? "text-warning" : "text-muted-foreground"}>
@@ -2022,6 +2036,17 @@ export function KnittingEditor({
           {/* YARN ALREADY AT THE KNITTER (client 2026-11-11, 0833) — moved here without a transport DC. */}
           {doc && issued && canEdit && atKnitter.length ? <KnitAtKnitterPanel doc={doc} rows={atKnitter} /> : null}
 
+          {/* MORE THAN BUDGET — THE REASON (0932): only while a line is above its budget (or has none). */}
+          {!readOnly && anyOverBudget ? (
+            <BudgetReasonField
+              id="ko-budget-reason"
+              pick={reasonPick}
+              note={reasonNote}
+              onPick={setReasonPick}
+              onNote={setReasonNote}
+              noBudgetOnly={typed.filter(overBudget).every((r) => r.budget_rate == null)}
+            />
+          ) : null}
           <DocRemarksLine maxWidthClass="max-w-none" value={notes} readOnly={readOnly} onChange={setNotes} />
         </div>
 

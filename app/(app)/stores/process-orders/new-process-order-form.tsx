@@ -468,9 +468,14 @@ export function NewProcessOrderForm({
                           ? null
                           : line.budget === undefined
                             ? null
-                            : line.budget === null
-                              ? "No approved budget rate for this process"
-                              : `Budget ₹${fmtFixed(line.budget, 2)}/kg${overBudget ? ` — Net ₹${fmtFixed(lineNet, 2)} is above it; Issue goes to the MD` : ""}`,
+                            : /* A MESSAGE, NEVER THE BUDGET FIGURE (client 2026-11-21). */
+                            line.budget === null
+                              ? "No approved budget — Issue goes to the MD"
+                              : overBudget
+                                ? "More than budget — Issue goes to the MD"
+                                : (parseFloat(line.rate) || 0) > 0
+                                  ? "Within budget"
+                                  : null,
                       ]
                         .filter(Boolean)
                         .join(" · ")}

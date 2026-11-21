@@ -72,6 +72,8 @@ export type KnitRateCard = {
   totalVariance: number;
   unbudgetedCount: number;
   targetPct: number;
+  /** Why the operator says the rate is more than budget (0932, `process_orders.budget_reason`). */
+  reason: string | null;
 };
 
 type SummaryLine = {
@@ -165,6 +167,9 @@ export async function loadKnitRateCards(
   if (!ids.length) return {};
   const s = await createClient();
   const out: Record<string, KnitRateCard> = {};
+  // 0932: the operator's "more than budget" reason, read once for every card.
+  const { data: reasonRows } = await s.from("process_orders").select("id, budget_reason").in("id", ids);
+  const reasonOf = new Map(((reasonRows ?? []) as { id: string; budget_reason: string | null }[]).map((r) => [r.id, r.budget_reason]));
   await Promise.all(
     ids.map(async (koId) => {
       const { data, error } = await s.rpc(rpc, { p_order_id: koId });
@@ -212,6 +217,7 @@ export async function loadKnitRateCards(
         totalVariance: r2(lines.reduce((t, l) => t + l.variance, 0)),
         unbudgetedCount: lines.filter((l) => l.budget == null).length,
         targetPct: MARGIN_TARGET_PCT,
+        reason: reasonOf.get(koId) ?? null,
       };
     }),
   );

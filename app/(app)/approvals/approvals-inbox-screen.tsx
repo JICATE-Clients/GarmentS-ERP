@@ -41,7 +41,7 @@ import type { OrderApprovalCard as OrderCardData } from "@/lib/approvals/order-a
 import type { PoApprovalCard, PoChangeCard } from "@/lib/approvals/po-approval-cards";
 import type { KnitRateCard } from "@/lib/approvals/knitting-rate-cards";
 import { KnitRateSheet } from "@/components/approvals/knit-rate-sheet";
-import { approvePo, declinePo } from "@/lib/purchase/po-actions";
+import { approvePo } from "@/lib/purchase/po-actions";
 import { forwardTimeoff, hrNextStage } from "@/lib/hr/timeoff-actions";
 import { ClipboardCheck } from "lucide-react";
 import { RowIconAction } from "@/components/ui/row-actions";
@@ -464,17 +464,27 @@ export function ApprovalsInboxScreen({
             ? budgets[decideRow.subject_id]?.revision
               ? "revise"
               : true
-            : decideRow.workflow_key === WORKFLOWS.purchase_order.key
+            : /* A PO, A KNITTING RATE AND A PROCESS RATE are sent back to Revise, never rejected
+                 (client 2026-11-21: "remove the Reject option … Approve or Revise"): the purchase team or
+                 the operator changes it and sends it again. */
+              decideRow.workflow_key === WORKFLOWS.purchase_order.key ||
+                decideRow.workflow_key === WORKFLOWS.knitting_rate.key ||
+                decideRow.workflow_key === WORKFLOWS.process_rate.key
+              ? "revise"
+              : false
+        }
+        /* ONE-STEP KNITTING RATE APPROVAL (0931, client 2026-11-21): the MD's Approve also issues the
+           Knitting Order — the operator never presses Issue a second time — so the button says so. */
+        approveLabel={
+          decideRow.workflow_key === WORKFLOWS.knitting_rate.key ? { verb: "Approve Rate & Issue KO" } : undefined
         }
         /* A SAMPLE PD REQUEST IS ANSWERED IN THE SAMPLE DEPARTMENT'S WORDS (client spec
            2026-10-14) — Acknowledged · Not Acknowledged · File Not Received. */
         acknowledge={decideRow.workflow_key === WORKFLOWS.sample_pd_request.key}
-        /* EVERY PO IS APPROVED IN ONE CLICK (user 2026-10-31) through `approvePo`; Reject
-           (`declinePo`) closes it for good. Non-PO workflows keep the engine's path. */
+        /* EVERY PO IS APPROVED IN ONE CLICK (user 2026-10-31) through `approvePo`. No Reject for good
+           any more (client 2026-11-21, Revise-only): a PO not wanted is cancelled by the purchase team.
+           Non-PO workflows keep the engine's path. */
         onApprove={decideRow.workflow_key === WORKFLOWS.purchase_order.key ? () => approvePo(decideRow.subject_id) : undefined}
-        onRejectForGood={
-          decideRow.workflow_key === WORKFLOWS.purchase_order.key ? (reason) => declinePo(decideRow.subject_id, reason) : undefined
-        }
         /* AN HR REQUEST CAN BE SENT UP INSTEAD OF DECIDED — HOD → HR Manager → ED (0820). */
         forward={
           hrNext?.runId === decideRow.run_id && hrNext.to
