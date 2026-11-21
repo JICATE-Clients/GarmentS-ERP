@@ -60,7 +60,6 @@ import { Sheet } from "@/components/ui/sheet";
 import { Truncated } from "@/components/ui/truncated";
 import { useToast } from "@/components/ui/toast";
 import { useAppUser } from "@/lib/auth/permission-context";
-import { hasPermission } from "@/lib/auth/types";
 import { deleteChatForMe, joinChannel, leaveConversation, markRead, markUnread, setBlocked, setChatFlags, setMuted } from "@/lib/comms/actions";
 import { setChannelVisibility, setConversationPrefs } from "@/lib/comms/channel-actions";
 import { loadChannelsToFind, loadPulseFiles } from "@/lib/comms/pulse-actions";
@@ -186,7 +185,11 @@ export function ConversationList({
   onNewChat,
   favorites,
   analytics = false,
+  canCreateChannel = false,
 }: {
+  /** 0874 (user 2026-11-20, options A + S1): Create a channel AND Create new
+   *  section are offered only to a Super Admin or someone a Super Admin allowed. */
+  canCreateChannel?: boolean;
   /** 0857: a workspace owner / admin — adds the Analytics shortcut. */
   analytics?: boolean;
   conversations: ConversationSummary[];
@@ -214,7 +217,6 @@ export function ConversationList({
   const router = useRouter();
   const toast = useToast();
   const me = useAppUser();
-  const canCreateChannel = hasPermission(me, "communication", "create");
 
   // YOUR OWN SECTIONS (user 2026-11-05, artifact "section ⋮ menu": "Create new
   // section"). Kept in THIS BROWSER, per login — there is no table for them
@@ -461,14 +463,21 @@ export function ConversationList({
                 ? [{ label: "Create a channel", icon: UserPlus, onClick: () => router.push("/comms/channels?create=1") }]
                 : []),
             ]),
-    {
-      label: "Create new section",
-      icon: Plus,
-      onClick: () => {
-        setSectionName("");
-        setNaming(true);
-      },
-    },
+    // 0874 (user 2026-11-20, option S1): the same Super Admin switch as Create
+    // a channel. Sections already made stay — moving a chat and Delete section
+    // still work; only making a new one needs the switch.
+    ...(canCreateChannel
+      ? [
+          {
+            label: "Create new section",
+            icon: Plus,
+            onClick: () => {
+              setSectionName("");
+              setNaming(true);
+            },
+          },
+        ]
+      : []),
   ];
   const browseRow = !searching && filter === "all";
   // The Mentions shortcut's badge: unread @mentions across chats, the same
@@ -1114,14 +1123,18 @@ export function ConversationList({
                           label={`Show only unread in ${s.title}`}
                         />
                       )}
-                      <DropdownMenu
-                        label={`Section actions for ${s.title}`}
-                        trigger={<EllipsisVertical className="h-4 w-4" aria-hidden />}
-                        triggerClassName="grid h-7 w-7 place-items-center rounded-full text-muted-foreground hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        items={sectionMenu(s)}
-                        compact
-                        menuWidth={210}
-                      />
+                      {/* 0874: nothing left to offer (no switch, not a section
+                          of their own) → no ⋮ at all, never an empty menu. */}
+                      {sectionMenu(s).length > 0 && (
+                        <DropdownMenu
+                          label={`Section actions for ${s.title}`}
+                          trigger={<EllipsisVertical className="h-4 w-4" aria-hidden />}
+                          triggerClassName="grid h-7 w-7 place-items-center rounded-full text-muted-foreground hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          items={sectionMenu(s)}
+                          compact
+                          menuWidth={210}
+                        />
+                      )}
                     </span>
                   </h2>
                   {items.length > 0 ? (
@@ -1258,8 +1271,9 @@ export function ConversationList({
               Cancel
             </Button>
             <Button
-              disabled={!newName || !!nameProblem}
+              disabled={!canCreateChannel || !newName || !!nameProblem}
               onClick={() => {
+                if (!canCreateChannel) return;
                 saveSections([...mySections, { id: crypto.randomUUID(), name: newName, ids: [] }]);
                 setNaming(false);
                 toast.success(`Section ${newName} created. Move chats into it from their ⌄ menu.`);

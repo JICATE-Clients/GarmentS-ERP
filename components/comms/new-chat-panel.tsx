@@ -6,7 +6,6 @@ import { ArrowLeft, ArrowRight, Building2, Camera, Check, Loader2, Megaphone, Se
 import { Input } from "@/components/ui/input";
 import { Truncated } from "@/components/ui/truncated";
 import { useAppUser } from "@/lib/auth/permission-context";
-import { hasPermission } from "@/lib/auth/types";
 import { createGroup, findPeople, openDirect } from "@/lib/comms/actions";
 import type { DirectoryPerson } from "@/lib/comms/types";
 import { useUnsavedGuard } from "@/lib/reload-guard";
@@ -40,14 +39,16 @@ export function NewChatPanel({
   open,
   startMode = "direct",
   onClose,
+  canCreateChannel = false,
 }: {
   open: boolean;
   startMode?: NewChatMode;
   onClose: () => void;
+  /** 0874: only a Super Admin, or someone a Super Admin allowed, sees "New channel". */
+  canCreateChannel?: boolean;
 }) {
   const me = useAppUser();
   const router = useRouter();
-  const canCreateChannel = hasPermission(me, "communication", "create");
   // "direct" → "group" (pick members) → "name". Declared above every return.
   const [step, setStep] = useState<"direct" | "group" | "name">(startMode);
   const [q, setQ] = useState("");

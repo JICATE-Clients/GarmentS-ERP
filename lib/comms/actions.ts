@@ -137,9 +137,9 @@ export async function createGroup(input: CreateGroupInput): Promise<Result> {
 }
 
 /**
- * Create a channel (0751). No `can()` pre-check here: a workspace owner/admin
- * may create one without communication:create, and only the RPC knows both
- * halves. `create_key` makes a retried submit return the first channel.
+ * Create a channel (0751). No pre-check here: since 0874 only a Super Admin or
+ * someone a Super Admin switched on may, and the RPC is where that is decided.
+ * `create_key` makes a retried submit return the first channel.
  */
 export async function createChannel(input: CreateChannelInput): Promise<Result> {
   const parsed = createChannelInput.safeParse(input);

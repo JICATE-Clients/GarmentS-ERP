@@ -1,26 +1,28 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  ArrowLeft,
+  ArrowRight,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Download,
   ExternalLink,
   FileText,
   ImageOff,
   Loader2,
-  Maximize2,
+  Minus,
   Play,
-  ZoomIn,
-  ZoomOut,
+  Plus,
+  RotateCw,
+  X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Sheet } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
 import { attachmentDownloadUrl, attachmentLinks, type AttachmentLink } from "@/lib/comms/attachment-actions";
 import { fileKind, isAudioMime, isImageMime, isOpenableMime, isVideoMime } from "@/lib/comms/attachments";
 import type { CommAttachment } from "@/lib/comms/types";
+import { useModalGuard } from "@/lib/reload-guard";
 import { cn } from "@/lib/utils";
 import { fileSize } from "./message-body";
 
@@ -80,15 +82,13 @@ export function MessageAttachments({
 }) {
   const toast = useToast();
   // The viewer shows ONE of the message's photos and steps through the rest
-  // (‹ ›, ← →, the filmstrip), so "+3" opens straight onto the hidden ones.
+  // (the ← → arrows, the keys, a swipe), so "+3" opens straight onto the hidden ones.
   const [previewAt, setPreviewAt] = useState<number | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [folded, setFolded] = useState(false);
   const images = attachments.filter((a) => isImageMime(a.mime_type));
   const preview = previewAt === null ? null : (images[previewAt] ?? null);
-  const step = (by: number) =>
-    setPreviewAt((i) => (i === null || images.length < 2 ? i : (i + by + images.length) % images.length));
   // 0776: video and audio play in the chat (📎 Photos & videos · Audio).
   const media = attachments.filter((a) => isVideoMime(a.mime_type) || isAudioMime(a.mime_type));
   const files = attachments.filter((a) => !isImageMime(a.mime_type) && !isVideoMime(a.mime_type) && !isAudioMime(a.mime_type));
@@ -231,60 +231,16 @@ export function MessageAttachments({
         </ul>
       )}
 
-      <Sheet
-        open={!!preview}
-        onClose={() => setPreviewAt(null)}
-        title={preview?.file_name ?? "Image"}
-        size="md"
-        alignToPane
-        footer={
-          preview ? (
-            <div className="flex items-center justify-end gap-2">
-              <Button variant="outline" onClick={() => setPreviewAt(null)}>
-                Close
-              </Button>
-              <Button onClick={() => void download(preview)} disabled={downloading === preview.id}>
-                <Download className="h-4 w-4" /> Download
-              </Button>
-            </div>
-          ) : null
-        }
-      >
-        {preview && previewAt !== null && (
-          <div className="flex flex-col gap-3">
-            {images.length > 1 && (
-              <div className="flex items-center justify-center gap-2">
-                <Button variant="outline" size="icon" onClick={() => step(-1)} aria-label="Previous photo" title="Previous (←)">
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <span className="w-16 text-center text-sm tabular-nums text-muted-foreground" aria-live="polite">
-                  {previewAt + 1} / {images.length}
-                </span>
-                <Button variant="outline" size="icon" onClick={() => step(1)} aria-label="Next photo" title="Next (→)">
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            )}
-            <FullImage key={preview.id} attachment={preview} onStep={images.length > 1 ? step : undefined} />
-            {images.length > 1 && (
-              <ul aria-label="All photos" className="flex flex-wrap justify-center gap-1.5">
-                {images.map((a, i) => (
-                  <li
-                    key={a.id}
-                    aria-current={i === previewAt ? "true" : undefined}
-                    className={cn(
-                      "h-12 w-16 rounded-lg ring-offset-2 ring-offset-surface",
-                      i === previewAt ? "ring-2 ring-primary" : "opacity-60 hover:opacity-100",
-                    )}
-                  >
-                    <Thumb attachment={a} tile label={`Show photo ${i + 1} of ${images.length}`} onOpen={() => setPreviewAt(i)} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </Sheet>
+      {preview && previewAt !== null && (
+        <PhotoViewer
+          images={images}
+          index={previewAt}
+          onIndex={setPreviewAt}
+          onClose={() => setPreviewAt(null)}
+          onDownload={(a) => void download(a)}
+          downloading={downloading === preview.id}
+        />
+      )}
     </div>
   );
 }
@@ -384,25 +340,68 @@ function Thumb({
   );
 }
 
-/** Zoom steps for the preview: Fit (1) up to 5×. */
+/** Zoom steps for − / +: Fit (1) up to 5×. The slider moves in 10% steps between. */
 const ZOOMS = [1, 1.5, 2, 3, 4, 5];
+const MAX_ZOOM = ZOOMS[ZOOMS.length - 1];
 
 /**
- * The original, scaled to fit, aspect ratio kept — and ZOOMABLE (user
- * 2026-11-16, a phone screenshot too small to read: "zoom in zoom out aaga
- * mattikuthu"). − / + / Fit buttons, Ctrl + mouse wheel, double-click to
- * toggle 2× and Fit, the + / − / 0 keys, and a two-finger pinch on a phone.
- * Zoomed in, the picture scrolls and can be dragged with the mouse or a finger.
+ * THE PHOTO VIEWER, SLACK STYLE (user 2026-11-20, artifact "Pulse – Compact
+ * photo gallery", boards "Slack-style viewer" / "Rotated and zoomed" / "Phone":
+ * "rotate option and next arrow, slack la irukka mari zoom"). A dark full-screen
+ * layer: the photo in the middle with round ← → arrows on its sides, and a bar
+ * beneath with ↻ Rotate (90° a press, R) and a − slider + zoom (100–500%), then
+ * Download and Open original. Replaces the white Sheet and its filmstrip.
+ *
+ * Keys: ← → next photo (at Fit — zoomed, the picture scrolls), R rotates,
+ * + / − / 0 zoom, Esc closes. Mouse: Ctrl + wheel zooms, double-click toggles
+ * 2× and Fit, drag moves a zoomed picture. Phone: swipe for the next photo,
+ * two-finger pinch zooms.
+ *
+ * Hand-rolled rather than a `Sheet` because the viewer is chrome-less and
+ * dark; so it registers with the reload guard itself (`useModalGuard`) and
+ * consumes its own Escape with preventDefault, or the app's Escape ladder would
+ * also leave the page.
  */
-function FullImage({ attachment: a, onStep }: { attachment: CommAttachment; onStep?: (by: number) => void }) {
+function PhotoViewer({
+  images,
+  index,
+  onIndex,
+  onClose,
+  onDownload,
+  downloading,
+}: {
+  images: CommAttachment[];
+  index: number;
+  onIndex: (i: number) => void;
+  onClose: () => void;
+  onDownload: (a: CommAttachment) => void;
+  downloading: boolean;
+}) {
+  const a = images[index];
+  const many = images.length > 1;
+  useModalGuard(true);
+
   const [link, setLink] = useState<AttachmentLink | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
-  // The picture's width at Fit, measured once it has loaded.
-  const [fitW, setFitW] = useState<number | null>(null);
-  const boxRef = useRef<HTMLDivElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
+  const [turn, setTurn] = useState(0);
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  // A new photo starts afresh: not zoomed, not turned, its own size unknown.
+  const [shownId, setShownId] = useState(a.id);
+  if (shownId !== a.id) {
+    setShownId(a.id);
+    setLink(undefined);
+    setFailed(false);
+    setZoom(1);
+    setTurn(0);
+    setNat(null);
+  }
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+
   useEffect(() => {
     let live = true;
     void linkFor(a.storage_path).then((l) => live && setLink(l));
@@ -411,154 +410,262 @@ function FullImage({ attachment: a, onStep }: { attachment: CommAttachment; onSt
     };
   }, [a.storage_path]);
 
+  // Take the keys on open; hand focus back to the thumbnail on close.
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    rootRef.current?.focus();
+    return () => back?.focus?.();
+  }, []);
+
+  // The stage's size, for "Fit".
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const go = (by: number) => {
+    if (many) onIndex((index + by + images.length) % images.length);
+  };
+
   /** Change the zoom, keeping the middle of what is on screen in the middle. */
   function zoomTo(next: number) {
-    const z = Math.min(ZOOMS[ZOOMS.length - 1], Math.max(1, next));
-    const box = boxRef.current;
-    if (!box || z === zoom) return;
-    if (fitW === null && imgRef.current) setFitW(imgRef.current.clientWidth);
-    const cx = (box.scrollLeft + box.clientWidth / 2) / box.scrollWidth;
-    const cy = (box.scrollTop + box.clientHeight / 2) / box.scrollHeight;
+    const z = Math.min(MAX_ZOOM, Math.max(1, Math.round(next * 100) / 100));
+    const st = stageRef.current;
+    if (!st || z === zoom) return;
+    const cx = (st.scrollLeft + st.clientWidth / 2) / st.scrollWidth;
+    const cy = (st.scrollTop + st.clientHeight / 2) / st.scrollHeight;
     setZoom(z);
     requestAnimationFrame(() => {
-      box.scrollLeft = cx * box.scrollWidth - box.clientWidth / 2;
-      box.scrollTop = cy * box.scrollHeight - box.clientHeight / 2;
+      st.scrollLeft = cx * st.scrollWidth - st.clientWidth / 2;
+      st.scrollTop = cy * st.scrollHeight - st.clientHeight / 2;
     });
   }
-  const stepIn = () => zoomTo(ZOOMS.find((s) => s > zoom) ?? zoom);
-  const stepOut = () => zoomTo([...ZOOMS].reverse().find((s) => s < zoom) ?? 1);
+  const stepIn = () => zoomTo(ZOOMS.find((z) => z > zoom) ?? zoom);
+  const stepOut = () => zoomTo([...ZOOMS].reverse().find((z) => z < zoom) ?? 1);
+  const rotate = () => setTurn((t) => (t + 90) % 360);
 
-  // Ctrl + wheel zooms (a plain wheel still scrolls). Native listener: React's
-  // wheel handler is passive and cannot stop the browser zooming the page.
-  const zoomRef = useRef({ stepIn, stepOut, zoomTo, zoom });
+  // Ctrl + wheel, pinch and swipe need native listeners (passive: false).
+  const live = useRef({ stepIn, stepOut, zoomTo, zoom, go });
   useEffect(() => {
-    zoomRef.current = { stepIn, stepOut, zoomTo, zoom };
+    live.current = { stepIn, stepOut, zoomTo, zoom, go };
   });
   useEffect(() => {
-    const box = boxRef.current;
-    if (!box) return;
+    const st = stageRef.current;
+    if (!st) return;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      if (e.deltaY < 0) zoomRef.current.stepIn();
-      else zoomRef.current.stepOut();
+      if (e.deltaY < 0) live.current.stepIn();
+      else live.current.stepOut();
     };
-    // Two-finger pinch on a phone. Touch events, not pointer events: once the
-    // browser starts a one-finger pan it cancels that pointer, so a pinch begun
-    // a moment after a scroll would never be seen.
     let pinch: { dist: number; zoom: number } | null = null;
+    let swipe: { x: number; y: number } | null = null;
     const gap = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 2) pinch = { dist: gap(e.touches), zoom: zoomRef.current.zoom };
+      if (e.touches.length === 2) {
+        pinch = { dist: gap(e.touches), zoom: live.current.zoom };
+        swipe = null;
+      } else if (e.touches.length === 1 && live.current.zoom === 1) {
+        swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      }
     };
     const onTouchMove = (e: TouchEvent) => {
       if (!pinch || e.touches.length !== 2) return;
       e.preventDefault();
-      zoomRef.current.zoomTo(pinch.zoom * (gap(e.touches) / pinch.dist));
+      live.current.zoomTo(pinch.zoom * (gap(e.touches) / pinch.dist));
     };
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length < 2) pinch = null;
+      if (swipe && e.changedTouches.length) {
+        const dx = e.changedTouches[0].clientX - swipe.x;
+        const dy = e.changedTouches[0].clientY - swipe.y;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) live.current.go(dx < 0 ? 1 : -1);
+        swipe = null;
+      }
     };
-    box.addEventListener("wheel", onWheel, { passive: false });
-    box.addEventListener("touchstart", onTouchStart, { passive: true });
-    box.addEventListener("touchmove", onTouchMove, { passive: false });
-    box.addEventListener("touchend", onTouchEnd);
-    box.addEventListener("touchcancel", onTouchEnd);
+    st.addEventListener("wheel", onWheel, { passive: false });
+    st.addEventListener("touchstart", onTouchStart, { passive: true });
+    st.addEventListener("touchmove", onTouchMove, { passive: false });
+    st.addEventListener("touchend", onTouchEnd);
+    st.addEventListener("touchcancel", onTouchEnd);
     return () => {
-      box.removeEventListener("wheel", onWheel);
-      box.removeEventListener("touchstart", onTouchStart);
-      box.removeEventListener("touchmove", onTouchMove);
-      box.removeEventListener("touchend", onTouchEnd);
-      box.removeEventListener("touchcancel", onTouchEnd);
+      st.removeEventListener("wheel", onWheel);
+      st.removeEventListener("touchstart", onTouchStart);
+      st.removeEventListener("touchmove", onTouchMove);
+      st.removeEventListener("touchend", onTouchEnd);
+      st.removeEventListener("touchcancel", onTouchEnd);
     };
-  }, [link, failed]);
+  }, []);
 
-  if (link === undefined) {
-    return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading the image…
-      </p>
-    );
+  // The picture's box: a quarter turn swaps width and height, and Fit is
+  // measured against the turned shape. Never enlarged past its own size at Fit.
+  const odd = turn % 180 !== 0;
+  const fit = nat && box ? Math.min(box.w / (odd ? nat.h : nat.w), box.h / (odd ? nat.w : nat.h), 1) : 1;
+  const s = fit * zoom;
+  const zoomed = zoom > 1;
+
+  function onKeyDown(e: ReactKeyboardEvent) {
+    const onSlider = (e.target as HTMLElement).matches?.('input[type="range"]');
+    if (e.key === "Escape") onClose();
+    else if (e.key === "ArrowLeft" && !onSlider && !zoomed) go(-1);
+    else if (e.key === "ArrowRight" && !onSlider && !zoomed) go(1);
+    else if (e.key === "r" || e.key === "R") rotate();
+    else if (e.key === "+" || e.key === "=") stepIn();
+    else if (e.key === "-" || e.key === "_") stepOut();
+    else if (e.key === "0") zoomTo(1);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
   }
-  if (!link?.url || failed) {
-    return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground" role="alert">
-        <ImageOff className="h-4 w-4" /> The image could not be shown. Download it instead.
-      </p>
-    );
-  }
-  const zoomed = zoom > 1 && fitW !== null;
-  return (
-    <div className="flex flex-col gap-2">
-      <div role="toolbar" aria-label="Zoom" className="flex items-center justify-center gap-1.5">
-        <Button variant="outline" size="icon" onClick={stepOut} disabled={zoom <= 1} aria-label="Zoom out" title="Zoom out (−)">
-          <ZoomOut className="h-4 w-4" />
-        </Button>
-        <span className="w-14 text-center text-sm tabular-nums text-muted-foreground" aria-live="polite">
-          {Math.round(zoom * 100)}%
-        </span>
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={stepIn}
-          disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
-          aria-label="Zoom in"
-          title="Zoom in (+)"
-        >
-          <ZoomIn className="h-4 w-4" />
-        </Button>
-        <Button variant="outline" onClick={() => zoomTo(1)} disabled={zoom === 1} title="Fit to the window (0)">
-          <Maximize2 className="h-4 w-4" /> Fit
-        </Button>
-      </div>
-      <div
-        ref={boxRef}
-        tabIndex={0}
-        aria-label={`${a.file_name}. Plus and minus keys zoom, 0 fits.`}
-        className={cn(
-          "flex max-h-[70vh] touch-pan-x touch-pan-y overflow-auto rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          zoomed ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in",
+
+  const icon =
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#e5e7eb] hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60a5fa] disabled:opacity-40";
+  const arrow =
+    "absolute top-1/2 z-10 -mt-6 flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#111827] shadow-[0_2px_8px_rgba(0,0,0,.35)] hover:bg-[#f3f4f6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60a5fa] max-md:h-11 max-md:w-11";
+
+  return createPortal(
+    <div
+      ref={rootRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${a.file_name}, photo ${index + 1} of ${images.length}`}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="fixed inset-0 z-[120] flex flex-col bg-[#1a1d21] text-[#f3f4f6] outline-none"
+    >
+      <div className="flex h-14 shrink-0 items-center gap-3 pl-5 pr-3">
+        <div className="min-w-0 flex-1">
+          {/* truncate-reveal: exempt -- the full name is the dialog's label and the title tooltip */}
+          <div className="truncate text-sm font-semibold" title={a.file_name}>
+            {a.file_name}
+          </div>
+          <div className="text-xs text-[#a1a8b5]">{fileSize(a.size_bytes)}</div>
+        </div>
+        {many && (
+          <span className="text-[13px] tabular-nums text-[#d1d5db]" aria-live="polite">
+            {index + 1} of {images.length}
+          </span>
         )}
-        onKeyDown={(e) => {
-          if (e.key === "+" || e.key === "=") stepIn();
-          else if (e.key === "-" || e.key === "_") stepOut();
-          else if (e.key === "0") zoomTo(1);
-          // ← → step to the message's other photos — only at Fit, since a
-          // zoomed picture uses the arrows to scroll.
-          else if (onStep && zoom === 1 && e.key === "ArrowLeft") onStep(-1);
-          else if (onStep && zoom === 1 && e.key === "ArrowRight") onStep(1);
-          else return;
-          e.preventDefault();
-        }}
-        onDoubleClick={() => zoomTo(zoom > 1 ? 1 : 2)}
-        onPointerDown={(e) => {
-          if (!zoomed || e.pointerType === "touch") return; // a finger scrolls natively
-          const box = e.currentTarget;
-          drag.current = { x: e.clientX, y: e.clientY, left: box.scrollLeft, top: box.scrollTop };
-          box.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current;
-          if (!d) return;
-          e.currentTarget.scrollLeft = d.left - (e.clientX - d.x);
-          e.currentTarget.scrollTop = d.top - (e.clientY - d.y);
-        }}
-        onPointerUp={() => (drag.current = null)}
-        onPointerCancel={() => (drag.current = null)}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element -- a short-lived signed storage link (see Thumb) */}
-        <img
-          ref={imgRef}
-          src={link.url}
-          alt={a.file_name}
-          draggable={false}
-          onLoad={(e) => setFitW(e.currentTarget.clientWidth)}
-          onError={() => setFailed(true)}
-          className={cn("m-auto select-none object-contain", !zoomed && "max-h-[70vh] w-auto max-w-full")}
-          style={zoomed ? { width: fitW * zoom, maxWidth: "none", maxHeight: "none" } : undefined}
-        />
+        <button type="button" onClick={onClose} aria-label="Close (Esc)" title="Close (Esc)" className={icon}>
+          <X className="h-5 w-5" />
+        </button>
       </div>
-    </div>
+
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={stageRef}
+          className={cn(
+            "flex h-full w-full touch-pan-x touch-pan-y overflow-auto",
+            zoomed ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in",
+          )}
+          onDoubleClick={() => zoomTo(zoom > 1 ? 1 : 2)}
+          onPointerDown={(e) => {
+            if (!zoomed || e.pointerType === "touch") return; // a finger scrolls natively
+            const st = e.currentTarget;
+            drag.current = { x: e.clientX, y: e.clientY, left: st.scrollLeft, top: st.scrollTop };
+            st.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const d = drag.current;
+            if (!d) return;
+            e.currentTarget.scrollLeft = d.left - (e.clientX - d.x);
+            e.currentTarget.scrollTop = d.top - (e.clientY - d.y);
+          }}
+          onPointerUp={() => (drag.current = null)}
+          onPointerCancel={() => (drag.current = null)}
+        >
+          {link === undefined ? (
+            <p className="m-auto flex items-center gap-2 text-sm text-[#a1a8b5]">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading the photo…
+            </p>
+          ) : !link?.url || failed ? (
+            <p className="m-auto flex items-center gap-2 text-sm text-[#a1a8b5]" role="alert">
+              <ImageOff className="h-4 w-4" /> The photo could not be shown. Download it instead.
+            </p>
+          ) : (
+            <div
+              className="relative m-auto shrink-0"
+              style={nat ? { width: (odd ? nat.h : nat.w) * s, height: (odd ? nat.w : nat.h) * s } : undefined}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- a short-lived signed storage link (see Thumb) */}
+              <img
+                src={link.url}
+                alt={a.file_name}
+                draggable={false}
+                onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                onError={() => setFailed(true)}
+                className={cn("absolute left-1/2 top-1/2 max-w-none select-none", !nat && "invisible")}
+                style={
+                  nat
+                    ? { width: nat.w * s, height: nat.h * s, transform: `translate(-50%, -50%) rotate(${turn}deg)` }
+                    : undefined
+                }
+              />
+            </div>
+          )}
+        </div>
+        {many && (
+          <>
+            {/* button-shape: exempt -- Slack's round white ← → beside the photo (user 2026-11-20) */}
+            <button type="button" onClick={() => go(-1)} aria-label="Previous photo (←)" title="Previous (←)" className={cn(arrow, "left-6 max-md:left-2.5")}>
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            {/* button-shape: exempt -- Slack's round white ← → beside the photo (user 2026-11-20) */}
+            <button type="button" onClick={() => go(1)} aria-label="Next photo (→)" title="Next (→)" className={cn(arrow, "right-6 max-md:right-2.5")}>
+              <ArrowRight className="h-5 w-5" />
+            </button>
+          </>
+        )}
+      </div>
+
+      <div className="flex h-16 shrink-0 items-center gap-2 border-t border-white/5 bg-[#15171b] px-3 pb-[env(safe-area-inset-bottom)] md:px-4">
+        <button
+          type="button"
+          onClick={rotate}
+          aria-label={`Rotate 90° (R)${turn ? `, now ${turn}°` : ""}`}
+          title="Rotate (R)"
+          className={cn(icon, turn !== 0 && "bg-[#60a5fa]/20 text-[#bfdbfe]")}
+        >
+          <RotateCw className="h-[18px] w-[18px]" />
+        </button>
+        <div className="flex h-10 items-center gap-1 rounded-[10px] bg-white/[.08] px-1">
+          <button type="button" onClick={stepOut} disabled={zoom <= 1} aria-label="Zoom out (−)" title="Zoom out (−)" className={cn(icon, "h-8 w-8")}>
+            <Minus className="h-4 w-4" />
+          </button>
+          <input
+            type="range"
+            min={100}
+            max={MAX_ZOOM * 100}
+            step={10}
+            value={Math.round(zoom * 100)}
+            onChange={(e) => zoomTo(Number(e.target.value) / 100)}
+            aria-label="Zoom"
+            aria-valuetext={`${Math.round(zoom * 100)}%`}
+            autoComplete="off"
+            className="w-20 accent-[#60a5fa] md:w-28"
+          />
+          <button type="button" onClick={stepIn} disabled={zoom >= MAX_ZOOM} aria-label="Zoom in (+)" title="Zoom in (+)" className={cn(icon, "h-8 w-8")}>
+            <Plus className="h-4 w-4" />
+          </button>
+          <span className="w-11 pr-1 text-right text-[13px] tabular-nums text-[#d1d5db] max-md:hidden">
+            {Math.round(zoom * 100)}%
+          </span>
+        </div>
+        <div className="flex-1" />
+        <button type="button" onClick={() => onDownload(a)} disabled={downloading} aria-label="Download" title="Download" className={icon}>
+          {downloading ? <Loader2 className="h-[18px] w-[18px] animate-spin" /> : <Download className="h-[18px] w-[18px]" />}
+        </button>
+        {link?.url && (
+          <a href={link.url} target="_blank" rel="noopener noreferrer" aria-label="Open the original in a new tab" title="Open original" className={icon}>
+            <ExternalLink className="h-[18px] w-[18px]" />
+          </a>
+        )}
+      </div>
+    </div>,
+    document.body,
   );
 }
 

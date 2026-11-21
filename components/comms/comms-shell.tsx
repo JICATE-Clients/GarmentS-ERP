@@ -62,8 +62,12 @@ export function CommsShell({
   channelPhotos,
   favorites,
   analytics = false,
+  canCreateChannel = false,
 }: {
   children: ReactNode;
+  /** 0874: a Super Admin, or someone a Super Admin allowed — Create a channel
+   *  and Create new section are offered only then (lib/comms/channel-creators.ts). */
+  canCreateChannel?: boolean;
   /** 0857: a workspace owner / admin — the list shows the Analytics shortcut. */
   analytics?: boolean;
   top?: ReactNode;
@@ -212,6 +216,7 @@ export function CommsShell({
               onNewChat={setNewChat}
               favorites={favorites}
               analytics={analytics}
+              canCreateChannel={canCreateChannel}
             />
             </div>
             {newChat === null && (
@@ -231,6 +236,7 @@ export function CommsShell({
               open={newChat !== null}
               startMode={newChat ?? "direct"}
               onClose={() => setNewChat(null)}
+              canCreateChannel={canCreateChannel}
             />
           </aside>
           {/* `data-pulse`: a conversation shown here has the sidebar beside it
