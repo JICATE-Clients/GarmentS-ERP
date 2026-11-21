@@ -33,9 +33,6 @@ import { clockTime } from "./message-body";
  * count, and an @ badge when the caller was mentioned. Opening a chat marks
  * it read and the shell's refresh takes the row off.
  */
-/** Fired by Home's "Open chats" — comms-shell.tsx shows the phone's Chats tab. */
-export const SHOW_CHATS_EVENT = "comms:show-chats";
-
 export function HomeFeed({ conversations }: { conversations: ConversationSummary[] }) {
   const router = useRouter();
   const [now] = useState(() => Date.now());
@@ -95,14 +92,6 @@ export function HomeFeed({ conversations }: { conversations: ConversationSummary
             </span>
             <p className="text-[15px] font-bold text-foreground">You are all caught up</p>
             <p className="text-[13px] text-muted-foreground">New messages will show up here.</p>
-            {/* Phone only: the list is behind the Chats tab (comms-shell.tsx). */}
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new Event(SHOW_CHATS_EVENT))}
-              className="mt-1 text-sm font-medium text-primary underline-offset-2 hover:underline @3xl/comms:hidden"
-            >
-              Open chats
-            </button>
           </div>
         ) : (
           <ul>
