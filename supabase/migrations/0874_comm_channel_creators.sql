@@ -1,8 +1,8 @@
 -- 0874 · CREATING A CHANNEL (AND A SECTION) NEEDS A SUPER ADMIN'S SWITCH
 --
 -- User 2026-11-20 (artifact "Who can create channels", options A + S1):
--- "create channel ellarukkum show aaga kudathu, super admin access kudutha
--- mattum tha avanga channel create panna mudiyanum" — and the same for
+-- "Create channel must not be shown to everyone; only people a super admin
+-- has given access to may create a channel" — and the same for
 -- "Create new section".
 --
 -- Before: comm_create_channel let in anyone holding communication:create

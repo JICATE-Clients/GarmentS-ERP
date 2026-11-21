@@ -25,8 +25,9 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import { MESSAGE_MAX, mentionToken, plainText, type CommAttachment, type CommMember, type CommMessage } from "@/lib/comms/types";
+import { MESSAGE_MAX, mentionToken, plainText, withMemberMentions, type CommAttachment, type CommMember, type CommMessage } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
+import { keepInside } from "@/lib/comms/keep-inside";
 import { MessageBody, clockTime, editedTimeLabel, initials } from "./message-body";
 import { Tooltip } from "@/components/ui/tooltip";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
@@ -804,6 +805,7 @@ export function MessageItem({
             </button>
             {quick && (
               <div
+                ref={keepInside}
                 role="menu"
                 aria-label="Quick reactions"
                 className={cn(
@@ -1151,6 +1153,8 @@ function EditBox({
     for (const [label, id] of [...all].sort((a, b) => b[0].length - a[0].length)) {
       out = out.split(label).join(mentionToken(id));
     }
+    // A pasted or hand-typed @Name of a member is a mention too (withMemberMentions).
+    out = withMemberMentions(out, members, meId);
     setBusy(true);
     await onSave(out);
     setBusy(false);
@@ -1345,7 +1349,10 @@ function QuickReactBar({
 
   return (
     <div
-      ref={boxRef}
+      ref={(el) => {
+        boxRef.current = el;
+        keepInside(el);
+      }}
       role="menu"
       aria-label="Quick reactions"
       onKeyDown={onKey}

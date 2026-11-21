@@ -14,6 +14,7 @@ import { Truncated } from "@/components/ui/truncated";
 import { createClient } from "@/lib/supabase/client";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { keepInside } from "@/lib/comms/keep-inside";
 import { usePhoneKeyboardViewport } from "@/lib/comms/use-phone-keyboard";
 import {
   attachmentUrl,
@@ -1305,6 +1306,7 @@ export function ConversationView({
                     )}
                     {reactBar && (
                       <div
+                        ref={keepInside}
                         role="group"
                         aria-label="React"
                         onClick={(e) => e.stopPropagation()}

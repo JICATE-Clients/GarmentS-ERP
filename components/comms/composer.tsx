@@ -38,6 +38,7 @@ import {
   mentionToken,
   recordToken,
   RECORD_KINDS,
+  withMemberMentions,
   type AttachmentInput,
   type CommMember,
   type RecordPreview,
@@ -379,7 +380,8 @@ export function Composer({
     for (const [label, token] of [...picked].sort((a, b) => b[0].length - a[0].length)) {
       out = out.split(label).join(token);
     }
-    return out;
+    // A pasted or hand-typed @Name of a member is a mention too (withMemberMentions).
+    return withMemberMentions(out, members, meId);
   }
 
   /** Text at the caret, as typed (no formatting read from it). */
