@@ -43,6 +43,11 @@ const receiptLine = z.object({
   qc_action: z.enum(["rejection", "replacement"]).nullable().optional(),
   qc_reason: capsTextNullable(),
   bins: z.array(bin).default([]),
+  /** 0930 FLAT KNIT: pieces and kg per size (Σ kg = received), or the line's pieces when the DC had no sizes. */
+  sizes: z
+    .array(z.object({ size_id: z.string().uuid().nullable(), pieces: z.coerce.number().int().positive(), net_kg: z.coerce.number().positive() }))
+    .default([]),
+  pieces: z.coerce.number().int().positive().nullable().optional(),
 });
 const receiptInput = z.object({
   receipt_date: z.string().min(1, "Pick the receipt date"),

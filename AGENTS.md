@@ -1373,6 +1373,27 @@ comment-stripped source (half a dozen files describe an `<input>` in prose) and 
 types with no suggestion list — checkbox, radio, file, date. Opt out per line with an
 `autofill: exempt -- <reason>` comment; the login fields above are the shape that earns one.
 
+## A WHOLE-TABLE READ STOPS AT 1000 ROWS (STANDING)
+
+**A read with no filter and no limit returns at most 1000 rows, in no fixed order, and says
+nothing** (2026-11-21). The budget pull read all of `material_bom_amendment_requirements` and
+kept its own order's rows in code; the table passed 1000 (1129), and RE 0038's budget 31 lost
+all 52 Accessories Plan rows — no error, an empty section. Correct for months, broken by growth.
+
+- **Narrow the read to what it is for** — `.in("bom_id", ids)`, `.eq("garment_order_id", id)`.
+- **Need every row?** (a dashboard, a worklist) — `fetchAll` (`lib/supabase/fetch-all.ts`),
+  pages of 1000 on a stable order (`.order(...).order("id").range(a, b)`).
+- **A table small by nature** (a lookup, a master that cannot reach 1000 here) is declared in
+  `SMALL` in the check, with its reason. A table that grows with orders never goes there.
+
+`npm run check:unbounded-reads` (inside `build:check`) fails any NEW whole-table read. ~388
+existing reads of tables all under 1000 rows on the day are recorded in
+`scripts/unbounded-reads-baseline.txt` — it only shrinks (fix a read, then `--write-baseline`);
+never add to it to make a new read pass. Verified by being made to FAIL first (a probe read of
+the T&A table). The per-order tables (T&A, work flow, combos, CAD versions, PO lines, sample
+processes, mixings) were moved to `fetchAll` the same day. Opt out per read with
+`// unbounded-read: exempt -- <reason>`.
+
 ## A SECOND FK BREAKS EVERY EXISTING EMBED (STANDING)
 
 **The day a table gains a second foreign key to a table it already points at,

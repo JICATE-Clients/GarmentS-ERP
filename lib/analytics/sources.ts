@@ -8,6 +8,7 @@ import { isRefusal } from "@/lib/orders/budget/totals";
 import { inventoryDashboard, pendingQcCount, type InventoryRead } from "@/lib/reports/stock-statement-service";
 import { today } from "@/lib/dashboard/range";
 import { workFlowDef } from "@/lib/orders/work-flow/types";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * ANALYTICS ▸ THE FOUR SOURCES (Phase 1, user 2026-11-05).
@@ -347,10 +348,15 @@ export const loadSteps = cache(async (): Promise<Access<StepFact[]>> => {
       .from("garment_order_amendments")
       .select("id, code, sales_order_id, delivery_date, customer:customers!customer_id(name), so:sales_orders!sales_order_id(order_number, status)")
       .eq("is_draft", false),
-    sb.from("order_work_flow_milestones").select("sales_order_id, code, target_date, actual_date, owner:staff!owner_id(name)"),
-    sb
-      .from("garment_order_amendment_ta_activities")
-      .select("amendment_id, target_date, actual_date, activity:ta_activities!activity_id(short_name, name), owner:staff!assigned_staff_id(name)"),
+    // EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word.
+    fetchAll((a, b) => sb.from("order_work_flow_milestones").select("sales_order_id, code, target_date, actual_date, owner:staff!owner_id(name)").order("id").range(a, b)),
+    fetchAll((a, b) =>
+      sb
+        .from("garment_order_amendment_ta_activities")
+        .select("amendment_id, target_date, actual_date, activity:ta_activities!activity_id(short_name, name), owner:staff!assigned_staff_id(name)")
+        .order("id")
+        .range(a, b),
+    ),
   ]);
   const err = docs.error ?? wf.error ?? ta.error;
   if (err) return { ok: false, reason: "error", message: err.message };

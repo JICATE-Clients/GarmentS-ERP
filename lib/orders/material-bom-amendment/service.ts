@@ -26,6 +26,7 @@ import {
   type BomStatus,
   type BomTaskRow,
 } from "@/lib/orders/bom-order-basis";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 // `getOrderProduction` is re-exported because `./actions.ts` and this file are
 // one module in every practical sense — moving the reader out should not make
@@ -541,13 +542,18 @@ async function getOrderOptions(): Promise<BomOrderOption[]> {
      * a picker over the whole list, and narrowing per order would mean a query
      * per row.
      */
-    s
-      .from("garment_order_amendment_combos")
-      .select(
-        "amendment_id, style_ref_no, " +
-          "structures:garment_order_amendment_combo_structures(" +
-          "components:garment_order_amendment_combo_components(component_id, color_name))",
-      ),
+    // EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word.
+    fetchAll((a, b) =>
+      s
+        .from("garment_order_amendment_combos")
+        .select(
+          "amendment_id, style_ref_no, " +
+            "structures:garment_order_amendment_combo_structures(" +
+            "components:garment_order_amendment_combo_components(component_id, color_name))",
+        )
+        .order("id")
+        .range(a, b),
+    ),
   ]);
 
   /*

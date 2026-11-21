@@ -74,7 +74,9 @@ function reOptions(rows: KnittingOrderListRow[], buyer: string) {
   }
   const opts = [...byRe.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([re, e]) => ({ value: re, label: reInfoLabel({ re_no: re, buyer: [...e.buyer].join(", ") || null, categories: [...e.cats] }) }));
+    // THE RE No ALONE (user 2026-11-21, screenshot 4292): the categories made every option read
+    // "HO/RE/26-27/0039 · 1X1 LYCRA RIB, SI…"; the Category filter is where they are chosen.
+    .map(([re]) => ({ value: re, label: re }));
   return noRe ? [...opts, { value: NO_RE, label: NO_RE_LABEL }] : opts;
 }
 

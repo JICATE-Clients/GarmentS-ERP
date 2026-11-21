@@ -393,10 +393,13 @@ export function ProcessingDeliveryEditor({
   const isDye = (pid: string) => processes.find((p) => p.id === pid)?.kind === "dyeing";
   const lineDyes = (c: ProcessingCandidate, l: LineState | undefined) => routeOf(c, l).some((s) => isDye(s.process_id));
   /** "DYEING [WITH BIOWASH]" — a step as the Fabric BOM prints it. */
+  /** A step the Process master list does not hold (a BOM step whose process is not `for_fabric`) is
+      named from the BOM itself — never a raw id, never "?" (client 2026-11-21, screenshot 4294). */
+  const bomStepName = new Map(candidates.flatMap((c) => (c.bom_route ?? []).filter((s) => s.name).map((s) => [`${s.process_id}|${s.sub_category_id ?? ""}`, s.name!] as const)));
   const stepName = (pid: string, sub: string) => {
     const p = processes.find((x) => x.id === pid);
     const sn = p?.sub_categories.find((x) => x.id === sub)?.name;
-    return p ? (sn ? `${p.name} [${sn}]` : p.name) : "?";
+    return p ? (sn ? `${p.name} [${sn}]` : p.name) : (bomStepName.get(`${pid}|${sub}`) ?? bomStepName.get(`${pid}|`) ?? "Process not in the list");
   };
   /** Available, said with its stage — and where the rest of the RE's fabric is, when it is elsewhere (fix 5). */
   const availText = (c: ProcessingCandidate) => {
@@ -513,13 +516,30 @@ export function ProcessingDeliveryEditor({
   const allStepOptions = processes
     .filter((p) => !p.inactive || Object.values(lines).some((l) => l.route?.some((c) => c.process_id === p.id)))
     .flatMap((p) => [{ id: `${p.id}|`, label: p.name }, ...p.sub_categories.map((x) => ({ id: `${p.id}|${x.id}`, label: `${p.name} [${x.name}]` }))]);
-  const stepOptions =
+  const offered =
     processMode === "vendor" && vendorHasCards
       ? allStepOptions.filter((o) => {
           const [pid, sid = ""] = o.id.split("|");
           return vendorPrices(pid, sid || null);
         })
       : allStepOptions;
+  /* THE STEP A LINE HOLDS ALWAYS SURVIVES (Disabled rows rule): a BOM step outside the list above —
+     a process not marked for fabric, a retired one, one this vendor does not price — is still offered
+     by name, so the cell reads "COMPACTING" instead of printing its uuid (screenshot 4294). */
+  const offeredIds = new Set(offered.map((o) => o.id));
+  const heldSteps = [
+    ...new Map(
+      candidates
+        .flatMap((c) => routeOf(c, lines[c.key]))
+        .map((s) => `${s.process_id}|${s.sub}`)
+        .filter((id) => !offeredIds.has(id))
+        .map((id) => {
+          const [pid, sid = ""] = id.split("|");
+          return [id, { id, label: stepName(pid, sid) }] as const;
+        }),
+    ).values(),
+  ];
+  const stepOptions = heldSteps.length ? [...offered, ...heldSteps] : offered;
   /** A line's Process Steps cell: picked in order = its steps in order; a step kept keeps its loss % and rate. */
   function pickSteps(lineKey: string, next: string[]) {
     const l = lines[lineKey];

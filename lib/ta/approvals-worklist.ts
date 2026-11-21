@@ -4,6 +4,7 @@ import { can } from "@/lib/auth/server";
 import { daysBetween, today } from "@/lib/calendar";
 import { BACKLOG_FLOOR_DAYS, ESCALATE_AFTER_DAYS } from "./worklist";
 import { staffNames } from "@/lib/people/order-people";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * The Approvals Worklist — the transaction-entry half of doc/approval.md's
@@ -143,7 +144,9 @@ export async function getApprovalsWorklist(): Promise<ApprovalWorklist> {
   const canComplete = await can("orders", "edit");
   const t = today();
 
-  const { data, error } = await s
+  /* EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word. */
+  const { data, error } = await fetchAll((a, b) =>
+    s
     .from("garment_order_amendment_ta_approvals")
     .select(
       "id, row_uid, amendment_id, approval_id, target_date, actual_sent_date, actual_received_date, " +
@@ -154,7 +157,10 @@ export async function getApprovalsWorklist(): Promise<ApprovalWorklist> {
         "id, code, is_draft, customer_id, merchandiser_id, " +
         "customer:customers(id, name), sales_order:sales_orders(id, order_number))",
     )
-    .order("target_date", { ascending: true });
+    .order("target_date", { ascending: true })
+    .order("id")
+    .range(a, b),
+  );
 
   if (error) {
     if (isMissingTable(error)) return empty(false);
