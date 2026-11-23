@@ -16,16 +16,33 @@ import { cn } from "@/lib/utils";
  * message (message-item.tsx) — so the two can never disagree on who is offered.
  */
 
-/** Who "@query" offers: active, mentionable, not me; best match first, no cap. */
+const mentionName = (m: CommMember) => (m.full_name ?? "").trim().toLowerCase();
+
+/**
+ * Who "@query" offers: active, mentionable, not me; no cap. ALWAYS A TO Z (user
+ * 2026-11-23, artifact "Pulse Mention Order", option A: "channel la @ mention
+ * pandra place albhatical aa venum"). Typing only narrows the list; finding the
+ * closest name is the highlight's job (`mentionBest`), never the order's.
+ */
 export function mentionCandidates(members: CommMember[], query: string, meId?: string): CommMember[] {
   const q = query.toLowerCase();
-  // 0 = the name starts with it, 1 = a later word does, 2 = anywhere inside.
-  const rank = (name: string) => (name.startsWith(q) ? 0 : name.split(/\s+/).some((w) => w.startsWith(q)) ? 1 : 2);
   return members
-    .filter((m) => !m.removed_at && m.mentionable !== false && m.user_id !== meId && (m.full_name ?? "").toLowerCase().includes(q))
-    .map((m) => ({ m, name: (m.full_name ?? "").toLowerCase() }))
-    .sort((a, b) => (q ? rank(a.name) - rank(b.name) : 0) || a.name.localeCompare(b.name))
+    .filter((m) => !m.removed_at && m.mentionable !== false && m.user_id !== meId && mentionName(m).includes(q))
+    .map((m) => ({ m, name: mentionName(m) }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
     .map((x) => x.m);
+}
+
+/**
+ * The row Enter should pick: the first name starting with the query, else the
+ * first with a later word starting with it, else the top. Without this an A-to-Z
+ * list makes "@s" + Enter tag whoever merely contains an "s".
+ */
+export function mentionBest(candidates: CommMember[], query: string): number {
+  const q = query.toLowerCase();
+  const start = candidates.findIndex((m) => mentionName(m).startsWith(q));
+  if (start >= 0) return start;
+  return Math.max(0, candidates.findIndex((m) => mentionName(m).split(/\s+/).some((w) => w.startsWith(q))));
 }
 
 export function MentionList({
@@ -42,9 +59,18 @@ export function MentionList({
   className?: string;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
+  // The highlight can now open mid-list. Only THIS box scrolls: scrollIntoView
+  // would also move the chat behind it, which is what shakes a page on iPhone.
+  const count = candidates.length;
   useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>(`[data-i="${hi}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [hi]);
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>(`[data-i="${hi}"]`);
+    if (!list || !row) return;
+    const box = list.getBoundingClientRect();
+    const at = row.getBoundingClientRect();
+    if (at.top < box.top) list.scrollTop -= box.top - at.top;
+    else if (at.bottom > box.bottom) list.scrollTop += at.bottom - box.bottom;
+  }, [hi, count]);
 
   return (
     <div className={cn("w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border bg-surface shadow-lg", className)}>

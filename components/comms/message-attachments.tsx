@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
@@ -27,7 +27,7 @@ import type { CommAttachment } from "@/lib/comms/types";
 import { useModalGuard } from "@/lib/reload-guard";
 import { cn } from "@/lib/utils";
 import { fileSize } from "./message-body";
-import { FileViewer, PdfThumb, canPreview } from "./file-viewer";
+import { ExcelThumb, FileViewer, PdfThumb, canPreview } from "./file-viewer";
 
 // ---------------------------------------------------------------------------
 // Links, fetched in batches and only for images that scroll into view
@@ -90,6 +90,10 @@ export function MessageAttachments({
   // The viewer shows ONE of the message's photos and steps through the rest
   // (the ← → arrows, the keys, a swipe), so "+3" opens straight onto the hidden ones.
   const [previewAt, setPreviewAt] = useState<number | null>(null);
+  const [sheetCounts, setSheetCounts] = useState<Record<string, number>>({});
+  const noteSheets = useCallback((id: string, sheets: number) => {
+    setSheetCounts((p) => (p[id] === sheets ? p : { ...p, [id]: sheets }));
+  }, []);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [folded, setFolded] = useState(false);
@@ -246,6 +250,7 @@ export function MessageAttachments({
               className="w-full max-w-[22rem] overflow-hidden rounded-md border border-border bg-surface text-xs"
             >
               {canPreview(a) && <PdfThumb attachment={a} onOpen={() => setFileOpen(a)} />}
+              {canPreview(a) && <ExcelThumb attachment={a} onOpen={() => setFileOpen(a)} onSheets={noteSheets} />}
               <div className="flex items-center gap-2 px-2.5 py-2">
               <FileText className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
               {canPreview(a) ? (
@@ -260,6 +265,7 @@ export function MessageAttachments({
                   <span className="block break-all font-medium text-foreground hover:underline">{a.file_name}</span>
                   <span className="block text-muted-foreground">
                     {fileKind(a.mime_type, a.file_name)} · {fileSize(a.size_bytes)}
+                    {(sheetCounts[a.id] ?? 0) > 1 && ` · ${sheetCounts[a.id]} sheets`}
                   </span>
                 </button>
               ) : (

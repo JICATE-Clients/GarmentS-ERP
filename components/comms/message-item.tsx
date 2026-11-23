@@ -1,6 +1,6 @@
 "use client";
 
-import { MentionList, mentionCandidates } from "./mention-list";
+import { MentionList, mentionBest, mentionCandidates } from "./mention-list";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
@@ -612,43 +612,17 @@ export function MessageItem({
               onClose={() => setWhoAt(null)}
             />
           )}
-          {m.reactions.map((r) => {
-            const who = reactorNames(r.users, names, meId);
-            return (
-            <li key={r.emoji}>
-              {/* button-shape: exempt -- a reaction chip: a pill that opens "who reacted", not a worded button; there is no group of choices for ToggleGroup to hold */}
-              {/* WHATSAPP'S WAY (user 2026-11-19, artifact "Pulse – Who reacted"):
-                  a click shows who reacted; your own is removed from that panel. */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  const chip = e.currentTarget;
-                  setWhoAt((cur) => (cur ? null : chip));
-                }}
-                aria-haspopup="dialog"
-                aria-expanded={!!whoAt}
-                title={`${who} reacted with ${emojiName(r.emoji)}`}
-                aria-label={`${emojiName(r.emoji)}, ${r.count} ${r.count === 1 ? "reaction" : "reactions"}: ${who}. Press to see who reacted`}
-                className={cn(
-                  "flex items-center gap-1 rounded-full border text-xs",
-                  // A bubble's chip: 22px, one line, a soft shadow and no thick ring
-                  // (user 2026-11-04, the Pulse compact-bubbles board).
-                  bubble ? "h-[22px] gap-0.5 whitespace-nowrap px-[5px] text-[13px] leading-none shadow-[0_1px_2px_rgba(11,20,26,.18)]" : "px-2 py-0.5",
-                  r.mine ? "border-primary bg-primary-soft text-primary" : "border-border bg-surface text-foreground",
-                  bubble && !r.mine && "border-transparent",
-                  canAct && "hover:border-primary",
-                )}
-              >
-                <span aria-hidden>{r.emoji}</span>
-                {(!bubble || r.count > 1) && (
-                  <span className={cn("tabular-nums", bubble ? "text-[11px] text-muted-foreground" : "text-xs")} aria-hidden>
-                    {r.count}
-                  </span>
-                )}
-              </button>
-            </li>
-            );
-          })}
+          <li>
+            <ReactionPill
+              reactions={m.reactions}
+              names={names}
+              meId={meId}
+              bubble={!!bubble}
+              canAct={canAct}
+              open={!!whoAt}
+              onToggle={(chip) => setWhoAt((cur) => (cur ? null : chip))}
+            />
+          </li>
         </ul>
       )}
 
@@ -1150,7 +1124,7 @@ function EditBox({
     const before = el.value.slice(0, el.selectionStart);
     const hit = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(before);
     setMention(hit ? { query: hit[2], from: before.length - hit[2].length - 1 } : null);
-    setHi(0);
+    setHi(hit ? mentionBest(mentionCandidates(members, hit[2], meId), hit[2]) : 0);
   }
   function pickMention(x: CommMember) {
     const el = boxRef.current;
@@ -1445,4 +1419,63 @@ function quoteSnippet(q: NonNullable<CommMessage["quote"]>, names: Map<string, s
   const text = plainText(q.body, names).replace(/\s+/g, " ").trim();
   if (text) return text.slice(0, 160);
   return q.file_name ? `📎 ${q.file_name}` : "Message";
+}
+
+/**
+ * ALL OF A MESSAGE'S REACTIONS IN ONE PILL (user 2026-11-23, artifact "Pulse:
+ * Grouped Message Reactions", option A): up to three emoji, most used first,
+ * then the total. A click shows who reacted, and every emoji past the third is
+ * in that panel; your own is removed from there (artifact "Pulse – Who reacted").
+ */
+function ReactionPill({
+  reactions,
+  names,
+  meId,
+  bubble,
+  canAct,
+  open,
+  onToggle,
+}: {
+  reactions: CommMessage["reactions"];
+  names: Map<string, string | null>;
+  meId: string;
+  bubble: boolean;
+  canAct: boolean;
+  open: boolean;
+  onToggle: (chip: HTMLButtonElement) => void;
+}) {
+  // A stable sort, so a tie keeps the order the emoji were first used in.
+  const ranked = [...reactions].sort((a, b) => b.count - a.count);
+  const total = reactions.reduce((n, r) => n + r.count, 0);
+  const mine = reactions.some((r) => r.mine);
+  const said = ranked.map((r) => `${emojiName(r.emoji)}: ${reactorNames(r.users, names, meId)}`).join("; ");
+  return (
+    // button-shape: exempt -- a reaction chip: a pill that opens "who reacted", not a worded button; there is no group of choices for ToggleGroup to hold
+    <button
+      type="button"
+      onClick={(e) => onToggle(e.currentTarget)}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      title={said}
+      aria-label={`${total} ${total === 1 ? "reaction" : "reactions"}. ${said}. Press to see who reacted`}
+      className={cn(
+        "flex items-center gap-1 rounded-full border text-xs",
+        // A bubble's chip: 22px, one line, a soft shadow and no thick ring
+        // (user 2026-11-04, the Pulse compact-bubbles board).
+        bubble ? "h-[22px] gap-0.5 whitespace-nowrap px-[5px] text-[13px] leading-none shadow-[0_1px_2px_rgba(11,20,26,.18)]" : "px-2 py-0.5",
+        mine ? "border-primary bg-primary-soft text-primary" : "border-border bg-surface text-foreground",
+        bubble && !mine && "border-transparent",
+        canAct && "hover:border-primary",
+      )}
+    >
+      <span aria-hidden className="whitespace-nowrap">
+        {ranked.slice(0, 3).map((r) => r.emoji).join("")}
+      </span>
+      {(!bubble || total > 1) && (
+        <span className={cn("tabular-nums", bubble ? "text-[11px] text-muted-foreground" : "text-xs")} aria-hidden>
+          {total}
+        </span>
+      )}
+    </button>
+  );
 }

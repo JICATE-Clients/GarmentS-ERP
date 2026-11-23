@@ -1,6 +1,6 @@
 "use client";
 
-import { MentionList, mentionCandidates } from "./mention-list";
+import { MentionList, mentionBest, mentionCandidates } from "./mention-list";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
@@ -403,7 +403,7 @@ export function Composer({
     }
     const m = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(textBeforeCaret(ed));
     setMention(m ? { query: m[2], from: ed.state.selection.from - m[2].length - 1 } : null);
-    setHi(0);
+    setHi(m ? mentionBest(mentionCandidates(members, m[2], meId), m[2]) : 0);
   }
 
   function pickMention(m: CommMember) {

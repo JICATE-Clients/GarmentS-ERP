@@ -22,6 +22,7 @@
 
 import { attachmentLinks } from "./attachment-actions";
 import { excelCellText } from "./excel-format";
+import { sheetSpans, type MergeCell, type SheetSpans } from "./excel-merge";
 
 export type PreviewKind = "pdf" | "word" | "excel" | "csv" | "text";
 
@@ -45,6 +46,12 @@ export function previewKind(mime: string, fileName = ""): PreviewKind | null {
 export const PREVIEW_MAX_BYTES = 20 * 1024 * 1024;
 /** Page 1 on a PDF's file card is drawn only for files up to this size. */
 export const THUMB_MAX_BYTES = 8 * 1024 * 1024;
+/**
+ * An Excel card's limit is far lower: a workbook is read whole on the page's
+ * own thread, and a 1.1 MB file held a laptop for 1.8 s (8.3 MB: 9.9 s), which
+ * would freeze a phone mid-scroll. Larger files keep the plain card and still open.
+ */
+export const EXCEL_THUMB_MAX_BYTES = 512 * 1024;
 /** Rows / columns a sheet or CSV shows; the rest is said, not drawn. */
 export const MAX_ROWS = 1000;
 export const MAX_COLS = 60;
@@ -150,7 +157,7 @@ export async function wordHtml(path: string): Promise<string> {
 
 // ---- Excel / CSV / TXT -----------------------------------------------------
 
-export type Sheet = { name: string; rows: string[][]; totalRows: number; totalCols: number };
+export type Sheet = { name: string; rows: string[][]; spans: SheetSpans; totalRows: number; totalCols: number };
 
 export async function excelSheets(path: string): Promise<Sheet[]> {
   const [mod, data] = await Promise.all([import("exceljs"), fileBytes(path)]);
@@ -179,8 +186,81 @@ export async function excelSheets(path: string): Promise<Sheet[]> {
     while (rows.length && rows[rows.length - 1].every((x) => !x)) rows.pop();
     let w = rows.reduce((m, r) => Math.max(m, r.reduceRight((i, x, j) => (i < 0 && x ? j : i), -1) + 1), 0);
     w = Math.max(w, 1);
-    return { name: ws.name, rows: rows.map((r) => r.slice(0, w)), totalRows: ws.rowCount, totalCols };
+    const spans = sheetSpans(
+      rows.map((_, y) => {
+        const row = ws.getRow(y + 1);
+        return Array.from({ length: w }, (_, x) => row.getCell(x + 1) as unknown as MergeCell);
+      }),
+    );
+    return { name: ws.name, rows: rows.map((r) => r.slice(0, w)), spans, totalRows: ws.rowCount, totalCols };
   });
+}
+
+/**
+ * THE TOP OF A SHEET ON ITS FILE CARD (user 2026-11-23, artifact "Pulse: Excel
+ * Preview Like PDF", option A). The first visible sheet that has anything on it.
+ *
+ * A HIDDEN SHEET, ROW OR COLUMN NEVER REACHES THE CARD, and is not counted in
+ * `sheets` either: that is often where a costing keeps what others must not see,
+ * and the card is on screen without anyone choosing to open the file.
+ */
+export type SheetGlance = { rows: string[][]; spans: SheetSpans; sheets: number };
+
+const GLANCE_ROWS = 7;
+const GLANCE_COLS = 6;
+/** How far down to look for the first rows with something in them. */
+const GLANCE_SCAN_ROWS = 200;
+
+const glances = new Map<string, Promise<SheetGlance | null>>();
+// One workbook is read at a time, so a chat full of them cannot stall a phone.
+let glanceQueue: Promise<unknown> = Promise.resolve();
+
+async function readGlance(path: string): Promise<SheetGlance | null> {
+  const [mod, data] = await Promise.all([import("exceljs"), fileBytes(path)]);
+  const ExcelJS = (mod as unknown as { default?: typeof import("exceljs") }).default ?? mod;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(data);
+  const visible = wb.worksheets.filter((ws) => ws.state === "visible");
+  for (const ws of visible) {
+    const cols: number[] = [];
+    for (let c = 1; c <= Math.min(ws.columnCount, MAX_COLS); c++) if (!ws.getColumn(c).hidden) cols.push(c);
+    const rows: string[][] = [];
+    const cells: MergeCell[][] = [];
+    for (let r = 1; r <= Math.min(ws.rowCount, GLANCE_SCAN_ROWS) && rows.length < GLANCE_ROWS; r++) {
+      const row = ws.getRow(r);
+      if (row.hidden) continue;
+      const out = cols.map((c) => {
+        try {
+          return excelCellText(row.getCell(c)).trim();
+        } catch {
+          return "";
+        }
+      });
+      if (!out.some(Boolean)) continue;
+      rows.push(out);
+      cells.push(cols.map((c) => row.getCell(c) as unknown as MergeCell));
+    }
+    if (rows.length === 0) continue;
+    // A blank spacer column would spend one of the few columns the card has.
+    const used = cols.map((_, i) => i).filter((i) => rows.some((r) => r[i])).slice(0, GLANCE_COLS);
+    return {
+      rows: rows.map((r) => used.map((i) => r[i])),
+      spans: sheetSpans(cells.map((r) => used.map((i) => r[i]))),
+      sheets: visible.length,
+    };
+  }
+  return null;
+}
+
+export function excelGlance(path: string): Promise<SheetGlance | null> {
+  const hit = glances.get(path);
+  if (hit) return hit;
+  const p = glanceQueue.then(() => readGlance(path));
+  glanceQueue = p.catch(() => null);
+  glances.set(path, p);
+  p.catch(() => glances.delete(path));
+  while (glances.size > 30) glances.delete(glances.keys().next().value as string);
+  return p;
 }
 
 export async function fileText(path: string): Promise<string> {
