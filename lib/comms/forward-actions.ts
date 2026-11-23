@@ -1,12 +1,14 @@
 "use server";
 
 import { z } from "zod";
-import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
 import { getAppUser } from "@/lib/auth/server";
 import { allow } from "@/lib/rate-limit";
 import { sendMessage } from "./actions";
+import { cardKind } from "./cards";
+import { copyAttachments, type StoredAttachment } from "./copy-attachments";
 import { listMyConversations } from "./service";
-import { COMM_BUCKET, MESSAGE_MAX, type ConversationKind, type Visibility } from "./types";
+import { MESSAGE_MAX, type ConversationKind, type Visibility } from "./types";
 
 /**
  * FORWARD A PHOTO (0812; user 2026-11-05, the "forward an image" board).
@@ -27,12 +29,23 @@ import { COMM_BUCKET, MESSAGE_MAX, type ConversationKind, type Visibility } from
  *
  * A failure at one target does not undo the others; the result says how many
  * landed. A copy whose send did not land is removed on the spot.
+ *
+ * ANY MESSAGE, NOT ONLY PHOTOS (user 2026-11-20, artifact "Pulse – Forward any
+ * message"): the text and EVERY file go, copied the same way. The note the
+ * forwarder types goes above the forwarded text, in the one message. A poll or
+ * event card is refused — its votes and answers belong to the chat it is in.
+ *
+ * SEVERAL AT ONCE (user 2026-11-20, artifact "Pulse – Select messages"): the
+ * ticked messages arrive in each chat as separate "Forwarded" messages, oldest
+ * first, the note on the first. One call, so the rate limit counts one forward.
  */
 
 const MAX_TARGETS = 10;
+/** How many ticked messages one forward may carry. */
+const MAX_FORWARD_MESSAGES = 30;
 const uuid = z.string().uuid();
 const forwardInput = z.object({
-  message_id: uuid,
+  message_ids: z.array(uuid).min(1).max(MAX_FORWARD_MESSAGES),
   targets: z
     .array(z.object({ conversation_id: uuid, client_id: uuid }))
     .min(1)
@@ -76,7 +89,7 @@ export async function forwardTargets(): Promise<{ ok: true; targets: ForwardTarg
   }
 }
 
-export async function forwardPhotos(
+export async function forwardMessage(
   input: ForwardInput,
 ): Promise<{ ok: true; sent: number; failed: number; error: string | null } | Fail> {
   const parsed = forwardInput.safeParse(input);
@@ -86,21 +99,32 @@ export async function forwardPhotos(
   if (!me) return { ok: false, error: "You are signed out." };
   if (!allow(`comm-forward:${me.id}`, 10, 60_000)) return { ok: false, error: "You are forwarding too fast. Wait a moment." };
 
-  // 1. The source, as the caller sees it.
-  const s = await createClient();
-  const { data: msg, error: msgErr } = await s
-    .from("comm_messages")
-    .select("id, deleted_at, comm_attachments!message_id(file_name, storage_path, mime_type, size_bytes)")
-    .eq("id", d.message_id)
-    .maybeSingle();
-  if (msgErr || !msg) return { ok: false, error: "That message could not be found." };
-  const src = msg as unknown as {
+  // 1. The sources, as the caller sees them, oldest first.
+  type Source = {
+    id: string;
+    body: string | null;
+    created_at: string;
     deleted_at: string | null;
-    comm_attachments: { file_name: string; storage_path: string; mime_type: string; size_bytes: number }[] | null;
+    comm_attachments: StoredAttachment[] | null;
   };
-  if (src.deleted_at) return { ok: false, error: "That message was deleted." };
-  const photos = (src.comm_attachments ?? []).filter((a) => a.mime_type.toLowerCase().startsWith("image/"));
-  if (photos.length === 0) return { ok: false, error: "That message has no photo to forward." };
+  const s = await createClient();
+  const ids = [...new Set(d.message_ids)];
+  const { data: rows, error: msgErr } = await s
+    .from("comm_messages")
+    .select("id, body, created_at, deleted_at, comm_attachments!message_id(file_name, storage_path, mime_type, size_bytes)")
+    .in("id", ids);
+  if (msgErr) return { ok: false, error: "Those messages could not be read." };
+  const sources = ((rows ?? []) as unknown as Source[]).sort(
+    (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
+  );
+  if (sources.length !== ids.length) return { ok: false, error: ids.length === 1 ? "That message could not be found." : "Some of those messages could not be found." };
+  if (sources.some((m) => m.deleted_at)) return { ok: false, error: ids.length === 1 ? "That message was deleted." : "One of those messages was deleted." };
+  if (sources.some((m) => cardKind(m.body))) return { ok: false, error: "A poll or an event cannot be forwarded." };
+  const items = sources.map((m) => ({
+    text: m.body && m.body.trim() ? m.body : null,
+    files: m.comm_attachments ?? [],
+  }));
+  if (items.some((it) => !it.text && it.files.length === 0)) return { ok: false, error: "That message has nothing to forward." };
 
   // 2. Every target is one of the caller's own open chats.
   const mine = await forwardTargets();
@@ -111,63 +135,39 @@ export async function forwardPhotos(
     return { ok: false, error: "You can forward only to chats you are in." };
   }
 
+  // The note rides on the first message.
   const caption = d.caption && d.caption.trim() ? d.caption.trim() : null;
-  const admin = createAdminClient();
+  const bodies = items.map((it, i) => [i === 0 ? caption : null, it.text].filter(Boolean).join("\n\n") || null);
+  if ((bodies[0]?.length ?? 0) > MESSAGE_MAX) return { ok: false, error: "The note and the message together are too long. Shorten the note." };
   let sent = 0;
   let lastError: string | null = null;
 
   for (const t of targets) {
-    const copies: { storage_path: string; file_name: string; mime_type: string; size_bytes: number }[] = [];
-    const drop = async () => {
-      if (copies.length === 0) return;
-      const paths = copies.map((c) => c.storage_path);
-      await admin.storage.from(COMM_BUCKET).remove(paths);
-      await admin.from("comm_upload_checks").delete().in("storage_path", paths);
-    };
-
-    // 3–4. Copy each photo to a fresh key in the target's folder and check it in.
-    let copyFailed = false;
-    for (const p of photos) {
-      const ext = (p.storage_path.match(/\.([a-z0-9]{1,8})$/i)?.[1] ?? "jpg").toLowerCase();
-      const dest = `${t.conversation_id}/${crypto.randomUUID()}.${ext}`;
-      const { error: cpErr } = await admin.storage.from(COMM_BUCKET).copy(p.storage_path, dest);
-      if (cpErr) {
-        copyFailed = true;
+    let whole = true;
+    for (let i = 0; i < items.length; i++) {
+      // 3–4. Copy each file to a fresh key in the target's folder and check it in.
+      const { ok: copied, copies, drop } = await copyAttachments(items[i].files, t.conversation_id, me.id);
+      if (!copied) {
+        lastError = "A file could not be copied. Try again.";
+        whole = false;
         break;
       }
-      copies.push({ storage_path: dest, file_name: p.file_name, mime_type: p.mime_type, size_bytes: p.size_bytes });
-      const { error: chkErr } = await admin.from("comm_upload_checks").upsert({
-        storage_path: dest,
-        conversation_id: t.conversation_id,
-        owner_id: me.id,
-        mime_type: p.mime_type,
-        size_bytes: p.size_bytes,
-      });
-      if (chkErr) {
-        copyFailed = true;
+      // The browser's id keeps the first send idempotent; the rest are new.
+      const clientId = i === 0 ? t.client_id : crypto.randomUUID();
+      const r = await sendMessage({ conversation_id: t.conversation_id, client_id: clientId, body: bodies[i], attachments: copies });
+      if (!r.ok) {
+        await drop();
+        lastError = r.error;
+        whole = false;
         break;
       }
-    }
-    if (copyFailed) {
-      await drop();
-      lastError = "A photo could not be copied. Try again.";
-      continue;
-    }
-
-    const r = await sendMessage({ conversation_id: t.conversation_id, client_id: t.client_id, body: caption, attachments: copies });
-    if (!r.ok) {
-      await drop();
-      lastError = r.error;
-      continue;
-    }
-    // A replay of a forward that already landed: these copies are surplus.
-    if (!r.created) await drop();
-    else {
+      // A replay of a forward that already landed: these copies are surplus.
+      if (!r.created) await drop();
       // 5. The label. Before 0812 is applied the function is missing; the
-      // photo has still been forwarded, it simply is not labelled.
-      await s.rpc("comm_mark_forwarded", { p_message: r.id });
+      // message has still been forwarded, it simply is not labelled.
+      else await s.rpc("comm_mark_forwarded", { p_message: r.id });
     }
-    sent += 1;
+    if (whole) sent += 1;
   }
 
   return { ok: true, sent, failed: targets.length - sent, error: lastError };

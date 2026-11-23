@@ -53,7 +53,14 @@ export type KnitLineMeta = {
 };
 
 /** What a bin of this unit holds (`stock_bin_balances`) — the DC's per-bin stock and bin list. */
-export type BinStockOption = { store_id: string; bin_id: string | null; item_id: string; qty: number };
+export type BinStockOption = {
+  store_id: string;
+  bin_id: string | null;
+  item_id: string;
+  qty: number;
+  /** The oldest lot still in this bin (stock_lot_balances.first_in_date) — only with `withAge`. */
+  first_in?: string | null;
+};
 
 /** Knitting facts for these order lines (empty map for any other process). */
 export async function knitMetaByLine(lineIds: readonly string[]): Promise<Map<string, KnitLineMeta>> {
@@ -98,23 +105,48 @@ export async function knitMetaByLine(lineIds: readonly string[]): Promise<Map<st
   return out;
 }
 
-/** Stock by bin in this unit's holding stores (positive balances only). */
-export async function listBinStock(): Promise<BinStockOption[]> {
+/**
+ * Stock by bin in this unit's holding stores (positive balances only). `withAge` also reads the
+ * oldest lot date per bin, in parallel, so a caller can take the OLDEST stock first (Knitting
+ * "Delivery Now" picks its bins itself — Session 2, 2026-11-14).
+ */
+export async function listBinStock(opts: { withAge?: boolean } = {}): Promise<BinStockOption[]> {
   const s = await createClient();
   const { location } = await getCurrentLocation();
   if (!location) return [];
-  const { data, error } = await s
-    .from("stock_bin_balances")
-    .select("store_id, bin_id, item_id, quantity")
-    .eq("location_id", location.id)
-    .gt("quantity", 0);
-  if (error) throw new Error(`Bin stock: ${error.message}`);
-  return ((data ?? []) as { store_id: string; bin_id: string | null; item_id: string; quantity: number }[]).map((b) => ({
-    store_id: b.store_id,
-    bin_id: b.bin_id,
-    item_id: b.item_id,
-    qty: Number(b.quantity) || 0,
-  }));
+  const [res, lots] = await Promise.all([
+    s.from("stock_bin_balances").select("store_id, bin_id, item_id, quantity").eq("location_id", location.id).gt("quantity", 0),
+    opts.withAge
+      ? s.from("stock_lot_balances").select("store_id, bin_id, item_id, first_in_date").eq("location_id", location.id).gt("quantity", 0)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (res.error) throw new Error(`Bin stock: ${res.error.message}`);
+  if (lots.error) throw new Error(`Bin stock age: ${lots.error.message}`);
+  const key = (x: { store_id: string; bin_id: string | null; item_id: string }) => `${x.store_id}|${x.bin_id ?? ""}|${x.item_id}`;
+  const oldest = new Map<string, string>();
+  for (const l of (lots.data ?? []) as { store_id: string; bin_id: string | null; item_id: string; first_in_date: string | null }[]) {
+    if (!l.first_in_date) continue;
+    const k = key(l);
+    const was = oldest.get(k);
+    if (!was || l.first_in_date < was) oldest.set(k, l.first_in_date);
+  }
+  // 0890: the view now splits a bin's item by fabric dia — summed back to one row per store · bin ·
+  // item here, because every caller (the bin picker, "in this bin") means the bin's total.
+  const byBin = new Map<string, BinStockOption>();
+  for (const b of (res.data ?? []) as { store_id: string; bin_id: string | null; item_id: string; quantity: number }[]) {
+    const k = key(b);
+    const cur = byBin.get(k);
+    if (cur) cur.qty += Number(b.quantity) || 0;
+    else
+      byBin.set(k, {
+        store_id: b.store_id,
+        bin_id: b.bin_id,
+        item_id: b.item_id,
+        qty: Number(b.quantity) || 0,
+        ...(opts.withAge ? { first_in: oldest.get(k) ?? null } : {}),
+      });
+  }
+  return [...byBin.values()];
 }
 
 /** One lot on hand in a store of this unit (`stock_lot_balances`, 0790) — the DC's lot pick. */
@@ -126,6 +158,9 @@ export type LotStockOption = {
   lot_no: string;
   qty: number;
   first_in_date: string | null;
+  /** 0890: a knitted fabric's dia — one option per lot · dia; null on both = not dia-tracked. */
+  finishing_dia: string | null;
+  knitting_dia: string | null;
 };
 
 export type OpenProcessOrder = {
@@ -168,6 +203,9 @@ export type ProcessDcLine = {
   from_store: string | null;
   bin_id: string | null;
   lot_no: string | null;
+  /** 0890: the dia this line sends (knitted fabric); null on both = not dia-tracked / any. */
+  finishing_dia: string | null;
+  knitting_dia: string | null;
   process_order_line_id: string | null;
   rate: number | null;
   hsn: string | null;
@@ -310,13 +348,22 @@ export async function listLotStock(): Promise<LotStockOption[]> {
   if (!location) return [];
   const { data, error } = await s
     .from("stock_lot_balances")
-    .select("store_id, bin_id, item_id, lot_no, quantity, first_in_date")
+    .select("store_id, bin_id, item_id, lot_no, quantity, first_in_date, finishing_dia, knitting_dia")
     .eq("location_id", location.id)
     .not("lot_no", "is", null)
     .gt("quantity", 0)
     .order("first_in_date", { ascending: true });
   if (error) throw new Error(`Lot stock: ${error.message}`);
-  const rows = (data ?? []) as { store_id: string; bin_id: string | null; item_id: string; lot_no: string; quantity: number; first_in_date: string | null }[];
+  const rows = (data ?? []) as {
+    store_id: string;
+    bin_id: string | null;
+    item_id: string;
+    lot_no: string;
+    quantity: number;
+    first_in_date: string | null;
+    finishing_dia: string | null;
+    knitting_dia: string | null;
+  }[];
   const binIds = [...new Set(rows.map((r) => r.bin_id).filter((x): x is string => !!x))];
   const bins = binIds.length ? ((await s.from("bins").select("id, bin_code").in("id", binIds)).data ?? []) : [];
   const binCode = new Map((bins as { id: string; bin_code: string }[]).map((b) => [b.id, b.bin_code]));
@@ -328,6 +375,8 @@ export async function listLotStock(): Promise<LotStockOption[]> {
     lot_no: r.lot_no,
     qty: Number(r.quantity) || 0,
     first_in_date: r.first_in_date,
+    finishing_dia: r.finishing_dia ?? null,
+    knitting_dia: r.knitting_dia ?? null,
   }));
 }
 
@@ -384,7 +433,7 @@ export async function getProcessDc(id: string): Promise<ProcessDc | null> {
     s.from("delivery_challans").select("*").eq("id", id).eq("dc_kind", "process").maybeSingle(),
     s
       .from("dc_line_items")
-      .select("id, item_id, description, sent_qty, returned_qty, from_store_id, bin_id, lot_no, process_order_line_id, rate, bags")
+      .select("id, item_id, description, sent_qty, returned_qty, from_store_id, bin_id, lot_no, finishing_dia, knitting_dia, process_order_line_id, rate, bags")
       .eq("delivery_challan_id", id)
       .order("sort_order"),
   ]);
@@ -401,23 +450,24 @@ export async function getProcessDc(id: string): Promise<ProcessDc | null> {
     from_store_id: string | null;
     bin_id: string | null;
     lot_no: string | null;
+    finishing_dia: string | null;
+    knitting_dia: string | null;
     process_order_line_id: string | null;
     rate: number | null;
     bags: number | null;
   }[];
   const poId = str("process_order_id");
-  const [items, vendors, storeRes, poRes] = await Promise.all([
+  const polIds = raw.map((l) => l.process_order_line_id).filter((x): x is string => !!x);
+  // One wave (2026-11-19): the order-line reads need only this DC's own lines.
+  const [items, vendors, storeRes, poRes, outRes, knitByLine] = await Promise.all([
     itemInfo(s, [...new Set(raw.map((l) => l.item_id))]),
     vendorNames(s, str("vendor_id") ? [str("vendor_id")!] : []),
     s.from("stores").select("id, name").in("id", raw.map((l) => l.from_store_id).filter((x): x is string => !!x)),
     poId ? s.from("process_orders").select("code, sales_order_id, allowed_loss_pct").eq("id", poId).maybeSingle() : Promise.resolve({ data: null }),
-  ]);
-  const p = (poRes.data ?? null) as { code: string | null; sales_order_id: string | null; allowed_loss_pct: number | null } | null;
-  const polIds = raw.map((l) => l.process_order_line_id).filter((x): x is string => !!x);
-  const [outRes, knitByLine] = await Promise.all([
     polIds.length ? s.from("process_order_lines").select("id, output_item_id").in("id", polIds) : Promise.resolve({ data: [] }),
     knitMetaByLine(polIds),
   ]);
+  const p = (poRes.data ?? null) as { code: string | null; sales_order_id: string | null; allowed_loss_pct: number | null } | null;
   const outOf = new Map(((outRes.data ?? []) as { id: string; output_item_id: string | null }[]).map((x) => [x.id, x.output_item_id]));
   const so = p?.sales_order_id ? (await s.from("sales_orders").select("order_number").eq("id", p.sales_order_id).maybeSingle()).data : null;
   const stores = new Map(((storeRes.data ?? []) as { id: string; name: string }[]).map((x) => [x.id, x.name]));

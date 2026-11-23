@@ -1,3 +1,5 @@
+import type { KnitGrnFabricInput } from "./knitting-qc-types";
+
 /**
  * KNITTING HUB — shared types and the one formula (doc/process/knitting-plan.md, DB 0825).
  *
@@ -79,6 +81,15 @@ export type KnitCandidate = {
   /** The PLACED knitting order (not draft / cancelled) of this RE that already holds this slice —
    *  the picker greys it "(Program Placed — KO/..)" (0835). Null = free. */
   placed_on: string | null;
+  /** PARTIAL ALLOCATION (0847, user 2026-11-14): kg of this slice on PLACED Knitting Orders of this
+   *  RE (not draft, not cancelled, not this order). Balance = bom_kg − placed_kg. */
+  placed_kg: number;
+  /** The balance was closed by hand — the slice reads Fully Placed (0847). */
+  short_closed: { kg: number; reason: string } | null;
+  /** The fabric item's Category — the header's Category pill narrows the picker to it (0845). */
+  category_id: string | null;
+  /** 0845 — this RE's approved budget Knitting rate for the fabric; null = none. */
+  budget_rate: number | null;
   /** The fabric master's blend (`material_mixings`). Empty = no composition. */
   yarns: { yarn_item_id: string; yarn_name: string; blend_pct: number | null }[];
 };
@@ -100,6 +111,8 @@ export type KnitYarn = {
   dc_cap_override_kg: number | null;
   /** The Process Order line behind the yarn — what a Yarn DC line points at (0825). */
   process_order_line_id: string | null;
+  /** BY VENDOR (0857): the knitter supplies this yarn from their own stock — no DC, nothing drawn on receipt. */
+  by_vendor: boolean;
   /** What has gone out on Process DCs against this yarn (kg). */
   dispatched_kg: number;
   /** Phase 3 (0830): knitted into fabric · back on the shelf · written off at close. */
@@ -120,6 +133,16 @@ export type KnitFabric = {
   re_no: string | null;
   fabric_item_id: string;
   fabric_name: string;
+  /** The fabric item's Category (0846 — the Fabric GRN filters by it). */
+  category_id: string | null;
+  category_name: string | null;
+  /** The fabric master's structure code (`circular` / `flat_knit` / `woven`, config_lookups
+      kind `fabric_structure`). A flat knit has no diameter: the Fabric GRN asks it Rolls and Weight only. */
+  fabric_structure?: string | null;
+  /** 0923 — FLAT KNIT ONLY: the sizes this trim is made in, from the RE's current Fabric BOM, with
+   *  the garment pieces planned per size (the receipt's size rows open from these). Empty when the
+   *  fabric is circular, or the BOM has no size rows for it. */
+  flat_sizes?: { size_id: string; size_name: string; planned_pcs: number }[];
   source_key: string | null;
   width_form: KnitWidthForm | null;
   knit_dia: string | null;
@@ -131,11 +154,15 @@ export type KnitFabric = {
   loop_length: number | null;
   loop_length_ref: number | null;
   gauge_id: string | null;
+  /** The gauge's name ("24 GG") — read-only display, e.g. the Fabric GRN's line (2026-11-19). */
+  gauge_name?: string | null;
   ply: string | null;
   programmed_kg: number;
   roll_weight_kg: number | null;
   expected_rolls: number | null;
   rate_per_kg: number;
+  /** 0845 — the RE's approved budget Knitting rate for this fabric; null = none to compare. */
+  budget_rate: number | null;
   yarns: KnitYarn[];
   /** Fabric received back so far (0830). */
   received_kg: number;
@@ -266,6 +293,22 @@ export type KnittingOrder = {
   close_pending: boolean;
   close_reason: string | null;
   close_remark: string | null;
+  /**
+   * 0917 — the CLOSE GATE's inputs (client 2026-11-20): `max_allowed_loss_pct` is the Admin rule
+   * (Master Rules), `limit_pct` the limit THIS order closes at (`knitCloseLimit`: the rule, or the
+   * order's tighter Allowed Loss %), `is_admin` whether the viewer may close past it
+   * (`system_admin:edit`). Feed `closeGate` (lib/production/knit-close-gate.ts).
+   */
+  close_rule: { max_allowed_loss_pct: number; limit_pct: number; is_admin: boolean };
+  /** 0844 — why the order was cancelled. */
+  cancel_reason: string | null;
+  /** 0845 — GST % on the knitting charge; Net Rate is before GST. */
+  gst_rate_pct: number | null;
+  /** 0845 — By Vendor: the knitter uses their own yarn (no yarn lines, no DC). */
+  is_by_vendor: boolean;
+  /** 0845 — the MD's word on a Net Rate above (or without) budget. Null = not asked. */
+  rate_approval: "pending" | "approved" | "rejected" | null;
+  rate_approval_note: string | null;
 };
 
 export type KnittingOrderListRow = {
@@ -278,9 +321,51 @@ export type KnittingOrderListRow = {
   expected_date: string | null;
   programmed_kg: number;
   fabric_count: number;
+  /** Fabric categories on the order (one KO may knit several fabrics) — the Category filter. */
+  categories: { id: string; name: string }[];
+  vendor_id: string | null;
+  /** Yarn the program needs: sum of the yarn rows' required kg (blend x allowance, before the bag round-up). */
+  yarn_program_kg: number;
+  /** Yarn that has left on a sent Job Work DC (draft and cancelled DCs move nothing). */
+  yarn_issued_kg: number;
+  /** max(program - issued, 0) per yarn row, summed — an over-sent row never hides another's shortfall. */
+  yarn_pending_kg: number;
+  /**
+   * Can this unit's bins cover what is still to issue, yarn by yarn, today?
+   * null when nothing is pending, or the order is finished / cancelled — a badge there would
+   * answer a question nobody is asking.
+   */
+  stock_status: "available" | "deficit" | null;
+  /** The yarns short, for the badge's tooltip: "COTTON 30S — short 120 kg". */
+  stock_short: string[];
+  /** Kg this unit's bins hold of the yarns still to issue (each pending yarn counted once). */
+  yarn_stock_kg: number;
+  /** FILTER FACETS (2026-11-14, the Orders drawer): every RE on the order, its buyers, By Vendor. */
+  re_numbers: string[];
+  buyer_names: string[];
+  /** One per RE on the order: its buyer (the garment order's customer) and the fabric categories
+   *  of its lines — the "RE No · Buyer · Fabric Category" label (client 2026-11-19). */
+  re_details: { re_no: string; buyer: string | null; categories: string[] }[];
+  is_by_vendor: boolean;
+  /**
+   * FABRIC GRN FACETS (client 2026-11-19). What the order is knitted FOR, read off its links:
+   * an RE (header or any fabric line's sales_order_id) is "re"; process_orders.iwo_id is "iwo",
+   * or "sample" when that IWO is a sample one (internal_work_orders.is_sample — the SIW series
+   * raised from Sample grouping). An order may carry more than one; none means plain stock knitting.
+   */
+  order_types: KnitOrderType[];
+  /** Bulk = knitted for an RE, Sample = for a sample IWO, General = anything else. */
+  group_type: KnitGroupType;
+  /** The IWO / SIW number, when the order is knitted for one. */
+  iwo_code: string | null;
   created_at: string;
   created_by: string | null;
 };
+
+export type KnitOrderType = "re" | "iwo" | "sample";
+export const KNIT_ORDER_TYPE_LABELS: Record<KnitOrderType, string> = { re: "RE", iwo: "IWO", sample: "Sample (SIW)" };
+export type KnitGroupType = "bulk" | "sample" | "general";
+export const KNIT_GROUP_TYPE_LABELS: Record<KnitGroupType, string> = { bulk: "Bulk", sample: "Sample", general: "General" };
 
 export type KnitOption = { id: string; name: string; inactive?: boolean };
 
@@ -292,7 +377,14 @@ export type KnittingOrderInput = {
   expected_date: string | null;
   allowed_loss_pct: number | null;
   notes: string | null;
+  /** 0845 — GST % on the knitting charge. */
+  gst_rate_pct: number | null;
+  /** 0845's header switch, retired by 0857 (By Vendor is per yarn now). Never sent by the screen;
+   *  the server derives `process_orders.is_by_vendor` from the yarn lines. */
+  is_by_vendor?: boolean;
   fabrics: {
+    /** 0849: the saved line's id — an order past draft is updated IN PLACE (DCs and receipts point at it). */
+    id?: string | null;
     /** The fabric's own RE (0836); blank = the header's. */
     sales_order_id: string | null;
     fabric_item_id: string;
@@ -311,7 +403,7 @@ export type KnittingOrderInput = {
     roll_weight_kg: number | null;
     rate_per_kg: number;
     /** `dc_cap_kg`: the store's DC Cap (0837); null = calculated. */
-    yarns: { yarn_item_id: string; blend_pct: number; allowance_pct: number; bag_weight_kg: number | null; dc_cap_kg: number | null }[];
+    yarns: { id?: string | null; yarn_item_id: string; blend_pct: number; allowance_pct: number; bag_weight_kg: number | null; dc_cap_kg: number | null; by_vendor: boolean }[];
   }[];
 };
 
@@ -323,6 +415,18 @@ export type KnitReceiptInput = {
   returns: { knit_yarn_id: string; kg: number; bags: number | null; store_id: string; bin_id: string | null }[];
   /** PARTY STOCK (0837): yarn this knitter sends straight to another knitter's Knitting Order. */
   party?: { knit_yarn_id: string; to_order_id: string; kg: number }[];
+};
+
+/**
+ * MULTI-ORDER FABRIC GRN (0846): one knitter's DC, fabric for several Knitting Orders. Each
+ * order's lines post as its own receipt under the GRN; `close` closes every order on it.
+ */
+export type KnitGrnInput = {
+  header: { receipt_date: string; vendor_id: string; vendor_dc_no: string; vendor_dc_date: string; vehicle_no: string | null; category_id: string | null; notes: string | null };
+  /** Each fabric in 0882's shape — QC status, Rejection / Replacement, bin split (knitting-qc-types.ts). */
+  orders: { order_id: string; fabrics: KnitGrnFabricInput[] }[];
+  close: boolean;
+  reason: string;
 };
 
 /** An open Knitting Order of ANOTHER knitter that Party Stock yarn may go to (0837). */

@@ -9,6 +9,7 @@ import { drainOutbox } from "@/lib/resolve/outbox";
 import { sweepResolveEscalation } from "@/lib/resolve/escalation";
 import { sweepResolveDesk } from "@/lib/resolve/desk-sweep";
 import { purgeOrphanCommFiles } from "@/lib/comms/orphans";
+import { sweepCommReminders } from "@/lib/comms/reminder-sweep";
 import type { JobKey } from "./registry";
 
 /**
@@ -58,4 +59,5 @@ export const JOB_SWEEPS: Record<JobKey, () => Promise<{ error?: string } & Recor
   "resolve-escalation": sweepResolveEscalation,
   "resolve-outbox": () => drainOutbox({ limit: 200 }),
   "resolve-desk": sweepResolveDesk,
+  "comm-reminders": sweepCommReminders,
 };

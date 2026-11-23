@@ -52,6 +52,8 @@ type Row = {
   bagWt: string;
   qty: string;
   rate: string;
+  /** Fabric only (0877): the stage the lot starts at — Greige, Dyed … */
+  stage: string;
 };
 
 let seq = 0;
@@ -65,7 +67,7 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** A fresh line. Its store is the header's, so the line carries none of its own. */
 function blankRow(): Row {
-  return { key: nextKey("l"), itemId: "", bins: [blankBin()], lot: "", refNo: "", refDate: "", bags: "", bagWt: "", qty: "", rate: "" };
+  return { key: nextKey("l"), itemId: "", bins: [blankBin()], lot: "", refNo: "", refDate: "", bags: "", bagWt: "", qty: "", rate: "", stage: "" };
 }
 
 /**
@@ -74,7 +76,7 @@ function blankRow(): Row {
  * the grid's `tailRow` AND the save-side filter, so the blank end row is never saved.
  */
 function isBlank(r: Row): boolean {
-  return !r.itemId && !r.lot.trim() && !r.refNo.trim() && !r.refDate && !r.bags.trim() && !r.qty.trim() && !r.rate.trim() && pickedBins(r.bins).length === 0;
+  return !r.itemId && !r.lot.trim() && !r.refNo.trim() && !r.refDate && !r.bags.trim() && !r.qty.trim() && !r.rate.trim() && !r.stage && pickedBins(r.bins).length === 0;
 }
 
 function rowsFrom(lines: OpeningStockLine[]): Row[] {
@@ -92,6 +94,7 @@ function rowsFrom(lines: OpeningStockLine[]): Row[] {
       bagWt: l.bag_weight == null ? "" : String(l.bag_weight),
       qty: String(qty),
       rate: l.rate == null ? "" : String(l.rate),
+      stage: l.fabric_stage_id ?? "",
     };
   });
   return rows;
@@ -101,7 +104,7 @@ function rowsFrom(lines: OpeningStockLine[]): Row[] {
 function stateKey(h: Header, rows: Row[]): string {
   const lines = rows
     .filter((r) => !isBlank(r))
-    .map((r) => [r.itemId, pickedBins(r.bins).map((b) => [b.binId, num(b.qty)]), r.lot.trim().toUpperCase(), r.refNo.trim().toUpperCase(), r.refDate, num(r.bags), num(r.bagWt), num(r.qty), r.rate.trim()]);
+    .map((r) => [r.itemId, pickedBins(r.bins).map((b) => [b.binId, num(b.qty)]), r.lot.trim().toUpperCase(), r.refNo.trim().toUpperCase(), r.refDate, num(r.bags), num(r.bagWt), num(r.qty), r.rate.trim(), r.stage]);
   return JSON.stringify([h, lines]);
 }
 
@@ -143,7 +146,10 @@ export function OpeningStockEditor({
   today,
   canEdit,
   canCreateBin,
+  stages,
 }: {
+  /** Fabric stages (0864 lookups) — a fabric line picks the one its lot starts at (0877). */
+  stages: { id: string; label: string }[];
   doc: OpeningStock | null;
   lines: OpeningStockLine[];
   items: OpeningItemOption[];
@@ -279,6 +285,7 @@ export function OpeningStockEditor({
     if (byOrder && planned && !planned.has(r.itemId)) return `not in ${orderLabel}'s requirement plan`;
     if (num(r.qty) <= 0) return "Enter the opening qty";
     if (!r.rate.trim() || num(r.rate) < 0) return "Enter the rate";
+    if (itemById.get(r.itemId)?.is_fabric && !r.stage) return "Pick the fabric stage (Greige, Dyed …)";
     return splitBinsProblem(r.bins, num(r.qty));
     return null;
   };
@@ -332,6 +339,7 @@ export function OpeningStockEditor({
               rate: num(r.rate),
               uom_id: it?.uom_id ?? null,
               note: null,
+              fabric_stage_id: it?.is_fabric ? r.stage || null : null,
               bins: pickedBins(r.bins)
                 .filter((b) => num(b.qty) > 0)
                 .map((b) => ({ bin_id: b.binId, qty: num(b.qty) })),
@@ -433,10 +441,28 @@ export function OpeningStockEditor({
         ),
     },
     {
-      header: "Bags × Wt",
+      /* ONE CELL, TWO KINDS OF ITEM (0877): a yarn line counts Bags × Wt here; a FABRIC line
+         picks its Stage instead — a fabric has no bags, and a column of its own would break the
+         1155px budget above. The opening line is the lot's FIRST stock row, so nothing can be
+         inherited; without a stage it posts Unstaged and every process offers it. */
+      header: "Bags / Stage",
       width: FIELD_WIDTH_CSS.range,
       cell: (r) => {
         const it = itemById.get(r.itemId);
+        if (it?.is_fabric) {
+          return readOnly ? (
+            lineCell("left", <span className="text-sm">{stages.find((x) => x.id === r.stage)?.label ?? "—"}</span>)
+          ) : (
+            <Select compact required aria-label="Fabric stage" value={r.stage} onChange={(e) => patchRow(r.key, { stage: e.target.value })}>
+              <option value=""></option>
+              {stages.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.label}
+                </option>
+              ))}
+            </Select>
+          );
+        }
         if (!it?.is_yarn) return lineCell("left", <span className="text-xs text-muted-foreground">—</span>);
         return readOnly ? (
           lineCell("left", <span className="text-sm tabular-nums">{r.bags ? `${fmtNumber(num(r.bags))} × ${fmtNumber(num(r.bagWt))}` : "—"}</span>)

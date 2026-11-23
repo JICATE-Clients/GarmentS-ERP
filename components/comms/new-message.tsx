@@ -318,7 +318,7 @@ export function NewMessage({
             }}
             placeholder={to.length ? "Start a new message" : "Add someone in To: first"}
             aria-label="Message"
-            className="field-sizing-content max-h-40 min-h-[42px] min-w-0 flex-1 resize-none rounded-[10px] border border-border bg-[#f7f8fa] px-4 py-2.5 text-sm shadow-none focus-visible:border-primary focus-visible:bg-surface focus-visible:ring-0 focus-visible:ring-offset-0 dark:bg-surface-muted md:text-sm"
+            className="field-sizing-content max-h-40 min-h-[42px] min-w-0 flex-1 resize-none rounded-[10px] border border-border bg-[#f7f8fa] px-4 py-2.5 text-base shadow-none focus-visible:border-primary focus-visible:bg-surface focus-visible:ring-0 focus-visible:ring-offset-0 dark:bg-surface-muted md:text-sm"
           />
           {/* button-shape: exempt -- Pulse's round Send, the same 42px blue circle as the chat box (composer.tsx) */}
           <button

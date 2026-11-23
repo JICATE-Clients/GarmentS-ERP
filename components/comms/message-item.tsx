@@ -1,7 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { MentionList, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions } from "./mention-list";
+
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
+  BellPlus,
   Bookmark,
   BookmarkCheck,
   Check,
@@ -9,11 +12,14 @@ import {
   ChevronDown,
   Copy,
   Forward,
+  Hash,
   Info,
   MessageSquareReply,
   Pencil,
   Pin,
   PinOff,
+  Reply,
+  Share2,
   Smile,
   SmilePlus,
   Trash2,
@@ -24,32 +30,58 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import { MESSAGE_MAX, mentionToken, plainText, type CommAttachment, type CommMessage } from "@/lib/comms/types";
+import { MESSAGE_MAX, mentionToken, plainText, withMemberMentions, type CommAttachment, type CommMember, type CommMessage } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
-import { MessageBody, clockTime, initials } from "./message-body";
+import { keepInside } from "@/lib/comms/keep-inside";
+import { MessageBody, clockTime, editedTimeLabel, initials } from "./message-body";
+import { Tooltip } from "@/components/ui/tooltip";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
 import { EmojiPicker } from "./emoji-picker";
+import { ReactionsPanel } from "./reactions-panel";
 import { MessageAttachments } from "./message-attachments";
 import { ContactCard, EventCard, PollCard } from "./message-cards";
 import { cardKind, contactOf } from "@/lib/comms/cards";
 import { emojiName } from "@/lib/comms/emoji";
 import { reactorNames } from "@/lib/comms/reactions";
+import { useSwipeReply } from "./use-swipe-reply";
 
 export type MessageActions = {
   onReply?: (m: CommMessage) => void;
+  /** 0876: swipe right to quote this message in the chat's box (WhatsApp's
+   *  reply). Only the main chat passes it; a thread does not. */
+  onQuote?: (m: CommMessage) => void;
+  /** 0876: tap a quote — scroll to the message it quotes and flash it. */
+  onJumpToQuote?: (id: string) => void;
+  /** 0872: open the thread a "replied to a thread" message came from (`m.thread_ref`). */
+  onOpenThread?: (m: CommMessage) => void;
   /** Set the caller's `emoji` on this message to `on` (0760 — a set, not a flip). */
   onReact?: (m: CommMessage, emoji: string, on: boolean) => void;
   onSave?: (m: CommMessage) => void;
+  /** 0934: bring this message back at a chosen time (reminder-sheet.tsx). */
+  onRemind?: (m: CommMessage) => void;
   onPin?: (m: CommMessage) => void;
   onEdit?: (m: CommMessage, body: string) => Promise<boolean>;
   onDelete?: (m: CommMessage) => void;
+  /** DELETE ONLY WHERE YOU MAY DELETE FOR EVERYONE (user 2026-11-20, artifact
+   *  "Pulse – Delete own only"): your own message, or a group admin's in their
+   *  group. Absent = Delete on every message. */
+  mayDelete?: (m: CommMessage) => boolean;
   onOpenFile: (a: CommAttachment) => void;
   /** 0812: forward this message's photos to other chats (the forward sheet). */
   onForward?: (m: CommMessage) => void;
+  /** Share this message's files and text to another app (lib/comms/share-file.ts). */
+  onShare?: (m: CommMessage) => void;
+  /** Whether Share is offered on this message (browser can share; not a card, not deleted, not empty). */
+  mayShare?: (m: CommMessage) => boolean;
   /** 0776: a poll / event the server just re-read (a vote, an answer) replaces the one on screen. */
   onReplace?: (m: CommMessage) => void;
   /** Message info (user 2026-11-14): who has read one of MY messages. */
   onInfo?: (m: CommMessage) => void;
+  /** PHONE PRESS-AND-HOLD SELECTS (user 2026-11-20, artifact "Pulse – Select
+   *  messages", WhatsApp's way): when set, a hold starts Select messages with
+   *  this message instead of opening the action sheet. The thread panel passes
+   *  nothing and keeps the sheet. */
+  onSelect?: (m: CommMessage) => void;
 };
 
 /**
@@ -67,7 +99,7 @@ export type MessageActions = {
  * there is no hover, so it is always shown.
  */
 /** WhatsApp's six quick reactions; the ＋ opens the full list. All six are in ALLOWED_EMOJI. */
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 function isImage(mime: string): boolean {
   return mime.toLowerCase().startsWith("image/");
@@ -86,9 +118,17 @@ export function MessageItem({
   ticks = false,
   quickEdit = false,
   editRequest = 0,
+  selecting = false,
   onEditDone,
   memberIds,
+  members,
+  alsoSentLabel,
 }: {
+  /** The chat's members — the @ list in the edit box (user 2026-11-20,
+   *  artifact "Pulse – @ while editing"). Absent: editing offers no list. */
+  members?: CommMember[];
+  /** In a thread: the line a reply that was also sent to the chat carries (0872). */
+  alsoSentLabel?: string;
   message: CommMessage;
   grouped: boolean;
   names: Map<string, string | null>;
@@ -113,6 +153,8 @@ export function MessageItem({
   quickEdit?: boolean;
   /** Bump to open this message's edit box from outside (↑ in an empty box). */
   editRequest?: number;
+  /** The chat is selecting messages: the finger that made the hold must not also swipe to reply. */
+  selecting?: boolean;
   /** The edit box closed — saved or cancelled — so the caller can put the
    *  cursor back in its own box. */
   onEditDone?: () => void;
@@ -126,10 +168,17 @@ export function MessageItem({
     setSeenRequest(editRequest);
     if (editRequest > 0) setEditing(true);
   }
-  const [reacting, setReacting] = useState(false);
+  // WHATSAPP'S BAR FIRST (user 2026-11-17, artifact "Pulse Quick Reactions"):
+  // React opens the six quick emoji and ＋; only ＋ opens the full picker.
+  const [reacting, setReacting] = useState<false | "quick" | "full">(false);
+  // The chip whose "who reacted" panel is open (reactions-panel.tsx).
+  const [whoAt, setWhoAt] = useState<HTMLElement | null>(null);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLSpanElement | null>(null);
+  // A channel row's ☺ · ↩ · ⌄ group: its quick bar opens beside it.
+  const [toolsEl, setToolsEl] = useState<HTMLSpanElement | null>(null);
   // WhatsApp's smiley beside the bubble on hover: its own picker, anchored to it.
   const authorPhoto = useUserPhoto(m.author_id);
+  const replierPhoto = useUserPhoto(m.last_reply_author_id);
   const [hoverReact, setHoverReact] = useState<HTMLButtonElement | null>(null);
   // The quick bar (👍 ❤️ 😂 😮 😢 🙏 ＋) the smiley opens, WhatsApp-style.
   const [quick, setQuick] = useState(false);
@@ -142,16 +191,33 @@ export function MessageItem({
   // PHONE TAP (user 2026-11-04, the Pulse hover-react board): a short tap on a
   // bubble shows its ⌄ and smiley, the touch stand-in for hover; a tap anywhere
   // else hides them again. Press and hold still opens the sheet.
+  // A CHANNEL ROW TOO (user 2026-11-19, artifact "Pulse Mobile Reactions"): a
+  // touch on the row is its hover — ☺ ↩ ⌄ show on that one row only, and a
+  // touch elsewhere or a scroll of the pane hides them. At rest a phone shows
+  // no icon on any row (the always-visible ⌄ is gone).
   const [tapped, setTapped] = useState(false);
-  const rowRef = useRef<HTMLDivElement>(null);
+  // SWIPE TO REPLY (0876, user 2026-11-21): the row slides right and ↩ comes in.
+  const swipeOn = !!actions.onQuote && canAct && !m.deleted_at && !m.parent_id && m.kind === "message" && !editing && !selecting;
+  const { ref: rowRef, iconRef: swipeIconRef } = useSwipeReply(swipeOn, () => {
+    setTapped(false);
+    actions.onQuote?.(m);
+  });
   useEffect(() => {
     if (!tapped) return;
     const onDown = (e: PointerEvent) => {
       if (!rowRef.current?.contains(e.target as Node)) setTapped(false);
     };
+    // A scroll inside the row (the emoji picker's list) is not leaving it.
+    const onScroll = (e: Event) => {
+      if (!rowRef.current?.contains(e.target as Node)) setTapped(false);
+    };
     document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [tapped]);
+    document.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("scroll", onScroll, true);
+    };
+  }, [tapped, rowRef]);
   useModalGuard(sheet);
   useEffect(() => {
     if (!sheet) return;
@@ -181,36 +247,51 @@ export function MessageItem({
   const contact = card === "contact" ? contactOf(m.body) : null;
   const sticker = card === "sticker";
   const author = m.author_name ?? (m.author_id ? "Former user" : "System");
+  const replier = (m.last_reply_author_id && names.get(m.last_reply_author_id)) || "Former user";
+  // 0872: the first words of the thread this message was also sent from.
+  const threadRef = m.thread_ref ?? null;
+  const threadSnippet = threadRef
+    ? plainText(threadRef.parent_body, names).replace(/\s+/g, " ").trim().slice(0, 80) || "a deleted message"
+    : "";
 
   const canEdit = mine && canAct && !!actions.onEdit && !card && !deleted;
-  // FORWARD, PHOTOS ONLY (user 2026-11-05, the "forward an image" board): a
-  // message carrying at least one image can send those images on to other chats.
-  const canForward = !deleted && !editing && !!actions.onForward && m.attachments.some((a) => isImage(a.mime_type));
+  // FORWARD ANY MESSAGE (user 2026-11-20, artifact "Pulse – Forward any
+  // message"; photos only since 2026-11-05): the menu offers it on text, files
+  // and photos alike. Not on a poll or event card — those belong to their chat.
+  // The round hover ↪ beside the bubble stays a PHOTO affordance, as WhatsApp's is.
+  const canForward = !deleted && !editing && !!actions.onForward && !card && (!!m.body || m.attachments.length > 0);
+  const canForwardPhoto = canForward && m.attachments.some((a) => isImage(a.mime_type));
   const menuItems: DropdownItem[] =
     deleted || editing
       ? []
       : [
           // MESSAGE INFO FIRST, ON MY OWN MESSAGES ONLY (user 2026-11-14,
           // WhatsApp's order): who has read it, and when it was delivered.
+          // EDIT FIRST ON MY OWN MESSAGE (user 2026-11-21, Pulse feedback:
+          // "editing an already sent message is difficult") — it sat near the
+          // bottom, under Pin and Save, and was missed.
+          ...(canEdit ? [{ label: "Edit message", icon: Pencil, onClick: () => setEditing(true) }] : []),
           ...(mine && actions.onInfo ? [{ label: "Message info", icon: Info, onClick: () => actions.onInfo!(m) }] : []),
-          ...(quickEdit && canEdit ? [{ label: "Edit message", icon: Pencil, onClick: () => setEditing(true) }] : []),
           ...(canAct && actions.onReply && !m.parent_id
             ? [{ label: "Reply in thread", icon: MessageSquareReply, onClick: () => actions.onReply!(m) }]
             : []),
           ...(m.body ? [{ label: "Copy", icon: Copy, onClick: copy }] : []),
           ...(canForward ? [{ label: "Forward", icon: Forward, onClick: () => actions.onForward!(m) }] : []),
-          ...(canAct && actions.onReact ? [{ label: "React", icon: SmilePlus, onClick: () => setReacting(true) }] : []),
+          // ⌄ ▸ Share (user 2026-11-21): to WhatsApp / Gmail / any app, as the phone's hold → ⋮ ▸ Share.
+          ...(actions.onShare && actions.mayShare?.(m) ? [{ label: "Share", icon: Share2, onClick: () => actions.onShare!(m) }] : []),
+          ...(canAct && actions.onReact ? [{ label: "React", icon: SmilePlus, onClick: () => setReacting("quick") }] : []),
           ...(canAct && actions.onPin
             ? [{ label: m.pinned ? "Unpin" : "Pin", icon: m.pinned ? PinOff : Pin, onClick: () => actions.onPin!(m) }]
             : []),
           ...(actions.onSave
             ? [{ label: m.saved ? "Unsave" : "Save", icon: m.saved ? BookmarkCheck : Bookmark, onClick: () => actions.onSave!(m) }]
             : []),
-          ...(!quickEdit && canEdit ? [{ label: "Edit", icon: Pencil, onClick: () => setEditing(true) }] : []),
-          // Delete is on EVERY message (user 2026-11-04): anyone may Delete for
-          // me; `mayDelete` decides only whether the dialog also offers Delete
-          // for everyone (conversation-view.tsx, DeleteMessageDialog).
-          ...(actions.onDelete
+          ...(actions.onRemind ? [{ label: "Add a reminder", icon: BellPlus, onClick: () => actions.onRemind!(m) }] : []),
+          // Delete was on EVERY message (2026-11-04), as Delete for me on
+          // someone else's. Since 2026-11-20 ("Pulse – Delete own only") it is
+          // offered only where `mayDelete` says yes — own messages, or a group
+          // admin's — and the dialog there still offers both choices.
+          ...(actions.onDelete && (!actions.mayDelete || actions.mayDelete(m))
             ? [{ label: "Delete", icon: Trash2, danger: true, separatorBefore: true, onClick: () => actions.onDelete!(m) }]
             : []),
         ];
@@ -222,10 +303,10 @@ export function MessageItem({
         ref={setPickerAnchor}
         className={cn(
           "inline-flex shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100",
-          // A channel row keeps its ⌄ always visible on touch; a bubble shows it
-          // only once tapped (the touch stand-in for hover).
+          // On touch, a bubble and a channel row both show it only once
+          // tapped (the touch stand-in for hover; user 2026-11-19).
           "has-[[aria-expanded=true]]:opacity-100",
-          bubble ? tapped && "opacity-100" : "[@media(hover:none)]:opacity-100",
+          tapped && "opacity-100",
           reacting && "opacity-100",
         )}
       >
@@ -238,7 +319,20 @@ export function MessageItem({
           compact
           menuWidth={156}
         />
-        {reacting && actions.onReact && (
+        {/* A channel row draws its bar beside the ☺ instead (channelTools). */}
+        {reacting === "quick" && actions.onReact && bubble && (
+          <QuickReactBar
+            anchor={pickerAnchor}
+            worn={m.reactions.filter((r) => r.mine).map((r) => r.emoji)}
+            onClose={() => setReacting(false)}
+            onMore={() => setReacting("full")}
+            onPick={(e, on) => {
+              setReacting(false);
+              actions.onReact!(m, e, on);
+            }}
+          />
+        )}
+        {reacting === "full" && actions.onReact && (
           <EmojiPicker
             anchor={pickerAnchor?.querySelector("button") ?? null}
             onClose={() => setReacting(false)}
@@ -269,7 +363,7 @@ export function MessageItem({
       >
         {m.pinned && <Pin className="h-3 w-3" aria-label="Pinned" />}
         {m.saved && <BookmarkCheck className="h-3 w-3" aria-label="Saved" />}
-        {m.edited_at && <span>Edited</span>}
+        {m.edited_at && <EditedMark at={m.edited_at}>Edited</EditedMark>}
         <time dateTime={m.created_at}>{clockTime(m.created_at)}</time>
         {/* WhatsApp's ticks, on messages I sent: one grey = sent, two blue = everyone has read it. */}
         {bubble && mine && !deleted && (
@@ -291,7 +385,7 @@ export function MessageItem({
             title="Edit message"
             className={cn(
               "inline-flex h-[18px] w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-focus-within:opacity-100 group-hover:opacity-100",
-              bubble ? tapped && "opacity-100" : "[@media(hover:none)]:opacity-100",
+              tapped && "opacity-100",
             )}
           >
             <Pencil className="h-3.5 w-3.5" aria-hidden />
@@ -314,10 +408,16 @@ export function MessageItem({
   const channelTools =
     bubble || !menu ? null : (
       <span
+        ref={setToolsEl}
         className={cn(
-          "ml-1.5 inline-flex items-center gap-0.5 align-middle -my-[3px] whitespace-nowrap",
-          "md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100",
-          reacting && "md:opacity-100",
+          "relative ml-1.5 inline-flex items-center gap-0.5 align-middle -my-[3px] whitespace-nowrap",
+          // HOVER AT EVERY WIDTH (user 2026-11-17, artifact "Mobile Message
+          // Actions"): a narrow window driven by a mouse hides the chips until
+          // the row is hovered, exactly as the laptop does.
+          // A TOUCH IS THE HOVER (user 2026-11-19): on a phone the group shows
+          // only on the row that was touched (`tapped`), never at rest.
+          "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100",
+          (reacting || tapped) && "opacity-100",
         )}
       >
         {canAct && actions.onReact && !deleted && !editing && (
@@ -326,8 +426,9 @@ export function MessageItem({
             type="button"
             aria-label="React"
             title="React"
-            onClick={() => setReacting(true)}
-            className="hidden h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground md:inline-flex"
+            aria-expanded={!!reacting}
+            onClick={() => setReacting((r) => (r ? false : "quick"))}
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground"
           >
             <Smile className="h-[15px] w-[15px]" strokeWidth={1.8} aria-hidden />
           </button>
@@ -339,12 +440,26 @@ export function MessageItem({
             aria-label="Reply in thread"
             title="Reply in thread"
             onClick={() => actions.onReply!(m)}
-            className="hidden h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground md:inline-flex"
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface text-[#8696a0] shadow-[0_1px_2px_rgba(11,20,26,.16)] hover:text-[#54656f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground"
           >
             <MessageSquareReply className="h-[14px] w-[14px]" strokeWidth={1.8} aria-hidden />
           </button>
         )}
         <span className="inline-flex h-[22px] w-5 items-center justify-center">{menu}</span>
+        {reacting === "quick" && actions.onReact && (
+          <QuickReactBar
+            anchor={toolsEl}
+            inline
+            worn={m.reactions.filter((r) => r.mine).map((r) => r.emoji)}
+            onClose={() => setReacting(false)}
+            onMore={() => setReacting("full")}
+            onPick={(e, on) => {
+              setReacting(false);
+              setTapped(false);
+              actions.onReact!(m, e, on);
+            }}
+          />
+        )}
       </span>
     );
 
@@ -357,12 +472,54 @@ export function MessageItem({
           <Forward className="h-3 w-3" aria-hidden /> Forwarded
         </p>
       )}
+      {/* SLACK'S THREAD LINES (user 2026-11-19, artifact "Pulse Thread Replies",
+          0872). In the chat, the copy of a thread reply names its thread in
+          blue and a click opens it; in the thread, that reply says it was also
+          sent to the chat. */}
+      {threadRef && !deleted && (
+        actions.onOpenThread ? (
+          <button
+            type="button"
+            onClick={() => actions.onOpenThread!(m)}
+            title="Open the thread"
+            className="group/tr flex max-w-full items-baseline gap-1 text-left text-[12.5px] leading-[18px] text-muted-foreground"
+          >
+            <span className="shrink-0">replied to a thread:</span>
+            {/* truncate-reveal: exempt -- the click opens the whole thread beside the chat */}
+            <span className="min-w-0 truncate font-semibold text-primary group-hover/tr:underline">{threadSnippet}</span>
+          </button>
+        ) : (
+          <p className="text-[12.5px] leading-[18px] text-muted-foreground">replied to a thread</p>
+        )
+      )}
+      {/* 0876: the message this one quotes, WhatsApp's way — tap to go to it. */}
+      {m.quote && !deleted && (
+        <button
+          type="button"
+          onClick={() => actions.onJumpToQuote?.(m.quote!.id)}
+          title="Go to the message"
+          className="mb-1 mt-0.5 block w-full min-w-[8rem] rounded-md border-l-[3px] border-primary bg-primary/10 px-2 py-1 text-left hover:bg-primary/15"
+        >
+          <span className="block text-[12px] font-semibold leading-4 text-primary">
+            {m.quote.author_id === meId ? "You" : (m.quote.author_name ?? "Former user")}
+          </span>
+          {/* truncate-reveal: exempt -- the tap scrolls to the whole message */}
+          <span className="line-clamp-2 text-[12.5px] leading-[17px] text-muted-foreground">{quoteSnippet(m.quote, names)}</span>
+        </button>
+      )}
+      {m.also_sent && alsoSentLabel && !deleted && (
+        <p className="mb-0.5 flex items-center gap-1 px-0.5 text-[11px] text-muted-foreground">
+          <Hash className="h-3 w-3 text-primary" aria-hidden /> {alsoSentLabel}
+        </p>
+      )}
       {deleted ? (
         <p className="text-sm italic text-muted-foreground">This message was deleted.</p>
       ) : editing && actions.onEdit ? (
         <EditBox
           message={m}
           names={names}
+          members={members}
+          meId={meId}
           onCancel={() => {
             setEditing(false);
             onEditDone?.();
@@ -385,10 +542,34 @@ export function MessageItem({
           ) : contact ? (
             <ContactCard contact={contact} meId={meId} />
           ) : sticker ? null : (
-            m.body && <MessageBody body={m.body} names={names} meId={meId} trailer={timeInText ? metaLine(true) : toolsInText ? channelTools : undefined} />
+            m.body &&
+            (threadRef && actions.onOpenThread ? (
+              // SLACK'S COPY OPENS ITS THREAD (user 2026-11-19, artifact "Pulse –
+              // Open Thread like Slack": "apply"). The copy's text is the thread
+              // reply itself, so a click on it opens that thread just as the
+              // "replied to a thread" line above does. A click on a link, a
+              // mention, a tool or a drag-selection keeps its own meaning.
+              <div
+                className="cursor-pointer"
+                title="Open the thread"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest("a,button,input,[role=button],[role=menu],[role=dialog]")) return;
+                  if (window.getSelection()?.toString()) return;
+                  actions.onOpenThread!(m);
+                }}
+              >
+                <MessageBody body={m.body} names={names} meId={meId} trailer={timeInText ? metaLine(true) : toolsInText ? channelTools : undefined} />
+              </div>
+            ) : (
+              <MessageBody body={m.body} names={names} meId={meId} trailer={timeInText ? metaLine(true) : toolsInText ? channelTools : undefined} />
+            ))
           )}
           {/* A bubble shows Edited and Saved beside its time instead (metaLine). */}
-          {!bubble && m.edited_at && <span className="text-[11px] text-muted-foreground">(edited)</span>}
+          {!bubble && m.edited_at && (
+            <EditedMark at={m.edited_at} className="text-[11px] text-muted-foreground">
+              (edited)
+            </EditedMark>
+          )}
           {/* Your own bookmark, always visible — `saved` is read per person (0737), never anyone else's. */}
           {!bubble && m.saved && (
             <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary">
@@ -405,43 +586,43 @@ export function MessageItem({
       {!deleted && m.reactions.length > 0 && (
         <ul
           className={cn(
-            bubble ? "absolute -bottom-3.5 z-10 flex gap-0.5" : "mt-1 flex flex-wrap gap-1",
+            bubble ? "absolute -bottom-3.5 z-10 flex gap-0.5" : "relative mt-1 flex flex-wrap gap-1",
             bubble && (mine ? "right-1.5" : "left-1.5"),
+            whoAt && "z-30",
           )}
           aria-label="Reactions"
         >
-          {m.reactions.map((r) => {
-            const who = reactorNames(r.users, names, meId);
-            return (
-            <li key={r.emoji}>
-              {/* button-shape: exempt -- a reaction chip: one emoji you toggle on or off, a pill not a worded button; there is no group of choices for ToggleGroup to hold */}
-              <button
-                type="button"
-                disabled={!canAct || !actions.onReact}
-                onClick={() => actions.onReact?.(m, r.emoji, !r.mine)}
-                aria-pressed={r.mine}
-                title={`${who} reacted with ${emojiName(r.emoji)}`}
-                aria-label={`${emojiName(r.emoji)}, ${r.count} ${r.count === 1 ? "reaction" : "reactions"}: ${who}${r.mine ? ". Press to remove yours" : ""}`}
-                className={cn(
-                  "flex items-center gap-1 rounded-full border text-xs",
-                  // A bubble's chip: 22px, one line, a soft shadow and no thick ring
-                  // (user 2026-11-04, the Pulse compact-bubbles board).
-                  bubble ? "h-[22px] gap-0.5 whitespace-nowrap px-[5px] text-[13px] leading-none shadow-[0_1px_2px_rgba(11,20,26,.18)]" : "px-2 py-0.5",
-                  r.mine ? "border-primary bg-primary-soft text-primary" : "border-border bg-surface text-foreground",
-                  bubble && !r.mine && "border-transparent",
-                  canAct && "hover:border-primary",
-                )}
-              >
-                <span aria-hidden>{r.emoji}</span>
-                {(!bubble || r.count > 1) && (
-                  <span className={cn("tabular-nums", bubble ? "text-[11px] text-muted-foreground" : "text-xs")} aria-hidden>
-                    {r.count}
-                  </span>
-                )}
-              </button>
-            </li>
-            );
-          })}
+          {whoAt && (
+            <ReactionsPanel
+              reactions={m.reactions}
+              names={names}
+              meId={meId}
+              anchor={whoAt}
+              alignRight={!!bubble && mine}
+              canAct={canAct && !!actions.onReact}
+              onRemove={(emoji) => actions.onReact?.(m, emoji, false)}
+              onAdd={
+                actions.onReact
+                  ? () => {
+                      setWhoAt(null);
+                      setReacting("full");
+                    }
+                  : null
+              }
+              onClose={() => setWhoAt(null)}
+            />
+          )}
+          <li>
+            <ReactionPill
+              reactions={m.reactions}
+              names={names}
+              meId={meId}
+              bubble={!!bubble}
+              canAct={canAct}
+              open={!!whoAt}
+              onToggle={(chip) => setWhoAt((cur) => (cur ? null : chip))}
+            />
+          </li>
         </ul>
       )}
 
@@ -449,10 +630,20 @@ export function MessageItem({
         <button
           type="button"
           onClick={() => actions.onReply!(m)}
-          className="mt-1 text-xs font-semibold text-primary hover:underline"
+          className="group/tl mt-1 flex max-w-full items-center gap-1.5 text-xs font-semibold text-primary"
         >
-          {m.reply_count === 1 ? "1 reply" : `${m.reply_count} replies`}
-          {m.last_reply_at && <span className="font-normal text-muted-foreground"> · last {clockTime(m.last_reply_at)}</span>}
+          {/* The last replier's picture, Slack's way (artifact "Pulse Thread Replies"). */}
+          {m.last_reply_author_id && (
+            <span
+              aria-hidden
+              style={avatarStyle(replier)}
+              className={cn("flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden rounded-[5px] text-[9px] font-bold", AVATAR_TINT)}
+            >
+              {replierPhoto ? <PhotoImg src={replierPhoto} /> : initials(replier)}
+            </span>
+          )}
+          <span className="group-hover/tl:underline">{m.reply_count === 1 ? "1 reply" : `${m.reply_count} replies`}</span>
+          {m.last_reply_at && <span className="font-normal text-muted-foreground">· last {clockTime(m.last_reply_at)}</span>}
         </button>
       )}
     </>
@@ -504,9 +695,15 @@ export function MessageItem({
           grouped ? "pt-0.5" : "pt-1.5",
           !deleted && m.reactions.length > 0 && "pb-3",
           mine ? "justify-end" : "justify-start",
+          // A reply that also went to the chat is marked by its "# Also sent"
+          // label only — no yellow band (user 2026-11-19, artifact "Pulse –
+          // Thread reply without the yellow band": "apply"). The click flash
+          // below still marks the reply a "replied to a thread" line opened.
           highlight && "rounded-md bg-warning-soft ring-2 ring-warning/60 transition-colors",
+          swipeOn && "touch-pan-y",
         )}
       >
+        {swipeOn && <SwipeIcon iconRef={swipeIconRef} />}
         {showWho && (
           <div className="w-[26px] shrink-0">
             {!grouped && (
@@ -546,12 +743,18 @@ export function MessageItem({
             !sticker && !grouped && (mine ? "rounded-br-[4px]" : "rounded-bl-[4px]"),
           )}
           onPointerDown={(e) => {
-            if (e.pointerType !== "touch" || !canAct || menuItems.length === 0 || deleted || editing) return;
+            if (e.pointerType !== "touch" || deleted || editing) return;
+            if (!actions.onSelect && (!canAct || menuItems.length === 0)) return;
             holdFired.current = false;
             holdStart.current = { x: e.clientX, y: e.clientY };
             holdTimer.current = setTimeout(() => {
               holdFired.current = true;
-              setSheet(true);
+              // The row goes `inert` under the finger, so its pointer-up may never come.
+              holdTimer.current = null;
+              if (actions.onSelect) {
+                setTapped(false);
+                actions.onSelect(m);
+              } else setSheet(true);
             }, 400);
           }}
           onPointerUp={(e) => {
@@ -572,7 +775,7 @@ export function MessageItem({
             holdTimer.current = null;
           }}
           onContextMenu={(e) => {
-            if (sheet || holdTimer.current) e.preventDefault();
+            if (sheet || holdTimer.current || holdFired.current) e.preventDefault();
           }}
         >
           {showWho && !grouped && (
@@ -588,7 +791,7 @@ export function MessageItem({
             </p>
           )}
         </div>
-        {canForward && (
+        {canForwardPhoto && (
           // button-shape: exempt -- WhatsApp's round hover Forward beside a photo bubble (user 2026-11-05), the smiley's twin
           <button
             type="button"
@@ -625,6 +828,7 @@ export function MessageItem({
             </button>
             {quick && (
               <div
+                ref={keepInside}
                 role="menu"
                 aria-label="Quick reactions"
                 className={cn(
@@ -764,19 +968,55 @@ export function MessageItem({
   // 30px avatar in the person's own colour (their photo when they have one),
   // a 13px name, 13.5px text and 9px between them. On a laptop React, Reply in
   // thread and the ⌄ float as a small toolbar over the row under the mouse; on
-  // a touch screen the ⌄ stays at the row's end, as before.
+  // a touch screen a touch on the row shows them instead (`tapped`, 2026-11-19).
   return (
     <div
       id={`msg-${m.id}`}
+      ref={rowRef}
+      // A CHANNEL ROW HOLDS TOO (user 2026-11-20, "Pulse – Select messages"):
+      // press and hold selects it; a short touch still shows its tools.
+      onPointerDown={(e) => {
+        if (e.pointerType !== "touch" || deleted || editing || !actions.onSelect) return;
+        holdFired.current = false;
+        holdStart.current = { x: e.clientX, y: e.clientY };
+        holdTimer.current = setTimeout(() => {
+          holdFired.current = true;
+          holdTimer.current = null;
+          setTapped(false);
+          actions.onSelect!(m);
+        }, 400);
+      }}
+      onPointerMove={(e) => {
+        const s = holdStart.current;
+        if (!holdTimer.current || !s || Math.hypot(e.clientX - s.x, e.clientY - s.y) < 8) return;
+        clearTimeout(holdTimer.current);
+        holdTimer.current = null;
+      }}
+      onPointerCancel={() => {
+        if (holdTimer.current) clearTimeout(holdTimer.current);
+        holdTimer.current = null;
+      }}
+      onContextMenu={(e) => {
+        if (holdTimer.current || holdFired.current) e.preventDefault();
+      }}
+      onPointerUp={(e) => {
+        if (holdTimer.current) clearTimeout(holdTimer.current);
+        holdTimer.current = null;
+        if (e.pointerType === "touch" && !deleted && !holdFired.current) setTapped(true);
+        holdFired.current = false;
+      }}
       className={cn(
         // SLACK SPACING, COMPACT (user 2026-11-14, artifact "Pulse Type and
         // Spacing"): a 34px avatar, 10px to the words, 12px sides, a gap above
         // each new author. (Was 30px / 9px / 13.5px — the 2026-11-04 board.)
         "group relative flex scroll-mt-16 gap-2.5 px-3 hover:bg-surface-muted/60 focus-within:bg-surface-muted/60",
         grouped ? "py-px" : "pb-px pt-2.5",
+        tapped && "bg-surface-muted/60",
         highlight && "bg-warning-soft ring-2 ring-warning/60 transition-colors",
+        swipeOn && "touch-pan-y",
       )}
     >
+      {swipeOn && <SwipeIcon iconRef={swipeIconRef} />}
       <div className="w-[34px] shrink-0 max-md:w-9">
         {/* A follow-on line's time in the gutter, on hover (artifact "Pulse Flat Messages"). */}
         {grouped && (
@@ -845,11 +1085,15 @@ export function MessageItem({
 function EditBox({
   message,
   names,
+  members = [],
+  meId,
   onSave,
   onCancel,
 }: {
   message: CommMessage;
   names: Map<string, string | null>;
+  members?: CommMember[];
+  meId: string;
   onSave: (body: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
@@ -861,19 +1105,106 @@ function EditBox({
   });
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
+  // @ WHILE EDITING (user 2026-11-20, artifact "Pulse – @ while editing": "edit
+  // pannumpothu @ potta channel irukka persons lam visible aaganum"). The
+  // message box's own rule (composer.tsx `readMention` / `candidates`): "@"
+  // at the start or after a space opens the chat's active members, never me;
+  // ↑ ↓ move, Enter / Tab pick, Esc closes the list only. A pick inserts
+  // "@Name " and is remembered so save turns it into a real mention token.
+  const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
+  const [hi, setHi] = useState(0);
+  const [picked, setPicked] = useState<Map<string, string>>(() => new Map());
+  // Every member, scrolled (mention-list.tsx) — no longer the first six.
+  const frequentMentions = useFrequentMentions(message.conversation_id);
+  const candidates = !mention ? [] : mentionCandidates(members, mention.query, meId, frequentMentions);
+  function readMention(el: HTMLTextAreaElement) {
+    if (el.selectionStart !== el.selectionEnd) {
+      setMention(null);
+      return;
+    }
+    const before = el.value.slice(0, el.selectionStart);
+    const hit = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(before);
+    setMention(hit ? { query: hit[2], from: before.length - hit[2].length - 1 } : null);
+    setHi(hit ? mentionBest(mentionCandidates(members, hit[2], meId, frequentMentions), hit[2]) : 0);
+  }
+  function pickMention(x: CommMember) {
+    const el = boxRef.current;
+    if (!mention || !el) return;
+    const name = (x.full_name ?? "someone").trim();
+    const caret = el.selectionStart;
+    const next = `${text.slice(0, mention.from)}@${name} ${text.slice(caret)}`;
+    const at = mention.from + name.length + 2;
+    setText(next);
+    setPicked((prev) => new Map(prev).set(`@${name}`, x.user_id.toLowerCase()));
+    setMention(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(at, at);
+    });
+  }
+  // THE BOX GROWS DOWN WITH EACH LINE (user 2026-11-20: "enter key press panna
+  // kela varanum"). A fixed 2-row box scrolled the new line out of sight, so
+  // Enter looked like it did nothing. Measured from scrollHeight rather than
+  // `field-sizing: content`, which iOS Safari does not honour.
+  // IT FITS THE WHOLE TEXT (user 2026-11-20: "edit pannumpothum apdi aaganum",
+  // artifact "Pulse – Edit box fits the text", option A — the message box's
+  // rule). It was capped at 240px, so a long letter scrolled inside a nine-line
+  // slit. Now the cap is the chat's own height less the Save row, and the chat
+  // scrolls with the box so the line being typed and Save / Cancel stay in view.
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    let pane: HTMLElement | null = el.parentElement;
+    while (pane && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+    const room = (pane?.clientHeight ?? window.innerHeight / 2) - 72;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, Math.max(room, 120))}px`;
+    rowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [text]);
 
   async function save() {
     let out = text.trim();
-    for (const [label, id] of [...labels].sort((a, b) => b[0].length - a[0].length)) {
+    const all = new Map([...labels, ...picked]);
+    for (const [label, id] of [...all].sort((a, b) => b[0].length - a[0].length)) {
       out = out.split(label).join(mentionToken(id));
     }
+    // A pasted or hand-typed @Name of a member is a mention too (withMemberMentions).
+    out = withMemberMentions(out, members, meId);
     setBusy(true);
     await onSave(out);
     setBusy(false);
   }
 
+  // ENTER IS A NEW LINE WHILE EDITING, on every device (user 2026-11-20: "msg
+  // edit pannumbothu enter key press panna save aaga kudathu … mobile view layum
+  // enter press panna keal poganum"). Plain Enter falls through to the textarea's
+  // native newline — `enterAdvances` (lib/focus.ts) already stands down on a
+  // <textarea>. Saving is the Save button, or Ctrl/⌘+Enter on a keyboard.
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (mention && candidates.length > 0 && !e.nativeEvent.isComposing) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        setHi((h) => (h + (e.key === "ArrowDown" ? 1 : candidates.length - 1)) % candidates.length);
+        return;
+      }
+      if ((e.key === "Enter" && !e.ctrlKey && !e.metaKey) || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        pickMention(candidates[Math.min(hi, candidates.length - 1)]);
+        return;
+      }
+      if (e.key === "Escape") {
+        // The list only; a second Esc cancels the edit.
+        e.preventDefault();
+        e.stopPropagation();
+        setMention(null);
+        return;
+      }
+    }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void save();
     } else if (e.key === "Escape") {
@@ -884,28 +1215,274 @@ function EditBox({
   }
 
   return (
-    <div className="mt-1 space-y-1">
+    <div className="relative mt-1 space-y-1">
+      {mention && candidates.length > 0 && (
+        <MentionList
+          candidates={candidates}
+          oftenCount={mentionOftenCount(candidates, mention.query, frequentMentions)}
+          hi={hi}
+          onPick={pickMention}
+          className="absolute bottom-full left-0 z-30 mb-1"
+        />
+      )}
       {/* caps-input: exempt -- a chat message is prose (lib/comms/types.ts) */}
       <Textarea
+        ref={boxRef}
         uppercase={false}
         autoFocus
+        enterKeyHint="enter"
         rows={2}
         maxLength={MESSAGE_MAX}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          readMention(e.target);
+        }}
+        onSelect={(e) => readMention(e.currentTarget)}
+        onBlur={() => setMention(null)}
         onKeyDown={onKeyDown}
         aria-label="Edit message"
-        className="resize-none"
+        className="resize-none overflow-y-auto text-base md:text-sm"
       />
-      <div className="flex items-center gap-2">
+      <div ref={rowRef} className="flex items-center gap-2">
         <Button type="button" size="sm" onClick={() => void save()} disabled={busy}>
           Save
         </Button>
         <Button type="button" size="sm" variant="outline" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
-        <span className="text-[11px] text-muted-foreground">Enter to save · Esc to cancel</span>
+        <span className="hidden text-[11px] text-muted-foreground md:inline">
+          Enter for new line · Ctrl+Enter to save · Esc to cancel
+        </span>
       </div>
     </div>
+  );
+}
+
+/**
+ * "(edited)" / "Edited" with the last edit's date and time on hover, focus or
+ * press-and-hold (user 2026-11-16, artifact "Edited Time Tooltip"). The app's
+ * one black `Tooltip`; the bubble is decorative, so the word itself carries
+ * the same text as its accessible name.
+ */
+function EditedMark({ at, className, children }: { at: string; className?: string; children: ReactNode }) {
+  const label = editedTimeLabel(at);
+  if (!label) return <span className={className}>{children}</span>;
+  return (
+    <Tooltip label={label} touch className="inline">
+      <span tabIndex={0} aria-label={`Edited ${label}`} className={cn("cursor-default rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
+        {children}
+      </span>
+    </Tooltip>
+  );
+}
+
+/**
+ * WhatsApp's reaction bar for the ⌄ menu's React and a channel row's ☺ (user
+ * 2026-11-17, artifact "Pulse Quick Reactions"): the six everyday emoji and ＋.
+ * A worn emoji is lit and a second tap takes it off; ＋ hands over to the full
+ * `EmojiPicker`. ← → walk it, Escape or a click outside closes it.
+ *
+ * WHERE (user 2026-11-17, artifact "Pulse Reaction Bar Place"): it never
+ * covers a name or a message's words. In a channel row (`inline`) it opens on
+ * the ☺'s own line, in the empty space after the text; when that line is too
+ * full it drops just under it, in the reaction-chip gap. On a bubble it keeps
+ * the picker's place, above the bubble unless that is the top of the pane.
+ */
+function QuickReactBar({
+  anchor,
+  inline = false,
+  worn,
+  onPick,
+  onMore,
+  onClose,
+}: {
+  anchor: HTMLElement | null;
+  /** A channel row: `anchor` is the ☺ · ↩ · ⌄ group, and the bar sits beside it. */
+  inline?: boolean;
+  worn: string[];
+  onPick: (emoji: string, on: boolean) => void;
+  onMore: () => void;
+  onClose: () => void;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [down] = useState(() => !!anchor && anchor.getBoundingClientRect().top < 120);
+  // Inline: beside when the bar fits between the group and the row's edge;
+  // otherwise under the line, running left or right into whichever side has
+  // room. BAR_W is the bar's drawn width (6 × 36 + the ＋ + padding).
+  const [at] = useState<"beside" | "under-left" | "under-right">(() => {
+    if (!inline || !anchor) return "beside";
+    const BAR_W = 270;
+    const a = anchor.getBoundingClientRect();
+    const row = (anchor.closest("[id^='msg-']") ?? document.body).getBoundingClientRect();
+    if (row.right - a.right - 8 >= BAR_W) return "beside";
+    return a.right - row.left >= BAR_W ? "under-right" : "under-left";
+  });
+  useEffect(() => {
+    boxRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    // The ☺ / ⌄ beside the message toggles the bar itself, so a press there
+    // is not "outside". In a channel row the ☺ sits two spans up from the ⌄'s.
+    const home = inline ? anchor : (anchor?.parentElement?.parentElement ?? anchor);
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (boxRef.current?.contains(t) || home?.contains(t)) return;
+      onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [anchor, inline, onClose]);
+
+  function onKey(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+      anchor?.querySelector("button")?.focus();
+      return;
+    }
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const list = Array.from(boxRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    list[(at + step + list.length) % list.length]?.focus();
+  }
+
+  return (
+    <div
+      ref={(el) => {
+        boxRef.current = el;
+        keepInside(el);
+      }}
+      role="menu"
+      aria-label="Quick reactions"
+      onKeyDown={onKey}
+      className={cn(
+        "absolute z-30 flex items-center gap-0.5 rounded-full border border-border bg-surface px-1.5 py-1 shadow-lg",
+        !inline
+          ? cn("right-0", down ? "top-full mt-1" : "bottom-full mb-1")
+          : at === "beside"
+            ? "left-full top-1/2 ml-1.5 -translate-y-1/2"
+            : cn("top-full mt-1", at === "under-right" ? "right-0" : "left-0"),
+      )}
+    >
+      {QUICK_REACTIONS.map((e) => {
+        const wearing = worn.includes(e);
+        return (
+          // button-shape: exempt -- one emoji in WhatsApp's quick-reaction bar, a glyph in a circle
+          <button
+            key={e}
+            type="button"
+            role="menuitem"
+            aria-label={`${wearing ? "Remove" : "React with"} ${emojiName(e)}`}
+            title={emojiName(e)}
+            onClick={() => onPick(e, !wearing)}
+            className={cn(
+              "flex h-9 w-9 items-center justify-center rounded-full text-[22px] transition-transform hover:-translate-y-0.5 hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:transform-none",
+              wearing && "bg-primary-soft",
+            )}
+          >
+            {e}
+          </button>
+        );
+      })}
+      {/* button-shape: exempt -- the ＋ that opens the full emoji list from the quick bar */}
+      <button
+        type="button"
+        role="menuitem"
+        aria-label="More emoji"
+        title="More emoji"
+        onClick={onMore}
+        className="ml-0.5 flex h-8 w-8 items-center justify-center rounded-full bg-surface-muted text-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
+/** 0876: the ↩ that slides in from the left while a message is swiped. Hidden at rest. */
+function SwipeIcon({ iconRef }: { iconRef: RefObject<HTMLSpanElement | null> }) {
+  return (
+    <span
+      ref={iconRef}
+      aria-hidden
+      style={{ opacity: 0, transform: "scale(.6)" }}
+      className="pointer-events-none absolute -left-9 top-1/2 -mt-3.5 flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground shadow-sm"
+    >
+      <Reply className="h-3.5 w-3.5" />
+    </span>
+  );
+}
+
+/** 0876: one or two lines of what a quote shows. */
+function quoteSnippet(q: NonNullable<CommMessage["quote"]>, names: Map<string, string | null>): string {
+  if (q.deleted) return "This message was deleted";
+  const kind = cardKind(q.body);
+  if (kind === "poll") return "📊 Poll";
+  if (kind === "event") return "📅 Event";
+  if (kind === "contact") return "👤 Contact";
+  if (kind === "sticker") return "Sticker";
+  const text = plainText(q.body, names).replace(/\s+/g, " ").trim();
+  if (text) return text.slice(0, 160);
+  return q.file_name ? `📎 ${q.file_name}` : "Message";
+}
+
+/**
+ * ALL OF A MESSAGE'S REACTIONS IN ONE PILL (user 2026-11-23, artifact "Pulse:
+ * Grouped Message Reactions", option A): up to three emoji, most used first,
+ * then the total. A click shows who reacted, and every emoji past the third is
+ * in that panel; your own is removed from there (artifact "Pulse – Who reacted").
+ */
+function ReactionPill({
+  reactions,
+  names,
+  meId,
+  bubble,
+  canAct,
+  open,
+  onToggle,
+}: {
+  reactions: CommMessage["reactions"];
+  names: Map<string, string | null>;
+  meId: string;
+  bubble: boolean;
+  canAct: boolean;
+  open: boolean;
+  onToggle: (chip: HTMLButtonElement) => void;
+}) {
+  // A stable sort, so a tie keeps the order the emoji were first used in.
+  const ranked = [...reactions].sort((a, b) => b.count - a.count);
+  const total = reactions.reduce((n, r) => n + r.count, 0);
+  const mine = reactions.some((r) => r.mine);
+  const said = ranked.map((r) => `${emojiName(r.emoji)}: ${reactorNames(r.users, names, meId)}`).join("; ");
+  return (
+    // button-shape: exempt -- a reaction chip: a pill that opens "who reacted", not a worded button; there is no group of choices for ToggleGroup to hold
+    <button
+      type="button"
+      onClick={(e) => onToggle(e.currentTarget)}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      title={said}
+      aria-label={`${total} ${total === 1 ? "reaction" : "reactions"}. ${said}. Press to see who reacted`}
+      className={cn(
+        "flex items-center gap-1 rounded-full border text-xs",
+        // A bubble's chip: 22px, one line, a soft shadow and no thick ring
+        // (user 2026-11-04, the Pulse compact-bubbles board).
+        bubble ? "h-[22px] gap-0.5 whitespace-nowrap px-[5px] text-[13px] leading-none shadow-[0_1px_2px_rgba(11,20,26,.18)]" : "px-2 py-0.5",
+        mine ? "border-primary bg-primary-soft text-primary" : "border-border bg-surface text-foreground",
+        bubble && !mine && "border-transparent",
+        canAct && "hover:border-primary",
+      )}
+    >
+      <span aria-hidden className="whitespace-nowrap">
+        {ranked.slice(0, 3).map((r) => r.emoji).join("")}
+      </span>
+      {(!bubble || total > 1) && (
+        <span className={cn("tabular-nums", bubble ? "text-[11px] text-muted-foreground" : "text-xs")} aria-hidden>
+          {total}
+        </span>
+      )}
+    </button>
   );
 }

@@ -322,9 +322,15 @@
   --glass-disc: rgba(255, 255, 255, 0.7);
   --glass-disc-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 8px 24px -12px rgba(11, 111, 179, 0.35);
   --glass-track: rgba(22, 32, 43, 0.07);
+
+  /* THE HOME BENTO (user 2026-11-18): the ground the tiles sit on, and the one dark tile. */
+  --dash-canvas: #eef1f5;
+  --dash-deep: #0b3a5a;
 }
 
 .dark {
+  --dash-canvas: #0d1117;
+  --dash-deep: #0c3a58;
   /* The soft blue header at night: the same hue as a deep tint, pale ink. */
   --table-head-bg: #1a2c3b;
   --table-head-fg: #c3dcee;
@@ -957,6 +963,42 @@ body:has([data-app-shell]) {
   overflow: hidden;
 }
 
+/*
+ * ON A PHONE THE PAGE IS LOCKED TO THE SCREEN (user 2026-11-23, iPhone photos
+ * 1000285632 / 1000285633: "swipe panna mela poga kudathu"; artifact "Pulse:
+ * iPhone page drag", option A).
+ *
+ * `overflow: hidden` on body does not stop an iPhone: a swipe still drags the
+ * whole app and opens a blank strip under the tab bar or the message box. And
+ * the shell's `h-screen` is 100vh, which on iPhone is TALLER than the visible
+ * screen. So below md the body is pinned to the screen, the shell fills it, and
+ * no scroller passes its end-of-list drag on or bounces past it.
+ *
+ * `screen` on purpose: print keeps its own reset of this body (below), and a
+ * fixed body would cut a report to one page. The chat's `--vvh` height further
+ * down this file overrides the height here, so it must stay after this block.
+ */
+@media screen and (max-width: 767px) {
+  html:has([data-app-shell]) {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  body:has([data-app-shell]) {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    overscroll-behavior: none;
+  }
+  body:has([data-app-shell]) [data-app-shell] {
+    height: 100%;
+  }
+  [data-app-shell] * {
+    overscroll-behavior-y: none;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
@@ -1027,6 +1069,17 @@ body {
  * out of the tab order and must not advertise itself as a live destination.
  */
 @layer base {
+  /*
+   * The app does not zoom on a phone (user 2026-11-21). The viewport meta
+   * (app/layout.tsx) covers Android; iOS Safari ignores user-scalable, so the
+   * page allows panning only — no pinch, no double-tap zoom. A photo viewer
+   * still zooms: it reads the touches itself (message-attachments.tsx).
+   */
+  html {
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   :where(
     a[href],
     button,
@@ -3702,4 +3755,16 @@ table td.text-muted-foreground {
   ):is(:focus-visible, :focus-within):not([aria-invalid="true"]):not([data-dup-error]) {
   box-shadow: none !important;
   outline: none !important;
+}
+
+/* HOME BENTO, SCOPED (user 2026-11-18, screenshot 4250: "much boxed boxed"). Inside the
+   dashboard only: every card edge and every rule inside a card (header / footer lines, all
+   drawn in --glass-edge) goes transparent, so the tile's ground and the gap separate things
+   instead of lines. Scoped because the budget ring, BvA and the cost sheet keep their glass.
+   A tile's tint carries its pills' contrast: a chip on a tinted tile sits on white. */
+[data-dash="bento"] {
+  --glass: var(--surface);
+  --glass-row: var(--surface-muted);
+  --glass-edge: transparent;
+  --glass-shadow: none;
 }

@@ -299,9 +299,30 @@ export interface CommMessage {
   reactions: CommReaction[];
   /** 0812: sent on from another chat (Forward). Absent before 0812 is applied. */
   forwarded?: boolean;
+  /** 0872: this top-level message repeats a thread reply ("Also send to …") —
+   *  the thread it came from. Absent before 0872 is applied. */
+  thread_ref?: { parent_id: string; reply_id: string; parent_body: string | null } | null;
+  /** 0872: this thread reply was also sent to the chat. */
+  also_sent?: boolean;
+  /** 0876: the message this one quotes (swipe to reply). Absent before 0876. */
+  quote?: MessageQuote | null;
+  /** Who replied last in this message's thread (the picture beside "2 replies"). */
+  last_reply_author_id?: string | null;
   /** 0776: the poll / event this message carries (lib/comms/cards.ts). */
   poll?: PollData | null;
   event?: EventData | null;
+}
+
+/** 0876: what a quoted reply shows of the message it quotes. */
+export interface MessageQuote {
+  id: string;
+  author_id: string | null;
+  author_name: string | null;
+  /** Null when deleted or when the message is only files. */
+  body: string | null;
+  deleted: boolean;
+  /** The first file's name, for a message that is only files. */
+  file_name: string | null;
 }
 
 export interface MessagePage {
@@ -364,6 +385,10 @@ export const sendMessageInput = z.object({
   client_id: uuid,
   body: z.string().max(MESSAGE_MAX).nullable().default(null),
   parent_id: uuid.nullable().default(null),
+  /** 0872: the thread reply this top-level message repeats ("Also send to …"). */
+  thread_reply_id: uuid.nullable().default(null),
+  /** 0876: the message this one quotes (swipe to reply). */
+  quote_of_id: uuid.nullable().default(null),
   attachments: z.array(attachmentInput).max(ATTACHMENTS_PER_MESSAGE).default([]),
 });
 export type SendMessageInput = z.input<typeof sendMessageInput>;
@@ -416,6 +441,46 @@ export const reactionInput = z.object({
   message_id: uuid,
   emoji: z.string().min(1).max(32).regex(/^\S+$/u),
 });
+
+/**
+ * Every `@Name` of a member of this chat → its `<@uuid>` token (user 2026-11-20,
+ * artifact "Pulse – Pasted mentions", option A). A mention used to become real
+ * only when picked from the @ list, so a copied "@Thirugnanam P Sirr.." pasted
+ * back went out as plain text and alerted nobody. Now the NAME decides, however
+ * it got into the box — paste, typed by hand, or an edit.
+ *
+ * - Case does not matter (Copy writes the display case, the row holds capitals).
+ * - Longest name first, so "@ANBU SELVAN" is not eaten by "@ANBU"; the name must
+ *   end at a word edge, so "@ANBUMANI" is not "@ANBU".
+ * - Two members sharing one name stay plain text: guessing would alert the
+ *   wrong person. Removed, unmentionable members and `meId` are skipped — the
+ *   same people the @ list leaves out.
+ * - The server still decides who is really mentioned (comm_parse_mentions).
+ */
+export function withMemberMentions(
+  text: string,
+  members: Pick<CommMember, "user_id" | "full_name" | "removed_at" | "mentionable">[],
+  meId?: string,
+): string {
+  if (!text.includes("@")) return text;
+  const byName = new Map<string, Set<string>>();
+  for (const m of members) {
+    if (m.removed_at || m.mentionable === false || m.user_id === meId) continue;
+    const name = (m.full_name ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+    if (!name) continue;
+    if (!byName.has(name)) byName.set(name, new Set());
+    byName.get(name)!.add(m.user_id.toLowerCase());
+  }
+  let out = text;
+  for (const [name, ids] of [...byName].sort((a, b) => b[0].length - a[0].length)) {
+    if (ids.size !== 1) continue;
+    const words = name.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const re = new RegExp(`(^|[^\\p{L}\\p{N}<])@${words.join("[ \\u00A0]+")}(?![\\p{L}\\p{N}])`, "giu");
+    const [id] = ids;
+    out = out.replace(re, (_, lead: string) => `${lead}${mentionToken(id)}`);
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // Mentions: `<@profile-uuid>` in the body

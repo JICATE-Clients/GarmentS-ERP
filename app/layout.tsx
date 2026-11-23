@@ -40,6 +40,12 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  // The app stays fixed on a phone — no pinch zoom, and no iOS jump-zoom when
+  // a field under 16px takes focus (user 2026-11-21: "zoom panna kudathu").
+  // globals.css adds `touch-action: pan-x pan-y` for iOS Safari, which ignores
+  // userScalable. Photo viewers zoom with their own touch handlers.
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f6f7f9" },

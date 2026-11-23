@@ -1294,16 +1294,9 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
       { kind: "link", href: "/stores/overview", label: "Overview", icon: LayoutDashboard, moduleGrant: true },
       // Stock Setup and Issues & Requisitions, CSP Receipts and Transfers moved to
       // Purchase (user 2026-11-02); their old hub and screen addresses redirect.
-      {
-        kind: "group",
-        slug: "processing",
-        label: "Processing",
-        icon: Cog,
-        description: "Process orders — their DCs are under Purchase ▸ Purchase Store ▸ Delivery Challan",
-        children: [
-          { href: "/stores/process-orders", label: "Process Orders", description: "Orders raised on a processing store" },
-        ],
-      },
+      /* Stores ▸ Processing (Process Orders) MOVED to Process ▸ Processing (user 2026-11-17, decision
+         S2): a dyeing / finishing order is raised as a Processing Delivery now. The old addresses
+         redirect; an order's own page (/stores/process-orders/<id>) still answers. */
       {
         kind: "group",
         slug: "receipts",
@@ -1358,6 +1351,21 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
     module: "stores",
     description: "Job work at outside processors — knitting orders, the yarn sent and the fabric back",
     entries: [
+      /* RATE CONFIRMATION (user 2026-11-17, spec "Rate Confirmation & Over-Budget Approval System",
+         DB 0859): the job-work vendors' agreed rates, confirmed before orders are placed. Its own
+         sub-module BESIDE Knitting, not inside it — it prices dyeing and finishing too (Phases 3–4).
+         FIRST in the module (user 2026-11-17: "move to top before knitting") — rates are confirmed
+         before any order is placed. */
+      {
+        kind: "group",
+        slug: "rates",
+        label: "Rate Confirmation",
+        icon: BadgeIndianRupee,
+        description: "Job-work vendors' agreed rates — by fabric category, shade group or process",
+        children: [
+          { href: "/process/rate-confirmations", label: "Rate Confirmations", description: "Vendors' confirmed rates — by fabric category (knitting), shade group (dyeing) or process (finishing)" },
+        ],
+      },
       {
         kind: "group",
         slug: "knitting",
@@ -1367,7 +1375,70 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         children: [
           { href: "/process/knitting-hub", label: "Knitting Orders", description: "Program, yarn DC, fabric receipt and yarn return — one order per RE" },
           { href: "/process/knitting-receipts", label: "Fabric Receipts", description: "Knitted fabric received from the knitters" },
+          /* PENDING QC (user 2026-11-19): fabric lines received with QC = Pending — in no stock
+             until passed into bins or failed back on a Rejection / Replacement DC. Its own
+             route, not under /knitting-receipts, so it is not a row beneath another row. */
+          { href: "/process/knitting-qc-pending", label: "Pending QC", description: "Knitted fabric waiting for inspection — pass into bins or send back" },
           { href: "/process/knitting-returns", label: "Yarn Returns", description: "Unknitted yarn the knitters sent back" },
+        ],
+      },
+      /* KNITTING REPORTS (client spec "Knitting Report Module", 2026-11-19) — its own sub-module after
+         Knitting, each report its own row (user 2026-11-19: "separate submodule … separate child", not
+         one screen with a dropdown). All nine read one fabric-line source and share one filter toolbar
+         (components/process/knitting-reports.tsx); the hub at /process/knitting-reports lists them.
+         SHORT ROW LABELS (user 2026-11-19: the long names were cut off in the sidebar) — the page
+         title keeps the full name (KNIT_REPORTS in knitting-report-types.ts). */
+      {
+        kind: "group",
+        slug: "knitting-reports",
+        label: "Knitting Reports",
+        icon: ChartColumn,
+        description: "Pending receipt, order register, cancellation, loss analysis and the yarn at knitters with its value",
+        children: [
+          { href: "/process/knitting-reports/pending-receipt", label: "Pending Receipt", description: "Fabric still to come back from the knitters, with days overdue" },
+          { href: "/process/knitting-reports/register", label: "KO Register", description: "Every Knitting Order — knitter, order, fabric, dia, programmed kg and status" },
+          { href: "/process/knitting-reports/cancellation", label: "Cancellations", description: "Cancelled orders — kg cancelled, yarn back, who and why" },
+          { href: "/process/knitting-reports/pending-ko", label: "Pending KO", description: "Open orders owing fabric — programmed, delivered, pending, fulfilment %" },
+          { href: "/process/knitting-reports/analysis-detailed", label: "Analysis Detail", description: "Per fabric line — dia, gauge, loop, yarn DCs, GRNs, yarn back, loss / gain" },
+          { href: "/process/knitting-reports/analysis-summary", label: "Analysis Summary", description: "One row per order — yarn issued, fabric received, yarn back, variance" },
+          { href: "/process/knitting-reports/abstract", label: "Analysis Abstract", description: "Per knitter — orders, kg, loss % and on-time %" },
+          { href: "/process/knitting-reports/yarn-value-vendor", label: "Yarn Value by Knitter", description: "Our yarn lying at each knitter and what it is worth" },
+          { href: "/process/knitting-reports/yarn-value-ko", label: "Yarn Value by KO", description: "Our yarn lying at the knitters, order by order, and its value" },
+        ],
+      },
+      /* PROCESSING (user 2026-11-17, spec "Dyeing & Processing Delivery Module" §2.1): the processes
+         after knitting — dyeing, heat setting, compacting, printing — one process or a chain on one DC,
+         the fabric back at the stage the process produces (0864), and the loss against the allowed. */
+      {
+        kind: "group",
+        slug: "processing",
+        label: "Processing",
+        icon: Cog,
+        description: "Fabric to dyers and finishers — the delivery, the receipt, the loss",
+        children: [
+          { href: "/process/processing-delivery", label: "Processing Delivery (DC)", description: "Send fabric to a processor — one process or a chain, rates and stock checked" },
+          { href: "/process/processing-receipts", label: "Fabric Receipt (GRN)", description: "Processed fabric back from the processor, at its new stage" },
+          { href: "/process/processing-qc-pending", label: "Pending QC", description: "Processed fabric waiting for inspection — pass into bins or send back" },
+          { href: "/process/processing-analysis", label: "Processing Analysis", description: "Sent, received and lost at each processor, against the allowed loss" },
+        ],
+      },
+      /* PROCESSING STORE (user 2026-11-19, doc/process/processing-store-plan.md): the store work on
+         greige / dyed fabric. NOT copies — Opening Stock, Stock Transfer and Stock Adjustment are the
+         Purchase Store screens on the ONE stock ledger, offered here as `external` ↗ cards (their rows
+         stay under Purchase ▸ Purchase Store; `cardOnly` cannot cross a module). They carry the fabric
+         stage since 0877.
+         Fabric Returns is this group's own screen. */
+      {
+        kind: "group",
+        slug: "processing-store",
+        label: "Processing Store",
+        icon: Boxes,
+        description: "Fabric stock — opening, transfer, adjustment and the unprocessed fabric back from processors",
+        children: [
+          { href: "/process/fabric-returns", label: "Fabric Returns", description: "Unprocessed fabric back from a processor — into store at the stage it was sent" },
+          { href: "/purchase/opening-stock", label: "Opening Stock", description: "Opening fabric for an RE or General Stock — each line at its stage (Greige, Dyed …)", external: true },
+          { href: "/purchase/transfers", label: "Stock Transfer", description: "General → RE, RE → RE, bin → bin and store → store — the stage travels with the lot", external: true },
+          { href: "/purchase/adjustments", label: "Stock Adjustment", description: "Audit recount, moisture, damage and process loss — at the lot's own rate", external: true },
         ],
       },
     ],
@@ -1887,6 +1958,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
             description: "The automatic jobs — when each last ran, whether it is late, and Run now",
           },
           { href: "/admin/audit", label: "Audit Log", description: "Who changed what, and when" },
+          // 0881 (client 2026-11-19): app-wide limits — the knitting Max Allowed Fabric Gain %.
+          { href: "/admin/master-rules", label: "Master Rules", description: "App-wide limits the screens enforce — fabric gain % on knitting receipts" },
           // 0812 (user 2026-11-05): the tiles each role starts with on Home — "Everyone"
           // first, because self-service staff sign in with no role at all.
           { href: "/admin/home-favourites", label: "Home Favourites", description: "The tiles each role starts with on Home" },

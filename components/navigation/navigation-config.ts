@@ -9,7 +9,7 @@ import type { MouseEvent } from "react";
 import { NAV, type NavItem, type SubNavItem } from "@/components/shell/nav";
 import { owningNavHref } from "@/lib/nav/module-groups";
 import { hasPermission, type AppUser } from "@/lib/auth/types";
-import { screenOfPath } from "@/lib/permissions/screen-catalog";
+import { menuCatalog, screenOfPath, type CatalogModule } from "@/lib/permissions/screen-catalog";
 import { SUBMODULES } from "@/lib/masters/submodules";
 import { mastersEntityLinks } from "@/lib/masters/masters-nav";
 
@@ -133,7 +133,16 @@ export function screenVisible(user: NavUser, href: string): boolean {
   // (user 2026-11-23: "it should only be for high people"). Not HR, not a HOD, not staff.
   if (href === MANAGEMENT_LIST || href.startsWith(`${MANAGEMENT_LIST}/`)) return !!user?.isSuperAdmin;
   const screen = screenOfPath(href);
-  if (!screen) return true;
+  if (!screen) {
+    // A Master Data sub-module row (/masters/geo) is a hub, not a screen, and
+    // the sidebar stops at it — so it shows only when something inside is the
+    // user's to open, the same rule its hub card follows (HubPage, 2026-11-16).
+    const sub = /^\/masters\/([^/]+)$/.exec(href)?.[1];
+    if (sub && SUBMODULES.some((s) => s.slug === sub)) {
+      return mastersEntityLinks(sub).some((e) => screenVisible(user, e.href));
+    }
+    return true;
+  }
   return hasPermission(user, screen.module, "view", screen);
 }
 
@@ -163,9 +172,27 @@ function visibleChildren(user: NavUser, children: SubNavItem[] | undefined): Sub
  * tab bar.
  */
 export function visibleModules(user: NavUser): NavItem[] {
-  return NAV.filter((i) => hasPermission(user, i.module, "view")).map((i) =>
+  return NAV.filter((i) => hasPermission(user, i.module, "view") && moduleHasOpenable(user, i.href)).map((i) =>
     i.children ? { ...i, children: visibleChildren(user, i.children) } : i,
   );
+}
+
+/* A MODULE SHOWS ONLY WHEN ONE OF ITS PAGES IS THEIRS (user 2026-11-16: "user
+   can see all the menu, but they should see only ticked in their login"). The
+   module's own View answered alone, and it is granted module-wide — so a person
+   on job role ALL with whole modules unticked page by page (0840 blocks) still
+   had every module on the rail, each opening onto nothing. Now the rail asks
+   the same question the Access editor's "Their modules" tab asks: is any page
+   of this module viewable for them. Built once from the screen catalog, keyed
+   by the module's NAV href (`CatalogModule.key`). A module the catalog does
+   not know keeps the old answer. */
+let catalogByHref: Map<string, CatalogModule> | null = null;
+function moduleHasOpenable(user: NavUser, href: string): boolean {
+  if (!user || user.isSuperAdmin) return true;
+  catalogByHref ??= new Map(menuCatalog().map((cm) => [cm.key, cm]));
+  const cm = catalogByHref.get(href);
+  if (!cm) return true;
+  return cm.submodules.some((s) => s.screens.some((sc) => hasPermission(user, sc.module, "view", sc)));
 }
 
 /**

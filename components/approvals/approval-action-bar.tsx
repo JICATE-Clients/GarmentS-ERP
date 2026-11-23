@@ -85,6 +85,7 @@ export function ApprovalActionBar({
   onRejectForGood,
   onRework,
   forward,
+  approveLabel,
 }: {
   run: ActionBarRun;
   verdict: CanActVerdict;
@@ -104,8 +105,14 @@ export function ApprovalActionBar({
    * one-step MD flow it restarts the run at step 1 — the MD's own queue —
    * while the budget stays `submitted` and the merchandiser cannot touch it:
    * a button that reads "send it back" and sends it nowhere.
+   *
+   * `"revise"` — A CONFIRMED ORDER'S BUDGET (client directive 2026-11-20: "for confirmed order
+   * budgets there should be no Reject option … any budget modification must strictly go through
+   * Revise"). The same engine `reject`, but the terminal trigger (0916) no longer restores V0 for
+   * it: the budget goes back to the merchandiser as a draft INSIDE the open revision. Worded
+   * Revise, so nothing on screen says reject.
    */
-  rework?: boolean;
+  rework?: boolean | "revise";
   /**
    * THE SAMPLE DEPARTMENT'S WORDING (Sample ▸ Acknowledge PD Request, client
    * spec 2026-10-14): Acknowledge and Not Acknowledged — the engine's approve
@@ -154,6 +161,13 @@ export function ApprovalActionBar({
    * earlier stage to return to. The note is optional.
    */
   forward?: { to: string; send: (note: string) => Promise<DocResult> };
+  /**
+   * APPROVE SAYS WHAT IT DOES (Knitting rate, client 2026-11-21): when approving also releases the
+   * document — 0931: the MD's Approve issues the Knitting Order — the button says so ("Approve Rate
+   * & Issue KO"). `done` is the toast; leave it out where a flow may have a later step, since only the
+   * run's LAST approve releases the document. Still the engine's approve, still one click.
+   */
+  approveLabel?: { verb: string; done?: string };
 }) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
@@ -178,13 +192,15 @@ export function ApprovalActionBar({
   const COPY: Record<BarAction, { title: string; verb: string; needsComment: boolean }> = {
     approve: acknowledge
       ? { title: "Acknowledge this request?", verb: "Acknowledge", needsComment: false }
-      : { title: "Approve this request?", verb: "Approve", needsComment: false },
+      : { title: "Approve this request?", verb: approveLabel?.verb ?? "Approve", needsComment: false },
     return: { title: "Return for changes?", verb: "Return", needsComment: true },
     reject: acknowledge
       ? fileMissing
         ? /* The reason IS the choice — written for them (see `submit`); a note is optional. */
           { title: "Mark this request File Not Received?", verb: "File Not Received", needsComment: false }
         : { title: "Mark this request Not Acknowledged?", verb: "Not Acknowledged", needsComment: true }
+      : rework === "revise"
+      ? { title: "Send back to revise?", verb: "Revise", needsComment: true }
       : rework
       ? { title: "Send back for rework?", verb: "Request Rework", needsComment: true }
       : { title: "Reject this request?", verb: "Reject", needsComment: true },
@@ -239,7 +255,7 @@ export function ApprovalActionBar({
       return;
     }
     if (action === "reject" && onRework) {
-      runDoc(() => onRework(note), rework ? "Sent back for rework" : "Rejected");
+      runDoc(() => onRework(note), rework === "revise" ? "Sent back to revise" : rework ? "Sent back for rework" : "Rejected");
       return;
     }
     // Approve with a reason through the document's own action (a PO over budget).
@@ -266,12 +282,14 @@ export function ApprovalActionBar({
           action === "approve"
             ? acknowledge
               ? "Acknowledged"
-              : "Approved"
+              : (approveLabel?.done ?? "Approved")
             : action === "reject"
               ? acknowledge
                 ? fileMissing
                   ? "Marked File Not Received"
                   : "Marked Not Acknowledged"
+                : rework === "revise"
+                ? "Sent back to revise"
                 : rework
                 ? "Sent back for rework"
                 : "Rejected"

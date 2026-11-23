@@ -19,7 +19,7 @@ type Perms = { canCreate: boolean; canEdit: boolean; canDelete: boolean };
 
 /**
  * Legacy HR "Employee Category" master — twin of Designation: Name · For
- * (Staff / Worker). Timing Group (0769) is off this form (user 2026-10-30):
+ * (Staff / Worker) · ERP login (0852). Timing Group (0769) is off this form (user 2026-10-30):
  * the stored value is never sent, so a save leaves it as it was. Draft-capable via the inline status select
  * (`is_draft` persists exactly as before; short_name mirrors name).
  */
@@ -44,8 +44,16 @@ const descriptor: SimpleMasterDescriptor<EmployeeCategory> = {
       })),
       widthClass: "w-36",
     },
+    // 0852 (client 2026-11-16): unticked, the category's people never appear
+    // on Users & Access ▸ Users ▸ Not invited — guards, drivers. A person who
+    // already has a login stays listed.
+    { key: "erp_login", label: "ERP login", kind: "checkbox", initial: true },
   ],
-  fromRow: (r) => ({ name: r.name, for_type: r.for_type === "staff_worker" ? "" : r.for_type }),
+  fromRow: (r) => ({
+    name: r.name,
+    for_type: r.for_type === "staff_worker" ? "" : r.for_type,
+    erp_login: r.erp_login !== false,
+  }),
   searchText: (r) => [r.name, r.for_type].filter(Boolean).join(" "),
   statusOf: (r) => (r.is_draft ? "draft" : r.inactive ? "inactive" : "active"),
   // Offers near-matching names — the curated vocabulary above plus the
@@ -57,6 +65,7 @@ const descriptor: SimpleMasterDescriptor<EmployeeCategory> = {
     short_name: String(v.name) || null,
     name: String(v.name),
     for_type: String(v.for_type) as "staff" | "worker",
+    erp_login: v.erp_login === true,
     inactive: !s.active && !s.draft,
     is_draft: s.draft,
   }),

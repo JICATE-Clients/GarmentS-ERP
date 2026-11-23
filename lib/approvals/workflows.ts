@@ -33,6 +33,8 @@ export type WorkflowKey =
   | "po_rate_amendment"
   | "po_cancellation"
   | "knitting_close"
+  | "knitting_rate"
+  | "process_rate"
   | "hr_fine"
   | "sample_costing"
   | "sample_revision"
@@ -115,6 +117,24 @@ export const WORKFLOWS: Record<WorkflowKey, WorkflowDecl> = {
     subjectTable: "process_orders",
     label: "Knitting Close",
     href: "/process/knitting-hub/:id",
+  },
+  /* 0845 — a Knitting Order whose Net Rate is above its RE's approved budget Knitting rate, or
+     whose RE has no approved budget rate (user 2026-11-14). Started by `issueKnittingOrder`;
+     decided in `knitting_rate_apply_decision` — Approve lets the order be issued. */
+  knitting_rate: {
+    key: "knitting_rate",
+    subjectTable: "process_orders",
+    label: "Knitting Rate",
+    href: "/process/knitting-hub/:id",
+  },
+  /* 0863 — a dyeing / finishing process order FOR AN RE whose Net Rate is above the RE's approved
+     budget rate, or has none (user 2026-11-17, the KO's rule extended). Started by
+     `issueProcessOrder`; decided in `process_rate_apply_decision` — Approve lets it be issued. */
+  process_rate: {
+    key: "process_rate",
+    subjectTable: "process_orders",
+    label: "Process Rate",
+    href: "/stores/process-orders/:id",
   },
   po_cancellation: {
     key: "po_cancellation",

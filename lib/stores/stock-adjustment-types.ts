@@ -32,6 +32,8 @@ export const ADJ_REASONS = [
   { value: "moisture", label: "Moisture" },
   { value: "recount", label: "Recount" },
   { value: "damage", label: "Damage" },
+  // 0877 (Processing Store): fabric lost in processing, found at the audit.
+  { value: "process_loss", label: "Process Loss" },
   { value: "other", label: "Other" },
 ] as const;
 export type AdjReason = (typeof ADJ_REASONS)[number]["value"];
@@ -81,6 +83,8 @@ export interface AdjLayer {
   qty_on_hand: number;
   /** Null when the operator may not see money (Stock Statement with Value grant). */
   rate: number | null;
+  /** Fabric stage of the lot — GREIGE, DYED … (0864); null for yarn / trims and Unstaged fabric. */
+  stage?: string | null;
 }
 
 export interface StockAdjustment {
@@ -128,7 +132,7 @@ const optUuid = z.string().uuid().nullable().optional();
 export const stockAdjustmentLineInput = z.object({
   source_ledger_id: z.string().uuid("Pick the lot to adjust"),
   direction: z.enum(["increase", "decrease"]),
-  reason: z.enum(["moisture", "recount", "damage", "other"]),
+  reason: z.enum(["moisture", "recount", "damage", "process_loss", "other"]),
   quantity: z.coerce.number().positive("Adjustment qty must be more than 0"),
   bags: z.coerce.number().int("Bags are whole numbers").min(0).nullable().optional(),
 });

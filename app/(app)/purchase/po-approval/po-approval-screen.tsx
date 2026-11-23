@@ -32,7 +32,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, CalendarRange, Check, FileText, Layers, RotateCcw, Users } from "lucide-react";
+import { CalendarRange, Check, FileText, Layers, RotateCcw, Users } from "lucide-react";
 import { Sheet } from "@/components/ui/sheet";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { Button } from "@/components/ui/button";
@@ -57,7 +57,7 @@ import type { RaisedPo } from "@/lib/purchase/re-po/types";
 import type { PoApprovalCard } from "@/lib/approvals/po-approval-cards";
 import { poBudgetState } from "@/lib/approvals/po-budget-state";
 import { PoDecisionBar } from "./po-decision-bar";
-import { approvePo, declinePo, rejectPo } from "@/lib/purchase/po-actions";
+import { approvePo, rejectPo } from "@/lib/purchase/po-actions";
 import { loadPoApprovalSheet } from "@/lib/purchase/po-approval-sheet-actions";
 import { PoApprovalOverview } from "./po-approval-overview";
 
@@ -286,33 +286,23 @@ export function PoApprovalScreen({
     po && mayDecide && !sheet?.panel.run ? (
       <div className="space-y-2 rounded-lg border border-border bg-surface-muted/50 p-3">
         <Field
-          label="Remark — needed to send back or reject"
+          label="Remark — needed to send back to revise"
           htmlFor="po-approval-remark"
         >
           <Textarea id="po-approval-remark" rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} />
         </Field>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            className="text-danger"
-            disabled={isPending || !note}
-            title={note ? "The PO closes for good; its requirement goes back to Raise PO" : "Write the remark first"}
-            onClick={() => decide(po.id, () => declinePo(po.id, note), "Purchase order rejected")}
-          >
-            <Ban aria-hidden className="size-4" />
-            Reject
-          </Button>
+          {/* NO REJECT (client 2026-11-21, Revise-only): the MD approves or sends it back to revise. */}
           <Button
             type="button"
             variant="outline"
             className="text-warning"
             disabled={isPending || !note}
             title={note ? "Back to the Purchase Manager with the remark" : "Write the remark first"}
-            onClick={() => decide(po.id, () => rejectPo(po.id, note), "Sent back for rework")}
+            onClick={() => decide(po.id, () => rejectPo(po.id, note), "Sent back to revise")}
           >
             <RotateCcw aria-hidden className="size-4" />
-            Request Rework
+            Revise
           </Button>
           <Button
             type="button"

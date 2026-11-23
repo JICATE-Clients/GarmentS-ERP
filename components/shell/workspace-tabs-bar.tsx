@@ -237,25 +237,15 @@ export function WorkspaceTabsBar() {
   // Resolved from the route on screen, not the store's `activeId`, which can
   // lag one route behind on a hub page (nothing registers a tab there).
   const currentTab = openTabs.find((t) => t.href === pathname);
-  /* THE DESKTOP STRIP SHOWS ONE TAB ONLY (user 2026-10-27: "only the module
-     containing the last submodule or screen the user accessed should be
-     displayed"): the screen on view, or — on a hub page that registers no
-     tab — the most recently seen one. Home appears only while it is the
-     current route. The store still holds every open screen, and the phone
-     switcher still lists them. */
-  /* LEAVING A MODULE MID-WORK (user 2026-10-27): off a screen — on Home or a
-     hub page — the strip keeps the screen the operator left, so one click
-     resumes it. A screen with unsaved edits (`dirty`) wins; otherwise the
-     most recently seen one, which is the saved screen they finished on. */
-  const recency = (t: { seenAt?: number }) => t.seenAt ?? 0;
-  const lastTab =
-    currentTab ??
-    openTabs.reduce<(typeof openTabs)[number] | undefined>((best, t) => {
-      if (!best) return t;
-      if (!!t.dirty !== !!best.dirty) return t.dirty ? t : best;
-      return recency(t) >= recency(best) ? t : best;
-    }, undefined);
-  const shownTabs = lastTab ? [lastTab] : [];
+  /* EVERY OPEN SCREEN IS A TAB AGAIN (user 2026-11-16, screenshots 4217/4218:
+     "the navigation folded one by one — we need to maintain the page as a tab").
+     This REVERSES 2026-10-27's "the desktop strip shows one tab only", under
+     which opening Approval made the Users tab disappear: each screen replaced
+     the last, so the strip read as folding one by one. Now a screen stays a tab
+     until the operator closes it (✕ or middle-click); ◀ ▶ scroll the strip when
+     it overflows, and the open screen is scrolled into view. The store always
+     held every open screen — only the drawing had been cut to one. */
+  const shownTabs = openTabs;
   const label = (t: { href: string; title: string }) => navLabel(user, t.href, t.title);
   const goHome = () => openTab({ href: "/", title: "Home" });
 
@@ -408,8 +398,8 @@ export function WorkspaceTabsBar() {
       </button>
 
       {/* ---- DESKTOP (md and up): Notepad's tab strip ---- */}
-      {showHome && (isHomeActive || shownTabs.length === 0) && (
-        /* Home shows while it is the route (beside the resume tab) or when nothing is open. */
+      {showHome && (
+        /* Home: the fixed first tab, ahead of the open screens. */
         <button
           type="button"
           tabIndex={-1}

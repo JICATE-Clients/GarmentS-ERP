@@ -2,6 +2,7 @@ import "server-only";
 import { requireUser } from "@/lib/auth/server";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { getPersonChildren } from "@/lib/hr/masters-service";
+import { isNoStaffMatch } from "@/lib/hr/no-staff-match";
 
 /**
  * MY PROFILE — THE CALLER'S OWN HR ▸ STAFF RECORD, AND NOTHING ELSE
@@ -72,9 +73,12 @@ async function findMyStaff(cols: string): Promise<Record<string, unknown> | null
   const s = await createClient();
   const { data: me } = await s
     .from("profiles")
-    .select("email, employee_code")
+    .select("email, employee_code, full_name")
     .eq("id", user.id)
     .maybeSingle();
+  // A login known to match someone else's Staff row has no record here — not
+  // that person's photo in the dock, and not their record on My Profile.
+  if (isNoStaffMatch((me as { full_name: string | null } | null)?.full_name)) return null;
   const email = (me as { email: string | null } | null)?.email?.trim().toLowerCase() || null;
   const code = (me as { employee_code: string | null } | null)?.employee_code?.trim() || null;
   if (!email && !code) return null;

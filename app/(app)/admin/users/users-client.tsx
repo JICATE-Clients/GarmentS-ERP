@@ -5,7 +5,8 @@ import { FilterBar } from "@/components/ui/filter-bar";
 import { useFacetFilter } from "@/components/ui/filter-drawer";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { userFacets, userSearchText } from "./users-filters";
-import { CircleAlert, Mail, Pencil, ShieldCheck } from "lucide-react";
+import { CircleAlert, KeyRound, Mail, Pencil, ShieldCheck } from "lucide-react";
+import { ResetPasswordSheet } from "./reset-password-sheet";
 import { SelectionBar } from "@/components/ui/selection-bar";
 import { useRowSelection } from "@/lib/data-io/use-row-selection";
 import { useRouter } from "next/navigation";
@@ -22,6 +23,7 @@ import { setLoginActive } from "@/lib/users/actions";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { Truncated } from "@/components/ui/truncated";
 import type { AccessLocation, AccessUser } from "@/lib/permissions/service";
+import { unpackBlocks, type PackedBlocks } from "@/lib/permissions/block-pack";
 import type { PermissionTree as PermissionTreeT } from "@/lib/permissions/effective";
 import { EXCEPTION_LIMIT, changesInWords, nearEmails, personChanges, type PersonChanges } from "@/lib/permissions/levels";
 import type { Action, Module } from "@/lib/auth/types";
@@ -71,13 +73,18 @@ function DeliveryNote({ result, onClose }: { result: Delivery; onClose: () => vo
   );
 }
 
-type UserTab = "all" | "not_invited" | "invited" | "active" | "attention";
+/* No "Needs attention" tab (user 2026-11-19: "no need"). A person missing a
+   role or unit still shows it on their row — the pencil reads "Fix access". */
+type UserTab = "all" | "not_invited" | "invited" | "active";
+
+/** Where this person's HR record (and so their email) is kept. */
+const hrPlace = (r: UserRow) =>
+  r.kind === "worker" ? "HR & Payroll ▸ People ▸ Workers" : "HR & Payroll ▸ People ▸ Staff";
 const USER_TABS: { value: UserTab; label: string }[] = [
   { value: "all", label: "All" },
   { value: "not_invited", label: "Not invited" },
   { value: "invited", label: "Invited" },
   { value: "active", label: "Active" },
-  { value: "attention", label: "Needs attention" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -99,11 +106,21 @@ export default function UsersClient({
   meId: string;
   /** Each person's units and extra screens, keyed by email (2026-11-13 merge). */
   access: {
+    /** Arrive with `blocks: []` — the real ones are in `blocks` below, packed. */
     users: AccessUser[];
+    /** Everyone's screen blocks, packed for the wire (block-pack.ts). */
+    blocks: PackedBlocks;
     locations: AccessLocation[];
     offered: Partial<Record<Module, Action[]>>;
     /** Each role's tree by role id — the editor's "Can open" summary. */
     roleTrees: Record<string, PermissionTreeT>;
+    /** 0874: profile ids a Super Admin allowed to create channels & sections. */
+    channelCreators: string[];
+    /** The signed-in person is really a Super Admin — only they flip that switch. */
+    viewerIsSuperAdmin: boolean;
+    /** 0854: approval types whose active flow routes by role or named people —
+     *  the ones the Approve tick decides. */
+    approvalWorkflows: string[];
   };
   canEdit: boolean;
   /** `?user=<email>` — an old User Permissions link opens that person's editor. */
@@ -128,6 +145,10 @@ export default function UsersClient({
     initialEmail ? (rows.find((r) => r.email?.trim().toLowerCase() === initialEmail)?.key ?? null) : null,
   );
   const [origin, setOrigin] = useState<DOMRect | null>(null);
+  /* Reset password (2026-11-19): the row whose sheet is open, by key. */
+  const [resetKey, setResetKey] = useState<string | null>(null);
+  const resetting = resetKey ? (rows.find((r) => r.key === resetKey) ?? null) : null;
+  const meIsSuperAdmin = rows.some((r) => r.profile?.id === meId && r.profile.is_super_admin);
 
   function openEditor(r: UserRow) {
     /* `RowIconAction` hands no event over; the clicked icon is the focused
@@ -140,7 +161,11 @@ export default function UsersClient({
   /** A person's email access — as stored, or blank when it was never set up
    *  (the same shape `loadAccessControl` gives an access-only row). Null when
    *  HR holds no email: units and extra screens are keyed on it. */
-  const accessByEmail = useMemo(() => new Map(access.users.map((u) => [u.email, u])), [access.users]);
+  // Unpacked once per data change into the shape every reader below expects.
+  const accessByEmail = useMemo(
+    () => new Map(access.users.map((u) => [u.email, { ...u, blocks: unpackBlocks(access.blocks, u.email) }])),
+    [access.users, access.blocks],
+  );
   function accessOf(r: UserRow): AccessUser | null {
     const email = r.email?.trim().toLowerCase();
     if (!email) return null;
@@ -241,9 +266,15 @@ export default function UsersClient({
   const facets = useFacetFilter(rows, facetGroups);
   const [search, setSearch] = useState("");
   const q = search.trim().toLowerCase();
+  /* STAFF | WORKERS FIRST (user 2026-11-16, screenshot 4216: "set the tabs
+     staff and worker at top … and filter the user clearly"). One kind of
+     person at a time; the status tabs, their counts, search and Filters all
+     answer inside it. Logins with no HR record (admin accounts) sit under Staff. */
+  const [kind, setKind] = useState<UserRow["kind"]>("staff");
+  const ofKind = rows.filter((r) => r.kind === kind);
   /* The list with search + Filters applied and the box's own word left off —
      what the box counts over, so each figure is what clicking it would show. */
-  const base = rows.filter((r) => facets.matches(r) && (!q || userSearchText(r, userRoles).includes(q)));
+  const base = ofKind.filter((r) => facets.matches(r) && (!q || userSearchText(r, userRoles).includes(q)));
   /* STATUS TABS (plan approved 2026-11-14, screen A) replace the Pending ·
      Updated box: where each person is in getting access, and who needs a look.
      A switched-off login shows under All (the Filters drawer's Status finds it). */
@@ -253,7 +284,6 @@ export default function UsersClient({
     not_invited: (r) => !r.profile,
     invited: (r) => !!r.profile && r.profile.is_active && r.profile.must_change_password,
     active: (r) => !!r.profile && r.profile.is_active && !r.profile.must_change_password,
-    attention: needsAttention,
   };
   const filtered = base.filter(tabOf[tab]);
   const selectedRows = rows.filter((r) => sel.selectedKeys.has(r.key));
@@ -281,8 +311,8 @@ export default function UsersClient({
      made quietly where they have none (a role hangs off one). */
   const giveWhy = (r: UserRow): string | null => {
     if (r.profile?.is_super_admin) return "super admin, already has every screen and unit";
-    if (!r.email) return "no email in HR & Payroll \u25b8 People \u25b8 Staff, so no login can be made";
-    if (!r.profile && !r.staffId) return "not in HR & Payroll \u25b8 People \u25b8 Staff";
+    if (!r.email) return `no email in ${hrPlace(r)}, so no login can be made`;
+    if (!r.profile && !r.staffId && !r.workerId) return `not in ${hrPlace(r)}`;
     return null;
   };
   const bulkGive = () => {
@@ -301,9 +331,9 @@ export default function UsersClient({
   /** Why the mail icon cannot run on this row, or null when it can. */
   function mailBlocked(r: UserRow): string | null {
     const p = r.profile;
-    if (!r.email) return "Add an email for this person in HR & Payroll ▸ People ▸ Staff first.";
+    if (!r.email) return `Add an email for this person in ${hrPlace(r)} first.`;
     // A login is made from a staff row; an email-only access row has none.
-    if (!p && !r.staffId) return "Not in HR & Payroll ▸ People ▸ Staff — add them there to invite them.";
+    if (!p && !r.staffId && !r.workerId) return "Not in HR & Payroll ▸ People ▸ Staff — add them there to invite them.";
     if (p?.is_super_admin) return "Super admin — no welcome mail to send.";
     if (p && !p.is_active) return "Login is switched off — switch it on first.";
     return null;
@@ -317,97 +347,46 @@ export default function UsersClient({
 
   const columns: Column<UserRow>[] = [
     {
+      /* COMPACT ROWS (plan approved 2026-11-14, C1 — screenshots 4183/4184):
+         name + code on line 1, the email as the tinted detail line, tight
+         leading, so a row is ~48px and a 1080p screen shows ~15 people. */
       header: "Person",
-      className: "w-64",
+      className: "min-w-[16rem]",
       cell: (r) => (
-        <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-col leading-tight">
           <span className="flex min-w-0 items-center gap-1.5">
             <Truncated text={r.name ?? "—"} className="font-semibold text-foreground" />
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{r.code ?? ""}</span>
             {r.profile?.is_super_admin && (
               /* A plain chip, not a StatusPill: the info tone carries a
                  pencil glyph, which read as "editable" (redesign issue 1). */
-              <span className="inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full bg-info/10 px-2 text-[11px] font-medium text-info">
+              <span className="inline-flex h-4 shrink-0 items-center whitespace-nowrap rounded-full bg-info/10 px-1.5 text-[11px] font-medium text-info">
                 Super admin
               </span>
             )}
           </span>
           {r.email ? (
-            <Truncated text={`${r.code ?? "—"} · ${r.email}`} className="text-xs text-muted-foreground" />
+            <Truncated text={r.email} className="text-xs text-muted-foreground" />
           ) : (
-            <span className="text-xs text-muted-foreground">
-              <span className="font-mono text-[11px]">{r.code ?? "—"}</span>
-              <span className="ml-1 inline-flex items-center gap-1 whitespace-nowrap text-warning">
-                <CircleAlert className="size-3.5" aria-hidden />
-                Email missing
-              </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-warning">
+              <CircleAlert className="size-3.5" aria-hidden />
+              Email missing
             </span>
           )}
         </div>
       ),
     },
-    {
-      header: "Job role",
-      cell: (r) => {
-        if (r.profile?.is_super_admin) return <span className="text-xs text-muted-foreground">All access</span>;
-        // A role hangs off a login — none yet, so the mail icon is the next step.
-        // A role hangs off a login; the invite (✉) gives one as it makes the login.
-        if (!r.profile) return <span className="text-xs text-muted-foreground">Given with the invite</span>;
-        const assigned = rolesByUser[r.profile.id] ?? [];
-        /* THE CELL IS THE WAY IN (user 2026-11-13, screenshot 4137: "there is no
-           option for giving roles access for the user"). After the merge the
-           only route to roles was the row's pencil, and nothing on the row said
-           "roles" — the old shield icon was labelled Roles. Now the Roles cell
-           itself opens the person's editor, whose first section is Roles:
-           "+ Give role" when they hold none, the names (one line — a chip per
-           line made a row as tall as its role count) when they do. */
-        return (
-          <button
-            type="button"
-            onClick={() => openEditor(r)}
-            className="block max-w-[16rem] text-left text-sm text-primary underline-offset-2 hover:underline"
-            aria-label={`Roles for ${r.name ?? r.email ?? "user"}`}
-          >
-            {assigned.length === 0 ? (
-              <span className="font-medium">+ Give role</span>
-            ) : (
-              <Truncated text={assigned.map((ur) => ur.role_name).join(", ")} />
-            )}
-          </button>
-        );
-      },
-    },
-    {
-      /* UNITS BESIDE ROLES (2026-11-13) — the one setting nothing works
-         without, moved here from the retired User Permissions list. */
-      header: "Units *",
-      /* NAMES, NOT A DROPDOWN (user 2026-11-13, screenshot 4148: "1 units
-         select…" said neither which unit nor all of it). Read like the Roles
-         column beside it, and like it, the cell opens the person's editor,
-         whose Units row is where they are changed. */
-      cell: (r) => {
-        const a = accessOf(r);
-        if (!a) return <span className="text-xs text-muted-foreground">—</span>;
-        if (r.profile?.is_super_admin) return <span className="text-xs text-muted-foreground">Every unit</span>;
-        const acc = a.access;
-        const names = acc?.all_locations
-          ? "All units"
-          : (acc?.location_ids ?? []).map((id) => access.locations.find((l) => l.id === id)?.name ?? "(inactive unit)").join(", ");
-        return (
-          <button
-            type="button"
-            onClick={() => openEditor(r)}
-            className={`block max-w-[14rem] text-left text-sm underline-offset-2 hover:underline ${names ? "text-primary" : "font-medium text-danger"}`}
-            aria-label={`Units for ${r.name ?? r.email ?? "user"}`}
-          >
-            {names ? <Truncated text={names} /> : "No unit — set one"}
-          </button>
-        );
-      },
-    },
+    /* NO JOB ROLE / UNITS COLUMNS, ON ANY TAB (user 2026-11-14, screenshot
+       4177: "already we done it while inviting, so remove it from all state").
+       Both are given in the invite (✉, or the bulk "Give role & unit") and
+       changed in the person's editor (the pencil). A missing one still shows:
+       "No job role" / "No unit" in Changes for this person, and "Fix access".
+       This widens the 11-14 Not-invited-only drop to every tab. */
     {
       /* IN WORDS (plan screen A): what differs from the role, and anything that
          needs a look — no unit, no role, a typo-twin email. */
       header: "Changes for this person",
+      className: "w-60",
       cell: (r) => {
         const f = facts.get(r.key);
         if (!f) return <span className="text-xs text-muted-foreground">—</span>;
@@ -423,38 +402,33 @@ export default function UsersClient({
           <button
             type="button"
             onClick={() => openEditor(r)}
-            className="block max-w-[16rem] text-left text-sm underline-offset-2 hover:underline"
+            className="block max-w-[15rem] text-left text-sm leading-tight underline-offset-2 hover:underline"
             aria-label={`Changes for ${r.name ?? r.email ?? "user"}`}
+            title={many ? "More than 5 modules differ from the role — make it a role of its own" : undefined}
           >
             {words.length > 0 && <Truncated text={words.join(" · ")} className={many ? "text-danger" : "text-foreground"} />}
-            {many && <span className="block text-xs text-muted-foreground">Make it a role of its own</span>}
-            {flags.map((x) => (
-              <span key={x} className="block text-xs text-warning">{x}</span>
-            ))}
+            {flags.length > 0 && <Truncated text={flags.join(" · ")} className="text-xs text-warning" />}
           </button>
         );
       },
     },
     {
+      /* LOGIN AND STATUS ARE ONE CELL (plan C2, 2026-11-14). The pill says how
+         far the invite got — Not invited, Invited — and once they have signed
+         in the cell IS the on/off switch (the listing's StatusToggle, AGENTS.md
+         "Active leads the form" ▸ Not the listing). Before, an "Active" pill
+         sat beside an "Active" switch. A switched-off login shows the switch
+         off, whatever stage it reached. AN INVITED LOGIN HAS THE SWITCH TOO,
+         beside its "Invited" word (user 2026-11-16): the editor's "Switch login
+         off" link duplicated this cell and was removed, and it had been the only
+         way to stop an invite nobody had used yet. */
       header: "Login",
-      className: "w-40",
-      cell: (r) =>
-        !r.profile ? (
-          <StatusPill tone="neutral" className="whitespace-nowrap">Not invited</StatusPill>
-        ) : !r.profile.is_active ? (
-          <StatusPill tone="neutral" className="whitespace-nowrap">Switched off</StatusPill>
-        ) : r.profile.must_change_password ? (
-          <StatusPill tone="warning" className="whitespace-nowrap">Invited</StatusPill>
-        ) : (
-          <StatusPill tone="success" className="whitespace-nowrap">Active</StatusPill>
-        ),
-    },
-    {
-      header: "Status",
-      className: "w-32",
+      // Room for the switch AND the "Invited" word beside it.
+      className: "w-[10rem]",
       cell: (r) => {
         const p = r.profile;
-        if (!p) return <span className="text-xs text-muted-foreground">—</span>;
+        if (!p) return <StatusPill tone="neutral" className="whitespace-nowrap">Not invited</StatusPill>;
+        const invited = p.is_active && p.must_change_password;
         const why = statusBlocked(p);
         const toggle = (
           <StatusToggle
@@ -464,12 +438,20 @@ export default function UsersClient({
             onChange={(active) => setStatus(p, active)}
           />
         );
-        return why ? (
+        const held = why ? (
           <Tooltip label={why} touch>
             {toggle}
           </Tooltip>
         ) : (
           toggle
+        );
+        return invited ? (
+          <span className="inline-flex items-center gap-2">
+            {held}
+            <StatusPill tone="warning" className="whitespace-nowrap">Invited</StatusPill>
+          </span>
+        ) : (
+          held
         );
       },
     },
@@ -478,7 +460,7 @@ export default function UsersClient({
          action column by it and splices Created Date / User in before it. */
       header: "",
       align: "right",
-      className: "w-24",
+      className: "w-20",
       cell: (r) => {
         const p = r.profile;
         /* THE WELCOME MAIL IS A ONE-TIME STEP (user 2026-11-13, screenshot
@@ -499,12 +481,32 @@ export default function UsersClient({
               disabledReason={busy ? "Working…" : mailBlocked(r)}
               onClick={() => openInvite([r])}
             />}
+            {/* RESET PASSWORD (client 2026-11-19): only once they have signed in
+                with their own password — before that the envelope above is the
+                way (it sends a new temporary one). Never on your own row. */}
+            {p && !mailDue && p.id !== meId && canEdit && <RowIconAction
+              label="Reset password"
+              name={r.name}
+              icon={KeyRound}
+              disabledReason={
+                !p.is_active
+                  ? "This login is switched off — switch it on first."
+                  : p.is_super_admin && !meIsSuperAdmin
+                    ? "Only a super admin can reset a super admin's password."
+                    : null
+              }
+              onClick={() => {
+                const el = document.activeElement;
+                setOrigin(el instanceof HTMLElement ? el.getBoundingClientRect() : null);
+                setResetKey(r.key);
+              }}
+            />}
             <RowIconAction
               label={needsAttention(r) ? "Fix access" : "Edit access"}
               name={r.name}
               icon={Pencil}
               disabledReason={
-                !p && !r.email ? "Add an email for this person in HR & Payroll ▸ People ▸ Staff first." : null
+                !p && !r.email ? `Add an email for this person in ${hrPlace(r)} first.` : null
               }
               onClick={() => openEditor(r)}
             />
@@ -514,10 +516,42 @@ export default function UsersClient({
     },
   ];
 
+  /* NOT INVITED SHOWS ONLY WHAT IT NEEDS (plan C3, 2026-11-14). For people
+     with no login, Changes / Login / Created / Status were the same blank or
+     the same word on every row. What matters is whether they CAN be invited. */
+  const notInvitedColumns: Column<UserRow>[] = [
+    columns[0],
+    {
+      header: "What's missing to invite",
+      className: "w-[22rem]",
+      cell: (r) => {
+        const why = mailBlocked(r);
+        const twins = facts.get(r.key)?.twins ?? [];
+        if (why) return <Truncated text={why} className="text-sm text-warning" />;
+        if (twins.length) return <Truncated text={`Email like ${twins[0]} — check it is not the same person`} className="text-sm text-warning" />;
+        return <span className="text-sm text-muted-foreground">Ready to invite</span>;
+      },
+    },
+    columns[columns.length - 1],
+  ];
 
   return (
     <div className="space-y-4">
       {delivery && <DeliveryNote result={delivery} onClose={() => setDelivery(null)} />}
+
+      <ToggleGroup<UserRow["kind"]>
+        label="People"
+        role="tablist"
+        value={kind}
+        onChange={(k) => {
+          setKind(k);
+          sel.clear();
+        }}
+        options={[
+          { value: "staff", label: "Staff", count: rows.filter((r) => r.kind === "staff").length },
+          { value: "worker", label: "Workers", count: rows.filter((r) => r.kind === "worker").length },
+        ]}
+      />
 
       <FilterBar
         search={search}
@@ -535,7 +569,7 @@ export default function UsersClient({
             options={USER_TABS.map((t) => ({ value: t.value, label: t.label, count: base.filter(tabOf[t.value]).length }))}
           />
         }
-        right={`${filtered.length} of ${rows.length}`}
+        right={`${filtered.length} of ${ofKind.length}`}
       />
 
       {/* NO SUMMARY STRIP (user 2026-11-13: "remove it i think no need this").
@@ -557,22 +591,24 @@ export default function UsersClient({
         /* Decided on ALL rows, not the filtered page: a Pending tab of people with
            no login has no created_at, and the pair would vanish there only —
            the column jump the redesign removes. */
-        /* PENDING DROPS ROLES + UNITS (user 2026-11-14, screenshot 4159): a
-           pending person gets both in the one ✉ invite sheet, so the two
-           columns only repeated "Given with the invite" / "No unit — set one".
-           This reverses the 2026-09-30 "one fixed set of columns" for Pending
-           only; Updated and All keep them. */
-        columns={withCreatedColumns(
-          tab === "not_invited" ? columns.filter((c) => c.header !== "Job role" && c.header !== "Units *") : columns,
-          rows,
-        )}
+        /* Job role / Units are gone from every tab (screenshot 4177, see the
+           note in `columns`); Not invited has its own short set (C3). */
+        columns={tab === "not_invited" ? notInvitedColumns : withCreatedColumns(columns, rows)}
+        /* C1: the spacing half of dense — same type size, tighter gutters. */
+        dense="spacing"
         rows={filtered}
         getKey={(r) => r.key}
         selectable
         selectedKeys={sel.selectedKeys}
         onToggle={sel.toggle}
         onToggleAll={() => sel.toggleAll(filtered.map((r) => r.key))}
-        empty={rows.length ? "No one matches these filters." : "No active staff in HR & Payroll ▸ People ▸ Staff."}
+        empty={
+          ofKind.length
+            ? "No one matches these filters."
+            : kind === "worker"
+              ? "No active workers in HR & Payroll ▸ People ▸ Workers."
+              : "No active staff in HR & Payroll ▸ People ▸ Staff."
+        }
       />
 
       {invite && (
@@ -598,6 +634,20 @@ export default function UsersClient({
         />
       )}
 
+      {resetting?.profile && (
+        <ResetPasswordSheet
+          key={resetting.key}
+          userId={resetting.profile.id}
+          name={resetting.name ?? resetting.email ?? "User"}
+          email={resetting.profile.email ?? resetting.email}
+          origin={origin}
+          onClose={() => {
+            setResetKey(null);
+            router.refresh();
+          }}
+        />
+      )}
+
       {editing && (
         <PersonAccessSheet
           key={editing.key}
@@ -613,8 +663,11 @@ export default function UsersClient({
           roleTrees={access.roleTrees}
           locations={access.locations}
           offered={access.offered}
+          approvalWorkflows={access.approvalWorkflows}
           canEdit={canEdit}
           meId={meId}
+          canCreateChannels={!!editing.profile && access.channelCreators.includes(editing.profile.id)}
+          viewerIsSuperAdmin={access.viewerIsSuperAdmin}
           onInvite={
             mailBlocked(editing) || (editing.profile && !editing.profile.must_change_password)
               ? null

@@ -20,16 +20,17 @@ import { BudgetBreakdownChart } from "@/components/orders/budget-breakdown-chart
 import { OrderFullDataSheet } from "@/components/approvals/order-full-data-sheet";
 import { fmtDate, fmtDateTime, fmtFixed, fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import {
-  BUDGET_SOURCE_LABELS,
-  isRefusal,
-  suppressedRefusal,
-  type BudgetSource,
-  type BudgetTotals,
-  type Refusal,
-} from "@/lib/orders/budget/totals";
-import { MARGIN_TARGET_PCT, bucketLabelOfSource, perPiece, varianceRows } from "@/lib/orders/budget/breakdown";
+import { isRefusal, type BudgetTotals } from "@/lib/orders/budget/totals";
+import { varianceRows } from "@/lib/orders/budget/breakdown";
 import { VarianceTable } from "@/components/approvals/order-approval-card";
+import {
+  BudgetTiles,
+  CostLinesCard,
+  PerPieceSummaryCard,
+  QuoteVerdict,
+  sampleQuoteFact,
+} from "@/components/approvals/budget-approval-parts";
+import { quoteViewOf } from "@/lib/approvals/quote-view";
 import { budgetStatusText, budgetStatusTone, type BudgetStatus } from "@/lib/orders/budget/types";
 import type { OrderApprovalCard } from "@/lib/approvals/order-approval-cards";
 import type { EventAction, TimelineRow } from "@/lib/approvals/types";
@@ -68,11 +69,6 @@ type BudgetFacts = {
   decided_at: string | null;
 };
 
-/* Two decimals everywhere a figure sits in a column — "5,00,304.00" beside
-   "2,13,518.22", never "5,00,304" (screenshot 3166). */
-const figText = (v: number | Refusal | null | undefined, suffix = "") =>
-  v == null ? "—" : isRefusal(v) ? v.refused : `${fmtFixed(v)}${suffix}`;
-
 /** "AARSAN AMERICAS LLC" → "AA" — the profile tile's letters, for a customer. */
 const initialsOf = (s: string | null | undefined) =>
   (s ?? "")
@@ -108,18 +104,12 @@ export function ApprovalOverview({
   const revision = !!card?.revision;
   const qty = card?.orderQty ?? null;
   const unit = card?.orderUnit && !isRefusal(card.orderUnit) ? ` ${card.orderUnit}` : "";
-  const profit = suppressedRefusal(totals.profit, totals);
-  const pct = suppressedRefusal(totals.profitPct, totals);
   const bd = card?.breakdown;
   const reNo = card?.reNos.join(", ") || `Budget ${budget.code ?? ""}`;
-
-  const sales = totals.sales;
-  const salesKnown = typeof sales === "number" && sales > 0;
-  const lines = (Object.keys(BUDGET_SOURCE_LABELS) as BudgetSource[])
-    .filter((k) => k !== "income" && totals.costBySource[k] !== 0)
-    .map((k) => ({ key: k, amount: totals.costBySource[k] }));
-  const share = (v: number | Refusal) =>
-    isRefusal(v) ? "—" : salesKnown ? `${fmtFixed((v / (sales as number)) * 100)}%` : "—";
+  /* THE SAMPLE QUOTE, INSIDE THE PARTS (Quote in Budget Approval, 2026-11-16) —
+     null without an ok comparison, and every part is then exactly today's. */
+  const view = quoteViewOf(card?.sample, bd?.ok ? bd.current : null, qty);
+  const quoteFact = sampleQuoteFact(card?.sample);
 
   return (
     <div className="grid items-start gap-3 xl:grid-cols-12">
@@ -153,6 +143,7 @@ export function ApprovalOverview({
                   ["Style", card?.styles ?? null],
                   ["Order qty", qty == null ? null : isRefusal(qty) ? qty.refused : `${fmtNumber(qty)}${unit}`],
                   ["Earliest ship", card?.earliestShipment ? fmtDate(card.earliestShipment) : null],
+                  ...(quoteFact ? ([["Sample quote", quoteFact]] as [string, string][]) : []),
                   [
                     "Currency",
                     budget.currency_code ? `${budget.currency_code} @ ${fmtFixed(budget.exchange_rate ?? 1)}` : null,
@@ -210,15 +201,16 @@ export function ApprovalOverview({
           className={cn("space-y-3", soId && "cursor-pointer")}
           onClick={soId ? () => setFullOpen(true) : undefined}
         >
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Tile label="Sales value" value={figText(totals.sales)} sub={perPcText(perPiece(totals.sales, qty))} tone="text-primary" />
-          <Tile label="Total cost" value={figText(totals.cost)} sub={perPcText(perPiece(totals.cost, qty))} />
-          <Tile label="Profit" value={figText(profit)} sub={perPcText(perPiece(profit, qty))} tone={signTone(profit)} />
-          <MarginTile pct={pct} />
-        </div>
+        <QuoteVerdict view={view} />
+        <BudgetTiles totals={totals} qty={qty} view={view} />
 
         {bd?.ok ? (
-          <BudgetBreakdownChart current={bd.current} compare={false} wide />
+          <BudgetBreakdownChart
+            current={bd.current}
+            compare={false}
+            wide
+            quote={view ? { baseline: view.baseline, qty } : null}
+          />
         ) : (
           <Card>
             <CardBody>
@@ -227,55 +219,7 @@ export function ApprovalOverview({
           </Card>
         )}
 
-        <Card>
-          <CardBody className="space-y-3">
-            <h2 className="text-sm font-semibold text-foreground">Cost Lines</h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-[11px] uppercase tracking-wide text-muted-foreground">
-                    <th scope="col" className="py-1.5 pr-3 text-left font-semibold">Head</th>
-                    <th scope="col" className="px-3 py-1.5 text-left font-semibold">Group</th>
-                    <th scope="col" className="px-3 py-1.5 text-right font-semibold">Amount</th>
-                    <th scope="col" className="px-3 py-1.5 text-right font-semibold">% sales</th>
-                    <th scope="col" className="py-1.5 pl-3 text-right font-semibold">Per pc</th>
-                  </tr>
-                </thead>
-                <tbody className="tabular-nums">
-                  {lines.map((l) => (
-                    <tr key={l.key} className="border-b border-border/60">
-                      <th scope="row" className="py-1.5 pr-3 text-left font-normal">{BUDGET_SOURCE_LABELS[l.key]}</th>
-                      <td className="px-3 py-1.5 text-muted-foreground">{bucketLabelOfSource(l.key) ?? "—"}</td>
-                      <td className={cn("px-3 py-1.5 text-right", isRefusal(l.amount) && "text-danger")}>{figText(l.amount)}</td>
-                      <td className="px-3 py-1.5 text-right">{share(l.amount)}</td>
-                      <td className="py-1.5 pl-3 text-right">{figText(perPiece(l.amount, qty))}</td>
-                    </tr>
-                  ))}
-                  <tr className="bg-surface-muted font-semibold">
-                    <th scope="row" className="py-1.5 pr-3 text-left">Total cost</th>
-                    <td className="px-3 py-1.5" />
-                    <td className="px-3 py-1.5 text-right">{figText(totals.cost)}</td>
-                    <td className="px-3 py-1.5 text-right">{share(totals.cost)}</td>
-                    <td className="py-1.5 pl-3 text-right">{figText(perPiece(totals.cost, qty))}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            {totals.unpriced.length > 0 && (
-              <p className="text-xs text-danger">
-                {totals.unpriced.length} cost {totals.unpriced.length === 1 ? "line is" : "lines are"} unpriced and
-                excluded from these figures.
-              </p>
-            )}
-            {totals.pending.length > 0 && (
-              <p className="text-xs text-danger">
-                {totals.pending.length} {totals.pending.length === 1 ? "line is" : "lines are"} waiting on a sales
-                value.
-              </p>
-            )}
-          </CardBody>
-        </Card>
-
+        <CostLinesCard totals={totals} qty={qty} view={view} causes={card?.sampleCauses ?? null} />
         </div>
 
         {children}
@@ -300,26 +244,7 @@ export function ApprovalOverview({
           </Card>
         )}
 
-        <Card>
-          <CardBody className="space-y-2">
-            <h2 className="text-sm font-semibold text-foreground">Per Piece Summary</h2>
-            <table className="w-full text-sm">
-              <tbody className="tabular-nums">
-                <SummaryGroup title="Sold at" />
-                <SummaryRow label="Sales" value={perPiece(totals.sales, qty)} />
-                <SummaryGroup title="Costs" />
-                {bd?.ok
-                  ? bd.current.buckets.map((b) => (
-                      <SummaryRow key={b.key} label={b.label} value={perPiece(b.amount, qty)} />
-                    ))
-                  : null}
-                <SummaryRow label="Total cost" value={perPiece(totals.cost, qty)} strong rule />
-                <SummaryRow label="Profit" value={perPiece(profit, qty)} strong tone={signTone(profit)} />
-              </tbody>
-            </table>
-            <p className="text-[11px] text-muted-foreground">Per piece sold — the order quantity.</p>
-          </CardBody>
-        </Card>
+        <PerPieceSummaryCard totals={totals} current={bd?.ok ? bd.current : null} qty={qty} view={view} />
 
         {/* V0 vs PROPOSED, BY BUCKET (budgetupdate.md §7C: "a right-aligned
             financial matrix comparing the baseline approved budget (V0)
@@ -344,96 +269,6 @@ export function ApprovalOverview({
         )}
       </div>
     </div>
-  );
-}
-
-const perPcText = (v: number | Refusal) => (isRefusal(v) ? v.refused : `${fmtFixed(v)} / pc`);
-
-const signTone = (v: number | Refusal) =>
-  isRefusal(v) ? "text-warning" : v < 0 ? "text-danger" : "text-success";
-
-
-/* THE FOUR KPI TILES, COMPACT (user 2026-09-30) — a plain bordered block,
-   left-aligned, one short line each, instead of the profile's centred Card
-   tiles: the row now costs ~64px rather than ~120px of the screen. */
-const TILE = "min-w-0 rounded-xl border border-border bg-surface px-3 py-2";
-
-function Tile({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: string }) {
-  return (
-    <div className={TILE}>
-      <div className="text-[11px] font-semibold text-muted-foreground">{label}</div>
-      <div className={cn("truncate text-base font-bold leading-6 tabular-nums", tone)}>{value}</div>
-      <div className="text-[11px] text-muted-foreground">{sub}</div>
-    </div>
-  );
-}
-
-/**
- * NET MARGIN AS A RING — a METER, as the profile's completeness rings are: the
- * fill is the margin on a 0–30% scale (the 15% line at half way), green at or
- * above the line and amber below, and the words say which.
- */
-function MarginTile({ pct }: { pct: number | Refusal }) {
-  const R = 26;
-  const C = 2 * Math.PI * R;
-  const ok = !isRefusal(pct) && pct >= MARGIN_TARGET_PCT;
-  const frac = isRefusal(pct) ? 0 : Math.max(0, Math.min(1, pct / (MARGIN_TARGET_PCT * 2)));
-  return (
-    <div className={cn(TILE, "flex items-center gap-2.5")}>
-      <svg viewBox="0 0 64 64" className="size-10 shrink-0 -rotate-90" aria-hidden>
-        <circle cx="32" cy="32" r={R} fill="none" strokeWidth="9" className="stroke-surface-muted" />
-        <circle
-          cx="32"
-          cy="32"
-          r={R}
-          fill="none"
-          strokeWidth="9"
-          strokeLinecap="round"
-          strokeDasharray={`${frac * C} ${C}`}
-          className={ok ? "stroke-success" : "stroke-warning"}
-        />
-      </svg>
-      <div className="min-w-0">
-        <div className="text-[11px] font-semibold text-muted-foreground">Net margin</div>
-        <div className={cn("text-base font-bold leading-6 tabular-nums", isRefusal(pct) ? "text-warning" : ok ? "text-success" : "text-warning")}>
-          {isRefusal(pct) ? "—" : `${fmtFixed(pct, 1)}%`}
-        </div>
-        <div className={cn("truncate text-[11px]", isRefusal(pct) ? "text-warning" : ok ? "text-success" : "text-warning")}>
-          {isRefusal(pct) ? pct.refused : ok ? `above ${MARGIN_TARGET_PCT}% line` : `below ${MARGIN_TARGET_PCT}% line`}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SummaryGroup({ title }: { title: string }) {
-  return (
-    <tr>
-      <td colSpan={2} className="pt-2.5 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
-        {title}
-      </td>
-    </tr>
-  );
-}
-
-function SummaryRow({
-  label,
-  value,
-  strong = false,
-  rule = false,
-  tone,
-}: {
-  label: string;
-  value: number | Refusal;
-  strong?: boolean;
-  rule?: boolean;
-  tone?: string;
-}) {
-  return (
-    <tr className={cn(strong && "font-semibold", tone)}>
-      <td className={cn("py-0.5", rule && "border-t border-border pt-1.5")}>{label}</td>
-      <td className={cn("py-0.5 text-right", rule && "border-t border-border pt-1.5")}>{figText(value)}</td>
-    </tr>
   );
 }
 

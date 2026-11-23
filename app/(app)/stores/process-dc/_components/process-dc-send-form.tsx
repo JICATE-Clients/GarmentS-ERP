@@ -28,6 +28,7 @@ import type { BinOption, StockOption, StoreOption } from "@/lib/stores/productio
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
 import { fmtNumber } from "@/lib/format";
+import { diaLabel } from "@/lib/stores/dia";
 import { cn } from "@/lib/utils";
 
 /**
@@ -60,6 +61,9 @@ type Line = {
   storeId: string;
   binId: string;
   lotNo: string;
+  /** 0890: the knitted fabric's dia the picked lot is (one lot may hold two) — "" = not dia-tracked. */
+  finDia: string;
+  knitDia: string;
   /** Knitting yarn (0825): sealed bags counted, and the kg in one — null on other process orders. */
   bags: string;
   /** Kg in one bag — the order's, editable here when the order did not state one. */
@@ -148,6 +152,8 @@ export function ProcessDcSendForm({
           storeId: was?.from_store_id ?? defaultStore,
           binId: was?.bin_id ?? "",
           lotNo: was?.lot_no ?? "",
+          finDia: was?.finishing_dia ?? "",
+          knitDia: was?.knitting_dia ?? "",
           bags: was?.bags != null ? String(was.bags) : "",
           bagWt: l.bag_weight_kg != null ? String(l.bag_weight_kg) : "",
           knit: l.knit,
@@ -226,14 +232,22 @@ export function ProcessDcSendForm({
   const lotsOf = (l: Line) => lots.filter((x) => x.store_id === l.storeId && x.item_id === l.itemId);
   const lotHeld = (l: Line) =>
     l.lotNo.trim()
-      ? lots.find((x) => x.store_id === l.storeId && x.item_id === l.itemId && x.lot_no === l.lotNo.trim().toUpperCase() && (x.bin_id ?? "") === l.binId)
+      ? lots.find(
+          (x) =>
+            x.store_id === l.storeId &&
+            x.item_id === l.itemId &&
+            x.lot_no === l.lotNo.trim().toUpperCase() &&
+            (x.bin_id ?? "") === l.binId &&
+            (x.finishing_dia ?? "") === l.finDia &&
+            (x.knitting_dia ?? "") === l.knitDia,
+        )
       : undefined;
   const problemOf = (l: Line): string | null => {
     const q = num(l.qty);
     if (q <= 0) return null;
     if (q > l.balance + 1e-9) return `Only ${fmtNumber(l.balance)} left on the order`;
     const lot = lotHeld(l);
-    if (lot && q > lot.qty + 1e-9) return `Lot ${lot.lot_no} holds only ${fmtNumber(lot.qty)}`;
+    if (lot && q > lot.qty + 1e-9) return `Lot ${[lot.lot_no, diaLabel(lot)].filter(Boolean).join(" · ")} holds only ${fmtNumber(lot.qty)}`;
     if (q > have(l) + 1e-9) return `Only ${fmtNumber(have(l))} in this store`;
     return null;
   };
@@ -261,6 +275,8 @@ export function ProcessDcSendForm({
             from_store_id: l.storeId,
             bin_id: l.binId || null,
             lot_no: l.lotNo.trim() || null,
+            finishing_dia: l.finDia || null,
+            knitting_dia: l.knitDia || null,
             bags: l.bags.trim() ? Math.trunc(num(l.bags)) : null,
             bag_weight_kg: num(l.bagWt) > 0 ? num(l.bagWt) : null,
           })),
@@ -406,7 +422,7 @@ export function ProcessDcSendForm({
           parent="DC"
           stores={sendStores}
           storeId={l.storeId}
-          onStore={(v) => update(l.key, { storeId: v, binId: "", lotNo: "" })}
+          onStore={(v) => update(l.key, { storeId: v, binId: "", lotNo: "", finDia: "", knitDia: "" })}
           storeLabel="From store"
           bins={binsFor(l)}
           binId={l.binId}
@@ -423,21 +439,23 @@ export function ProcessDcSendForm({
         const here = lotsOf(l);
         // No lot on hand for this item here: the lot stays typed, as before.
         if (here.length === 0) {
-          return <Input aria-label={`Lot No, ${l.item}`} className="h-8" value={l.lotNo} onChange={(e) => update(l.key, { lotNo: e.target.value })} />;
+          return <Input aria-label={`Lot No, ${l.item}`} className="h-8" value={l.lotNo} onChange={(e) => update(l.key, { lotNo: e.target.value, finDia: "", knitDia: "" })} />;
         }
         // Lots on hand, oldest first (FIFO): picking one sets its bin too — only bins that hold it.
+        // 0890: one option per lot · DIA — a knitted fabric's two dias are two stocks, and the line
+        // sends the dia it picked, so dispatch draws (and checks) that dia only.
         return (
           <Combobox
             compact
             options={here.map((x) => ({
-              value: `${x.bin_id ?? ""}|${x.lot_no}`,
-              label: x.lot_no,
+              value: `${x.bin_id ?? ""}|${x.finishing_dia ?? ""}|${x.knitting_dia ?? ""}|${x.lot_no}`,
+              label: [x.lot_no, diaLabel(x)].filter(Boolean).join(" · "),
               sublabel: [x.bin_code ?? "No bin", `${fmtNumber(x.qty)} on hand`].join(" · "),
             }))}
-            value={l.lotNo ? `${l.binId}|${l.lotNo.trim().toUpperCase()}` : ""}
+            value={l.lotNo ? `${l.binId}|${l.finDia}|${l.knitDia}|${l.lotNo.trim().toUpperCase()}` : ""}
             onChange={(v) => {
-              const [bin, ...lot] = v.split("|");
-              update(l.key, { binId: bin, lotNo: lot.join("|") });
+              const [bin = "", fin = "", knit = "", ...lot] = v.split("|");
+              update(l.key, { binId: bin, finDia: fin, knitDia: knit, lotNo: lot.join("|") });
             }}
             placeholder="Pick a lot"
             clearable

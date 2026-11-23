@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { requirePermission, can } from "@/lib/auth/server";
+import { mastersEntityLinks } from "@/lib/masters/masters-nav";
 import {
   listBuyers,
   listItems,
@@ -107,6 +108,8 @@ export default async function MastersPage({
     count: submoduleChildCount(s),
     dashed: s.status === "provisional",
     hub: true,
+    // Shown only when one of its screens is the user's to open (HubPage).
+    screens: mastersEntityLinks(s.slug).map((e) => e.href),
   }));
 
   return (

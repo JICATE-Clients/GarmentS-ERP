@@ -40,7 +40,7 @@ export type CustomChild = {
   label: string;
   singular: string;
   description: string;
-  custom: "item_class" | "attributes" | "levies" | "material_attributes" | "categories" | "stock_units" | "counts" | "yarn_purities" | "compositions" | "materials" | "processes" | "cmt_processes" | "components" | "gauges" | "knitting_dias" | "out_document_terms" | "stores" | "bins" | "garment_rejection_rules" | "defect_groups" | "defect_details" | "size_groups";
+  custom: "item_class" | "attributes" | "levies" | "material_attributes" | "categories" | "stock_units" | "counts" | "yarn_purities" | "compositions" | "materials" | "processes" | "cmt_processes" | "dye_shades" | "components" | "gauges" | "knitting_dias" | "out_document_terms" | "stores" | "bins" | "garment_rejection_rules" | "defect_groups" | "defect_details" | "size_groups";
 };
 export type MaterialChild = LookupChild | LinkChild | CustomChild;
 
@@ -64,6 +64,10 @@ export const MATERIALS_CHILDREN: MaterialChild[] = [
   // 0735: the garment floor's CMT operations, by production stage — a master of
   // their own, not a kind of Process (user 2026-10-17).
   { slug: "cmt-processes", label: "CMT Processes", singular: "CMT Process", description: "Cutting · Sewing · Checking · Ironing · Packing operations", custom: "cmt_processes" },
+  // SHADES HIDDEN 2026-11-20 (user: "Shade No … just entry, not master"; chose "hide it from the menu").
+  // 0874's dye_shades master is no longer read — Processing Delivery types its Shade No (0924) and picks the
+  // Shade Group beside it. The table, its rows and the screen code stay; restore this line to bring it back:
+  // { slug: "shades", label: "Shades", singular: "Shade", description: "Lab-dip Shade Nos and the shade group each is priced in", custom: "dye_shades" },
   { slug: "components", label: "Components", singular: "Component", description: "Buttons, zippers, labels, thread…", custom: "components" },
   // RESTORED 2026-08-10. Withdrawn in 129c59f as a child "the business does not
   // use"; the Style master now fills a style's sizes from a group, so it does.

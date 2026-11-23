@@ -48,7 +48,7 @@ import {
   useTransition,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Layers,
   ListChecks,
@@ -58,6 +58,7 @@ import {
   Spool,
   CalendarClock,
   Copy,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RowHoverRemove } from "@/components/ui/row-hover-remove";
@@ -106,6 +107,8 @@ import { cn } from "@/lib/utils";
 import { today as calendarToday } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
+import { useEditorPresence } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { sectionValidity } from "@/lib/screens/validity";
@@ -187,9 +190,13 @@ import {
      Save refuses" and "what the action refuses" are one rule with one
      wording. See its header for why the picker narrowing is not a guard. */
   stageRouteProblems,
+  stageRank,
   type FabricProcessRow,
   type FabricProcessScope,
 } from "@/lib/orders/fabric-bom/processes";
+/* FILL FROM APPROVED SAMPLE (user 2026-11-16) — the rule and its read. */
+import { sampleFabricBomFill } from "@/lib/orders/sample-link/fabric-bom-fill";
+import { loadOrderSampleFabrics } from "@/lib/orders/sample-link/fabric-actions";
 /* PRINT CHECKPOINTS A + B and the per-branch print gate (client 2026-09-19) —
    the same functions the server's guard reads. */
 import { printRouteProblems, printedGroup } from "@/lib/orders/fabric-bom/print-route";
@@ -282,6 +289,7 @@ import type { FabricOption } from "@/lib/orders/fabric-bom/fabric-options";
 import { FabricQuickCreateSheet } from "@/components/masters/fabric-quick-create-sheet";
 import {
   declaredPanelsFor,
+  seedFabricItemOk,
   fabricFormLabel,
   layoutTypeLabel,
   fabricGroupKey,
@@ -1243,7 +1251,7 @@ export function FabricBomScreen({
   overrideState?: OverrideEditState | null;
 }) {
   const router = useRouter();
-  const { success, error: toastError } = useToast();
+  const { success, warning, error: toastError } = useToast();
   const [isPending, start] = useTransition();
   /* PERMISSION OVERRIDE (0653) — the "Commit Changes (Override)" dialog. */
   const overrideCommit = useOverrideCommit();
@@ -1419,10 +1427,31 @@ export function FabricBomScreen({
   /* OPEN ONE RECORD FROM A LINK — `?open=<garment order id>` (0616, the
      Amendment Entry page's "Open …" buttons). Above every early return, like
      every hook; an id this unit cannot see opens nothing. */
+  /* LAND IN THE RECORD, NOT ON THE LIST (user 2026-11-17, same fix as Order
+     Entry — see `landing` in garment-order-screen.tsx). A `?open=` link painted
+     the list and the sidebar menu first, because `useOpenIntent` opens from an
+     effect. While the record is on its way the list is hidden and the sidebar
+     held down; cleared in the same render that opens the editor, whose own
+     `useEditorPresence` takes over in that commit. Server half:
+     `OPENS_FULL_EDITOR` in lib/editor-presence.ts. */
+  const openParams = useSearchParams();
+  const [landing, setLanding] = useState(() => {
+    const id = openParams.get("open");
+    return !embed && !!id && tasks.some((x) => x.id === id);
+  });
+  useEditorPresence(landing);
   useOpenIntent((orderId) => {
     const t = tasks.find((x) => x.id === orderId);
     if (t) openTask(t);
+    setLanding(false);
   });
+  /* THE TAB REMEMBERS THE OPEN FABRIC PLAN (user 2026-11-17: "order entry
+     reference eduthu ithaum athu mari correct pannu") — Order Entry's
+     `useTabResume`, keyed on the ORDER, which is what `?open=` above takes:
+     a saved plan reopens it, a new one starts it again for that order.
+     Leaving and coming back through the menu lands in the plan, not the list. */
+  const tabPath = usePathname();
+  useTabResume(tabPath, !embed && mode === "edit" && form.garment_order_id ? `?open=${form.garment_order_id}` : null);
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23). */
   useEmbeddedEditor({
     embed,
@@ -2803,6 +2832,17 @@ export function FabricBomScreen({
            screenshot 2636 was taken in. */
         coordinate_id: r.coordinate_id,
         component_id: r.component_id,
+        /* THE CLOTH THE ORDER ALREADY NAMES (2026-11-16) — a style based on an
+           approved sample carries its fabric item on the component declaration.
+           Taken only for an active fabric of this line's own structure; else the
+           Fabric cell stays blank for the operator. The unit follows the
+           fabric, as a hand pick's does. */
+        ...(seedFabricItemOk(r.item_id, r.structure_id, fabrics)
+          ? {
+              item_id: r.item_id,
+              consumption_uom_id: fabrics.find((f) => f.id === r.item_id)?.base_uom_id ?? null,
+            }
+          : {}),
         color_name: r.color_name ?? "",
         /* THE ORDER'S "Roll form print" LANDS ON Required Print — the mapping
            the client chose over a column of its own (2026-09-02), because
@@ -5159,6 +5199,175 @@ export function FabricBomScreen({
     );
     return s ? PATTERN_STATUSES.find((p) => p.value === s.pattern_status) : undefined;
   };
+
+  /*
+   * FILL FROM APPROVED SAMPLE (user 2026-11-16: "fabric costing details to the
+   * fabric plan, fetch all possible data"). The order's style lines name the
+   * approved sample costing they were quoted from (0850); its Fabric tab fills
+   * the Manual entries Manual already lists (panels, size-wise grams, length,
+   * table width) and an EMPTY fabric route. `sampleFabricBomFill` is the rule —
+   * blank cells only — and says what it could not fill and why. Nothing is
+   * saved here: `mutEntries` / `mutProcs` mark the BOM dirty and Save stores it
+   * through the BOM's own guard.
+   */
+  const sampleFillSeq = useRef(0);
+  const fillFromSample = (auto = false) => {
+    const orderId = form.garment_order_id;
+    if (!orderId) return;
+    const seq = ++sampleFillSeq.current;
+    start(async () => {
+      const res = await loadOrderSampleFabrics(orderId);
+      // A late answer for a BOM the operator has since left is dropped.
+      if (seq !== sampleFillSeq.current) return;
+      if (!res.ok) {
+        // On open this is a convenience: a failure (0850 not applied, no
+        // permission) is logged, never a toast on every BOM opened.
+        if (auto) console.warn(res.error);
+        else toastError(res.error);
+        return;
+      }
+      if (res.samples.length === 0) {
+        if (!auto) toastError("No style on this order is linked to an approved sample costing — link one on Order Entry ▸ Style");
+        return;
+      }
+      const stageById = new Map(data.processLookups.stages.map((st) => [st.id, st] as const));
+      const knitting = data.processes.filter((p) => p.is_knitting && p.for_fabric && !p.inactive);
+      const plan = sampleFabricBomFill(
+        entries.map((e) => ({
+          key: e.key,
+          style_ref_no: e.style_ref_no,
+          structure_id: e.structure_id,
+          item_id: e.item_id,
+          panels: e.panels,
+          size_wise: e.size_wise,
+          sizes: e.sizes.map((z) => ({ size_id: z.size_id, grams: z.grams, length: z.length, table_width: z.table_width })),
+        })),
+        res.samples,
+        {
+          sameStyle: patternSameStyle,
+          orderSizes: (ref) => orderSizesFor(ref).map((z) => ({ size_id: z.size_id, label: z.label })),
+          panelTakenElsewhere: (key, ref, p) =>
+            panelTaken(
+              takenPanels(
+                entries.map((x) => ({ key: x.key, style_ref_no: x.style_ref_no.trim() || null, panels: x.panels })),
+                { key, style_ref_no: ref.trim() || null },
+              ),
+              p,
+            ),
+          routeBlocked: (itemId) => {
+            if (procs.some((x) => x.item_id === itemId)) return "has_steps";
+            const sc = scopeFor(itemId);
+            if (sc.assort_color_wise || sc.component_wise) return "its route is split colour- or component-wise";
+            if (mappedFormsOf(lines, null, itemId).length > 1) return "it is cut both Open Width and Tubular (one route per layout)";
+            return null;
+          },
+          stagesOf: (pid) =>
+            (data.processes.find((x) => x.id === pid)?.stage_roles ?? []).map((r) => {
+              const st = stageById.get(r.stage_id);
+              return { id: r.stage_id, rank: st ? stageRank(st) : null };
+            }),
+          knittingProcessId: knitting.length === 1 ? knitting[0].id : null,
+          isKnitting: (pid) => !!data.processes.find((x) => x.id === pid)?.is_knitting,
+        },
+      );
+
+      const byKey = new Map(plan.entries.map((p) => [p.key, p] as const));
+      if (byKey.size) {
+        const free = (v: string) => !v.trim();
+        mutEntries((xs) =>
+          xs.map((e) => {
+            const p = byKey.get(e.key);
+            if (!p) return e;
+            let sizes = e.sizes;
+            for (const c of p.sizes) {
+              const i = sizes.findIndex((z) => z.size_id === c.size_id);
+              /* THE DERIVED ROW'S OWN KEY (`manualSizeRows`), so a size the grid
+                 was already drawing keeps its identity when it becomes real. */
+              const base =
+                i >= 0 ? sizes[i] : blankManualSize(`size:${c.size_id}`, c.size_id, defaultDiaFor(entryKnitCode(e)));
+              const next = {
+                ...base,
+                ...(c.grams && free(base.grams) ? { grams: c.grams } : {}),
+                ...(c.length && free(base.length) ? { length: c.length } : {}),
+                ...(c.table_width && free(base.table_width) ? { table_width: c.table_width } : {}),
+              };
+              sizes = i >= 0 ? sizes.map((z, j) => (j === i ? next : z)) : [...sizes, next];
+            }
+            return {
+              ...e,
+              ...(p.panels && e.panels.length === 0 ? { panels: p.panels } : {}),
+              ...(p.size_wise !== undefined ? { size_wise: p.size_wise } : {}),
+              sizes,
+            };
+          }),
+        );
+      }
+      if (plan.routes.length) {
+        mutProcs((xs) => [
+          ...xs,
+          ...plan.routes
+            // Re-checked at apply time: a route typed meanwhile stands.
+            .filter((r) => !xs.some((x) => x.item_id === r.item_id))
+            .flatMap((r) =>
+              r.steps.map((st) => ({
+                ...blankFabricProcess(newKey(), r.item_id),
+                process_id: st.process_id,
+                stage_id: st.stage_id,
+              })),
+            ),
+        ]);
+      }
+
+      const parts: string[] = [];
+      if (byKey.size) parts.push(`${byKey.size} Manual entr${byKey.size === 1 ? "y" : "ies"} filled in`);
+      if (plan.routes.length) parts.push(`${plan.routes.length} fabric route${plan.routes.length === 1 ? "" : "s"} added`);
+      if (plan.unstaged) {
+        parts.push(`${plan.unstaged} route step${plan.unstaged === 1 ? " needs" : "s need"} a Stage`);
+      }
+      if (parts.length) {
+        success(`From the approved sample: ${parts.join(" · ")}. Left for you: Dia and each step's Loss % — check and Save`);
+      } else if (!auto && plan.notes.length === 0) {
+        success("Everything the approved sample can fill is already on this BOM");
+      }
+      /* WHAT IS LEFT FOR THE OPERATOR — an ORANGE warning, never the red error
+         (user 2026-11-16: "if that message shows, show it in ORANGE"). Only
+         lines with something to do; the sample named once. A real failure (the
+         read above) stays an error. */
+      if (plan.notes.length && (!auto || parts.length)) {
+        const shown = plan.notes.slice(0, 5);
+        const more = plan.notes.length - shown.length;
+        warning(
+          [
+            `Check these${plan.sampleLabels.length ? ` (from ${plan.sampleLabels.join(", ")})` : ""}:`,
+            ...shown.map((n) => `• ${n}`),
+            ...(more > 0 ? [`• and ${more} more`] : []),
+          ].join("\n"),
+        );
+      }
+    });
+  };
+
+  /*
+   * AUTO-FILL ON OPEN (user 2026-11-16, as Material BOM does): once per order
+   * opening, as soon as Manual lists its fabrics and while NO entry holds a
+   * gram weight yet, on an order the operator may write. It marks the BOM dirty
+   * and says so, because it did fill something. A BOM with weights is never
+   * touched; the button stays for that.
+   */
+  const sampleAutoFor = useRef<string | null>(null);
+  const bomWritable = (!lockMessage || !!bomOverride) && (perms.canEdit || perms.canCreate);
+  const sampleAutoReady =
+    !!form.garment_order_id &&
+    bomWritable &&
+    entries.some((e) => !!e.item_id) &&
+    !entries.some((e) => e.sizes.some((z) => z.grams.trim() !== ""));
+  useEffect(() => {
+    if (!sampleAutoReady || sampleAutoFor.current === form.garment_order_id) return;
+    sampleAutoFor.current = form.garment_order_id;
+    fillFromSample(true);
+    // Fires on readiness only; `fillFromSample` reads the render it was called from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sampleAutoReady, form.garment_order_id]);
 
   /*
    * COMPONENTS FROM THE PATTERN SHEET (client 2026-10-15, Option A — pre-fill
@@ -9481,12 +9690,29 @@ export function FabricBomScreen({
               source is excluded, and a permanently empty dropdown is the
               "permanently closed gate" this module has already been told off
               for once. */}
-          {copySources.length > 0 && (
-            <div className="mb-3 flex items-center justify-end">
-              <Button type="button" variant="outline" size="sm" onClick={() => setCopyOpen(true)}>
-                <Copy className="h-4 w-4" aria-hidden />
-                Copy from…
-              </Button>
+          {(copySources.length > 0 || (!!form.garment_order_id && bomWritable)) && (
+            <div className="mb-3 flex items-center justify-end gap-2">
+              {copySources.length > 0 && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setCopyOpen(true)}>
+                  <Copy className="h-4 w-4" aria-hidden />
+                  Copy from…
+                </Button>
+              )}
+              {/* FILL FROM APPROVED SAMPLE (user 2026-11-16) — the linked sample
+                  costing's fabrics, blank cells only; nothing saved until Save. */}
+              {!!form.garment_order_id && bomWritable && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fillFromSample()}
+                  disabled={isPending}
+                  title="Fill Manual and empty fabric routes from the approved sample costing — blank cells only"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden />
+                  Fill from Approved Sample
+                </Button>
+              )}
             </div>
           )}
           {/* A SEARCHABLE CHOOSER, NOT A DROPDOWN (user 2026-10-16). It used to
@@ -11610,7 +11836,7 @@ export function FabricBomScreen({
       {embed && mode === "list" && (
         <EmbeddedEditorWait found={tasks.some((x) => x.id === embed.id)} returnHref={embed.returnHref} what="Fabric Plan" />
       )}
-      <div className="space-y-4" hidden={!!embed}>
+      <div className="space-y-4" hidden={!!embed || landing}>
         {/* THE PRIMARY ACTION SITS BESIDE THE TITLE, NOT IN A BAND OF ITS OWN.
             It was a right-aligned div sharing a row with the search box, which
             is the shape `--check toolbar-size` recognises as a header row — so

@@ -557,11 +557,15 @@ export function BudgetApprovalScreen({
                 cancelled anything: it is the engine's `reject`, which sends a
                 first-time budget back to the merchandiser and restores V0 on a
                 revision. The internal kind keeps its old name. */}
-            <Tooltip label={decidable ? "Request Rework" : "Request Rework — only a submitted budget"}>
+            <Tooltip
+              label={
+                (cardOf(r)?.revision ? "Revise" : "Request Rework") + (decidable ? "" : " — only a submitted budget")
+              }
+            >
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label={`Request rework on ${label}`}
+                aria-label={`${cardOf(r)?.revision ? "Send back to revise" : "Request rework on"} ${label}`}
                 className="in-data-[density=compact]:h-7 in-data-[density=compact]:w-7 text-warning hover:bg-warning/10 hover:text-warning disabled:text-muted-foreground"
                 disabled={!decidable || isPending}
                 onClick={() => openFull(r)}
@@ -675,7 +679,10 @@ export function BudgetApprovalScreen({
               /* The sheet's run and verdict were read before the decision —
                  close it rather than show a stale bar. */
               onDone={() => setOpenId(null)}
-              rework
+              /* A CONFIRMED ORDER'S BUDGET IS REVISED, NEVER REJECTED (client directive 2026-11-20):
+                 a revision's budget reads Approve · Revise, and 0916 sends it back to the merchandiser
+                 inside the open revision instead of restoring V0. A first budget keeps Request Rework. */
+              rework={panel.revision ? "revise" : true}
               compact
               overrideNote={false}
             />
@@ -874,15 +881,18 @@ export function BudgetApprovalScreen({
                     destructive-looking pair does not put a one-click Approve
                     under a cursor that was aiming at the textarea. */}
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => decide("rejected")}
-                    disabled={isPending}
-                  >
-                    <X className="h-4 w-4" aria-hidden />
-                    Reject
-                  </Button>
+                  {/* No Reject on a confirmed order (client directive 2026-11-20) — a revision is revised. */}
+                  {!panel?.revision && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => decide("rejected")}
+                      disabled={isPending}
+                    >
+                      <X className="h-4 w-4" aria-hidden />
+                      Reject
+                    </Button>
+                  )}
                   <Button type="button" onClick={() => decide("approved")} disabled={isPending}>
                     <Check className="h-4 w-4" aria-hidden />
                     Approve

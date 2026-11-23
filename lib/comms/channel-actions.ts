@@ -110,6 +110,63 @@ export async function setChannelArchived(conversationId: string, archived: boole
   return { ok: true, changed };
 }
 
+/**
+ * 0851: make a channel public (everyone in the company is added) or private.
+ * 0854: making it private takes out everyone not in `keep` (the caller always
+ * stays, as an owner); leaving `keep` out keeps every member. Owner only — the
+ * RPC decides.
+ */
+export async function setChannelVisibility(
+  conversationId: string,
+  visibility: "public" | "private",
+  keep?: string[],
+): Promise<Ok | Fail> {
+  if (visibility !== "public" && visibility !== "private") return fail("Choose public or private.");
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (keep && !keep.every((id) => uuid.test(id))) return fail("Pick the people who stay again.");
+  const s = await createClient();
+  const { data, error } = await s.rpc("comm_set_channel_visibility", {
+    p_conv: conversationId,
+    p_visibility: visibility,
+    p_keep: visibility === "private" && keep ? keep : null,
+  });
+  if (error) return fail(commErrorText(error, "Who can see the channel could not be changed."));
+  const changed = data === true;
+  if (changed) {
+    await writeAudit({
+      action: visibility === "public" ? "comm.channel_made_public" : "comm.channel_made_private",
+      entityType: "comm_conversation",
+      entityId: conversationId,
+      metadata: visibility === "private" && keep ? { visibility, kept: keep.length } : { visibility },
+    });
+    revHub();
+  }
+  return { ok: true, changed };
+}
+
+/**
+ * 0855: on a channel that is already private, take out everyone the owner did
+ * not tick (the caller always stays, as an owner). Returns how many left.
+ */
+export async function keepOnlyChannelMembers(conversationId: string, keep: string[]): Promise<(Ok & { removed: number }) | Fail> {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!keep.every((id) => uuid.test(id))) return fail("Pick the people who stay again.");
+  const s = await createClient();
+  const { data, error } = await s.rpc("comm_keep_only_members", { p_conv: conversationId, p_keep: keep });
+  if (error) return fail(commErrorText(error, "The members could not be changed."));
+  const removed = typeof data === "number" ? data : 0;
+  if (removed > 0) {
+    await writeAudit({
+      action: "comm.channel_members_trimmed",
+      entityType: "comm_conversation",
+      entityId: conversationId,
+      metadata: { kept: keep.length, removed },
+    });
+    revHub();
+  }
+  return { ok: true, removed };
+}
+
 export async function transferChannelOwnership(input: TransferInput): Promise<Ok | Fail> {
   const parsed = transferInput.safeParse(input);
   if (!parsed.success) return fail("Pick the new owner.");

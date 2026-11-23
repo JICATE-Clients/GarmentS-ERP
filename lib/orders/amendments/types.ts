@@ -787,6 +787,14 @@ export interface AmendmentStyle {
    * style without rewriting history for every other order pointing at it.
    */
   approved_sample_id: string | null;
+  /**
+   * THE APPROVED SAMPLE COSTING this line was based on (0850, spec
+   * 2026-11-16) — a `cost_sheets` row (costing_type 'sample', approved).
+   * NOT `approved_sample_id` above, which points at the legacy, empty
+   * `samples` table. Optional on the type because a row read before 0850 is
+   * applied simply does not carry the column.
+   */
+  sample_cost_sheet_id?: string | null;
   article_no: string | null;
   /**
    * THE CATEGORY NAME, and `style_category_id` beside it is the row.
@@ -1825,6 +1833,8 @@ export const amendmentStyleInput = z.object({
   // Year are deliberately NOT among them — see 0462 and the note in
   // `normalizeStyles`.
   approved_sample_id: uuidN,
+  // The approved sample costing the line was based on (0850).
+  sample_cost_sheet_id: uuidN,
   article_no: nullableText,
   // The name and the row it resolves to. See `AmendmentStyle` above: the id is
   // the truth, the text is a cache, both written from one event.

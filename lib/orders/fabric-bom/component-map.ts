@@ -1,3 +1,4 @@
+import { isInactive, type Deactivatable } from "@/lib/masters/inactive";
 /**
  * Orders ▸ Fabric BOM ▸ Components — the panel-to-fabric mapping rules (0495).
  *
@@ -168,6 +169,11 @@ export type StyleComponentDecl = {
   coordinate_id: string | null;
   component_id: string | null;
   fabric_category_id: string | null;
+  /** The FABRIC ITEM the order states for this panel, when it states one —
+   *  Order Entry stores it when a style is based on an approved sample whose
+   *  structure + yarn mix identify exactly one fabric (2026-11-16,
+   *  `fabric-item-match.ts`). Optional: older fixtures omit it. */
+  item_id?: string | null;
 };
 
 /** A BOM line, as far as these rules need to see it.
@@ -625,3 +631,54 @@ export function fabricGroupKey(l: {
  * spelt two ways and quietly split one allocation into two.
  */
 export const ydPartKey = (p: string | null | undefined): string => (p ?? "").trim().toUpperCase();
+
+/**
+ * THE FABRIC ITEM THE ORDER STATES FOR ONE SEEDED PANEL (2026-11-16) — the
+ * Style's component declaration for the same style, structure, coordinate and
+ * component, when exactly one item is named there. Order Entry writes it when
+ * the style is based on an approved sample whose structure + yarn mix identify
+ * one fabric (`lib/orders/sample-link/fabric-item-match.ts`).
+ *
+ * A declaration naming no coordinate matches any coordinate (the 0569 reading
+ * of "unstated"); a seed row with no component (a structure declared with no
+ * parts) takes the item only when every declaration of the structure agrees.
+ * Two different items is no answer — the operator picks. PURE.
+ */
+export function declaredFabricItem(
+  decls: readonly StyleComponentDecl[],
+  styleRefNo: string | null,
+  structureId: string | null,
+  coordinateId: string | null,
+  componentId: string | null,
+): string | null {
+  if (!structureId) return null;
+  const key = (v: string | null | undefined) => (v ?? "").trim().toUpperCase();
+  const items = new Set(
+    decls
+      .filter(
+        (d) =>
+          !!d.item_id &&
+          key(d.style_ref_no) === key(styleRefNo) &&
+          d.fabric_category_id === structureId &&
+          (!componentId || d.component_id === componentId) &&
+          (!coordinateId || !d.coordinate_id || d.coordinate_id === coordinateId),
+      )
+      .map((d) => d.item_id as string),
+  );
+  return items.size === 1 ? [...items][0] : null;
+}
+
+/**
+ * MAY A SEEDED LINE TAKE THIS ITEM? Only an ACTIVE fabric filed under the line's
+ * own structure (`FabricOption.category_id`) — anything else is ignored and the
+ * Fabric cell stays blank for the operator, never a cloth of another structure.
+ */
+export function seedFabricItemOk(
+  itemId: string | null | undefined,
+  structureId: string | null,
+  fabrics: readonly ({ id: string; category_id: string | null } & Deactivatable)[],
+): itemId is string {
+  if (!itemId || !structureId) return false;
+  const f = fabrics.find((x) => x.id === itemId);
+  return !!f && !isInactive(f) && f.category_id === structureId;
+}

@@ -27,6 +27,8 @@ export interface EmployeeCategory {
   for_type: EmployeeCategoryFor;
   /** One of the three fixed timing groups (0769); its hours are on Work Timing. */
   timing_group: TimingGroup | null;
+  /** Do its people get an ERP login? FALSE keeps them off Users ▸ Not invited (0852). */
+  erp_login: boolean;
   inactive: boolean;
   is_draft: boolean;
   created_at: string;
@@ -41,6 +43,8 @@ export const employeeCategoryInput = z.object({
   // leaves the stored group untouched. Nothing reads it since 0774 — hours
   // are per category now (hr_category_timings, on Work Timing).
   timing_group: z.enum(["staff", "security", "production_staff"]).optional(),
+  // 0852. Optional so a save from a client without the tick leaves it as stored.
+  erp_login: z.boolean().optional(),
   inactive: z.boolean().default(false),
   is_draft: z.boolean().default(false),
 });

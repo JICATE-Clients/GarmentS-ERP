@@ -1,5 +1,6 @@
 import "server-only";
 import type { createClient } from "@/lib/supabase/server";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
 
@@ -27,12 +28,15 @@ export type SampleStyleProcessRow = {
 export async function listSampleStyleProcesses(s: Client, styleIds?: string[]): Promise<Map<string, SampleStyleProcessRow[]>> {
   const out = new Map<string, SampleStyleProcessRow[]>();
   if (styleIds && styleIds.length === 0) return out;
-  let q = s
-    .from("sample_style_processes")
-    .select("style_id, sno, kind, process_id, component_id, details, process:processes!process_id(name)")
-    .order("sno");
-  if (styleIds) q = q.in("style_id", styleIds);
-  const { data, error } = await q;
+  /* EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word. */
+  const { data, error } = await fetchAll((a, b) => {
+    let q = s
+      .from("sample_style_processes")
+      .select("style_id, sno, kind, process_id, component_id, details, process:processes!process_id(name)")
+      .order("sno");
+    if (styleIds) q = q.in("style_id", styleIds);
+    return q.order("id").range(a, b);
+  });
   if (error) {
     if (error.code === "PGRST205" || error.code === "42P01") return out;
     throw new Error(`Could not load embellishments: ${error.message}`);

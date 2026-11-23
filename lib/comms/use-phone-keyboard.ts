@@ -40,6 +40,9 @@ export function usePhoneKeyboardViewport(): void {
         root.toggleAttribute("data-kb-open", window.innerHeight - vv.height > 120);
         // iOS pans the document to bring the caret into view; the shell now
         // fits above the keyboard, so put the page back where it belongs.
+        // ONLY THIS ANSWERS THE PAN (user 2026-11-23, artifact "Pulse: @ mention
+        // shake", option A). Moving the chat to follow the pan as well made the
+        // two fight, and the chat shook after every @ mention on iPhone.
         if (window.scrollY !== 0) window.scrollTo(0, 0);
       });
     };

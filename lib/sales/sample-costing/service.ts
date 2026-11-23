@@ -637,6 +637,19 @@ type RecordDb = Record<string, unknown> & {
 const bySno = <T extends { sno: number }>(xs: T[] | null | undefined) => [...(xs ?? [])].sort((a, b) => a.sno - b.sno);
 
 export async function getSampleCostingRecord(id: string): Promise<CostingRecord | null> {
+  return (await getSampleCostingRecordsByIds([id]))[0] ?? null;
+}
+
+/**
+ * MANY COSTINGS IN ONE READ — the MD approval queue compares every budget on it
+ * against the sample it was quoted from (`lib/orders/sample-link/baseline.ts`),
+ * and a query per card is ~260 ms per card. `getSampleCostingRecord` is this
+ * with one id, so the two cannot drift; the select stays a literal at the
+ * `.from()` call for `check:embeds`. Rows come back in no particular order.
+ */
+export async function getSampleCostingRecordsByIds(ids: readonly string[]): Promise<CostingRecord[]> {
+  const list = [...new Set(ids.filter(Boolean))];
+  if (list.length === 0) return [];
   const s = await createClient();
   const { data, error } = await s
     .from("cost_sheets")
@@ -649,11 +662,12 @@ export async function getSampleCostingRecord(id: string): Promise<CostingRecord 
         "weights:sample_costing_component_weights(*, group:size_groups!size_group_id(size_group_name)), trims:sample_costing_trims(*), " +
         "quotes:sample_costing_quotes(piece_id, size_name, quoted_price, group:size_groups!size_group_id(size_group_name))",
     )
-    .eq("id", id)
-    .maybeSingle();
+    .in("id", list);
   if (error) throw new Error(`Could not load the costing: ${error.message}`);
-  if (!data) return null;
-  const r = data as unknown as RecordDb;
+  return ((data ?? []) as unknown as RecordDb[]).map(costingRecordOfRow);
+}
+
+function costingRecordOfRow(r: RecordDb): CostingRecord {
   const g = (k: string) => (r[k] == null ? "" : String(r[k]));
   const gnum = (k: string) => (r[k] == null ? "" : String(Number(r[k])));
 

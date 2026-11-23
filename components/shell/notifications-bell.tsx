@@ -7,6 +7,7 @@ import { useNotifications } from "@/lib/notifications/use-notifications";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { hasPermission } from "@/lib/auth/types";
 import { PushToggle } from "@/components/pwa/push-toggle";
+import { badgeText } from "@/components/pwa/app-badge";
 import { NotificationRow } from "@/components/notifications/notification-row";
 import { notificationDay } from "@/lib/notifications/look";
 import { useModalGuard } from "@/lib/reload-guard";
@@ -46,7 +47,10 @@ export function NotificationsBell({ onDark = false }: { onDark?: boolean } = {})
         <Bell className={onDark ? "h-[18px] w-[18px]" : "h-4 w-4"} />
         {unreadCount > 0 && (
           <span className={cn("absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-none text-white", onDark && "ring-2 ring-[#0a2e4d]")}>
-            {unreadCount > 9 ? "9+" : unreadCount}
+            {/* THE REAL COUNT (user 2026-11-19, artifact "Raagam – Bell shows the
+                real count": "apply"). It read "9+" above 9, so 13 and 150 looked
+                the same; now the exact number to 99, then "99+", as Pulse's. */}
+            {badgeText(unreadCount)}
           </span>
         )}
       </button>

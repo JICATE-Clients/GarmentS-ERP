@@ -215,29 +215,50 @@ function MarginLine({ pct, perPc }: { pct: number | Refusal; perPc: number | Ref
 }
 
 /**
- * V0 (THE ORIGINAL APPROVAL) vs THE PROPOSAL, PER PIECE SOLD.
+ * V0 (THE ORIGINAL APPROVAL) vs THE PROPOSAL, PER PIECE SOLD — and, with
+ * `baseLabel="Sample"`, the SAMPLE QUOTE vs THE ORDER BUDGET (spec 2026-11-16):
+ * one matrix, two baselines, so the two comparisons cannot read differently.
  *
  * A cost that rises is ▲ in the danger colour, one that falls is ▼ in the
- * success colour; the margin reads the other way round (up is good). The arrow
- * and its value are always printed, so the colour is never the only signal,
- * and the status colours are used for exactly that meaning here.
+ * success colour; the selling price and the margin read the other way round
+ * (up is good). The arrow and its value are always printed, so the colour is
+ * never the only signal, and the status colours are used for exactly that
+ * meaning here. `deltaColumn` prints the signed variance as its own column
+ * (the sample comparison's "Variance"); without it the arrow rides on the value.
  */
-export function VarianceTable({ rows, revNo }: { rows: VarianceRow[]; revNo: number | null }) {
+export function VarianceTable({
+  rows,
+  revNo,
+  title = "Budget variance · per piece",
+  baseLabel = "V0",
+  nowLabel,
+  deltaColumn = false,
+}: {
+  rows: VarianceRow[];
+  revNo: number | null;
+  title?: string;
+  baseLabel?: string;
+  nowLabel?: string;
+  deltaColumn?: boolean;
+}) {
   const fmt = (r: VarianceRow, v: number | Refusal) =>
     isRefusal(v) ? "—" : r.kind === "margin" ? `${v.toFixed(1)}%` : fmtMoney(v);
+  const signed = (r: VarianceRow, v: number) =>
+    `${v > 0 ? "+" : v < 0 ? "−" : ""}${r.kind === "margin" ? `${Math.abs(v).toFixed(1)} pts` : fmtMoney(Math.abs(v))}`;
   return (
     <div className="overflow-hidden rounded-md border border-border">
       <table className="w-full text-xs">
         <caption className="bg-surface-muted px-2.5 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          Budget variance · per piece
+          <Truncated>{title}</Truncated>
         </caption>
         <thead className="bg-surface-muted text-muted-foreground">
           <tr>
             <th scope="col" className="px-2.5 py-1 text-left font-medium">Category</th>
-            <th scope="col" className="px-2.5 py-1 text-right font-medium">V0</th>
+            <th scope="col" className="px-2.5 py-1 text-right font-medium">{baseLabel}</th>
             <th scope="col" className="px-2.5 py-1 text-right font-medium">
-              {revNo ? `Rev #${revNo}` : "Proposed"}
+              {nowLabel ?? (revNo ? `Rev #${revNo}` : "Proposed")}
             </th>
+            {deltaColumn && <th scope="col" className="px-2.5 py-1 text-right font-medium">Variance</th>}
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
@@ -245,27 +266,41 @@ export function VarianceTable({ rows, revNo }: { rows: VarianceRow[]; revNo: num
             const d = r.delta;
             const up = !isRefusal(d) && d > 0;
             const down = !isRefusal(d) && d < 0;
-            // Cost up is bad; margin up is good.
-            const bad = r.kind === "margin" ? down : up;
-            const good = r.kind === "margin" ? up : down;
+            // Cost up is bad; selling price and margin up are good.
+            const inverse = r.kind === "margin" || r.kind === "price";
+            const bad = inverse ? down : up;
+            const good = inverse ? up : down;
+            const arrow = (up || down) && (
+              <span
+                className={cn("ml-1", bad && "text-danger", good && "text-success")}
+                title={`${up ? "Up" : "Down"} ${fmt(r, Math.abs(d as number))}`}
+              >
+                {up ? "▲" : "▼"}
+                <span className="sr-only">{up ? " up" : " down"}</span>
+              </span>
+            );
             return (
-              <tr key={r.key} className={cn(r.kind !== "cost" && "bg-surface-muted font-semibold")}>
+              <tr key={r.key} className={cn((r.kind === "total" || r.kind === "margin") && "bg-surface-muted font-semibold")}>
                 <th scope="row" className="px-2.5 py-1.5 text-left font-normal">
-                  {r.kind === "cost" ? r.label : <span className="font-semibold">{r.label}</span>}
+                  {r.kind === "cost" || r.kind === "price" ? r.label : <span className="font-semibold">{r.label}</span>}
                 </th>
                 <td className="px-2.5 py-1.5 text-right tabular-nums text-muted-foreground">{fmt(r, r.v0)}</td>
                 <td className="px-2.5 py-1.5 text-right tabular-nums">
                   {fmt(r, r.now)}
-                  {(up || down) && (
-                    <span
-                      className={cn("ml-1", bad && "text-danger", good && "text-success")}
-                      title={`${up ? "Up" : "Down"} ${fmt(r, Math.abs(d as number))}`}
-                    >
-                      {up ? "▲" : "▼"}
-                      <span className="sr-only">{up ? " up" : " down"}</span>
-                    </span>
-                  )}
+                  {!deltaColumn && arrow}
                 </td>
+                {deltaColumn && (
+                  <td
+                    className={cn(
+                      "whitespace-nowrap px-2.5 py-1.5 text-right tabular-nums",
+                      bad && "text-danger",
+                      good && "text-success",
+                    )}
+                  >
+                    {isRefusal(d) ? <span className="text-muted-foreground">—</span> : signed(r, d)}
+                    {arrow}
+                  </td>
+                )}
               </tr>
             );
           })}

@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select";
 import { Segmented } from "@/components/ui/segmented";
 import { Field, FieldRow } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
+import { DocRefHeader } from "@/components/ui/doc-ref-header";
 import { useToast } from "@/components/ui/toast";
 import { decideQc } from "@/lib/purchase/grn-actions";
 import type { GrnBinOption, GrnStoreOption, PendingQcLine } from "@/lib/purchase/grn-service";
@@ -205,9 +206,10 @@ function InspectSheet({
     >
       <div className="space-y-4">
         <div className="text-sm">
+          <DocRefHeader className="mb-0.5" refs={[line.grn_code, line.po_code]} />
           <div className="font-medium">{line.description}</div>
           <div className="text-xs text-muted-foreground">
-            {line.vendor_name ?? "—"} · {line.po_code ?? "—"}
+            {line.vendor_name ?? "—"}
             {line.lot_no ? ` · Lot ${line.lot_no}` : ""} · received{" "}
             <span className="tabular-nums">{fmtNumber(line.received_qty)}</span> {line.uom_code ?? ""}
           </div>

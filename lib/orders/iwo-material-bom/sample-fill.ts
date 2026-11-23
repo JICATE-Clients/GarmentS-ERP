@@ -18,6 +18,8 @@
  * PURE: the screen and `check:iwo-material-bom-fill` read one rule.
  */
 
+import { trimsPerGarment } from "@/lib/orders/sample-link/trims";
+
 export type SwoTrimSample = {
   style_id: string;
   /** "SMP/26-27/0001 · STYLE" — for the skipped message. */
@@ -34,16 +36,11 @@ export function sampleFillLines(samples: readonly SwoTrimSample[]): { lines: Sam
   const lines: SampleFillLine[] = [];
   const skipped: string[] = [];
   for (const s of samples) {
-    const perGarment = new Map<string, number>();
-    for (const t of s.trims) {
-      const q = t.qty ?? 0;
-      if (!(q > 0)) continue;
-      if (!t.item_id) {
-        skipped.push(`${s.label}: ${(t.description ?? "").trim() || "a trim"} (no material on the costing)`);
-        continue;
-      }
-      perGarment.set(t.item_id, (perGarment.get(t.item_id) ?? 0) + q);
-    }
+    /* The per-garment reading is shared with the order Material BOM's "Fill
+       from Approved Sample" (`trimsPerGarment`); a trim with no consumption is
+       passed over here as it always was (`noQty` is ignored). */
+    const { perGarment, skipped: noMaterial } = trimsPerGarment(s.trims, s.label);
+    skipped.push(...noMaterial);
     if (!(s.pieces > 0)) {
       if (perGarment.size) skipped.push(`${s.label}: no sample pieces in the SWO, so no quantity to plan`);
       continue;

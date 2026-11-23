@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fmtTime } from "@/lib/format";
+import { fmtDate, fmtTime } from "@/lib/format";
 import { parseBlocks, parseInline, type Inline } from "@/lib/comms/format";
 import { bodyPieces, linkPieces } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
@@ -82,15 +82,19 @@ export function MessageBody({
               </ol>
             );
           default:
+            // A <div>, not a <p>: the trailer (a channel row's ☺ · ↩ · ⌄) opens
+            // the quick-reaction bar, the emoji picker and the ⌄ menu INSIDE
+            // this block, and each of those is a <div> — illegal inside a <p>,
+            // so React reported a hydration error on every open (2026-11-19).
             return (
-              <p key={i} className="whitespace-pre-wrap">
+              <div key={i} className="whitespace-pre-wrap">
                 {inline(parseInline(b.text), ctx)}
                 {i === blocks.length - 1 && trailer}
-              </p>
+              </div>
             );
         }
       })}
-      {trailer && !lastIsText && <p className="flow-root">{trailer}</p>}
+      {trailer && !lastIsText && <div className="flow-root">{trailer}</div>}
     </div>
   );
 }
@@ -184,6 +188,25 @@ export function clockTime(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "—";
   return fmtTime(`${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`);
+}
+
+/**
+ * When a message was last edited, for the tooltip on "(edited)" / "Edited"
+ * (user 2026-11-16, artifact "Edited Time Tooltip"): only the date and time, no
+ * "Edited" word — "Today at 9:41 AM", "Yesterday at 5:12 PM", else
+ * "14/11/2026 at 6:32 PM" (DD/MM/YYYY, never "Nov 14th").
+ */
+export function editedTimeLabel(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const day = new Date();
+  let when = fmtDate(iso);
+  if (dayKey(iso) === dayKey(day.toISOString())) when = "Today";
+  else {
+    day.setDate(day.getDate() - 1);
+    if (dayKey(iso) === dayKey(day.toISOString())) when = "Yesterday";
+  }
+  return `${when} at ${clockTime(iso)}`;
 }
 
 /** Calendar-day key in the viewer's time zone, for day separators. */

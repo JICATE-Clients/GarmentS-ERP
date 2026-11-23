@@ -43,6 +43,7 @@ import type {
   BudgetStatus,
   OrderBudget,
 } from "./types";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export type PickerRow = { id: string; code: string | null; name: string; inactive: boolean };
 /** An item with the units its master declares — see `getItemRows`. */
@@ -473,7 +474,8 @@ export async function listBudgetableOrders(): Promise<BudgetableOrder[]> {
     /* EACH ORDER'S COLOURWAYS (0590) — Yarn Purchases' Colour dropdown, the
        same list the Fabric BOM's Yarn Process offers. `amendment_id` IS the
        garment order. */
-    s.from("garment_order_amendment_combos").select("amendment_id, combo").order("sno"),
+    // EVERY ROW, PAGED (check:unbounded-reads, 2026-11-21): a whole-table read stops at 1000 rows without a word.
+    fetchAll((a, b) => s.from("garment_order_amendment_combos").select("amendment_id, combo").order("sno").order("id").range(a, b)),
   ]);
 
   /* THE ORDER LIST ITSELF IS NOT ALLOWED TO FAIL QUIETLY. `?? []` here would
@@ -628,6 +630,9 @@ export type PulledCostLine = {
    *  one process on two styles — or two components — two lines. */
   style_ref_no: string | null;
   component_id: string | null;
+  /** 0915 — a `fabric_process` line's sub-process (DYEING [WITH BIOWASH]); absent / null = the plain
+   *  process. What keeps the two steps two lines, each with its own rate. */
+  sub_category_id?: string | null;
   /** CMT breakup (0771) — always null when pulled; the planner breaks it up. */
   cmt_ops: null;
   /** Expense / Income Head (0575) — always null: nothing pulled is an
@@ -779,6 +784,21 @@ export async function pullCostLines(
   if (garmentOrderIds.length === 0) return { lines: [], skipped: 0 };
   const s = await createClient();
 
+  /* READ ONLY THESE ORDERS' PLANS (user 2026-11-21, RE 0038: "the budget is not pulling data from the
+     material plan"). Every source below used to read its WHOLE table and filter in code — and a read
+     returns at most 1000 rows. `material_bom_amendment_requirements` passed that (1129 rows on the day),
+     so the newest orders' Accessories Plan rows were cut off before the filter ever saw them: RE 0038's
+     52 requirements, all of them, and the budget pulled no accessories with nothing saying why. The
+     Fabric Plan (679) was next. Each read is now narrowed to the plans of the orders being budgeted. */
+  const [fbRes, mbRes] = await Promise.all([
+    s.from("order_fabric_boms").select("id").in("garment_order_id", [...garmentOrderIds]),
+    s.from("material_bom_amendments").select("id").in("garment_order_id", [...garmentOrderIds]),
+  ]);
+  if (fbRes.error) throw new Error(`Could not read the Fabric Plans: ${fbRes.error.message}`);
+  if (mbRes.error) throw new Error(`Could not read the Accessories Plans: ${mbRes.error.message}`);
+  const fabricBomIds = ((fbRes.data ?? []) as { id: string }[]).map((r) => r.id);
+  const materialBomIds = ((mbRes.data ?? []) as { id: string }[]).map((r) => r.id);
+
   const [fabricRes, yarnRes, yarnStageRes, materialRes, materialProcRes, garmentProcRes] =
     await Promise.all([
     s
@@ -787,7 +807,8 @@ export async function pullCostLines(
         "item_id, required_qty, consumption_uom_id, slice_label, " +
           "line:order_fabric_bom_lines(rate), " +
           "bom:order_fabric_boms(id, garment_order_id, is_draft)",
-      ),
+      )
+      .in("bom_id", fabricBomIds),
     /* THE YARN PURCHASE (0493). A third pulled source, from the Fabric BOM's
        Yarn Process tab — one row per yarn its fabrics are made of, carrying a
        weight the BOM computed. `process:processes(name)` rides along for the
@@ -797,7 +818,8 @@ export async function pullCostLines(
       .select(
         "item_id, purchase_qty, uom_id, refusal_reason, " +
           "bom:order_fabric_boms(garment_order_id, is_draft)",
-      ),
+      )
+      .in("bom_id", fabricBomIds),
     /* THE YARN PROCESSES (0504 · 0520 · 0529) — the tab's SECOND budget
        section. One line per step that names a process, quantified by what that
        step handles. Read from the stage rather than recomputed, for the reason
@@ -824,9 +846,10 @@ export async function pullCostLines(
           "stage:config_lookups!stage_id(name, code), " +
           /* `bom_id` (2026-09-26) — which BOM a CONVERSION step belongs to, to
              ask whether that BOM's loose fabric route still carries one. */
-          "yarn:order_fabric_bom_yarns(item_id, bom_id, " +
+          "yarn:order_fabric_bom_yarns!inner(item_id, bom_id, " +
           "bom:order_fabric_boms(garment_order_id, is_draft))",
-      ),
+      )
+      .in("yarn.bom_id", fabricBomIds),
     s
       .from("material_bom_amendment_requirements")
       .select(
@@ -838,7 +861,8 @@ export async function pullCostLines(
              (named, per AGENTS.md) — FOC and supply type live there. */
           "line:material_bom_amendment_items!item_line_id(is_foc, supply_type, estimated_rate), " +
           "amendment_id, bom:material_bom_amendments(garment_order_id, is_draft)",
-      ),
+      )
+      .in("amendment_id", materialBomIds),
     /* THE ACCESSORIES PROCESSES (0573) — the Material BOM's Process grid. No
        quantity or unit of its own: it is weighed below by the item's stored
        requirement. */
@@ -848,7 +872,8 @@ export async function pullCostLines(
         "amendment_id, item_id, process_id, description, for_scope, " +
           "process:processes!process_id(name), " +
           "bom:material_bom_amendments(garment_order_id, is_draft)",
-      ),
+      )
+      .in("amendment_id", materialBomIds),
     /* THE GARMENT PROCESSES (0573) — Style(s) ▸ Process on the order itself
        (0411). `amendment_id` IS the garment order a budget picks up. */
     s
@@ -1551,6 +1576,20 @@ async function fabricBomLines(
   }
 
   // ---- the fabric processes, from the same reports ----
+  /* 0915: each route step's SUB-PROCESS splits its line — DYEING and DYEING [WITH BIOWASH] are two
+     charges with two rates. The report's sections still group by process; its lines carry the step's
+     `subCategoryId`, which is what is read here. */
+  const subIds = new Set<string>();
+  for (const r of reports.values()) {
+    if (!r || isReportRefusal(r)) continue;
+    for (const g of r.stageBreakdown) for (const l of g.lines) if (l.subCategoryId) subIds.add(l.subCategoryId);
+  }
+  const subNameOf = new Map<string, string>();
+  if (subIds.size) {
+    const { data: subRows, error: subErr } = await s.from("process_sub_categories").select("id, sub_category").in("id", [...subIds]);
+    if (subErr) throw new Error(`Could not read the sub-processes: ${subErr.message}`);
+    for (const r of (subRows ?? []) as { id: string; sub_category: string }[]) subNameOf.set(r.id, r.sub_category);
+  }
   for (const bomId of bomIds) {
     const report = reports.get(bomId);
     const garmentOrderId = orderOfBom.get(bomId);
@@ -1573,7 +1612,7 @@ async function fabricBomLines(
          is costed ONCE, on Purchase Rates; Process Rates is job work only
          (knitting, dyeing, compacting, washing, printing). */
       if (group.isClothPurchase) continue;
-      const byFabric = new Map<string, { name: string; qty: number }>();
+      const byFabric = new Map<string, { itemId: string; sub: string | null; name: string; qty: number }>();
       for (const l of group.lines) {
         /* A LINE WITH NO FABRIC ID cannot be keyed to a fabric, and a budget
            line keyed to nothing would be a charge for an unnamed cloth. The
@@ -1583,18 +1622,24 @@ async function fabricBomLines(
           skipped++;
           continue;
         }
-        const held = byFabric.get(l.itemId) ?? { name: l.fabricName, qty: 0 };
+        const sub = l.subCategoryId ?? null;
+        const k = `${l.itemId}|${sub ?? ""}`;
+        const held = byFabric.get(k) ?? { itemId: l.itemId, sub, name: l.fabricName, qty: 0 };
         held.qty += l.toOrderedWt;
-        byFabric.set(l.itemId, held);
+        byFabric.set(k, held);
       }
-      for (const [itemId, f] of byFabric) {
+      // The section's name may already say "[WITH BIOWASH]" (every step one sub-process); the base name is before it.
+      const baseName = group.processName.replace(/\s*\[[^\]]*\]$/, "");
+      for (const f of byFabric.values()) {
         if (!(f.qty > 0)) continue;
+        const itemId = f.itemId;
+        const subName = f.sub ? (subNameOf.get(f.sub) ?? null) : null;
         lines.push({
           source: "fabric_process",
           garment_order_id: garmentOrderId,
           item_id: itemId,
-          // The fabric's name is prefixed by the caller: "SINGLE JERSEY · DYEING".
-          description: group.processName,
+          // The fabric's name is prefixed by the caller: "SINGLE JERSEY · DYEING [WITH BIOWASH]".
+          description: subName ? `${baseName} [${subName}]` : baseName,
           qty: Number(f.qty.toFixed(6)),
           uom_id: uomOf(`${bomId}::${itemId}`),
           /* NO RATE. `order_fabric_bom_processes.rate` (0492) is gone from the
@@ -1602,6 +1647,7 @@ async function fabricBomLines(
           rate: null,
           ...PULLED_DEFAULTS,
           process_id: group.processId,
+          sub_category_id: f.sub,
           basis: "fabric",
         });
       }
@@ -1767,6 +1813,8 @@ function garmentProcessLines(
 export type FabricProcessGroup = {
   garment_order_id: string;
   process_id: string;
+  /** 0915 — one group per (process, sub-process), as the pull splits them. */
+  sub_category_id: string | null;
   process_name: string;
   uom_id: string | null;
   rows: FabricProcessRow[];
@@ -1804,6 +1852,18 @@ export async function fabricProcessBreakdown(
 
   const groups: FabricProcessGroup[] = [];
   const refusals: string[] = [];
+  // 0915: the sub-processes' NAMES, for a section split by sub-process.
+  const subIds = new Set<string>();
+  for (const r of reports.values()) {
+    if (!r || isReportRefusal(r)) continue;
+    for (const g of r.stageBreakdown) for (const l of g.lines) if (l.subCategoryId) subIds.add(l.subCategoryId);
+  }
+  const subNameOf = new Map<string, string>();
+  if (subIds.size) {
+    const { data: subRows, error: subErr } = await s.from("process_sub_categories").select("id, sub_category").in("id", [...subIds]);
+    if (subErr) throw new Error(`Could not read the sub-processes: ${subErr.message}`);
+    for (const r of (subRows ?? []) as { id: string; sub_category: string }[]) subNameOf.set(r.id, r.sub_category);
+  }
   for (const b of bomRows) {
     const report = reports.get(b.id);
     if (!report || isReportRefusal(report)) {
@@ -1816,18 +1876,26 @@ export async function fabricProcessBreakdown(
     for (const g of report.stageBreakdown) {
       // Not a process — see `fabricBomLines` (the cloth purchase double count).
       if (g.isClothPurchase) continue;
-      groups.push({
-        garment_order_id: b.garment_order_id,
-        process_id: g.processId,
-        process_name: g.processName,
-        uom_id: uom,
-        rows: g.lines.map((l) => ({
-          item_id: l.itemId,
-          fabric_name: l.fabricName,
-          combo: l.combo,
-          qty: l.toOrderedWt,
-        })),
-      });
+      // 0915: one group per sub-process, matching the pull's split (and the screen's `fabricGroupKey`).
+      const subs = [...new Set(g.lines.map((l) => l.subCategoryId ?? null))];
+      const baseName = g.processName.replace(/\s*\[[^\]]*\]$/, "");
+      for (const sub of subs) {
+        groups.push({
+          garment_order_id: b.garment_order_id,
+          process_id: g.processId,
+          sub_category_id: sub,
+          process_name: sub ? `${baseName} [${subNameOf.get(sub) ?? "sub-process"}]` : baseName,
+          uom_id: uom,
+          rows: g.lines
+            .filter((l) => (l.subCategoryId ?? null) === sub)
+            .map((l) => ({
+              item_id: l.itemId,
+              fabric_name: l.fabricName,
+              combo: l.combo,
+              qty: l.toOrderedWt,
+            })),
+        });
+      }
     }
   }
   return { groups, refusals };
@@ -2145,10 +2213,19 @@ export type BudgetFormData = {
   lookups: ConfigLookup[];
   /** CMT operations for the CMT breakup (0771). */
   cmtProcesses: CmtProcessRow[];
+  /** 0915 — every sub-process's name by id, so a Fabric Process line reads "DYEING [WITH BIOWASH]". */
+  subProcessNames: Record<string, string>;
 };
 
+async function getSubProcessNames(): Promise<Record<string, string>> {
+  const s = await createClient();
+  const { data, error } = await s.from("process_sub_categories").select("id, sub_category");
+  if (error) throw new Error(`Could not read the sub-processes: ${error.message}`);
+  return Object.fromEntries(((data ?? []) as { id: string; sub_category: string }[]).map((r) => [r.id, r.sub_category]));
+}
+
 export async function getBudgetFormData(): Promise<BudgetFormData> {
-  const [orders, items, uoms, currencies, processes, lookups, cmtProcesses] = await Promise.all([
+  const [orders, items, uoms, currencies, processes, lookups, cmtProcesses, subProcessNames] = await Promise.all([
     listBudgetableOrders(),
     getItemRows(),
     getUomRows(),
@@ -2156,6 +2233,7 @@ export async function getBudgetFormData(): Promise<BudgetFormData> {
     getProcessRows(),
     getBudgetHeadLookups(),
     getCmtProcessRows(),
+    getSubProcessNames(),
   ]);
-  return { orders, items, uoms, currencies, processes, lookups, cmtProcesses };
+  return { orders, items, uoms, currencies, processes, lookups, cmtProcesses, subProcessNames };
 }

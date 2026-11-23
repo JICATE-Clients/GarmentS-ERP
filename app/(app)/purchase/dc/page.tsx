@@ -145,7 +145,9 @@ async function drawer(sp: Search, type: string | null, rows: Awaited<ReturnType<
             items={items}
             canEdit={canEdit}
             canDelete={canDelete}
-            fromGrn={!!doc.grn_id}
+            // A knitting QC DC (0882) is receipt-raised too: its re-delivery is a new knitting
+            // receipt, so "Record replacement" here would book phantom stock into the Rejection store.
+            fromGrn={!!doc.grn_id || !!doc.knitting_grn_id}
             replacement={doc.dc_kind === "replacement"}
           />
         </div>

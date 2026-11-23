@@ -87,7 +87,11 @@ export interface AccessControlData {
 
 export async function loadAccessControl(): Promise<AccessControlData> {
   const s = await createClient();
-  const [rolesR, permsR, rpR, rspR, profR, urR, uaR, upR, uspR, ualR, locR] = await Promise.all([
+  /* ONE BATCH, NOTHING AFTER IT (2026-11-19). Screen blocks and staff used to
+     be read once this batch had finished — each a full extra wait, and the
+     blocks (10,390 rows) a wait per thousand rows — so the Users page sat for
+     seconds as people were added. They are part of the batch now. */
+  const [rolesR, permsR, rpR, rspR, profR, urR, uaR, upR, uspR, ualR, locR, blR, staffR] = await Promise.all([
     s.from("roles").select("id, name, description, is_system, created_at, home_path").order("name"),
     s.from("permissions").select("id, module, action"),
     fetchAll((f, t) => s.from("role_permissions").select("role_id, permission_id").order("role_id").order("permission_id").range(f, t)),
@@ -99,6 +103,21 @@ export async function loadAccessControl(): Promise<AccessControlData> {
     fetchAll((f, t) => s.from("user_screen_permissions").select("user_email, module, screen_key, action").order("user_email").order("screen_key").order("action").range(f, t)),
     fetchAll((f, t) => s.from("user_access_locations").select("user_email, location_id").order("user_email").order("location_id").range(f, t)),
     s.from("locations").select("id, name, is_active").order("name"),
+    // Paged (fetch-all.ts): one person unticked down to Pulse is 1,306 rows.
+    fetchAll((f, t) =>
+      s.from("user_screen_blocks").select("user_email, module, screen_key, action").order("user_email").order("screen_key").order("action").range(f, t),
+    ),
+    /* HR ▸ STAFF, for naming access-only rows and for the picker. Read with the
+       service role after the page's own system_admin gate: `staff_read` needs
+       hr_payroll:view AND the current unit, so an administrator without payroll
+       access would otherwise get an empty picker (the same reason the Users
+       screen reads it this way). Only name, code and email. */
+    createAdminClient()
+      .from("staff")
+      .select("code, name, email")
+      .eq("is_active", true)
+      .or("blocked.is.null,blocked.eq.false")
+      .order("name"),
   ]);
   for (const [label, r] of [
     ["roles", rolesR], ["permissions", permsR], ["role permissions", rpR], ["role screen permissions", rspR],
@@ -111,16 +130,28 @@ export async function loadAccessControl(): Promise<AccessControlData> {
   /* 0840 — read apart from the batch above, and FORGIVING: a database the
      migration has not reached yet has no table, and that must cost the screen
      its blocks, not the whole Users page. Any other error still throws. */
-  // Paged (fetch-all.ts): one person unticked down to Pulse is 1,306 rows.
-  const blR = await fetchAll((f, t) =>
-    s.from("user_screen_blocks").select("user_email, module, screen_key, action").order("user_email").order("screen_key").order("action").range(f, t),
-  );
   if (blR.error && !/user_screen_blocks|PGRST205|42P01/.test(`${blR.error.code} ${blR.error.message}`)) {
     throw new Error(`Could not read screen blocks: ${blR.error.message}`);
   }
+  if (staffR.error) throw new Error(`Could not read staff: ${staffR.error.message}`);
+
+  /* GROUPED ONCE, LOOKED UP PER PERSON. Filtering every table again for each
+     person grew as people × rows (71 logins × 10,390 blocks per screen load). */
+  const groupBy = <T, K>(rows: T[], key: (r: T) => K): Map<K, T[]> => {
+    const m = new Map<K, T[]>();
+    for (const r of rows) {
+      const k = key(r);
+      const list = m.get(k);
+      if (list) list.push(r);
+      else m.set(k, [r]);
+    }
+    return m;
+  };
+
   const bl = (blR.data ?? []) as { user_email: string; module: string; screen_key: string; action: Action }[];
+  const blByEmail = groupBy(bl, (b) => b.user_email);
   const blocksOf = (email: string): ScreenBlock[] =>
-    bl.filter((b) => b.user_email === email).map((b) => ({ module: b.module, screen: b.screen_key, action: b.action }));
+    (blByEmail.get(email) ?? []).map((b) => ({ module: b.module, screen: b.screen_key, action: b.action }));
 
   const perms = (permsR.data ?? []) as { id: string; module: string; action: string }[];
   const permById = new Map(perms.map((p) => [p.id, p]));
@@ -139,39 +170,48 @@ export async function loadAccessControl(): Promise<AccessControlData> {
 
   const rolesRaw = (rolesR.data ?? []) as Omit<AccessRole, "tree" | "holders">[];
   const roleName = new Map(rolesRaw.map((r) => [r.id, r.name]));
+  const rpByRole = groupBy(rp, (x) => x.role_id);
+  const rspByRole = groupBy(rsp, (x) => x.role_id);
+  const urByRole = groupBy(ur, (x) => x.role_id);
+  const urByUser = groupBy(ur, (x) => x.user_id);
   const roles: AccessRole[] = rolesRaw.map((r) => ({
     ...r,
     tree: treeFromRows(
-      rp.filter((x) => x.role_id === r.id).flatMap((x) => {
+      (rpByRole.get(r.id) ?? []).flatMap((x) => {
         const p = permById.get(x.permission_id);
         return p ? [{ module: p.module, action: p.action }] : [];
       }),
-      rsp.filter((x) => x.role_id === r.id),
+      rspByRole.get(r.id) ?? [],
     ),
-    holders: new Set(ur.filter((x) => x.role_id === r.id).map((x) => x.user_id)).size,
+    holders: new Set((urByRole.get(r.id) ?? []).map((x) => x.user_id)).size,
   }));
 
   const ua = (uaR.data ?? []) as {
     user_email: string; is_active: boolean; note: string | null; updated_at: string; all_locations: boolean;
   }[];
   const ual = (ualR.data ?? []) as { user_email: string; location_id: string }[];
+  const ualByEmail = groupBy(ual, (x) => x.user_email);
+  const uaByEmail = new Map(ua.map((a) => [a.user_email, a]));
   /** One email access, as the screen reads it — its units folded in (0665). */
   const accessOf = (a: (typeof ua)[number]) => ({
     is_active: a.is_active,
     note: a.note,
     updated_at: a.updated_at,
     all_locations: !!a.all_locations,
-    location_ids: ual.filter((x) => x.user_email === a.user_email).map((x) => x.location_id),
+    location_ids: (ualByEmail.get(a.user_email) ?? []).map((x) => x.location_id),
   });
   const up = (upR.data ?? []) as { user_email: string; module: string; action: string }[];
   const usp = (uspR.data ?? []) as { user_email: string; module: string; screen_key: string; action: string }[];
+  const upByEmail = groupBy(up, (x) => x.user_email);
+  const uspByEmail = groupBy(usp, (x) => x.user_email);
+  const treeOf = (email: string) => treeFromRows(upByEmail.get(email) ?? [], uspByEmail.get(email) ?? []);
   const users: AccessUser[] = ((profR.data ?? []) as {
     id: string; email: string | null; full_name: string | null; employee_code: string | null; is_active: boolean; is_super_admin: boolean;
   }[])
     .filter((p) => !!p.email?.trim())
     .map((p) => {
       const email = (p.email as string).trim().toLowerCase();
-      const acc = ua.find((a) => a.user_email === email) ?? null;
+      const acc = uaByEmail.get(email) ?? null;
       return {
         id: p.id,
         email,
@@ -180,27 +220,15 @@ export async function loadAccessControl(): Promise<AccessControlData> {
         is_active: p.is_active,
         is_super_admin: p.is_super_admin,
         has_login: true,
-        roles: [...new Set(ur.filter((x) => x.user_id === p.id).map((x) => roleName.get(x.role_id)).filter((n): n is string => !!n))],
+        roles: [...new Set((urByUser.get(p.id) ?? []).map((x) => roleName.get(x.role_id)).filter((n): n is string => !!n))],
         access: acc ? accessOf(acc) : null,
-        tree: treeFromRows(up.filter((x) => x.user_email === email), usp.filter((x) => x.user_email === email)),
+        tree: treeOf(email),
         blocks: blocksOf(email),
       };
     });
 
-  /* HR ▸ STAFF, for naming access-only rows and for the picker. Read with the
-     service role after the page's own system_admin gate: `staff_read` needs
-     hr_payroll:view AND the current unit, so an administrator without payroll
-     access would otherwise get an empty picker (the same reason the Users
-     screen reads it this way). Only name, code and email. */
-  const { data: staffRows, error: staffErr } = await createAdminClient()
-    .from("staff")
-    .select("code, name, email")
-    .eq("is_active", true)
-    .or("blocked.is.null,blocked.eq.false")
-    .order("name");
-  if (staffErr) throw new Error(`Could not read staff: ${staffErr.message}`);
   const staffByEmail = new Map<string, AccessStaffOption>();
-  for (const r of (staffRows ?? []) as { code: string | null; name: string; email: string | null }[]) {
+  for (const r of (staffR.data ?? []) as { code: string | null; name: string; email: string | null }[]) {
     const email = r.email?.trim().toLowerCase();
     if (email && !staffByEmail.has(email)) staffByEmail.set(email, { email, name: r.name, code: r.code });
   }
@@ -220,7 +248,7 @@ export async function loadAccessControl(): Promise<AccessControlData> {
       has_login: false,
       roles: [],
       access: accessOf(a),
-      tree: treeFromRows(up.filter((x) => x.user_email === a.user_email), usp.filter((x) => x.user_email === a.user_email)),
+      tree: treeOf(a.user_email),
       blocks: blocksOf(a.user_email),
     });
   }

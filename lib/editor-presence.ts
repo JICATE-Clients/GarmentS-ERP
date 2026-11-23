@@ -30,6 +30,7 @@
  */
 
 import { useEffect, useSyncExternalStore } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 
 let openCount = 0;
 const listeners = new Set<() => void>();
@@ -72,9 +73,31 @@ export function useEditorPresence(open: boolean): void {
  * that disagrees with the markup.
  */
 export function useEditorOpen(): boolean {
-  return useSyncExternalStore(
+  const counted = useSyncExternalStore(
     subscribe,
     () => openCount > 0,
     () => false,
   );
+  const pathname = usePathname();
+  const params = useSearchParams();
+  return counted || (OPENS_FULL_EDITOR.has(pathname) && params.has("open"));
 }
+
+/**
+ * Routes where `?open=<id>` lands in a FULL-PAGE editor (user 2026-11-17,
+ * artifact "Order Entry Direct Open"). The counter above cannot answer on the
+ * server — no editor is mounted there — so the first HTML painted the sidebar
+ * menu, and it vanished only once the editor's effect ran. Reading the address
+ * lets the server and the first client render agree that the sidebar is down.
+ *
+ * Only routes whose `?open=` opens an editor that stands the sidebar down
+ * belong here — a page mount, or a `MasterFullScreen` overlay (which has done
+ * so since 2026-10-05). A Sheet-based editor does not, and listing one would
+ * drop the sidebar for a moment and bring it back. The screen holds its own `useEditorPresence` while the
+ * open is in flight, because `useOpenIntent` strips `?open=` as it opens.
+ */
+const OPENS_FULL_EDITOR = new Set<string>([
+  "/orders/garment-orders", // Order Entry — page mount
+  "/orders/fabric-bom", // Fabric Plan — overlay, which also stands the sidebar down (2026-10-05)
+  "/orders/budgets", // Budgeting — overlay, same
+]);

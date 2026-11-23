@@ -37,6 +37,10 @@
     {
       "path": "/api/cron/resolve-desk",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/comm-reminders",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

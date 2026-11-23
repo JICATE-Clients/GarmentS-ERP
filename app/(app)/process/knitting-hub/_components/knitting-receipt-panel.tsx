@@ -16,6 +16,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { fmtNumber } from "@/lib/format";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { closeKnittingOrder, receiveKnitting } from "@/lib/production/knitting-actions";
+import { closeGate } from "@/lib/production/knit-close-gate";
 import { WIDTH_FORM_LABELS, knitAnalysis, type KnitPartyTarget, type KnittingOrder } from "@/lib/production/knitting-types";
 import type { BinOption, StoreOption } from "@/lib/stores/production-dc-service";
 
@@ -23,6 +24,8 @@ type FabricIn = {
   key: string;
   knit_fabric_id: string;
   fabric: string;
+  /** The KO line's dia pair, read-only — two lines of one fabric differ only by this. */
+  diaPair: string | null;
   /** The KO line's width form, shown beside the received dia. */
   form: string | null;
   programmed: number;
@@ -113,6 +116,7 @@ export function KnittingReceiptPanel({
       key: f.id,
       knit_fabric_id: f.id,
       fabric: f.fabric_name,
+      diaPair: [f.finished_dia ? `Fin ${f.finished_dia}` : null, f.knit_dia ? `Knit ${f.knit_dia}` : null].filter(Boolean).join(" · ") || null,
       form: f.width_form ? WIDTH_FORM_LABELS[f.width_form] : null,
       programmed: f.programmed_kg,
       received: f.received_kg,
@@ -185,11 +189,22 @@ export function KnittingReceiptPanel({
    * Returned and moved yarn are never loss.
    */
   const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  /* BY VENDOR YARN (0857): a fabric knitted 95 % from our cotton and 5 % from the knitter's own
+     Lycra weighs 5 % more than our yarn could make — so only OUR share of each fabric's kg is set
+     against the yarn we issued. A fabric with no By Vendor yarn counts whole, as before. */
+  const ourShare = (knitFabricId: string) => {
+    const f = doc.fabrics.find((x) => x.id === knitFabricId);
+    if (!f || !f.yarns.some((y) => y.by_vendor)) return 1;
+    return f.yarns.filter((y) => !y.by_vendor).reduce((t, y) => t + y.blend_pct, 0) / 100;
+  };
   const live = (() => {
     const issued = r3(a.yarn_sent_kg - partyYarn.reduce((t, y) => t + n(y.kg), 0));
     const fabric = r3(a.fabric_received_kg + typedFabric.reduce((t, f) => t + n(f.net), 0));
+    const fabricOurs = r3(
+      doc.fabrics.reduce((t, f) => t + f.received_kg * ourShare(f.id), 0) + typedFabric.reduce((t, f) => t + n(f.net) * ourShare(f.knit_fabric_id), 0),
+    );
     const returned = r3(a.yarn_returned_kg + ownYarn.reduce((t, y) => t + n(y.kg), 0));
-    const loss = r3(issued - fabric - returned);
+    const loss = r3(issued - fabricOurs - returned);
     const pct = issued > 0 ? r3((loss / issued) * 100) : null;
     const over = pct != null && a.allowed_loss_pct != null && pct > a.allowed_loss_pct + 0.0005;
     return { issued, fabric, returned, consumed: r3(issued - returned), loss, pct, over };
@@ -312,6 +327,7 @@ export function KnittingReceiptPanel({
         return (
           <span className="text-sm leading-tight">
             <span className="block">{f.fabric}</span>
+            {f.diaPair ? <span className="block text-xs text-muted-foreground">{f.diaPair}</span> : null}
             {toCome > 0.0005 ? <span className="block text-xs tabular-nums text-muted-foreground">{fmtNumber(toCome)} kg still to come</span> : null}
           </span>
         );
@@ -368,55 +384,28 @@ export function KnittingReceiptPanel({
   ];
 
   /*
-   * # · Yarn 200 · At Knitter 112 · Goes to 200 · Bags 72 · Kg Back 112 · Store / Bin (or
-   * Knitting Order) 288 · Split 88 = 1072, + 72 chrome = 1144 <= 1155. GOES TO (client
-   * 2026-11-12, 0837): Own Store sends it back to a store and bin; Party Stock sends it straight
-   * to another knitter's Knitting Order (`knitting_transfer_to_party`) — one picker, no bin.
+   * THE COMPACT YARN RETURN GRID (Session 4 spec, 2026-11-14): four columns — Yarn Description ·
+   * Returned Weight (kg) · Location Type · Destination — plus the Split action.
+   * # · Yarn Description 200 · Returned Weight 112 · Location Type 200 · Destination 288 · Split 88
+   * = 888, + 72 chrome = 960 <= 1155. "At Knitter" is the description's second line (the cap the
+   * weight is checked against); the Bags column went with the spec (bags post as blank).
+   * LOCATION TYPE (client 2026-11-12, 0837): Own Store sends it back to a store and bin; Party
+   * Stock sends it straight to another knitter's Knitting Order (`knitting_transfer_to_party`).
    * A Party Stock line is tinted warm (`data-party-row`, read by the grid wrapper below).
    */
   const yarnBackColumns: ChildGridColumn<YarnBack>[] = [
     {
-      header: "Yarn",
+      header: "Yarn Description",
       width: FIELD_WIDTH_CSS.party,
       cell: (y) => (
-        <span className="text-sm" data-party-row={y.where === "party" ? "" : undefined}>
-          {y.yarn}
+        <span className="block text-sm" data-party-row={y.where === "party" ? "" : undefined}>
+          <span className="block">{y.yarn}</span>
+          {y.splitOf ? null : <span className="block text-xs text-muted-foreground tabular-nums">At knitter {fmtNumber(y.atKnitter)} kg</span>}
         </span>
       ),
     },
     {
-      header: "At Knitter",
-      width: FIELD_WIDTH_CSS.range,
-      align: "right",
-      cell: (y) => <span className="tabular-nums text-sm">{y.splitOf ? "" : fmtNumber(y.atKnitter)}</span>,
-    },
-    {
-      header: "Goes to",
-      width: FIELD_WIDTH_CSS.party,
-      // pick-once: exempt -- every line may go to its own store, or to party stock
-      cell: (y) => (
-        <Segmented<"own" | "party">
-          // Radios group by `name` across the page — the line's own key keeps each row its own group.
-          name={`goes-to-${y.key}`}
-          className="h-7"
-          value={y.where}
-          onChange={(v) => setYarn(y.key, { where: v, toOrderId: "" })}
-          options={[
-            { value: "own", label: "Own Store" },
-            { value: "party", label: "Party Stock" },
-          ]}
-        />
-      ),
-    },
-    {
-      header: "Bags",
-      width: FIELD_WIDTH_CSS.num,
-      align: "right",
-      total: { kind: "sum", of: (y) => n(y.bags) },
-      cell: (y) => <Input type="number" min="0" step="1" aria-label={`Bags returned, ${y.yarn}`} value={y.bags} onChange={(e) => setYarn(y.key, { bags: e.target.value })} />,
-    },
-    {
-      header: "Kg Back",
+      header: "Returned Weight (kg)",
       width: FIELD_WIDTH_CSS.range,
       align: "right",
       total: { kind: "sum", of: (y) => n(y.kg) },
@@ -434,7 +423,25 @@ export function KnittingReceiptPanel({
       ),
     },
     {
-      header: "Store / Bin",
+      header: "Location Type",
+      width: FIELD_WIDTH_CSS.party,
+      // pick-once: exempt -- every line may go to its own store, or to party stock
+      cell: (y) => (
+        <Segmented<"own" | "party">
+          // Radios group by `name` across the page — the line's own key keeps each row its own group.
+          name={`goes-to-${y.key}`}
+          className="h-7"
+          value={y.where}
+          onChange={(v) => setYarn(y.key, { where: v, toOrderId: "" })}
+          options={[
+            { value: "own", label: "Own Store" },
+            { value: "party", label: "Party Stock" },
+          ]}
+        />
+      ),
+    },
+    {
+      header: "Destination",
       width: FIELD_WIDTH_CSS.name,
       // pick-once: exempt -- several lines may go to the same store, bin or other order
       cell: (y) => {
@@ -500,6 +507,11 @@ export function KnittingReceiptPanel({
   // Post & close writes off what is left AFTER this receipt; a bare close, what is left now.
   const closeLeft = postClose ? live.loss : a.balance_kg;
   const closePct = postClose ? live.pct : a.loss_pct;
+  /* 0917 CLOSE GATE (client 2026-11-20): past the Admin's loss / gain limit only an Admin closes.
+     Judged on `live.pct` — yarn sent less fabric and yarn returned, signed (negative = gain) — the
+     same figure `knitting_order_close` measures; a bare Close is offered only with nothing typed,
+     so there `live` is the posted documents alone. */
+  const gate = closeGate({ pct: live.pct, limit: doc.close_rule.limit_pct, isAdmin: doc.close_rule.is_admin });
   const openClose = (kind: "close" | "postClose", el: HTMLElement) => {
     setOrigin(el.getBoundingClientRect());
     setConfirm(kind);
@@ -663,7 +675,7 @@ export function KnittingReceiptPanel({
             <Button type="button" variant="outline" disabled={isPending} onClick={() => setConfirm(null)}>
               Back
             </Button>
-            <Button type="button" disabled={isPending || (closeLeft > 0.0005 && !reason.trim())} onClick={() => (postClose ? post(true) : close())}>
+            <Button type="button" disabled={isPending || !gate.allowed || (closeLeft > 0.0005 && !reason.trim())} onClick={() => (postClose ? post(true) : close())}>
               {postClose ? "Post & close" : "Close order"}
             </Button>
           </div>
@@ -686,7 +698,17 @@ export function KnittingReceiptPanel({
               <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${toneOf(closePct)}`}>{closePct == null ? "—" : `${fmtNumber(closePct)} %`}</span>
               <span className="text-xs text-muted-foreground">{allowedWords}</span>
             </dd>
+            <dt className="text-xs text-muted-foreground">Loss / gain to close</dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${gate.adminOnly ? "bg-destructive/10 text-destructive" : "bg-success/10 text-success"}`}
+              >
+                {live.pct == null ? "—" : `${live.pct < 0 ? "gain" : "loss"} ${fmtNumber(Math.abs(live.pct))} %`}
+              </span>
+              <span className="text-xs text-muted-foreground">{`limit ${fmtNumber(doc.close_rule.limit_pct)} %`}</span>
+            </dd>
           </dl>
+          {gate.message ? <p className={`text-sm ${gate.allowed ? "text-warning" : "text-destructive"}`}>{gate.message}</p> : null}
           {closeLeft > 0.0005 ? (
             <Field label="Reason for the write-off" required>
               <Input value={reason} onChange={(e) => setReason(e.target.value)} required />

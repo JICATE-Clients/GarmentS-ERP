@@ -7,7 +7,12 @@ import { writeAudit } from "@/lib/audit";
 import { refuseReopenedBudget } from "@/lib/purchase/bom-ceiling-service";
 import { getKnitCandidates, getKnittingOrder } from "./knitting-service";
 import { saveProcessDc } from "@/lib/stores/process-dc-actions";
-import type { KnitCandidatesResult, KnitReceiptInput, KnitSendLine, KnittingOrderInput } from "./knitting-types";
+import { startApproval } from "@/lib/approvals/actions";
+import { WORKFLOWS } from "@/lib/approvals/workflows";
+import { knitSourceKey } from "./knitting-types";
+import { knitPlacedKg, knitReceivedKg, knitYarnBackKg, type KnitReceivedRow } from "./knit-placed";
+import type { KnitCandidatesResult, KnitGrnInput, KnitReceiptInput, KnitSendLine, KnittingOrderInput } from "./knitting-types";
+import type { KnitGrnFabricInput } from "./knitting-qc-types";
 
 /**
  * KNITTING HUB writes (DB 0825). The save is ONE call to `knitting_order_save`, which writes
@@ -36,6 +41,45 @@ export async function loadKnitCandidates(salesOrderId: string, excludeOrderId: s
   }
 }
 
+/**
+ * PARTIAL RE ALLOCATION (0847, user 2026-11-14): a slice's Program Qty may not exceed its BALANCE —
+ * the Fabric BOM's kg less what PLACED Knitting Orders of that RE already hold (this order left out).
+ * Checked here because the BOM requirement of a slice is assembled in TypeScript (getKnitCandidates);
+ * a short-closed slice is refused by the database too (`knitting_fabric_placed_by`). Null = fine.
+ */
+async function knitBalanceProblem(
+  orderId: string | null,
+  lines: { sales_order_id: string | null; fabric_item_id: string; source_key: string | null; finished_dia: string | null; width_form: string | null; programmed_kg: number }[],
+): Promise<string | null> {
+  const byRe = new Map<string, typeof lines>();
+  for (const l of lines) {
+    if (!l.sales_order_id) continue;
+    byRe.set(l.sales_order_id, [...(byRe.get(l.sales_order_id) ?? []), l]);
+  }
+  // placed_kg is knitPlacedKg per line (0884: open = program − yarn returned, ended = fabric received).
+  // One read per RE, in parallel.
+  const reads = await Promise.all([...byRe].map(async ([re, reLines]) => [await getKnitCandidates(re, orderId), reLines] as const));
+  for (const [cand, reLines] of reads) {
+    if (!cand.ok) continue; // the save's own checks speak for an RE with no current Fabric BOM
+    const bySlice = new Map(cand.candidates.map((c) => [c.key, c]));
+    const asked = new Map<string, number>();
+    for (const l of reLines) {
+      const key = l.source_key || knitSourceKey(l.fabric_item_id, l.finished_dia, l.width_form);
+      asked.set(key, (asked.get(key) ?? 0) + Number(l.programmed_kg || 0));
+    }
+    for (const [key, kg] of asked) {
+      const c = bySlice.get(key);
+      if (!c) continue; // a line no longer on the BOM keeps what it had
+      if (c.short_closed) return `${c.fabric_name}: its balance was short-closed (${c.short_closed.reason}) — reopen it first`;
+      const balance = Math.max(0, Math.round((c.bom_kg - c.placed_kg) * 1000) / 1000);
+      if (kg > balance + 0.0005) {
+        return `${c.fabric_name}${c.finish_dia ? ` (Fin Dia ${c.finish_dia})` : ""}: Program Qty ${kg} kg is more than the balance ${balance} kg (RE ${c.bom_kg} kg − already placed ${c.placed_kg} kg)`;
+      }
+    }
+  }
+  return null;
+}
+
 export async function saveKnittingOrder(id: string | null, input: KnittingOrderInput): Promise<{ ok: true; id: string } | Fail> {
   if (!(await can("stores", id ? "edit" : "create"))) return { ok: false, error: "Forbidden" };
 
@@ -51,6 +95,12 @@ export async function saveKnittingOrder(id: string | null, input: KnittingOrderI
   const noDia = input.fabrics.find((f) => !f.knit_dia?.trim());
   if (noDia) return { ok: false, error: `Type the Knit Dia for every fabric${noDia.finished_dia ? ` (Fin Dia ${noDia.finished_dia})` : ""}` };
 
+  const over = await knitBalanceProblem(
+    id,
+    input.fabrics.map((f) => ({ ...f, sales_order_id: f.sales_order_id ?? input.sales_order_id })),
+  );
+  if (over) return { ok: false, error: over };
+
   const s = await createClient();
   const { data, error } = await s.rpc("knitting_order_save", { p_order_id: id, p: input });
   if (error) return { ok: false, error: error.message };
@@ -65,16 +115,24 @@ export async function saveKnittingOrder(id: string | null, input: KnittingOrderI
 }
 
 /** Issue = the order goes to the knitter; it is then read-only and Process DC can send yarn. */
-export async function issueKnittingOrder(id: string): Promise<{ ok: true } | Fail> {
+export async function issueKnittingOrder(id: string): Promise<{ ok: true; sentToMd?: boolean } | Fail> {
   if (!(await can("stores", "edit"))) return { ok: false, error: "Forbidden" };
   const s = await createClient();
   const { data: po, error: poErr } = await s
     .from("process_orders")
-    .select("sales_order_id, process_type, status, fabrics:process_order_knit_fabrics(id, sales_order_id)")
+    .select("code, sales_order_id, process_type, status, is_by_vendor, total_amount, fabrics:process_order_knit_fabrics(id, sales_order_id)")
     .eq("id", id)
     .maybeSingle();
   if (poErr) return { ok: false, error: `Could not read the knitting order: ${poErr.message}` };
-  const row = po as { sales_order_id: string | null; process_type: string; status: string; fabrics: { id: string; sales_order_id: string | null }[] | null } | null;
+  const row = po as {
+    code: string | null;
+    sales_order_id: string | null;
+    process_type: string;
+    status: string;
+    is_by_vendor: boolean | null;
+    total_amount: number | null;
+    fabrics: { id: string; sales_order_id: string | null }[] | null;
+  } | null;
   if (!row || row.process_type !== "knitting") return { ok: false, error: "Knitting order not found" };
   if (row.status !== "draft") return { ok: false, error: "Only a draft knitting order can be issued" };
   if (!row.fabrics?.length) return { ok: false, error: "Add a fabric and save before issuing" };
@@ -82,38 +140,78 @@ export async function issueKnittingOrder(id: string): Promise<{ ok: true } | Fai
   const reopened = await refuseReopenedBudget(res.map((sales_order_id) => ({ sales_order_id })));
   if (reopened) return { ok: false, error: reopened };
 
-  const { error } = await s.from("process_orders").update({ status: "issued" }).eq("id", id).eq("status", "draft");
+  /* THE BALANCE AGAIN AT ISSUE (0847): two drafts may each have taken the whole balance; the
+     first to be issued wins, the second is told what is left. */
+  const { data: kf } = await s
+    .from("process_order_knit_fabrics")
+    .select("sales_order_id, fabric_item_id, source_key, finished_dia, width_form, programmed_kg")
+    .eq("process_order_id", id);
+  const over = await knitBalanceProblem(
+    id,
+    ((kf ?? []) as { sales_order_id: string | null; fabric_item_id: string; source_key: string | null; finished_dia: string | null; width_form: string | null; programmed_kg: number }[]).map((f) => ({
+      ...f,
+      sales_order_id: f.sales_order_id ?? row.sales_order_id,
+      programmed_kg: Number(f.programmed_kg),
+    })),
+  );
+  if (over) return { ok: false, error: over };
+
+  /* NET RATE vs BUDGET (0845, user 2026-11-14): a line above its RE's approved budget Knitting
+     rate — or with no approved budget rate — goes to the MD in My Approvals instead of issuing.
+     The trigger `trg_proc_k_rate_gate` refuses the status change below on its own, so this is the
+     friendly door, not the guard. */
+  const { data: needsMd, error: reqErr } = await s.rpc("knitting_rate_request", { p_order_id: id });
+  if (reqErr) return { ok: false, error: reqErr.message };
+  if (needsMd) {
+    const { data: lines } = await s.rpc("knitting_rate_lines", { p_order_id: id });
+    // 0857: the MD is shown the NET rate (basic + GST) — the figure the budget is compared with.
+    const over = ((lines ?? []) as { fabric_name: string | null; rate_per_kg: number; net_rate: number; budget_rate: number | null; over_budget: boolean }[])
+      .filter((l) => l.over_budget)
+      .map((l) => `${l.fabric_name ?? "Fabric"}: net ₹${Number(l.net_rate).toFixed(2)}/kg (basic ₹${Number(l.rate_per_kg).toFixed(2)}) vs ${l.budget_rate == null ? "no approved budget" : `budget ₹${Number(l.budget_rate).toFixed(2)}/kg`}`);
+    const started = await startApproval({
+      workflowKey: WORKFLOWS.knitting_rate.key,
+      subjectTable: WORKFLOWS.knitting_rate.subjectTable,
+      subjectId: id,
+      context: { ko_code: row.code, total: `₹ ${Number(row.total_amount ?? 0).toFixed(2)}`, above_budget: true, lines: over.join("; ") },
+    });
+    if (!started.ok) {
+      // A run already open for this order is the one the MD is looking at — nothing to undo.
+      if (!/already|open run|one open/i.test(started.error)) {
+        await s.rpc("knitting_rate_request_undo", { p_order_id: id });
+        return { ok: false, error: `Could not send the rate to the MD: ${started.error}` };
+      }
+    }
+    await writeAudit({ action: "knitting_order.rate_sent_to_md", entityType: "process_order", entityId: id, metadata: { lines: over } });
+    revalidateKnitting(id);
+    return { ok: true, sentToMd: true };
+  }
+
+  /* BY VENDOR (0845 → 0857 per yarn): every yarn is the knitter's own — nothing to send, so the
+     order goes straight to In Knitting, the state a fabric receipt needs. `is_by_vendor` is now
+     derived by the save from the yarn lines. */
+  const next = row.is_by_vendor ? "in_process" : "issued";
+  const { error } = await s.from("process_orders").update({ status: next }).eq("id", id).eq("status", "draft");
   if (error) return { ok: false, error: error.message };
   await writeAudit({ action: "knitting_order.issued", entityType: "process_order", entityId: id });
   revalidateKnitting(id);
   return { ok: true };
 }
 
-/** Cancel — only while no yarn has gone out (a draft, or an issued order with no DC sent). */
-export async function cancelKnittingOrder(id: string): Promise<{ ok: true } | Fail> {
+/**
+ * Cancel (Session 4, 0844) — also with yarn out: every sent yarn DC is undone in SQL (yarn back to
+ * the store · bin · lot it left) and the order goes to Cancelled with a reason, which is what
+ * frees its fabric slices for a new Knitting Order. Since 0884 (D3, client 2026-11-19) a PARTLY
+ * RECEIVED order cancels too: the fabric received is kept (and stays placed), the rest of the
+ * program goes back to the RE. The database refuses while yarn is still at the knitter ("post a
+ * Yarn Return first") — that sentence is the message, so nothing is pre-checked here.
+ */
+export async function cancelKnittingOrder(id: string, reason: string): Promise<{ ok: true } | Fail> {
   if (!(await can("stores", "edit"))) return { ok: false, error: "Forbidden" };
+  if (!reason.trim()) return { ok: false, error: "Say why the knitting order is cancelled" };
   const s = await createClient();
-  // Any DC carrying this order's lines — including one raised from another Knitting Order (0832).
-  const { data: pol } = await s.from("process_order_lines").select("id").eq("process_order_id", id);
-  const polIds = ((pol ?? []) as { id: string }[]).map((x) => x.id);
-  const { data: dcs, error: dcErr } = polIds.length
-    ? await s
-        .from("dc_line_items")
-        .select("id, dc:delivery_challans!inner(status)")
-        .in("process_order_line_id", polIds)
-        .neq("dc.status", "cancelled")
-        .limit(1)
-    : { data: [], error: null };
-  if (dcErr) return { ok: false, error: `Could not check the yarn DCs: ${dcErr.message}` };
-  if (dcs?.length) return { ok: false, error: "A yarn DC is raised against this order — cancel that DC first" };
-  const { error } = await s
-    .from("process_orders")
-    .update({ status: "cancelled" })
-    .eq("id", id)
-    .eq("process_type", "knitting")
-    .in("status", ["draft", "issued"]);
+  const { error } = await s.rpc("knitting_order_cancel", { p_order_id: id, p_reason: reason.trim() });
   if (error) return { ok: false, error: error.message };
-  await writeAudit({ action: "knitting_order.cancelled", entityType: "process_order", entityId: id });
+  await writeAudit({ action: "knitting_order.cancelled", entityType: "process_order", entityId: id, metadata: { reason: reason.trim() } });
   revalidateKnitting(id);
   return { ok: true };
 }
@@ -164,12 +262,180 @@ export async function undoKnittingDc(orderId: string, dcId: string): Promise<{ o
  * and refuses, with its own sentence, once that stock has moved on, the bill left draft, or the
  * Knitting Order closed.
  */
+/**
+ * A YARN RETURN'S DELETE MUST NOT DOUBLE-ALLOCATE THE RE (2026-11-19). A posted return lowers its
+ * Knitting Order's placed kg (knitPlacedKg: open = program − yarn returned), which REOPENS that much
+ * of the RE's To Program balance — and another Knitting Order may since have taken it. Deleting the
+ * return puts the yarn back at the knitter and the placed kg back on this order; if the RE no longer
+ * has that balance, the fabric would be programmed twice. The balance is assembled in TypeScript
+ * (getKnitCandidates), as the KO save's own guard (knitBalanceProblem) is — so the check lives here,
+ * in front of the RPC. The RPC still refuses a closed order and yarn already issued out of the store.
+ * Null = fine.
+ */
+async function yarnReturnDeleteProblem(receiptId: string, receiptCode: string | null, orderId: string): Promise<string | null> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("process_order_knit_fabrics")
+    .select(
+      "sales_order_id, source_key, fabric_item_id, finished_dia, width_form, programmed_kg, po:process_orders!inner(status), " +
+        "yarns:process_order_knit_yarns(required_kg, back:knitting_receipt_yarns(kind, qty_kg, receipt_id)), rf:knitting_receipt_fabrics(net_kg, qc_status)",
+    )
+    .eq("process_order_id", orderId);
+  if (error) return `Could not read the knitting order's fabric lines: ${error.message}`;
+  type Back = { kind: string; qty_kg: number | string | null; receipt_id: string };
+  type Line = {
+    sales_order_id: string | null;
+    source_key: string | null;
+    fabric_item_id: string;
+    finished_dia: string | null;
+    width_form: string | null;
+    programmed_kg: number | string;
+    po: { status: string } | { status: string }[];
+    yarns: { required_kg: number | string | null; back: Back[] | null }[] | null;
+    rf: KnitReceivedRow[] | null;
+  };
+  // What each RE slice of THIS order would hold once the return is gone — and how much more than now.
+  const after = new Map<string, Map<string, { kg: number; grew: number }>>();
+  for (const l of (data ?? []) as unknown as Line[]) {
+    if (!l.sales_order_id) continue;
+    const status = (Array.isArray(l.po) ? l.po[0] : l.po)?.status ?? "";
+    const base = {
+      status,
+      programmed_kg: Number(l.programmed_kg || 0),
+      yarn_required_kg: (l.yarns ?? []).reduce((t, y) => t + Number(y.required_kg ?? 0), 0),
+      fabric_received_kg: knitReceivedKg(l.rf),
+    };
+    const nowKg = knitPlacedKg({ ...base, yarn_back_kg: (l.yarns ?? []).reduce((t, y) => t + knitYarnBackKg(y.back), 0) });
+    const thenKg = knitPlacedKg({
+      ...base,
+      yarn_back_kg: (l.yarns ?? []).reduce((t, y) => t + knitYarnBackKg((y.back ?? []).filter((b) => b.receipt_id !== receiptId)), 0),
+    });
+    const key = l.source_key || knitSourceKey(l.fabric_item_id, l.finished_dia, l.width_form);
+    const re = after.get(l.sales_order_id) ?? new Map<string, { kg: number; grew: number }>();
+    const cur = re.get(key) ?? { kg: 0, grew: 0 };
+    re.set(key, { kg: cur.kg + thenKg, grew: cur.grew + (thenKg - nowKg) });
+    after.set(l.sales_order_id, re);
+  }
+  const touched = [...after].filter(([, slices]) => [...slices.values()].some((x) => x.grew > 0.0005));
+  // Every OTHER order's placed kg on the RE — this order left out, exactly as the KO save asks it.
+  const reads = await Promise.all(touched.map(async ([re, slices]) => [await getKnitCandidates(re, orderId), slices] as const));
+  for (const [cand, slices] of reads) {
+    if (!cand.ok) continue; // no current Fabric BOM — nothing to measure the balance against
+    const bySlice = new Map(cand.candidates.map((c) => [c.key, c]));
+    for (const [key, x] of slices) {
+      const c = bySlice.get(key);
+      if (!c || x.grew <= 0.0005) continue;
+      const room = Math.round((c.bom_kg - c.placed_kg - (c.short_closed?.kg ?? 0)) * 1000) / 1000;
+      if (x.kg > room + 0.0005) {
+        const fabric = `${c.fabric_name}${c.finish_dia ? ` (Fin Dia ${c.finish_dia})` : ""}`;
+        const by = c.placed_on ? ` — ${c.placed_on} has taken the balance it reopened` : "";
+        return `Cannot delete ${receiptCode ?? "this Yarn Return"}: it would put ${fabric} back on this Knitting Order as ${Math.round(x.kg * 1000) / 1000} kg, but ${c.re_no ?? "the RE"} has only ${Math.max(0, room)} kg left for it${by}. Reduce or cancel that order first.`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * UNDO CANCEL (0912, QA 2026-11-19 #5; user approved). A cancelled order holds only the fabric it
+ * received; brought back OPEN it holds its programme less the yarn returned (knitPlacedKg), so it can
+ * take RE balance another Knitting Order placed since the cancel. Checked here, before the RPC — the
+ * balance is assembled in TypeScript, as the KO save's own guard is (decision #3 = A, 2026-11-19).
+ * An order that comes back as a DRAFT (nothing came back before the cancel) holds no balance: Issue
+ * checks it again later. Null = fine.
+ */
+async function undoCancelBalanceProblem(orderId: string, orderCode: string | null): Promise<string | null> {
+  const s = await createClient();
+  const [{ data, error }, { count: receipts }, { count: returns }] = await Promise.all([
+    s
+      .from("process_order_knit_fabrics")
+      .select(
+        "sales_order_id, source_key, fabric_item_id, finished_dia, width_form, programmed_kg, " +
+          "yarns:process_order_knit_yarns(required_kg, back:knitting_receipt_yarns(kind, qty_kg)), rf:knitting_receipt_fabrics(net_kg, qc_status)",
+      )
+      .eq("process_order_id", orderId),
+    s.from("knitting_receipts").select("id", { count: "exact", head: true }).eq("process_order_id", orderId),
+    s.from("knitting_receipt_yarns").select("id", { count: "exact", head: true }).eq("process_order_id", orderId),
+  ]);
+  if (error) return `Could not read the knitting order's fabric lines: ${error.message}`;
+  // Comes back as a draft — no balance held, nothing to check.
+  if (!receipts && !returns) return null;
+  type Line = {
+    sales_order_id: string | null;
+    source_key: string | null;
+    fabric_item_id: string;
+    finished_dia: string | null;
+    width_form: string | null;
+    programmed_kg: number | string;
+    yarns: { required_kg: number | string | null; back: { kind: string; qty_kg: number | string | null }[] | null }[] | null;
+    rf: KnitReceivedRow[] | null;
+  };
+  const want = new Map<string, Map<string, number>>();
+  for (const l of (data ?? []) as unknown as Line[]) {
+    if (!l.sales_order_id) continue;
+    const kg = knitPlacedKg({
+      status: "in_process",
+      programmed_kg: Number(l.programmed_kg || 0),
+      yarn_required_kg: (l.yarns ?? []).reduce((t, y) => t + Number(y.required_kg ?? 0), 0),
+      yarn_back_kg: (l.yarns ?? []).reduce((t, y) => t + knitYarnBackKg(y.back), 0),
+      fabric_received_kg: knitReceivedKg(l.rf),
+    });
+    const key = l.source_key || knitSourceKey(l.fabric_item_id, l.finished_dia, l.width_form);
+    const re = want.get(l.sales_order_id) ?? new Map<string, number>();
+    re.set(key, (re.get(key) ?? 0) + kg);
+    want.set(l.sales_order_id, re);
+  }
+  const reads = await Promise.all([...want].map(async ([re, slices]) => [await getKnitCandidates(re, orderId), slices] as const));
+  for (const [cand, slices] of reads) {
+    if (!cand.ok) continue;
+    const bySlice = new Map(cand.candidates.map((c) => [c.key, c]));
+    for (const [key, kg] of slices) {
+      const c = bySlice.get(key);
+      if (!c) continue;
+      const room = Math.round((c.bom_kg - c.placed_kg - (c.short_closed?.kg ?? 0)) * 1000) / 1000;
+      if (kg > room + 0.0005) {
+        const fabric = `${c.fabric_name}${c.finish_dia ? ` (Fin Dia ${c.finish_dia})` : ""}`;
+        const by = c.placed_on ? ` — ${c.placed_on} has taken the balance since the cancel` : "";
+        return `Cannot undo the cancel of ${orderCode ?? "this Knitting Order"}: it would hold ${fabric} as ${Math.round(kg * 1000) / 1000} kg again, but ${c.re_no ?? "the RE"} has only ${Math.max(0, room)} kg left for it${by}. Reduce or cancel that order first.`;
+      }
+    }
+  }
+  return null;
+}
+
+export async function undoCancelKnittingOrder(orderId: string, reason: string): Promise<{ ok: true; status: string } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "You do not have permission to undo a cancelled knitting order" };
+  if (!reason.trim()) return { ok: false, error: "Say why the cancel is undone" };
+  const s = await createClient();
+  const { data: o } = await s.from("process_orders").select("code, status, cancel_reason").eq("id", orderId).maybeSingle();
+  const order = o as { code: string | null; status: string; cancel_reason: string | null } | null;
+  if (!order) return { ok: false, error: "Knitting order not found" };
+  const problem = await undoCancelBalanceProblem(orderId, order.code);
+  if (problem) return { ok: false, error: problem };
+  const { data, error } = await s.rpc("knitting_order_uncancel", { p_order_id: orderId, p_reason: reason.trim() });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({
+    action: "knitting_order.uncancelled",
+    entityType: "process_order",
+    entityId: orderId,
+    metadata: { reason: reason.trim(), was_cancelled_for: order.cancel_reason, status: data },
+  });
+  revalidateKnitting(orderId);
+  revalidatePath("/process/knitting-receipts");
+  revalidatePath("/process/knitting-returns");
+  return { ok: true, status: String(data) };
+}
+
 export async function deleteKnittingReceipt(id: string): Promise<{ ok: true } | Fail> {
   if (!(await can("stores", "delete"))) return { ok: false, error: "You do not have permission to delete a knitting receipt" };
   const s = await createClient();
   const { data: k } = await s.from("knitting_receipts").select("code, kind, process_order_id").eq("id", id).maybeSingle();
   const row = k as { code: string | null; kind: string; process_order_id: string } | null;
   if (!row) return { ok: false, error: "Receipt not found" };
+  if (row.kind === "yarn_return") {
+    const problem = await yarnReturnDeleteProblem(id, row.code, row.process_order_id);
+    if (problem) return { ok: false, error: problem };
+  }
   const { error } = await s.rpc("knitting_receipt_delete", { p_receipt_id: id });
   if (error) return { ok: false, error: error.message };
   await writeAudit({ action: "knitting_receipt.deleted", entityType: "knitting_receipt", entityId: id, metadata: { code: row.code, kind: row.kind } });
@@ -178,6 +444,50 @@ export async function deleteKnittingReceipt(id: string): Promise<{ ok: true } | 
   revalidatePath("/purchase/dc");
   revalidatePath("/finance/payables");
   return { ok: true };
+}
+
+/**
+ * WHY A FABRIC RECEIPT CANNOT BE EDITED (0884, D2) — null when it can. `knitting_receipt_edit_block`
+ * runs the edit's own reversal and rolls it back, so the reason is the edit's own sentence (the
+ * Processing DC to reverse first, a bill out of draft …). It writes-and-rolls-back: one receipt, on
+ * demand, never per row of a list.
+ */
+export async function knitReceiptEditBlock(id: string): Promise<{ ok: true; block: string | null } | Fail> {
+  if (!(await can("stores", "view"))) return { ok: false, error: "Forbidden" };
+  const s = await createClient();
+  const { data, error } = await s.rpc("knitting_receipt_edit_block", { p_receipt_id: id });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, block: (data as string | null) ?? null };
+}
+
+/**
+ * EDIT A FABRIC RECEIPT (0884, D2 "a real Edit"): ONE call — the delete's downstream test, the
+ * reversal, and the current posting rules (gain cap, QC, bins) re-run under the SAME id and code.
+ * In a GRN shared with other orders the header's date / Knitter DC / vehicle stay as stored (SQL).
+ */
+export async function editKnittingReceipt(
+  id: string,
+  /** Each element in knitting_receipt_post's 0882 shape — QC and bins carried exactly as stored. */
+  input: { header: KnitReceiptInput["header"]; fabrics: KnitGrnFabricInput[] },
+): Promise<{ ok: true; id: string } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "You do not have permission to edit a fabric receipt" };
+  const fabrics = input.fabrics.filter((f) => f.net_kg > 0);
+  if (!fabrics.length) return { ok: false, error: "Enter the weight received for at least one fabric — to take the whole receipt back, delete it instead" };
+  if (!input.header.receipt_date) return { ok: false, error: "Pick the GRN date" };
+  if (!input.header.vendor_dc_no?.trim() || !input.header.vendor_dc_date)
+    return { ok: false, error: "Enter the Knitter DC No and Knitter DC Date the fabric came with" };
+  const s = await createClient();
+  const { data: k } = await s.from("knitting_receipts").select("code, process_order_id").eq("id", id).maybeSingle();
+  const row = k as { code: string | null; process_order_id: string } | null;
+  if (!row) return { ok: false, error: "Receipt not found" };
+  const { error } = await s.rpc("knitting_receipt_edit", { p_receipt_id: id, p_header: input.header, p_fabrics: fabrics });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "knitting_receipt.edited", entityType: "knitting_receipt", entityId: id, metadata: { code: row.code } });
+  revalidateKnitting(row.process_order_id);
+  revalidatePath("/process/knitting-receipts");
+  revalidatePath("/purchase/dc");
+  revalidatePath("/finance/payables");
+  return { ok: true, id };
 }
 
 // ---------------------------------------------------------------------------
@@ -237,6 +547,38 @@ export async function receiveKnitting(orderId: string, input: KnitReceiptInput):
   return { ok: true, id: String(data) };
 }
 
+
+/**
+ * MULTI-ORDER FABRIC GRN (Session 3, 0846) — one knitter's DC, fabric for several Knitting
+ * Orders, ONE database call: each order's lines post as its own receipt under the GRN, and
+ * Close & Completion closes every order on it in the same transaction, so nothing half-posts.
+ */
+export async function receiveKnittingGrn(input: KnitGrnInput): Promise<{ ok: true; id: string } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "You do not have permission to receive knitted fabric" };
+  const orders = input.orders.map((o) => ({ order_id: o.order_id, fabrics: o.fabrics.filter((f) => f.net_kg > 0) }));
+  if (!orders.length) return { ok: false, error: "Pick the knitting orders this fabric came for" };
+  if (!orders.some((o) => o.fabrics.length)) return { ok: false, error: "Enter the weight received for at least one fabric" };
+  if (!input.header.receipt_date) return { ok: false, error: "Pick the GRN date" };
+  if (!input.header.vendor_dc_no.trim() || !input.header.vendor_dc_date)
+    return { ok: false, error: "Enter the Knitter DC No and Knitter DC Date the fabric came with" };
+  const s = await createClient();
+  const { data, error } = await s.rpc("knitting_grn_post", {
+    p_header: input.header,
+    p_orders: orders,
+    p_close: input.close,
+    p_reason: input.reason.trim() || null,
+  });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "knitting_grn.posted", entityType: "knitting_grn", entityId: String(data) });
+  for (const o of orders) {
+    if (input.close) await writeAudit({ action: "knitting_order.closed", entityType: "process_order", entityId: o.order_id });
+    revalidateKnitting(o.order_id);
+  }
+  revalidatePath("/purchase/dc");
+  revalidatePath("/finance/payables");
+  return { ok: true, id: String(data) };
+}
+
 /**
  * Close — ALWAYS DIRECT since 0837 (user 2026-11-12 dropped D1's MD approval): the balance at
  * the knitter is written off and the order closes now, over the Allowed Loss % or not. A balance
@@ -254,6 +596,25 @@ export async function closeKnittingOrder(orderId: string, reason: string): Promi
   revalidateKnitting(orderId);
   revalidatePath("/purchase/dc");
   return { ok: true, outcome: "closed" };
+}
+
+/**
+ * REOPEN (user 2026-11-17, 0856) — the close undone: its write-off back at the knitter (stock,
+ * DC shortage, written-off rows), the order to In Process / Partly Received. Receipts stay
+ * posted, so a wrong one can now be deleted and the order received and closed again. Same right
+ * as Close (`stores:edit`); a reason is asked, it is written on the reversal and the audit row.
+ */
+export async function reopenKnittingOrder(orderId: string, reason: string): Promise<{ ok: true } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "You do not have permission to reopen a knitting order" };
+  if (!reason.trim()) return { ok: false, error: "Say why the knitting order is reopened" };
+  const s = await createClient();
+  const { error } = await s.rpc("knitting_order_reopen", { p_order_id: orderId, p_reason: reason.trim() });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "knitting_order.reopened", entityType: "process_order", entityId: orderId, metadata: { reason: reason.trim() } });
+  revalidateKnitting(orderId);
+  revalidatePath("/purchase/dc");
+  revalidatePath("/process/knitting-receipts");
+  return { ok: true };
 }
 
 /**
@@ -301,6 +662,7 @@ export async function dispatchKnittingYarn(orderId: string, dcDate: string, send
   for (const x of live) {
     const y = doc.fabrics[x.fabric_index]?.yarns[x.yarn_index];
     if (!y?.process_order_line_id) return { ok: false, error: "A yarn line is not on this order — reload and try again" };
+    if (y.by_vendor) return { ok: false, error: `${y.yarn_name}: the knitter supplies it (By Vendor) — no DC is sent for it` };
     if (!x.store_id) return { ok: false, error: `${y.yarn_name}: pick the store it goes from` };
     lines.push({
       process_order_line_id: y.process_order_line_id,
@@ -337,4 +699,43 @@ export async function setKnittingDcCap(orderId: string, yarnId: string, kg: numb
   });
   revalidateKnitting(orderId);
   return { ok: true, cap: Number(data) };
+}
+
+/**
+ * SHORT CLOSE (0847, user 2026-11-14): the balance of one RE fabric slice is too small to knit and
+ * will not get another Knitting Order — closed by hand with a reason. The slice then reads Fully
+ * Placed in every picker, and the database refuses a new program on it. Reopen undoes it.
+ */
+export async function shortCloseKnitBalance(input: {
+  salesOrderId: string;
+  sliceKey: string;
+  fabricItemId: string;
+  kg: number;
+  reason: string;
+  orderId?: string | null;
+}): Promise<{ ok: true } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "Forbidden" };
+  if (!input.reason.trim()) return { ok: false, error: "Say why the balance is short-closed" };
+  const s = await createClient();
+  const { error } = await s.rpc("knitting_short_close", {
+    p_sales_order_id: input.salesOrderId,
+    p_slice_key: input.sliceKey,
+    p_fabric_item_id: input.fabricItemId,
+    p_kg: input.kg,
+    p_reason: input.reason.trim(),
+  });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "knitting.balance_short_closed", entityType: "sales_order", entityId: input.salesOrderId, metadata: { slice: input.sliceKey, kg: input.kg, reason: input.reason.trim() } });
+  revalidateKnitting(input.orderId ?? undefined);
+  return { ok: true };
+}
+
+export async function reopenKnitBalance(input: { salesOrderId: string; sliceKey: string; orderId?: string | null }): Promise<{ ok: true } | Fail> {
+  if (!(await can("stores", "edit"))) return { ok: false, error: "Forbidden" };
+  const s = await createClient();
+  const { error } = await s.rpc("knitting_short_close_undo", { p_sales_order_id: input.salesOrderId, p_slice_key: input.sliceKey });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "knitting.balance_reopened", entityType: "sales_order", entityId: input.salesOrderId, metadata: { slice: input.sliceKey } });
+  revalidateKnitting(input.orderId ?? undefined);
+  return { ok: true };
 }

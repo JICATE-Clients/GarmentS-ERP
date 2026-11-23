@@ -36,7 +36,7 @@ import { OverrideBanner, useOverrideCommit, type OverrideSaveRequest } from "@/c
 import { areaOverride } from "@/lib/orders/overrides/override-modules";
 import type { OverrideEditState } from "@/lib/orders/overrides/types";
 import { useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTabResume } from "@/lib/workspace-tabs";
 import {
   Coins,
@@ -82,6 +82,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useEditorPresence } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { LockScope } from "@/components/ui/field";
@@ -130,6 +131,15 @@ import {
   pullMergeIsEmpty,
 } from "@/lib/orders/budget/pull-merge";
 import {
+  EMPTY_SAMPLE_RATES,
+  isSampleRate,
+  mergeSampleRates,
+  sampleCmtOpsFor,
+  sampleRateFor,
+  type SampleRateIndex,
+} from "@/lib/orders/sample-link/rates";
+import { loadSampleRates } from "@/lib/orders/sample-link/rates-actions";
+import {
   BUDGET_LINE_BASES,
   budgetStatusText,
   budgetStatusTone,
@@ -143,6 +153,8 @@ import {
   type OrderBudget,
 } from "@/lib/orders/budget/types";
 import type { BudgetFormData } from "@/lib/orders/budget/service";
+import { loadFreeStock } from "@/lib/orders/budget/free-stock-actions";
+import { allocateFreeStock, freeStockSummary, FREE_STOCK_SOURCES, type FreeStockPool } from "@/lib/orders/budget/free-stock";
 import {
   createOrderBudget,
   deleteOrderBudget,
@@ -214,6 +226,8 @@ type CostRow = {
    *  Not on screen — carried so a pulled line saves as it was pulled. */
   style_ref_no: string | null;
   component_id: string | null;
+  /** 0915 — a Fabric Process line's sub-process (DYEING [WITH BIOWASH]); carried so it saves as pulled. */
+  sub_category_id: string | null;
   /** Other Expenses / Other Incomes' head — a `config_lookups` row (0575). */
   cost_head_id: string | null;
   /** Yarn / Fabric Purchases' Stage — a `yarn_stage` / `fabric_stage` lookup
@@ -272,6 +286,7 @@ type RateType = BudgetRateType;
 type FabricBreakdownGroup = {
   garment_order_id: string;
   process_id: string;
+  sub_category_id?: string | null;
   process_name: string;
   uom_id: string | null;
   rows: FabricProcessRow[];
@@ -324,6 +339,7 @@ const blankCost = (key: string, source: BudgetSource): CostRow => ({
   no_of_units: "",
   style_ref_no: null,
   component_id: null,
+  sub_category_id: null,
   cost_head_id: null,
   stage_id: null,
   from_bom: false,
@@ -387,6 +403,7 @@ type LineLike = {
   no_of_units?: number | null;
   style_ref_no?: string | null;
   component_id?: string | null;
+  sub_category_id?: string | null;
   cost_head_id?: string | null;
   stage_id?: string | null;
   from_bom?: boolean | null;
@@ -439,6 +456,7 @@ const rowOf = (key: string, l: LineLike): CostRow => ({
   no_of_units: str(l.no_of_units),
   style_ref_no: l.style_ref_no ?? null,
   component_id: l.component_id ?? null,
+  sub_category_id: l.sub_category_id ?? null,
   cost_head_id: l.cost_head_id ?? null,
   stage_id: l.stage_id ?? null,
   from_bom: !!l.from_bom,
@@ -448,8 +466,9 @@ const rowOf = (key: string, l: LineLike): CostRow => ({
 
 /** A Fabric Processes group — every line of one process on one order. The
  *  legacy `+` row is this GROUP, not a stored row (doc: "Phase 2"). */
-const fabricGroupKey = (l: { garment_order_id: string | null; process_id?: string | null }) =>
-  `${l.garment_order_id ?? ""}|${l.process_id ?? ""}`;
+// 0915: a sub-process is its own group (`mergeGroupKey`'s twin); a plain process keeps its old key.
+const fabricGroupKey = (l: { garment_order_id: string | null; process_id?: string | null; sub_category_id?: string | null }) =>
+  `${l.garment_order_id ?? ""}|${l.process_id ?? ""}${l.sub_category_id ? `|${l.sub_category_id}` : ""}`;
 
 /** One row as the engine reads it — `figures.ts`'s mapping, the same one the
  *  submitted summary and the approved baseline are built with. */
@@ -523,6 +542,8 @@ type FabricGroup = {
   key: string;
   garment_order_id: string | null;
   process_id: string | null;
+  /** 0915 — DYEING and DYEING [WITH BIOWASH] are two groups. */
+  sub_category_id: string | null;
   lines: CostRow[];
 };
 
@@ -688,6 +709,9 @@ export function BudgetScreen({
   const [editId, setEditId] = useState<string | null>(null);
   const [editCode, setEditCode] = useState<string | null>(null);
   const [status, setStatus] = useState<BudgetStatus>("draft");
+  /** 0916 — the approver's reason on a confirmed order's budget sent back to REVISE (a draft that
+   *  carries a decision remark; "Send back to draft" clears it, so nothing else looks like this). */
+  const [reviseNote, setReviseNote] = useState<string | null>(null);
   /**
    * THE AMENDMENT THIS BUDGET IS REVISED UNDER, when it did NOT pick Order
    * Budget (0619, `lib/orders/budget/amendment-scope.ts`): its approved lines,
@@ -776,13 +800,56 @@ export function BudgetScreen({
     });
   };
 
+  /** THE APPROVED SAMPLES' RATES (spec 2026-11-16) for the orders on this
+   *  budget — what a BLANK rate is defaulted from and what the "from sample"
+   *  marker compares against (`lib/orders/sample-link/rates.ts`). Fetched with
+   *  each BOM pull; a late answer for an earlier open is dropped. */
+  const [sampleRates, setSampleRates] = useState<SampleRateIndex>(EMPTY_SAMPLE_RATES);
+
   useUnsavedGuard(dirty || isPending);
   /* OPEN ONE BUDGET FROM A LINK — `?open=<budget id>` (0616, the Amendment
      Entry page's "Open budget"). Above every early return, like every hook. */
-  useOpenIntent((budgetId) => openExisting(budgetId));
-  // The top-navigation tab reopens THIS budget, not the list (user 2026-10-09).
+  /* LAND IN THE RECORD, NOT ON THE LIST (user 2026-11-17, same fix as Order
+     Entry — see `landing` in garment-order-screen.tsx). A `?open=` link painted
+     the list and the sidebar menu first, because `useOpenIntent` opens from an
+     effect. While the record is on its way the list is hidden and the sidebar
+     held down; cleared in the same render that opens the editor, whose own
+     `useEditorPresence` takes over in that commit. Server half:
+     `OPENS_FULL_EDITOR` in lib/editor-presence.ts. */
+  const openParams = useSearchParams();
+  /* `?open=order:<garment order id>` is a budget STARTED for that order and
+     not saved yet ("Start budget" on a card). Without it the tab could only
+     remember a saved budget, so leaving a new one and coming back through the
+     menu showed the list (user 2026-11-17, "order entry reference eduthu …
+     budgeting"). It re-runs the same Start budget — the lines are pulled from
+     the BOMs again, which is what Start budget does anyway. */
+  const ORDER_PREFIX = "order:";
+  const canOpen = (id: string) =>
+    id.startsWith(ORDER_PREFIX)
+      ? data.orders.some((o) => o.id === id.slice(ORDER_PREFIX.length))
+      : budgets.some((x) => x.id === id);
+  const [landing, setLanding] = useState(() => {
+    const id = openParams.get("open");
+    return !embed && !!id && canOpen(id);
+  });
+  useEditorPresence(landing);
+  useOpenIntent((id) => {
+    if (id.startsWith(ORDER_PREFIX)) {
+      const o = data.orders.find((x) => x.id === id.slice(ORDER_PREFIX.length));
+      if (o) openForOrder(o);
+    } else {
+      openExisting(id);
+    }
+    setLanding(false);
+  });
+  // The top-navigation tab reopens THIS budget, not the list (user 2026-10-09)
+  // — a saved one by its id, a new one by the order it was started for.
   const tabPath = usePathname();
-  useTabResume(tabPath, mode === "edit" && editId ? `?open=${editId}` : null);
+  const startedFor = orders.length === 1 ? orders[0].garment_order_id : null;
+  useTabResume(
+    tabPath,
+    mode !== "edit" ? null : editId ? `?open=${editId}` : startedFor ? `?open=${ORDER_PREFIX}${startedFor}` : null,
+  );
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23) — with the Manual Entry
      Needed jump (`openLine` / `openField`) landed after the rows arrive. */
   useEmbeddedEditor({
@@ -820,6 +887,33 @@ export function BudgetScreen({
     if (pendingJump.current && mode === "edit") landPendingJump();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, costs]);
+
+  /* UNASSIGNED STOCK (client 2026-11-20, No. 28) — General stock on hand for the items on the
+     Yarn / Fabric / Accessories Purchases grids, read whenever that item set changes. Advisory only:
+     `lib/orders/budget/free-stock.ts` says why the costed Reqd is never reduced. A failed read is
+     shown as such (`freeStockError`), never as "no free stock". */
+  const [freeStockRead, setFreeStockRead] = useState<{ items: string; pools: FreeStockPool[]; error: string | null } | null>(null);
+  const freeStockItems = [
+    ...new Set(costs.filter((c) => FREE_STOCK_SOURCES.has(c.source) && c.item_id).map((c) => c.item_id as string)),
+  ]
+    .sort()
+    .join(",");
+  useEffect(() => {
+    if (mode !== "edit" || !freeStockItems) return;
+    let live = true;
+    loadFreeStock(freeStockItems.split(",")).then((res) => {
+      if (live) setFreeStockRead({ items: freeStockItems, pools: res.ok ? res.pools : [], error: res.ok ? null : res.error });
+    });
+    return () => {
+      live = false;
+    };
+  }, [mode, freeStockItems]);
+  // Only the answer about THIS item set counts — a stale one (another budget, an older grid) is ignored.
+  const freeStockCurrent = mode === "edit" && freeStockRead?.items === freeStockItems ? freeStockRead : null;
+  const freeStock = freeStockCurrent?.pools ?? [];
+  const freeStockError = freeStockCurrent?.error ?? null;
+  /** Line key → its share of the free stock, served in grid order so one pool is never counted twice. */
+  const freeCover = allocateFreeStock(costs, freeStock);
   const keySeq = useRef(0);
   const newKey = () => `k${keySeq.current++}`;
 
@@ -1012,6 +1106,7 @@ export function BudgetScreen({
     setEditId(null);
     setEditCode(null);
     setStatus("draft");
+    setReviseNote(null);
     setForm(BLANK());
     setOrders([{ key: newKey(), garment_order_id: null }]);
     setCosts(withSeededRows([]));
@@ -1024,6 +1119,7 @@ export function BudgetScreen({
     setStaleKeys(new Set());
     setSizeWise(new Map());
     driftSeq.current++;
+    setSampleRates(EMPTY_SAMPLE_RATES);
     fetchRateHistory(null);
     amendSeq.current++;
     setAmendScope(null);
@@ -1037,6 +1133,7 @@ export function BudgetScreen({
     setEditId(b.id);
     setEditCode(b.code);
     setStatus(b.status);
+    setReviseNote(b.status === "draft" && b.decision_remark?.trim() ? b.decision_remark.trim() : null);
     setForm({
       budget_date: b.budget_date,
       description: b.description ?? "",
@@ -1055,6 +1152,7 @@ export function BudgetScreen({
     setStaleKeys(new Set());
     setSizeWise(new Map());
     driftSeq.current++;
+    setSampleRates(EMPTY_SAMPLE_RATES);
     fetchRateHistory(b.id);
     setDirty(false);
     /* A SAVED DRAFT IS BROUGHT INTO STEP WITH ITS BOMs AS IT OPENS — no button
@@ -1166,6 +1264,18 @@ export function BudgetScreen({
         toastError(res.error);
         return;
       }
+      /* THE SAMPLE'S RATES, asked about the items and processes this pull
+         names. A failure costs the defaults, never the pull (logged). */
+      const refRows = [...pool, ...res.lines];
+      const sr = await loadSampleRates([...ids], {
+        itemIds: refRows.map((l) => l.item_id).filter((v): v is string => !!v),
+        processIds: refRows.map((l) => l.process_id).filter((v): v is string => !!v),
+      });
+      if (seq != null && seq !== driftSeq.current) return;
+      if (!sr.ok) console.warn(sr.error);
+      const sampleIx = sr.ok ? mergeSampleRates(sampleRates, sr.index) : sampleRates;
+      if (sr.ok) setSampleRates(sampleIx);
+
       const scope = new Set(ids);
       const held = pool.filter(
         (c) =>
@@ -1234,6 +1344,7 @@ export function BudgetScreen({
               source: "fabric_process",
               garment_order_id: src.garment_order_id,
               process_id: src.process_id,
+              sub_category_id: src.sub_category_id ?? null,
               uom_id: src.uom_id,
               item_id: sp.item_id,
               combo: sp.combo,
@@ -1299,8 +1410,41 @@ export function BudgetScreen({
           return next;
         });
       }
-      if (pullMergeIsEmpty(plan)) return;
+      /* BLANK RATES TAKE THE APPROVED SAMPLE'S FIGURE (spec 2026-11-16) — on
+         this pull's orders only, after the merge above so a new or re-unitted
+         line is included. Counted on the same predicate the pass applies. */
+      const sampleFill = (x: CostRow) => {
+        if (!x.garment_order_id || !scope.has(x.garment_order_id)) return null;
+        return samplePatchFor(x, sampleIx);
+      };
+      const predicted = [
+        ...pool.filter(
+          (x) =>
+            !drops.has(x.key) &&
+            !updates.has(x.key) &&
+            !(x.source === "fabric_process" && refits.has(fabricGroupKey(x))),
+        ),
+        ...[...updates].map(([k, u]) => {
+          const x = pool.find((p) => p.key === k);
+          if (!x) return rowOf(k, u);
+          const moved = (x.uom_id || null) !== (u.uom_id ?? null);
+          return { ...rowOf(x.key, u), ...operatorFacts(x), ...(moved ? { rate: "" } : {}), from_bom: true };
+        }),
+        ...[...refits.values()].flat(),
+        ...added,
+      ];
+      const fromSample = predicted.filter((x) => sampleFill(x)).length;
+      if (fromSample > 0) {
+        mutCosts((xs) =>
+          xs.map((x) => {
+            const d = sampleFill(x);
+            return d ? { ...x, ...d } : x;
+          }),
+        );
+      }
+      if (pullMergeIsEmpty(plan) && fromSample === 0) return;
       const parts: string[] = [];
+      if (fromSample > 0) parts.push(`${fromSample} rate${fromSample === 1 ? "" : "s"} from the approved sample`);
       if (added.length) parts.push(`${added.length} added`);
       if (updates.size) parts.push(`${updates.size} updated`);
       if (refits.size) parts.push(`${refits.size} fabric process${refits.size === 1 ? "" : "es"} re-fitted`);
@@ -1366,6 +1510,7 @@ export function BudgetScreen({
     combo: c.combo,
     style_ref_no: c.style_ref_no,
     component_id: c.component_id,
+    sub_category_id: c.sub_category_id,
     rate_type: c.rate_type,
   });
 
@@ -1382,6 +1527,46 @@ export function BudgetScreen({
     if (!l) return null;
     if (rupeesOnly(r.source, r.is_import) && l.currency_code) return null;
     return l;
+  };
+  /**
+   * THE APPROVED SAMPLE'S RATE FOR A BLANK BOX (spec 2026-11-16) — the rule is
+   * `sampleRateFor`; this is only which boxes may take it: an editable, blank,
+   * non-FOC rate the amendment scope leaves open, and not a CMT line the
+   * planner has broken up (its rate is the breakup's). Never a typed rate,
+   * never a BOM's — those boxes are not blank.
+   */
+  const sampleLineOf = (r: CostRow) => ({
+    source: r.source,
+    garment_order_id: r.garment_order_id,
+    item_id: r.item_id,
+    process_id: r.process_id,
+    style_ref_no: r.style_ref_no,
+    uom_id: r.uom_id,
+    rate_type: r.rate_type,
+  });
+  const sampleOpen = (r: CostRow) =>
+    editable &&
+    !r.is_foc &&
+    r.rate.trim() === "" &&
+    !rateLock(r) &&
+    !(r.source === "cmt" && r.cmt_ops.some((o) => !!o.cmt_process_id || o.rate.trim() !== ""));
+  const sampleDefaultFor = (r: CostRow, ix: SampleRateIndex) => (sampleOpen(r) ? sampleRateFor(sampleLineOf(r), ix) : null);
+  /**
+   * WHAT THE SAMPLE WRITES INTO A BLANK LINE. A CMT line whose sample piece is
+   * priced by CMT operations takes them as its breakup (operation + rate, the
+   * blank end row after them), and its rate follows the breakup's total — the
+   * `setBreakup` rule. Any other line takes the rate alone. Null = nothing.
+   */
+  const samplePatchFor = (r: CostRow, ix: SampleRateIndex): Partial<CostRow> | null => {
+    if (!sampleOpen(r)) return null;
+    const cmt = sampleCmtOpsFor(sampleLineOf(r), ix);
+    if (cmt) {
+      const rows = cmtOpRowsOf(cmt.ops);
+      const total = cmtBreakupTotal(breakupOf(rows));
+      if (typeof total === "number") return { cmt_ops: rows, rate: String(total), currency_code: "", ex_rate: "" };
+    }
+    const d = sampleRateFor(sampleLineOf(r), ix);
+    return d ? { rate: String(d.rate), currency_code: "", ex_rate: "" } : null;
   };
   const applyLastRate = (r: CostRow) => {
     const l = lastRateOf(r);
@@ -1745,6 +1930,20 @@ export function BudgetScreen({
             )}
           </span>
         )}
+        {/* Free stock and the net to order (No. 28) — the cell's second line, so no column is
+            added to grids already at their width budget. Shown only where General stock covers some. */}
+        {(() => {
+          const fc = freeCover.get(r.key);
+          if (!fc) return null;
+          return (
+            <span
+              className="block text-right text-xs tabular-nums text-muted-foreground"
+              title="Unassigned (General) stock in this unit that can cover this line. The Reqd stays the BOM's — buy only the net."
+            >
+              Stock {fmtNumber(fc.cover)} · <span className="font-semibold text-warning">Net {fmtNumber(fc.net)}</span>
+            </span>
+          );
+        })()}
         {errNode(r, "qty")}
       </>
     ),
@@ -2009,7 +2208,42 @@ export function BudgetScreen({
         />
         {errNode(r, "rate")}
         {(() => {
-          const l = lastRateOf(r);
+          /* FROM THE APPROVED SAMPLE (spec 2026-11-16): said while the box
+             holds the sample's figure, and offered while it is blank. */
+          if (r.is_foc) return null;
+          const smp = sampleRateFor(sampleLineOf(r), sampleRates);
+          if (!smp) return null;
+          if (isSampleRate(r.rate, smp)) {
+            return (
+              // truncate-reveal: exempt -- the sample's name is in the span's own title
+              <span
+                className="mt-0.5 block truncate text-right text-[10.5px] leading-tight text-muted-foreground"
+                title={`Rate from the approved sample ${smp.label}`}
+              >
+                from sample · {smp.label}
+              </span>
+            );
+          }
+          const offer = sampleDefaultFor(r, sampleRates);
+          if (!offer) return null;
+          return (
+            <button
+              type="button"
+              tabIndex={-1}
+              // truncate-reveal: exempt -- the whole value is in the button's own title and in the rate box once applied
+              className="mt-0.5 block w-full truncate text-right text-[10.5px] leading-tight text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary"
+              title={`Use ₹ ${fmtNumber(offer.rate)} from the approved sample ${offer.label}`}
+              onClick={() => {
+                const patch = samplePatchFor(r, sampleRates);
+                if (patch) setCost(r.key, patch);
+              }}
+            >
+              sample ₹ {fmtNumber(offer.rate)}
+            </button>
+          );
+        })()}
+        {(() => {
+          const l = sampleDefaultFor(r, sampleRates) ? null : lastRateOf(r);
           if (!l) return null;
           const money = l.currency_code ? `${fmtNumber(l.rate)} ${l.currency_code}` : `₹ ${fmtNumber(l.rate)}`;
           return (
@@ -2079,6 +2313,12 @@ export function BudgetScreen({
 
   const processName = (id: string | null) =>
     (id && data.processes.find((p) => p.id === id)?.name) || "";
+  /** 0915 — "DYEING [WITH BIOWASH]" for a sub-process group, the plain name otherwise. */
+  const groupProcessName = (g: { process_id: string | null; sub_category_id?: string | null }) => {
+    const base = processName(g.process_id);
+    const sub = g.sub_category_id ? data.subProcessNames?.[g.sub_category_id] : null;
+    return sub ? `${base} [${sub}]` : base;
+  };
 
   /**
    * The Process picker, narrowed to the processes the process master says apply
@@ -2805,6 +3045,19 @@ export function BudgetScreen({
   }
 
   const breakupRow = breakupKey ? (costs.find((c) => c.key === breakupKey) ?? null) : null;
+  /** "from sample SMP/…" while a line's breakup is exactly its sample's. */
+  const sampleBreakupLabel = (r: CostRow): string | null => {
+    const s = sampleCmtOpsFor(sampleLineOf(r), sampleRates);
+    if (!s) return null;
+    const key = (ops: { cmt_process_id: string | null; rate: number | null }[]) =>
+      JSON.stringify(
+        ops
+          .filter((o) => o.cmt_process_id)
+          .map((o) => [o.cmt_process_id, o.rate == null ? null : Math.round(o.rate * 10000) / 10000])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      );
+    return key(breakupOf(r.cmt_ops)) === key(s.ops) ? `from sample ${s.label}` : null;
+  };
 
   // ---- Other Expenses / Other Incomes ----------------------------------------
 
@@ -3420,6 +3673,7 @@ export function BudgetScreen({
         key: k,
         garment_order_id: c.garment_order_id,
         process_id: c.process_id,
+        sub_category_id: c.sub_category_id ?? null,
         lines: [c],
       });
   }
@@ -3464,7 +3718,7 @@ export function BudgetScreen({
     {
       header: "Process",
       width: "11rem",
-      cell: (g) => <Truncated>{processName(g.process_id)}</Truncated>,
+      cell: (g) => <Truncated>{groupProcessName(g)}</Truncated>,
     },
     {
       header: "For",
@@ -3575,8 +3829,12 @@ export function BudgetScreen({
         ({ groups, refusals } = res);
         setFabricBreakdown({ orderKey, groups, refusals });
       }
+      // 0915: the breakdown group of the SAME sub-process (a plain group has none).
       const src = groups.find(
-        (x) => x.garment_order_id === g.garment_order_id && x.process_id === g.process_id,
+        (x) =>
+          x.garment_order_id === g.garment_order_id &&
+          x.process_id === g.process_id &&
+          (x.sub_category_id ?? null) === (g.sub_category_id ?? null),
       );
       // FROM HERE ON, WHAT THE BREAKDOWN SAID ABOUT THIS GROUP goes under its
       // For select — the field whose change asked the question (Phase 7). Only
@@ -3590,7 +3848,7 @@ export function BudgetScreen({
         });
       if (!src) {
         note(
-          `${processName(g.process_id) || "This process"} is no longer on the order's Fabric Plan — pull the costs again`,
+          `${groupProcessName(g) || "This process"} is no longer on the order's Fabric Plan — pull the costs again`,
         );
         return;
       }
@@ -3601,7 +3859,7 @@ export function BudgetScreen({
         // process's cost from the budget on a report that had nothing to say.
         note(
           refusals[0] ??
-            `The Fabric Plan has no quantities for ${processName(g.process_id) || "this process"} — the lines are left as they were`,
+            `The Fabric Plan has no quantities for ${groupProcessName(g) || "this process"} — the lines are left as they were`,
         );
         return;
       }
@@ -3615,6 +3873,7 @@ export function BudgetScreen({
           source: "fabric_process",
           garment_order_id: g.garment_order_id,
           process_id: g.process_id,
+          sub_category_id: g.sub_category_id,
           uom_id: src.uom_id,
           item_id: sp.item_id,
           combo: sp.combo,
@@ -4107,10 +4366,37 @@ export function BudgetScreen({
             </p>
           )}
 
+          {editable && status === "draft" && reviseNote && (
+            <p className="mt-3 rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-foreground" role="status">
+              <b>Sent back to revise:</b> {reviseNote} — change the budget and send it for approval again. The revision
+              stays open; nothing was reverted.
+            </p>
+          )}
           {editable && amendScope && (
             <p className="mt-3 rounded-md border border-info bg-info-soft px-3 py-2 text-xs text-info" role="status">
               Revision {amendScope.entryNo ?? ""} did not pick Order Budget — Expenses (overheads, freight), CMT and
               every rate the approved version priced stay as approved. Lines it did not price are open for their rate.
+            </p>
+          )}
+          {/* UNASSIGNED STOCK (client 2026-11-20, No. 28): informational, never a hold. */}
+          {editable && freeCover.size > 0 && (
+            <p className="mt-3 rounded-md border border-info bg-info-soft px-3 py-2 text-xs text-foreground" role="status">
+              {(() => {
+                const s = freeStockSummary(freeCover);
+                return (
+                  <>
+                    <b>Unassigned stock in store:</b> {s.lines} purchase line{s.lines === 1 ? "" : "s"} can be covered from
+                    General stock{s.fully ? ` (${s.fully} in full)` : ""} — each shows Stock · Net under its Reqd. Budget only
+                    the net deficit; move the stock to this order with Stock Transfer before it is used elsewhere. The Reqd
+                    stays the BOM&apos;s and the stock is not reserved by this budget.
+                  </>
+                );
+              })()}
+            </p>
+          )}
+          {editable && freeStockError && (
+            <p className="mt-3 text-xs text-muted-foreground" role="status">
+              {freeStockError}
             </p>
           )}
           {/* NO "⚠️ Manual Entry Needed" LIST HERE ANY MORE (user 2026-10-22:
@@ -4403,6 +4689,7 @@ export function BudgetScreen({
         no_of_units: numOrNull(c.no_of_units),
         style_ref_no: c.style_ref_no,
         component_id: c.component_id,
+        sub_category_id: c.sub_category_id,
         cost_head_id: c.cost_head_id,
         stage_id: c.stage_id,
         from_bom: c.from_bom,
@@ -4526,7 +4813,7 @@ export function BudgetScreen({
       {embed && mode === "list" && (
         <EmbeddedEditorWait found={budgets.some((b) => b.id === embed.id)} returnHref={embed.returnHref} what="budget" />
       )}
-      <div className="space-y-4" hidden={!!embed}>
+      <div className="space-y-4" hidden={!!embed || landing}>
         {/* ONE LIST — the orders, as cards (user 2026-09-20, screenshot 2964:
             the page "listing two type, hold the card type listing, remove the
             budget … section"). The Budgets table and its search box are gone:
@@ -4736,7 +5023,14 @@ export function BudgetScreen({
         origin={breakupOrigin}
         title={
           breakupRow
-            ? ["CMT breakup", breakupRow.style_ref_no ?? breakupRow.description, coordinateName(breakupRow)]
+            ? [
+                "CMT breakup",
+                breakupRow.style_ref_no ?? breakupRow.description,
+                coordinateName(breakupRow),
+                /* FROM THE APPROVED SAMPLE (2026-11-16): said while the breakup
+                   is still exactly the sample's operations. */
+                sampleBreakupLabel(breakupRow),
+              ]
                 .filter(Boolean)
                 .join(" · ")
             : "CMT breakup"

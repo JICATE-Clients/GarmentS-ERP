@@ -4,12 +4,14 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Loader2, Maximize2, Minimize2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { deleteMessage, editMessage, hideMessage, loadThread, markThreadSeen, sendMessage, setReaction, setSaved } from "@/lib/comms/actions";
+import { sendThreadCopy } from "@/lib/comms/thread-copy-actions";
 import { applyReaction } from "@/lib/comms/reactions";
 import { cardKind } from "@/lib/comms/cards";
 import type { AttachmentInput, CommAttachment, CommMessage, ConversationDetail } from "@/lib/comms/types";
 import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
 import { MessageItem } from "./message-item";
+import { ReminderSheet } from "./reminder-sheet";
 
 /**
  * A thread: the first message and its replies, one level deep (0737).
@@ -114,17 +116,16 @@ export function ThreadPanel({
       setSendError(r.error);
       return false;
     }
-    // The copy in the chat is a second, ordinary message carrying the TEXT
-    // only. Attachments are not re-posted: both messages would point at the
-    // same stored bytes, and deleting either would remove the file from the
-    // other. An attachment-only reply therefore stays in the thread.
-    if (alsoSend && body && body.trim()) {
-      const copy = await sendMessage({
+    // The copy in the chat is a second, ordinary message with the same text
+    // AND the reply's files, copied to keys of its own (sendThreadCopy, user
+    // 2026-11-20) — so a photo or a file reaches the chat too, a photo-only
+    // reply included, and deleting either message leaves the other's files.
+    if (alsoSend && ((body && body.trim()) || attachments.length > 0)) {
+      const copy = await sendThreadCopy({
+        reply_id: r.id,
         conversation_id: conversation.id,
         client_id: crypto.randomUUID(),
         body,
-        parent_id: null,
-        attachments: [],
       });
       if (!copy.ok) {
         // The reply itself is in; say only that the copy is missing.
@@ -150,6 +151,13 @@ export function ThreadPanel({
 
   const shown = thread && thread.parent.id === parentId ? thread : null;
   const [flash, setFlash] = useState<string | null>(highlightId);
+  // A "replied to a thread" line clicked in the chat names a new reply to
+  // flash while the panel is already mounted. Adjusted during render.
+  const [seenHighlight, setSeenHighlight] = useState(highlightId);
+  if (highlightId !== seenHighlight) {
+    setSeenHighlight(highlightId);
+    if (highlightId) setFlash(highlightId);
+  }
   useEffect(() => {
     if (!flash || !shown?.replies.some((m) => m.id === flash)) return;
     document.getElementById(`msg-${flash}`)?.scrollIntoView({ block: "center" });
@@ -239,6 +247,8 @@ export function ThreadPanel({
     setEditReq((r) => ({ id: mine.id, n: (r?.n ?? 0) + 1 }));
     return true;
   }
+  // 0934: the reply the Add a reminder sheet is open on.
+  const [remindOf, setRemindOf] = useState<string | null>(null);
   function backToReply() {
     document.querySelector<HTMLTextAreaElement>('aside[aria-label="Thread"] textarea[aria-label="Reply in thread"]')?.focus();
   }
@@ -246,12 +256,15 @@ export function ThreadPanel({
     ? {
         onOpenFile,
         onSave: (m: CommMessage) => void save(m),
+        onRemind: (m: CommMessage) => setRemindOf(m.id),
         onReact: (m: CommMessage, e: string, on: boolean) => void react(m, e, on),
         onEdit: edit,
         onDelete: (m: CommMessage) => setConfirmDelete(m),
+        // Delete only on what you may delete (2026-11-20, "Pulse – Delete own only").
+        mayDelete,
       }
     : // Delete for me needs no posting rights (0807: anyone who can read).
-      { onOpenFile, onSave: (m: CommMessage) => void save(m), onDelete: (m: CommMessage) => setConfirmDelete(m) };
+      { onOpenFile, onSave: (m: CommMessage) => void save(m), onRemind: (m: CommMessage) => setRemindOf(m.id), onDelete: (m: CommMessage) => setConfirmDelete(m), mayDelete };
   const editProps = (m: CommMessage) => ({
     quickEdit: true,
     editRequest: editReq?.id === m.id ? editReq.n : 0,
@@ -327,11 +340,13 @@ export function ThreadPanel({
               meId={meId}
               canAct={canPost}
               actions={threadActions}
+              members={conversation.members}
               {...editProps(shown.parent)}
             />
+            {/* Slack's divider (user 2026-11-19, "apply"): the count on the
+                left, the rule running out to the right. */}
             <div className="my-2 flex items-center gap-3 px-4" role="separator">
-              <span className="h-px flex-1 bg-border" />
-              <span className="text-[11px] font-semibold text-muted-foreground">{count === 0 ? "No replies yet" : countLabel}</span>
+              <span className="text-[12px] font-medium text-muted-foreground">{count === 0 ? "No replies yet" : countLabel}</span>
               <span className="h-px flex-1 bg-border" />
             </div>
             {shown.replies.map((m, i) => (
@@ -344,7 +359,9 @@ export function ThreadPanel({
                 meId={meId}
                 canAct={canPost}
                 actions={threadActions}
+                members={conversation.members}
                 highlight={m.id === flash}
+                alsoSentLabel={`Also sent to ${conversation.kind === "channel" ? "the channel" : "the chat"}`}
                 {...editProps(m)}
               />
             ))}
@@ -360,24 +377,27 @@ export function ThreadPanel({
           meId={meId}
           placeholder="Reply in thread"
           chatPlaceholder="Reply"
+          draftParent={parentId}
           onSend={reply}
           onEditLast={editLast}
           autoFocus
           chat
+          // Slack keeps "Also send to # channel" INSIDE the reply box
+          // (user 2026-11-19, "apply"), so it reads as part of the reply.
+          footer={
+            <label className="flex cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={alsoSend}
+                onChange={(e) => setAlsoSend(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--primary)]"
+              />
+              <span>
+                Also send to <span className="font-semibold text-foreground">{alsoLabel}</span>
+              </span>
+            </label>
+          }
         />
-      )}
-      {canPost && parentId && (
-        <label className="flex cursor-pointer select-none items-center gap-2 px-4 pb-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox"
-            checked={alsoSend}
-            onChange={(e) => setAlsoSend(e.target.checked)}
-            className="h-3.5 w-3.5 accent-[var(--primary)]"
-          />
-          <span>
-            Also send to <span className="font-semibold text-foreground">{alsoLabel}</span>
-          </span>
-        </label>
       )}
       <DeleteMessageDialog
         open={!!confirmDelete}
@@ -386,6 +406,7 @@ export function ThreadPanel({
         onForMe={() => void deleteForMe()}
         onCancel={() => setConfirmDelete(null)}
       />
+      <ReminderSheet messageId={remindOf} onClose={() => setRemindOf(null)} />
     </aside>
   );
 }

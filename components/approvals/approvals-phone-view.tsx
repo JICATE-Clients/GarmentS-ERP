@@ -24,6 +24,7 @@ import { fmtDateTime, fmtFixed, fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { CanActVerdict, MyDecisionItem, RunTimelineResult } from "@/lib/approvals/types";
 import type { PoApprovalCard, PoChangeCard } from "@/lib/approvals/po-approval-cards";
+import type { KnitRateCard } from "@/lib/approvals/knitting-rate-cards";
 import type { OrderApprovalCard } from "@/lib/approvals/order-approval-cards";
 import type { QueueRow, RequestRow } from "@/app/(app)/approvals/approvals-inbox-screen";
 
@@ -141,7 +142,26 @@ export function faceOf(
   chg: PoChangeCard | undefined,
   budget: OrderApprovalCard | undefined,
   code: string | undefined,
+  knit?: KnitRateCard,
 ): CardFace {
+  if (knit) {
+    /* KNITTING ORDER OVER BUDGET (0858): what it costs, and the worst RE's margin after. */
+    const worst = knit.res.filter((x) => x.newMarginPct != null).sort((a, b) => (a.newMarginPct ?? 0) - (b.newMarginPct ?? 0))[0];
+    const below = !!worst && (worst.newMarginPct ?? 0) < knit.targetPct;
+    return {
+      title: <span className="font-mono">{knit.code ?? "Knitting Order"}</span>,
+      sub: knit.vendor,
+      amount: `${knit.totalVariance >= 0 ? "+" : "−"}₹ ${fmtFixed(Math.abs(knit.totalVariance), 2)}`,
+      amountSub: "cost variance",
+      fact: worst
+        ? `Margin ${fmtFixed(worst.marginPct ?? 0, 1)}% → ${fmtFixed(worst.newMarginPct ?? 0, 1)}%${knit.res.length > 1 ? ` (${worst.reNo ?? "RE"})` : ""}`
+        : knit.unbudgetedCount
+          ? `${knit.unbudgetedCount} fabric${knit.unbudgetedCount === 1 ? "" : "s"} with no budget`
+          : "Net rate above budget",
+      factTone: below || knit.unbudgetedCount ? "danger" : "warning",
+      meter: worst ? { pct: Math.max(0, worst.newMarginPct ?? 0), max: 50, tone: below ? "danger" : "warning", target: knit.targetPct } : null,
+    };
+  }
   if (po) {
     const over = po.overPct != null && po.profitHit != null && po.profitHit > 0;
     return {
@@ -288,6 +308,7 @@ export function ApprovalsPhoneView({
   budgets,
   pos,
   poChanges,
+  knitRates = {},
   codes,
   faces = {},
   requests,
@@ -301,6 +322,7 @@ export function ApprovalsPhoneView({
   budgets: Record<string, OrderApprovalCard>;
   pos: Record<string, PoApprovalCard>;
   poChanges: Record<string, PoChangeCard>;
+  knitRates?: Record<string, KnitRateCard>;
   /** Document numbers for queue rows that have no richer card, keyed by subject id. */
   codes: Record<string, string>;
   /** HR requests: subject id → person key — the person's photo in place of the type icon. */
@@ -339,7 +361,7 @@ export function ApprovalsPhoneView({
 
   const card = (r: QueueRow) => {
     const verdict = verdicts[r.run_id];
-    const face = faceOf(r, pos[r.subject_id], poChanges[r.subject_id], budgets[r.subject_id], codes[r.subject_id]);
+    const face = faceOf(r, pos[r.subject_id], poChanges[r.subject_id], budgets[r.subject_id], codes[r.subject_id], knitRates[r.subject_id]);
     const fam = FAMILY[familyOf(r.workflow_key)];
     const Icon = fam.icon;
     /* EVERY CARD OPENS THE SHEET IN PLACE (user 2026-11-04, Pulse ▸ My Approvals: no
