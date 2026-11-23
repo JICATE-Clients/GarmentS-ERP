@@ -1277,6 +1277,37 @@ export async function getMentionsPage(query: { cursor?: string | null; unreadOnl
 }
 
 /**
+ * Who the caller mentions most in this chat, most first (user 2026-11-23, artifact
+ * "Pulse: Most Mentioned First", option C). Counts the caller's own latest 300
+ * messages that mention someone, so it follows who they work with now. Returns
+ * more than the five shown, because some may have left the chat since.
+ */
+export async function getFrequentMentions(conversationId: string): Promise<string[]> {
+  const s = await createClient();
+  const me = await myId();
+  if (!me) return [];
+  const { data, error } = await s
+    .from("comm_messages")
+    .select("comm_mentions!inner(user_id)")
+    .eq("conversation_id", conversationId)
+    .eq("author_id", me)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(300);
+  if (error) fail("frequent mentions", error);
+  const counts = new Map<string, number>();
+  for (const row of (data ?? []) as unknown as { comm_mentions: { user_id: string }[] }[]) {
+    for (const { user_id } of row.comm_mentions) {
+      if (user_id !== me) counts.set(user_id, (counts.get(user_id) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 20)
+    .map(([id]) => id);
+}
+
+/**
  * The caller's saved messages, newest save first. A bookmark whose message the
  * caller can no longer read — its private channel was made inaccessible, or
  * the conversation was deleted — drops out through RLS rather than erroring.

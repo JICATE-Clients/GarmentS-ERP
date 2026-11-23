@@ -10,6 +10,7 @@ import { notifyForMessage } from "./notify";
 import { createChannelInput, type CreateChannelInput } from "./channels";
 import { resolveRecords, searchRecords } from "./records";
 import {
+  getFrequentMentions,
   getMessages,
   getMessagesByIds,
   getSavedPage,
@@ -303,6 +304,16 @@ export async function messageReadTimes(messageId: string): Promise<Record<string
   if (error) return null;
   const rows = (data ?? []) as { user_id: string; read_at: string }[];
   return Object.fromEntries(rows.map((r) => [r.user_id, r.read_at]));
+}
+
+/** Who I mention most in this chat. Empty on any failure: the @ list is then plain A to Z. */
+export async function loadFrequentMentions(conversationId: string): Promise<string[]> {
+  if (typeof conversationId !== "string" || !UUID_RE.test(conversationId)) return [];
+  try {
+    return await getFrequentMentions(conversationId);
+  } catch {
+    return [];
+  }
 }
 
 /** 0810: move the read marker back so the chat shows unread again (person chat ⌄ menu). */
