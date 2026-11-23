@@ -86,6 +86,19 @@ function merge(a: CommMessage[], b: CommMessage[]): CommMessage[] {
   );
 }
 
+/** The message under a long press, and how far below the list's top it sat. */
+type HeldPin = { id: string; top: number };
+
+function heldTop(list: HTMLElement, id: string): number | null {
+  const row = document.getElementById(`msg-${id}`);
+  return row ? row.getBoundingClientRect().top - list.getBoundingClientRect().top : null;
+}
+
+function pinHeld(list: HTMLElement, pin: HeldPin) {
+  const now = heldTop(list, pin.id);
+  if (now !== null && Math.abs(now - pin.top) > 1) list.scrollTop += now - pin.top;
+}
+
 function grouped(m: CommMessage, prev: CommMessage | undefined): boolean {
   if (!prev || prev.author_id !== m.author_id || prev.deleted_at || m.kind !== "message") return false;
   if (dayKey(prev.created_at) !== dayKey(m.created_at)) return false;
@@ -307,6 +320,7 @@ export function ConversationView({
   }, [id, me?.active, newest, router]);
 
   // ---- Scroll: hold the bottom, and hold the reading position on a prepend ----
+  const holdPin = useRef<HeldPin | null>(null);
   useLayoutEffect(() => {
     const el = listRef.current;
     if (!el) return;
@@ -325,7 +339,11 @@ export function ConversationView({
     const el = listRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      // A hold hides the message box and the iPhone keyboard slides away, so
+      // the list grows for a moment: the held message stays where it was.
+      const pin = holdPin.current;
+      if (pin) pinHeld(el, pin);
+      else if (stick.current) el.scrollTop = el.scrollHeight;
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -537,6 +555,7 @@ export function ConversationView({
     const r = await shareMessage(m, plainText(m.body ?? "", names), attachmentDownloadUrl);
     if (r.ok) return;
     if (r.again) setShareAgain(m);
+    else if (r.notice) toast(r.notice, "info");
     else if (r.error) toastError(r.error);
   }
 
@@ -642,6 +661,14 @@ export function ConversationView({
       };
       document.addEventListener("click", swallow, { capture: true, once: true });
       document.addEventListener("pointerdown", () => document.removeEventListener("click", swallow, true), { capture: true, once: true });
+      const list = listRef.current;
+      const top = list ? heldTop(list, m.id) : null;
+      // 800 ms covers the iPhone keyboard sliding away.
+      const pin = top === null ? null : { id: m.id, top };
+      holdPin.current = pin;
+      setTimeout(() => {
+        if (holdPin.current === pin) holdPin.current = null;
+      }, 800);
       setHoldSelect(true);
       setSelected(new Set([m.id]));
     },
@@ -689,6 +716,10 @@ export function ConversationView({
     setHoldSelect(false);
     setConfirmDeleteMany(false);
   }
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (selecting && el && holdPin.current) pinHeld(el, holdPin.current);
+  }, [selecting]);
   // Esc leaves selection, one layer like every other Esc in Pulse.
   useEffect(() => {
     if (!selecting) return;
@@ -1332,9 +1363,15 @@ export function ConversationView({
                     highlight={m.id === flashId}
                     seen={isSeen(m)}
                     editRequest={editAsk?.id === m.id ? editAsk.n : 0}
+                    selecting={selecting}
                   />
                 );
-                if (!selecting) return item;
+                // THE SAME TWO WRAPPERS ALWAYS (user 2026-11-23, artifact "Pulse:
+                // iPhone long press", option A). They used to appear only while
+                // selecting, so a long press changed the tree and React rebuilt
+                // EVERY message: photos restarted empty, the chat's height
+                // changed, and iPhone lost the reading position. At rest both
+                // are `contents`, so they draw nothing.
                 const can = selectable(m);
                 const on = !!selected?.has(m.id);
                 // One message held on a phone: the six quick reactions float over it.
@@ -1344,27 +1381,32 @@ export function ConversationView({
                 // `inert` so nothing else reacts.
                 return (
                   <div
-                    role="checkbox"
-                    aria-checked={on}
-                    aria-disabled={!can}
-                    aria-label={`${m.author_id === meId ? "Your" : `${m.author_name ?? "Former user"}'s`} message, ${fmtDateTime(m.created_at)}`}
-                    tabIndex={can ? 0 : -1}
-                    onClick={() => toggleSelect(m)}
-                    onKeyDown={(e) => {
-                      if (e.key === " " || e.key === "Enter") {
-                        e.preventDefault();
-                        toggleSelect(m);
-                      }
-                    }}
+                    role={selecting ? "checkbox" : undefined}
+                    aria-checked={selecting ? on : undefined}
+                    aria-disabled={selecting ? !can : undefined}
+                    aria-label={selecting ? `${m.author_id === meId ? "Your" : `${m.author_name ?? "Former user"}'s`} message, ${fmtDateTime(m.created_at)}` : undefined}
+                    tabIndex={selecting ? (can ? 0 : -1) : undefined}
+                    onClick={selecting ? () => toggleSelect(m) : undefined}
+                    onKeyDown={
+                      selecting
+                        ? (e) => {
+                            if (e.key === " " || e.key === "Enter") {
+                              e.preventDefault();
+                              toggleSelect(m);
+                            }
+                          }
+                        : undefined
+                    }
                     className={cn(
-                      "relative flex select-none items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      !selecting && "contents",
+                      selecting && "relative flex select-none items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       // Held on a phone: no tick boxes, the whole row tints.
-                      !holdSelect && "rounded-md pl-2",
-                      can ? "cursor-pointer" : !holdSelect && "cursor-not-allowed opacity-60",
+                      selecting && !holdSelect && "rounded-md pl-2",
+                      selecting && (can ? "cursor-pointer" : !holdSelect && "cursor-not-allowed opacity-60"),
                       on && "bg-[color-mix(in_srgb,var(--primary)_14%,transparent)]",
                     )}
                   >
-                    {!holdSelect && (
+                    {selecting && !holdSelect && (
                       <span
                         aria-hidden
                         className={cn(
@@ -1435,7 +1477,7 @@ export function ConversationView({
                         />
                       </div>
                     )}
-                    <div inert className="min-w-0 flex-1">
+                    <div inert={selecting} className={selecting ? "min-w-0 flex-1" : "contents"}>
                       {item}
                     </div>
                   </div>

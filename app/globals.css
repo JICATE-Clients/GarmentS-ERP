@@ -963,6 +963,42 @@ body:has([data-app-shell]) {
   overflow: hidden;
 }
 
+/*
+ * ON A PHONE THE PAGE IS LOCKED TO THE SCREEN (user 2026-11-23, iPhone photos
+ * 1000285632 / 1000285633: "swipe panna mela poga kudathu"; artifact "Pulse:
+ * iPhone page drag", option A).
+ *
+ * `overflow: hidden` on body does not stop an iPhone: a swipe still drags the
+ * whole app and opens a blank strip under the tab bar or the message box. And
+ * the shell's `h-screen` is 100vh, which on iPhone is TALLER than the visible
+ * screen. So below md the body is pinned to the screen, the shell fills it, and
+ * no scroller passes its end-of-list drag on or bounces past it.
+ *
+ * `screen` on purpose: print keeps its own reset of this body (below), and a
+ * fixed body would cut a report to one page. The chat's `--vvh` height further
+ * down this file overrides the height here, so it must stay after this block.
+ */
+@media screen and (max-width: 767px) {
+  html:has([data-app-shell]) {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  body:has([data-app-shell]) {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    overscroll-behavior: none;
+  }
+  body:has([data-app-shell]) [data-app-shell] {
+    height: 100%;
+  }
+  [data-app-shell] * {
+    overscroll-behavior-y: none;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
@@ -2079,6 +2115,11 @@ body {
   body:has([data-chat-page]),
   body:has([data-chat-page]) [data-app-shell] {
     height: var(--vvh, 100dvh);
+  }
+  /* The body is pinned to the page, and iOS can pan the visible area over it
+   * when the keyboard opens: the chat follows, so the box stays on the keyboard. */
+  body:has([data-chat-page]) {
+    top: var(--vvt, 0px);
   }
   .ty-workspace:has([data-chat-page]) {
     padding: 0;
