@@ -9,9 +9,11 @@ import type { CommAttachment } from "@/lib/comms/types";
  * people cannot sign in to Raagam anyway.
  *
  * The share sheet needs a fresh tap, and fetching the file can outlast it
- * (iPhone Safari is strict). So a share the browser refuses as "not allowed"
- * keeps the fetched file here and asks for one more tap, which then shares
- * at once from memory.
+ * (iPhone Safari is strict). So files up to 2 MB are PREPARED as they come into
+ * view (user 2026-11-23, artifact "Pulse: Share once more", option A) and the
+ * tap shares them with nothing awaited in between. A larger file can still be
+ * refused as "not allowed": it is kept here and the screen turns the Share icon
+ * green, with no sentence, so the next tap shares at once from memory.
  */
 
 type ShareFileData = { files?: File[]; title?: string; text?: string };
@@ -59,6 +61,72 @@ const ready = new Map<string, File[]>();
 type ShareableFile = Pick<CommAttachment, "id" | "storage_path" | "file_name" | "mime_type">;
 type SignUrl = (path: string, name: string) => Promise<{ ok: true; url: string } | { ok: false; error: string }>;
 
+const PREPARE_MAX_BYTES = 2 * 1024 * 1024;
+/** Prepared files held in memory at most; the oldest go first. */
+const PREPARED_BUDGET_BYTES = 20 * 1024 * 1024;
+const PREPARE_AT_ONCE = 2;
+
+const prepared = new Map<string, File>();
+const queued = new Set<string>();
+const queue: { a: ShareableFile; link: (path: string) => Promise<string | null> }[] = [];
+let preparing = 0;
+
+function toFile(blob: Blob, a: ShareableFile): File {
+  return new File([blob], a.file_name || "attachment", { type: a.mime_type || blob.type || "application/octet-stream" });
+}
+
+function keepPrepared(id: string, file: File) {
+  prepared.set(id, file);
+  let total = 0;
+  for (const f of prepared.values()) total += f.size;
+  for (const [oldId, f] of prepared) {
+    if (total <= PREPARED_BUDGET_BYTES || oldId === id) break;
+    prepared.delete(oldId);
+    total -= f.size;
+  }
+}
+
+function pumpPrepare() {
+  while (preparing < PREPARE_AT_ONCE && queue.length > 0) {
+    const { a, link } = queue.shift()!;
+    preparing++;
+    void (async () => {
+      try {
+        const url = await link(a.storage_path);
+        if (!url) return;
+        const res = await fetch(url);
+        if (res.ok) keepPrepared(a.id, toFile(await res.blob(), a));
+      } catch {
+        // Nothing to report: the tap still fetches the file itself.
+      } finally {
+        queued.delete(a.id);
+        preparing--;
+        pumpPrepare();
+      }
+    })();
+  }
+}
+
+/**
+ * Fetch a message's small files ahead of the tap. Skipped under the phone's
+ * Data Saver, and where this browser cannot share a file at all. `link` must be
+ * the BATCHED link reader: server actions run one at a time, so a call per file
+ * here would hold up sending a message.
+ */
+export function prepareForShare(
+  list: (ShareableFile & { size_bytes: number })[],
+  link: (path: string) => Promise<string | null>,
+) {
+  if (!canShareFiles()) return;
+  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  for (const a of list) {
+    if (a.size_bytes > PREPARE_MAX_BYTES || prepared.has(a.id) || queued.has(a.id)) continue;
+    queued.add(a.id);
+    queue.push({ a, link });
+  }
+  pumpPrepare();
+}
+
 /**
  * Share one attachment. `signedUrl` is the server action that signs a download
  * link (attachmentDownloadUrl). A cancelled share sheet is `{ ok: false }`
@@ -90,13 +158,18 @@ async function shareFiles(key: string, list: ShareableFile[], text: string, titl
   if (!files) {
     files = [];
     for (const a of list) {
+      // A prepared file costs no await, which is what keeps the tap valid.
+      const held = prepared.get(a.id);
+      if (held) {
+        files.push(held);
+        continue;
+      }
       const r = await signedUrl(a.storage_path, a.file_name);
       if (!r.ok) return { ok: false, error: r.error };
       try {
         const res = await fetch(r.url);
         if (!res.ok) throw new Error(String(res.status));
-        const blob = await res.blob();
-        files.push(new File([blob], a.file_name || "attachment", { type: a.mime_type || blob.type || "application/octet-stream" }));
+        files.push(toFile(await res.blob(), a));
       } catch {
         return { ok: false, error: "The file could not be fetched to share. Check the connection and try again." };
       }

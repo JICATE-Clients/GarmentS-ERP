@@ -21,6 +21,7 @@
  */
 
 import { attachmentLinks } from "./attachment-actions";
+import { excelCellText } from "./excel-format";
 
 export type PreviewKind = "pdf" | "word" | "excel" | "csv" | "text";
 
@@ -166,7 +167,7 @@ export async function excelSheets(path: string): Promise<Sheet[]> {
       for (let c = 1; c <= cols; c++) {
         let t = "";
         try {
-          t = row.getCell(c).text ?? "";
+          t = excelCellText(row.getCell(c));
         } catch {
           t = "";
         }

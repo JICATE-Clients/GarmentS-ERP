@@ -45,6 +45,7 @@ export function FileViewer({
   downloading,
   onShare,
   sharing = false,
+  shareReady = false,
   onOpenTab,
 }: {
   attachment: CommAttachment;
@@ -54,6 +55,8 @@ export function FileViewer({
   /** Absent where the browser cannot share a file. */
   onShare?: (a: CommAttachment) => void;
   sharing?: boolean;
+  /** The browser refused the first tap: the icon turns green for the next one. */
+  shareReady?: boolean;
   /** Absent for a type the browser cannot show in a tab. */
   onOpenTab?: (a: CommAttachment) => void;
 }) {
@@ -125,7 +128,7 @@ export function FileViewer({
           </button>
         )}
         {onShare && (
-          <button type="button" onClick={() => onShare(a)} disabled={sharing} aria-label="Share to another app" title="Share" className={icon}>
+          <button type="button" onClick={() => onShare(a)} disabled={sharing} aria-label={shareReady ? "File is ready, share it" : "Share to another app"} title="Share" className={cn(icon, shareReady && "bg-success-solid text-white hover:bg-success-solid-hover")}>
             {sharing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Share2 className="h-5 w-5" />}
           </button>
         )}

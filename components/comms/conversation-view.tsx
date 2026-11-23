@@ -523,10 +523,20 @@ export function ConversationView({
   const canShareOut = useCanShare();
   const shareable = (m: CommMessage) =>
     canShareOut && !m.deleted_at && !cardKind(m.body) && (m.attachments.length > 0 || !!plainText(m.body ?? "", names).trim());
+  // A menu closes on the tap, so a message the browser refused has no icon left
+  // to turn green: a small green Share button stands in for 15 seconds, with no
+  // sentence (artifact "Pulse: Share once more", option A).
+  const [shareAgain, setShareAgain] = useState<CommMessage | null>(null);
+  useEffect(() => {
+    if (!shareAgain) return;
+    const t = setTimeout(() => setShareAgain(null), 15000);
+    return () => clearTimeout(t);
+  }, [shareAgain]);
   async function shareMsg(m: CommMessage) {
+    setShareAgain(null);
     const r = await shareMessage(m, plainText(m.body ?? "", names), attachmentDownloadUrl);
     if (r.ok) return;
-    if (r.again) toast("Ready to share. Tap Share once more.", "info");
+    if (r.again) setShareAgain(m);
     else if (r.error) toastError(r.error);
   }
 
@@ -1627,6 +1637,18 @@ export function ConversationView({
         mayDelete={mayDelete}
       />
       </div>
+
+      {shareAgain && (
+        <button
+          type="button"
+          onClick={() => void shareMsg(shareAgain)}
+          aria-label="Message is ready, share it"
+          title="Share"
+          className="fixed bottom-24 right-4 z-40 flex h-9 w-9 items-center justify-center rounded-control bg-success-solid text-white shadow-lg hover:bg-success-solid-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Share2 className="h-4 w-4" aria-hidden />
+        </button>
+      )}
 
       <ForwardSheet
         messages={forwardOf}

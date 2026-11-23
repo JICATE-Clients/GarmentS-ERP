@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { attachmentDownloadUrl, attachmentLinks, type AttachmentLink } from "@/lib/comms/attachment-actions";
-import { shareAttachment, useCanShareFiles } from "@/lib/comms/share-file";
+import { prepareForShare, shareAttachment, useCanShareFiles } from "@/lib/comms/share-file";
 import { fileKind, isAudioMime, isImageMime, isOpenableMime, isVideoMime } from "@/lib/comms/attachments";
 import type { CommAttachment } from "@/lib/comms/types";
 import { useModalGuard } from "@/lib/reload-guard";
@@ -68,6 +68,9 @@ function linkFor(path: string): Promise<AttachmentLink | null> {
   });
 }
 
+/** The original file's link, through the same batch the thumbnails use. */
+const originalLink = async (path: string) => (await linkFor(path))?.url ?? null;
+
 // ---------------------------------------------------------------------------
 
 /**
@@ -96,6 +99,30 @@ export function MessageAttachments({
   // downloading", option C).
   const [fileOpen, setFileOpen] = useState<CommAttachment | null>(null);
   const canShare = useCanShareFiles();
+  // The file the browser refused to share on the first tap: its icon turns
+  // green and the next tap shares it from memory (lib/comms/share-file.ts).
+  const [shareReady, setShareReady] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Small files are fetched once the message has stayed on screen for half a
+  // second, so scrolling quickly past a long chat downloads nothing.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!canShare || !el) return;
+    let dwell: ReturnType<typeof setTimeout> | undefined;
+    const seen = new IntersectionObserver(([entry]) => {
+      clearTimeout(dwell);
+      if (!entry?.isIntersecting) return;
+      dwell = setTimeout(() => {
+        prepareForShare(attachments, originalLink);
+        seen.disconnect();
+      }, 500);
+    });
+    seen.observe(el);
+    return () => {
+      clearTimeout(dwell);
+      seen.disconnect();
+    };
+  }, [canShare, attachments]);
   const images = attachments.filter((a) => isImageMime(a.mime_type));
   const preview = previewAt === null ? null : (images[previewAt] ?? null);
   // 0776: video and audio play in the chat (📎 Photos & videos · Audio).
@@ -120,9 +147,8 @@ export function MessageAttachments({
     setSharing(a.id);
     const r = await shareAttachment(a, attachmentDownloadUrl);
     setSharing(null);
-    if (r.ok) return;
-    if (r.again) toast.toast("Ready to share. Tap Share once more.", "info");
-    else if (r.error) toast.error(r.error);
+    setShareReady(!r.ok && r.again ? a.id : null);
+    if (!r.ok && !r.again && r.error) toast.error(r.error);
   }
 
   /** Every photo, one after another — a short gap so the browser takes each. */
@@ -156,7 +182,7 @@ export function MessageAttachments({
     "inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
 
   return (
-    <div className="mt-1 space-y-2">
+    <div ref={rootRef} className="mt-1 space-y-2">
       {images.length === 1 && <Thumb attachment={images[0]} onOpen={() => setPreviewAt(0)} />}
       {images.length > 1 && (
         <div className="@container/photos">
@@ -258,9 +284,14 @@ export function MessageAttachments({
                   type="button"
                   onClick={() => void share(a)}
                   disabled={sharing === a.id}
-                  aria-label={`Share ${a.file_name}`}
+                  aria-label={shareReady === a.id ? `${a.file_name} is ready, share it` : `Share ${a.file_name}`}
                   title="Share to another app"
-                  className="rounded p-2 text-muted-foreground hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:p-1"
+                  className={cn(
+                    "rounded p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:p-1",
+                    shareReady === a.id
+                      ? "bg-success-solid text-white hover:bg-success-solid-hover"
+                      : "text-muted-foreground hover:bg-surface-muted hover:text-foreground",
+                  )}
                 >
                   {sharing === a.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />}
                 </button>
@@ -289,6 +320,7 @@ export function MessageAttachments({
           downloading={downloading === fileOpen.id}
           onShare={canShare ? (a) => void share(a) : undefined}
           sharing={sharing === fileOpen.id}
+          shareReady={shareReady === fileOpen.id}
           onOpenTab={isOpenableMime(fileOpen.mime_type) ? onOpenFile : undefined}
         />
       )}
@@ -302,6 +334,7 @@ export function MessageAttachments({
           downloading={downloading === preview.id}
           onShare={canShare ? (a) => void share(a) : undefined}
           sharing={sharing === preview.id}
+          shareReady={shareReady === preview.id}
         />
       )}
     </div>
@@ -434,6 +467,7 @@ function PhotoViewer({
   downloading,
   onShare,
   sharing = false,
+  shareReady = false,
 }: {
   images: CommAttachment[];
   index: number;
@@ -444,6 +478,8 @@ function PhotoViewer({
   /** Absent where the browser cannot share a file. */
   onShare?: (a: CommAttachment) => void;
   sharing?: boolean;
+  /** The browser refused the first tap: the icon turns green for the next one. */
+  shareReady?: boolean;
 }) {
   const a = images[index];
   const many = images.length > 1;
@@ -724,7 +760,7 @@ function PhotoViewer({
         </div>
         <div className="flex-1" />
         {onShare && (
-          <button type="button" onClick={() => onShare(a)} disabled={sharing} aria-label="Share to another app" title="Share" className={icon}>
+          <button type="button" onClick={() => onShare(a)} disabled={sharing} aria-label={shareReady ? "File is ready, share it" : "Share to another app"} title="Share" className={cn(icon, shareReady && "bg-success-solid text-white hover:bg-success-solid-hover")}>
             {sharing ? <Loader2 className="h-[18px] w-[18px] animate-spin" /> : <Share2 className="h-[18px] w-[18px]" />}
           </button>
         )}
