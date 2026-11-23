@@ -151,7 +151,7 @@ export function TransferHistory({ kind, id, refreshKey }: { kind: TransferKind; 
   }, [kind, id, refreshKey]);
   if (!rows?.length) return null;
   return (
-    <div className="space-y-1.5">
+    <div data-full-row className="space-y-1.5">
       <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transfer history</h4>
       <ul className="divide-y divide-border rounded-control border border-border bg-surface text-sm">
         {rows.map((r) => (
