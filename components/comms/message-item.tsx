@@ -115,6 +115,7 @@ export function MessageItem({
   ticks = false,
   quickEdit = false,
   editRequest = 0,
+  selecting = false,
   onEditDone,
   memberIds,
   members,
@@ -149,6 +150,8 @@ export function MessageItem({
   quickEdit?: boolean;
   /** Bump to open this message's edit box from outside (↑ in an empty box). */
   editRequest?: number;
+  /** The chat is selecting messages: the finger that made the hold must not also swipe to reply. */
+  selecting?: boolean;
   /** The edit box closed — saved or cancelled — so the caller can put the
    *  cursor back in its own box. */
   onEditDone?: () => void;
@@ -191,7 +194,7 @@ export function MessageItem({
   // no icon on any row (the always-visible ⌄ is gone).
   const [tapped, setTapped] = useState(false);
   // SWIPE TO REPLY (0876, user 2026-11-21): the row slides right and ↩ comes in.
-  const swipeOn = !!actions.onQuote && canAct && !m.deleted_at && !m.parent_id && m.kind === "message" && !editing;
+  const swipeOn = !!actions.onQuote && canAct && !m.deleted_at && !m.parent_id && m.kind === "message" && !editing && !selecting;
   const { ref: rowRef, iconRef: swipeIconRef } = useSwipeReply(swipeOn, () => {
     setTapped(false);
     actions.onQuote?.(m);
@@ -768,6 +771,8 @@ export function MessageItem({
             holdStart.current = { x: e.clientX, y: e.clientY };
             holdTimer.current = setTimeout(() => {
               holdFired.current = true;
+              // The row goes `inert` under the finger, so its pointer-up may never come.
+              holdTimer.current = null;
               if (actions.onSelect) {
                 setTapped(false);
                 actions.onSelect(m);
@@ -792,7 +797,7 @@ export function MessageItem({
             holdTimer.current = null;
           }}
           onContextMenu={(e) => {
-            if (sheet || holdTimer.current) e.preventDefault();
+            if (sheet || holdTimer.current || holdFired.current) e.preventDefault();
           }}
         >
           {showWho && !grouped && (

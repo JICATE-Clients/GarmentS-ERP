@@ -26,6 +26,7 @@ import { useOverlayFocus } from "@/lib/use-overlay-focus";
 import { confirmDiscard, useModalGuard } from "@/lib/reload-guard";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { useEditorOpen } from "@/lib/editor-presence";
+import { badgeText, usePulseUnread } from "@/components/pwa/app-badge";
 import { visibleModules } from "@/components/navigation/navigation-config";
 import type { SearchEntity, SearchResult } from "@/lib/search/types";
 import { cn } from "@/lib/utils";
@@ -371,6 +372,7 @@ export function MobileNav({ stores = [] }: { stores?: StoreNavLink[] }) {
               icon={m.icon}
               label={tabLabel(m)}
               active={sheet ? sheet.module === m.href && !sheet.more : activeModule?.href === m.href}
+              badge={m.href === "/comms" ? <PulseTabCount /> : undefined}
               onClick={(e) => onModuleTab(e, m)}
             />
           ))}
@@ -551,23 +553,41 @@ const ROW =
 /** Shared tab chrome. Indicator = a tinted pill behind the icon (Material 3)
  *  plus a coloured, heavier label (iOS) — two signals, so the active tab reads
  *  in either convention and without relying on colour alone. */
-function TabInner({ icon: Icon, label, active }: { icon: LucideIcon; label: string; active: boolean }) {
+function TabInner({ icon: Icon, label, active, badge }: { icon: LucideIcon; label: string; active: boolean; badge?: ReactNode }) {
   return (
     <>
       <span
         className={cn(
           // A ROUNDED SQUARE, not a pill (user 2026-11-04, circled on the reference
           // app's Home tab): taller, so it reads as a tile you are standing on.
-          "flex h-8 w-12 items-center justify-center rounded-xl transition-colors",
+          "relative flex h-8 w-12 items-center justify-center rounded-xl transition-colors",
           active && "bg-primary-soft ring-1 ring-inset ring-primary/20",
         )}
       >
         <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} />
+        {badge}
       </span>
       <span className={cn("max-w-full truncate px-0.5 text-[11px] leading-none", active ? "font-semibold" : "font-medium")}>
         {label}
       </span>
     </>
+  );
+}
+
+/**
+ * PULSE'S UNREAD COUNT ON ITS TAB (user 2026-11-23, artifact "Pulse: Remove Top
+ * Chat Icon", option A). It moved here with the top bar's chat icon, so a phone
+ * still shows new messages. Its own component so a new count redraws this badge
+ * and not the whole bar.
+ */
+function PulseTabCount() {
+  const n = usePulseUnread();
+  if (n <= 0) return null;
+  return (
+    <span className="absolute -top-1 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-surface">
+      {badgeText(n)}
+      <span className="sr-only"> unread</span>
+    </span>
   );
 }
 
@@ -579,12 +599,14 @@ function TabLink({
   icon,
   label,
   active,
+  badge,
   onClick,
 }: {
   href: string;
   icon: LucideIcon;
   label: string;
   active: boolean;
+  badge?: ReactNode;
   onClick: (e: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   return (
@@ -594,7 +616,7 @@ function TabLink({
       aria-current={active ? "page" : undefined}
       className={cn(TAB, active ? "text-primary" : "text-muted-foreground")}
     >
-      <TabInner icon={icon} label={label} active={active} />
+      <TabInner icon={icon} label={label} active={active} badge={badge} />
     </Link>
   );
 }

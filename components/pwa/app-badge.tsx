@@ -13,7 +13,7 @@ import { READ_SYNC_EVENT } from "@/components/comms/read-sync";
  * A NEAT BADGE WHERE RAAGAM DRAWS IT (user 2026-11-19, artifact "Raagam – A
  * neat count on the app icon": "apply"). A red count on the top-right corner,
  * white-ringed, 99+ above 99, gone at 0 — on the browser tab's own icon
- * (replacing the old "(3) …" title prefix) and on the top bar's Pulse button
+ * (replacing the old "(3) …" title prefix) and on the phone's bottom Pulse tab
  * (`usePulseUnread`, below).
  *
  * Re-read from `/api/comms/unread` (never counted here, so it can never
@@ -25,7 +25,7 @@ import { READ_SYNC_EVENT } from "@/components/comms/read-sync";
  * Mounted once in the app layout, beside CommsReadSync.
  */
 
-// One count for the whole tab: AppBadge writes it, the top bar reads it.
+// One count for the whole tab: AppBadge writes it, the Pulse tab reads it.
 let unread = 0;
 const listeners = new Set<() => void>();
 function setUnread(n: number) {

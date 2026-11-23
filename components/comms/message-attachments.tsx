@@ -148,7 +148,9 @@ export function MessageAttachments({
     const r = await shareAttachment(a, attachmentDownloadUrl);
     setSharing(null);
     setShareReady(!r.ok && r.again ? a.id : null);
-    if (!r.ok && !r.again && r.error) toast.error(r.error);
+    if (r.ok || r.again) return;
+    if (r.notice) toast.toast(r.notice, "info");
+    else if (r.error) toast.error(r.error);
   }
 
   /** Every photo, one after another — a short gap so the browser takes each. */

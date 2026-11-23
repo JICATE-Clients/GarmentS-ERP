@@ -20,6 +20,7 @@ type ShareFileData = { files?: File[]; title?: string; text?: string };
 type ShareNavigator = Navigator & {
   canShare?: (data: ShareFileData) => boolean;
   share?: (data: ShareFileData) => Promise<void>;
+  userActivation?: { isActive: boolean };
 };
 
 let supported: boolean | null = null;
@@ -55,7 +56,10 @@ export function useCanShare(): boolean {
   return useSyncExternalStore(noSubscribe, canShareAnything, () => false);
 }
 
-export type ShareResult = { ok: true } | { ok: false; again: true } | { ok: false; again?: false; error?: string };
+export type ShareResult =
+  | { ok: true }
+  | { ok: false; again: true }
+  | { ok: false; again?: false; error?: string; notice?: string };
 
 const ready = new Map<string, File[]>();
 type ShareableFile = Pick<CommAttachment, "id" | "storage_path" | "file_name" | "mime_type">;
@@ -86,6 +90,34 @@ function keepPrepared(id: string, file: File) {
   }
 }
 
+/** Above this a sheet is converted on the tap, so scrolling a chat never stalls on one. */
+const CONVERT_EARLY_MAX_BYTES = 512 * 1024;
+/** Files that cannot become a PDF, and why: they are not tried twice. */
+const notPdf = new Map<string, string>();
+
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** Old .xls / .doc are not here: nothing in the browser can read them. */
+function pdfKind(f: File): "excel" | "word" | null {
+  const type = f.type.toLowerCase();
+  if (type === XLSX || (type !== "application/pdf" && /\.xlsx$/i.test(f.name))) return "excel";
+  if (type === DOCX || (type !== "application/pdf" && /\.docx$/i.test(f.name))) return "word";
+  return null;
+}
+
+async function asPdf(id: string, f: File, kind: "excel" | "word"): Promise<File> {
+  const { filePdf, NotPdfable } = await import("./share-pdf");
+  try {
+    const pdf = await filePdf(f, kind);
+    keepPrepared(id, pdf);
+    return pdf;
+  } catch (e) {
+    notPdf.set(id, e instanceof NotPdfable ? e.message : "It could not be read");
+    return f;
+  }
+}
+
 function pumpPrepare() {
   while (preparing < PREPARE_AT_ONCE && queue.length > 0) {
     const { a, link } = queue.shift()!;
@@ -95,7 +127,11 @@ function pumpPrepare() {
         const url = await link(a.storage_path);
         if (!url) return;
         const res = await fetch(url);
-        if (res.ok) keepPrepared(a.id, toFile(await res.blob(), a));
+        if (!res.ok) return;
+        const file = toFile(await res.blob(), a);
+        keepPrepared(a.id, file);
+        const kind = pdfKind(file);
+        if (kind && file.size <= CONVERT_EARLY_MAX_BYTES) await asPdf(a.id, file, kind);
       } catch {
         // Nothing to report: the tap still fetches the file itself.
       } finally {
@@ -159,20 +195,20 @@ async function shareFiles(key: string, list: ShareableFile[], text: string, titl
     files = [];
     for (const a of list) {
       // A prepared file costs no await, which is what keeps the tap valid.
-      const held = prepared.get(a.id);
-      if (held) {
-        files.push(held);
-        continue;
+      let file = prepared.get(a.id);
+      if (!file) {
+        const r = await signedUrl(a.storage_path, a.file_name);
+        if (!r.ok) return { ok: false, error: r.error };
+        try {
+          const res = await fetch(r.url);
+          if (!res.ok) throw new Error(String(res.status));
+          file = toFile(await res.blob(), a);
+        } catch {
+          return { ok: false, error: "The file could not be fetched to share. Check the connection and try again." };
+        }
       }
-      const r = await signedUrl(a.storage_path, a.file_name);
-      if (!r.ok) return { ok: false, error: r.error };
-      try {
-        const res = await fetch(r.url);
-        if (!res.ok) throw new Error(String(res.status));
-        files.push(toFile(await res.blob(), a));
-      } catch {
-        return { ok: false, error: "The file could not be fetched to share. Check the connection and try again." };
-      }
+      const kind = notPdf.has(a.id) ? null : pdfKind(file);
+      files.push(kind ? await asPdf(a.id, file, kind) : file);
     }
   }
   if (files.length === 0 && !text) return { ok: false, error: "There is nothing in this message to share." };
@@ -181,6 +217,9 @@ async function shareFiles(key: string, list: ShareableFile[], text: string, titl
   }
   const data: ShareFileData = files.length > 0 ? { files, title } : { text };
   if (files.length > 0 && text) data.text = text;
+  // Read BEFORE share(), which uses the tap up. A refusal while the tap was
+  // still valid is a refusal of the FILE TYPE, and no further tap can change it.
+  const tapValid = n.userActivation?.isActive ?? ready.has(key);
   try {
     await n.share(data);
     ready.delete(key);
@@ -191,10 +230,43 @@ async function shareFiles(key: string, list: ShareableFile[], text: string, titl
       ready.delete(key);
       return { ok: false };
     }
+    if (name === "NotAllowedError" && tapValid && files.length > 0) {
+      ready.delete(key);
+      await saveFiles(files);
+      const why = list.map((a) => notPdf.get(a.id)).find(Boolean);
+      return {
+        ok: false,
+        notice: why
+          ? `${why}, so it could not be sent as a PDF and was downloaded. Attach it from your Downloads.`
+          : files.length === 1
+            ? "This browser cannot send this file type to other apps, so it was downloaded. Attach it from your Downloads."
+            : "This browser cannot send these file types to other apps, so they were downloaded. Attach them from your Downloads.",
+      };
+    }
     if (name === "NotAllowedError") {
       ready.set(key, files);
       return { ok: false, again: true };
     }
     return { ok: false, error: "It could not be shared. Try again, or download it instead." };
+  }
+}
+
+/**
+ * CHROME WILL NOT SHARE OFFICE FILES (user 2026-11-23, screenshot 095428).
+ * Chrome 157 answers NotAllowedError for .xlsx .xls .docx .doc .pptx and .zip
+ * even from a fresh tap, while canShare() says true for them, so the type cannot
+ * be known ahead of the tap. The file is already in memory: save it from there.
+ */
+async function saveFiles(files: File[]) {
+  for (const f of files) {
+    const url = URL.createObjectURL(f);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = f.name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    await new Promise((done) => setTimeout(done, 400));
   }
 }
