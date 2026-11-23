@@ -30,12 +30,17 @@ const WEEKDAY = ["S", "M", "T", "W", "T", "F", "S"];
 export function AttendanceGrid({
   people,
   month,
+  fromDay,
+  toDay,
   onOpen,
   onPending,
   empty,
 }: {
   people: AttPerson[];
   month: string;
+  /** The date filter's From / To, as days of the month (default: the whole month). */
+  fromDay?: number;
+  toDay?: number;
   onOpen: (p: AttPerson) => void;
   /** The PD count clicked — show that person's improper punches and why. */
   onPending?: (p: AttPerson) => void;
@@ -44,7 +49,9 @@ export function AttendanceGrid({
   const pg = usePagination(people);
   const [y, m] = month.split("-").map(Number);
   const daysIn = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const days = Array.from({ length: daysIn }, (_, i) => i + 1);
+  const first = Math.max(1, fromDay ?? 1);
+  const last = Math.min(daysIn, toDay ?? daysIn);
+  const days = Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i);
   const dow = (d: number) => new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   const n = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 

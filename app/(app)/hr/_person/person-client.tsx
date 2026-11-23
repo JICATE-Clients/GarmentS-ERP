@@ -85,6 +85,7 @@ import { PersonProfileView } from "./person-profile-view";
 import { useToast } from "@/components/ui/toast";
 import { DataIoToolbar } from "@/components/data-io/data-io-toolbar";
 import { BulkDeleteBar } from "@/components/data-io/bulk-delete-bar";
+import { TransferHistory, TransferSheet } from "./transfer-sheet";
 import { useRowSelection } from "@/lib/data-io/use-row-selection";
 import { useMasterFilter } from "@/lib/masters/use-master-filter";
 // spell-suggest: exempt -- the ID No is an identifier, not a name
@@ -746,6 +747,9 @@ export default function PersonClient({
     ...(management ? { employment_type: "Management" as PersonInput["employment_type"] } : {}),
   });
   const [editId, setEditId] = useState<string | null>(null);
+  /** Unit transfer (user 2026-11-23): who is being moved, or null; bumped after a move. */
+  const [transfer, setTransfer] = useState<{ id: string; name: string; locationId: string | null }[] | null>(null);
+  const [transferKey, setTransferKey] = useState(0);
   /**
    * The record's ID No. Not part of `form`, which is the shape staff and
    * workers share: `staff.code` is assigned by a database trigger on insert
@@ -2347,17 +2351,48 @@ export default function PersonClient({
                   not on a control.
                 */}
                 <Field label="Location" size="sm" htmlFor="st-location" skipTab>
-                  <Input
-                    id="st-location"
-                    readOnly
-                    value={
-                      nameOfOption(locations, form.location_id) ??
-                      nameOfOption(locations, currentLocationId) ??
-                      ""
-                    }
-                  />
+                  {/* THE ONE WAY A UNIT CHANGES is a transfer (user 2026-11-23) — never by
+                      typing here. The button sits only on a saved record, for HR. */}
+                  <div className="flex gap-2">
+                    <Input
+                      id="st-location"
+                      readOnly
+                      className="min-w-0 flex-1"
+                      value={
+                        nameOfOption(locations, form.location_id) ??
+                        nameOfOption(locations, currentLocationId) ??
+                        ""
+                      }
+                    />
+                    {editId && !selfRow && canCreate && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          setTransfer([{ id: editId, name: form.name || copy.entity, locationId: form.location_id ?? null }])
+                        }
+                      >
+                        Transfer
+                      </Button>
+                    )}
+                  </div>
                 </Field>
               </FieldGrid>
+              {editId && !selfRow && <TransferHistory kind={kind} id={editId} refreshKey={transferKey} />}
+              {transfer && (
+                <TransferSheet
+                  kind={kind}
+                  people={transfer}
+                  onClose={() => setTransfer(null)}
+                  onDone={() => {
+                    setTransfer(null);
+                    setTransferKey((k) => k + 1);
+                    router.refresh();
+                    // They now belong to another unit: back to this unit's list.
+                    cancel();
+                  }}
+                />
+              )}
             </div>
           ),
         };
@@ -5168,6 +5203,36 @@ export default function PersonClient({
         </div>
       </div>
 
+      {/* Ticked rows ▸ Transfer to unit (user 2026-11-23). */}
+      {canCreate && sel.selectedIds.length > 0 && (
+        <div className="flex justify-end">
+          <Button
+            variant="outline"
+            onClick={() =>
+              setTransfer(
+                rows
+                  .filter((r) => sel.selectedKeys.has(r.id))
+                  .map((r) => ({ id: r.id, name: r.name ?? "", locationId: (r.location_id as string | null) ?? null })),
+              )
+            }
+          >
+            Transfer {sel.selectedIds.length} to unit
+          </Button>
+        </div>
+      )}
+      {transfer && !showForm && (
+        <TransferSheet
+          kind={kind}
+          people={transfer}
+          onClose={() => setTransfer(null)}
+          onDone={() => {
+            setTransfer(null);
+            sel.clear();
+            router.refresh();
+          }}
+        />
+      )}
+
       {canDelete && (
         <BulkDeleteBar
           entityKey={copy.ioKey}
@@ -5182,7 +5247,7 @@ export default function PersonClient({
         rows={filtered}
         getKey={(r) => r.id}
         empty={copy.empty}
-        selectable={canDelete}
+        selectable={canDelete || canCreate}
         selectedKeys={sel.selectedKeys}
         onToggle={sel.toggle}
         onToggleAll={() => sel.toggleAll(filtered.map((r) => r.id))}
