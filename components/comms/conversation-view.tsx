@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
 import { CHAT_WALL_MASK } from "@/lib/comms/chat-wall";
 import { cardKind } from "@/lib/comms/cards";
-import { ArrowLeft, Bookmark, Check, Copy, Forward, Hash, Info, Loader2, Lock, Megaphone, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Share2, Star, Trash2, Users, WifiOff, X } from "lucide-react";
+import { ArrowLeft, BellPlus, Bookmark, Check, Copy, FileText, Forward, Hash, Info, Loader2, Lock, Megaphone, MessageCircle, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Share2, Star, Trash2, Users, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
@@ -16,6 +16,7 @@ import { fmtDate, fmtDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { keepInside } from "@/lib/comms/keep-inside";
 import { usePhoneKeyboardViewport } from "@/lib/comms/use-phone-keyboard";
+import { ReminderSheet } from "./reminder-sheet";
 import {
   attachmentUrl,
   deleteMessage,
@@ -55,6 +56,7 @@ import { ThreadPanel } from "./thread-panel";
 import { ForwardSheet } from "./forward-sheet";
 import { ChannelHeaderPeople } from "./add-channel-people";
 import { ChatSearchPanel } from "./chat-search-panel";
+import { ChatFiles } from "./chat-files";
 import { JumpToDayPill, isoDay, type JumpTarget } from "./jump-to-date";
 import { suggestReplies } from "@/lib/comms/smart-reply-actions";
 import { PhotoImg, useUserPhoto } from "./person-photo";
@@ -213,6 +215,9 @@ export function ConversationView({
   // Search messages beside the chat, ⋮ holds what the pin and ⓘ icons did
   // and the chat's own settings.
   const [searchOpen, setSearchOpen] = useState(false);
+  // Messages | Files under the header (user 2026-11-23, artifact "Pulse Messages
+  // Files", option A). The view is keyed by chat, so each chat opens on Messages.
+  const [chatTab, setChatTab] = useState<"messages" | "files">("messages");
   const [mutedNow, setMutedNow] = useState<boolean>(!!conversation.me?.muted);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -545,6 +550,8 @@ export function ConversationView({
   // to turn green: a small green Share button stands in for 15 seconds, with no
   // sentence (artifact "Pulse: Share once more", option A).
   const [shareAgain, setShareAgain] = useState<CommMessage | null>(null);
+  // 0934: the message the Add a reminder sheet is open on.
+  const [remindOf, setRemindOf] = useState<string | null>(null);
   useEffect(() => {
     if (!shareAgain) return;
     const t = setTimeout(() => setShareAgain(null), 15000);
@@ -564,6 +571,7 @@ export function ConversationView({
     onForward: (m) => setForwardOf([m]),
     mayShare: shareable,
     onShare: (m) => void shareMsg(m),
+    onRemind: (m) => setRemindOf(m.id),
     onInfo: (m) => setInfoOf(m),
     // 0776: a vote / an answer comes back as the message with fresh counts.
     onReplace: (fresh) => setMessages((prev) => prev.map((x) => (x.id === fresh.id ? fresh : x))),
@@ -801,6 +809,7 @@ export function ConversationView({
     ? []
     : [
         ...(shareable(one) ? [{ label: "Share", icon: Share2, onClick: () => { stopSelecting(); void shareMsg(one); } }] : []),
+        { label: "Add a reminder", icon: BellPlus, onClick: () => { stopSelecting(); setRemindOf(one.id); } },
         ...(canPost ? [{ label: one.pinned ? "Unpin" : "Pin", icon: one.pinned ? PinOff : Pin, onClick: () => { stopSelecting(); void pinOne(one); } }] : []),
         ...(one.author_id === meId ? [{ label: "Message info", icon: Info, onClick: () => { stopSelecting(); setInfoOf(one); } }] : []),
       ];
@@ -852,7 +861,6 @@ export function ConversationView({
   const pinnedLoaded = messages.filter((m) => m.pinned && !m.deleted_at);
   const latestPin = pinnedLoaded.length > 0 ? pinnedLoaded[pinnedLoaded.length - 1] : null;
   const pinCount = pinnedLoaded.length;
-  const activeMembers = conversation.members.filter((x) => !x.removed_at).length;
   const subtitle =
     conversation.topic ??
     conversation.description ??
@@ -879,6 +887,7 @@ export function ConversationView({
     // icon was removed the same day, and this is the one way to /comms/saved.
     { label: "Pinned messages", onClick: () => setPinnedOpen(true) },
     { label: "Saved messages", onClick: () => router.push("/comms/saved") },
+    { label: "Reminders", onClick: () => router.push("/comms/reminders") },
     ...(me?.active
       ? [
           {
@@ -982,7 +991,20 @@ export function ConversationView({
       {/* COMPACT (user 2026-11-04, the Pulse chat-header board): 44px, 12px
           margin, a 30px avatar and a 13.5px name, down from WhatsApp's 60px of
           2026-11-02. A direct chat no longer says "Direct message" under the name. */}
-      <header className={cn("relative flex min-h-11 items-center gap-2 py-1 pl-3 pr-2", chat ? "shadow-[0_1px_0_rgba(0,0,0,.05)]" : "border-b border-border")}>
+      {/* A CHANNEL'S HEADER AND TABS ARE ONE PIECE (user 2026-11-23, artifact
+          "Pulse: Attached chat header", A): a 36px name row with no line under it,
+          the tabs directly below. While selecting there are no tabs, and the
+          action icons are 40px, so the row takes its full height and its line back. */}
+      <header
+        className={cn(
+          "relative flex items-center pl-3 pr-2",
+          chat
+            ? "min-h-11 gap-2 py-1 shadow-[0_1px_0_rgba(0,0,0,.05)]"
+            : selecting
+              ? "min-h-11 gap-2 border-b border-border py-1"
+              : "min-h-9 gap-1",
+        )}
+      >
         {selecting && (
           // Select messages: the header becomes ✕ · "N selected" over the chat's own.
           <div className="absolute inset-0 z-10 flex items-center gap-2 bg-surface pl-2 pr-2">
@@ -1074,28 +1096,30 @@ export function ConversationView({
           <KindIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
         )}
         {conversation.kind === "channel" && !announcement ? (
-          // THE NAME IN A GREY BOX (user 2026-11-14, artifact "Pulse Type and
-          // Spacing", Mobile ▸ Channel chat): a lock or #, the name in bold and
-          // the member count under it — the count returns, withdrawing
-          // 2026-11-06's "remove this 6 member". The box opens Channel info.
+          // THE NAME ALONE, ON ONE LINE (user 2026-11-23, artifact "Pulse: Attached
+          // chat header", A: "remove 5 member"). This withdraws 2026-11-14's grey
+          // box and the count under the name; the faces beside it still carry the
+          // number on a laptop. A community's name stays, since it is not elsewhere
+          // in this row. The name still opens Channel info.
           // button-shape: exempt -- the header's title block, not an action button
           <button
             type="button"
             onClick={() => setDetailsOpen(true)}
-            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl bg-surface-muted px-3 py-1.5 text-left hover:bg-[color-mix(in_srgb,var(--surface-muted)_80%,var(--border))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-control px-1 py-1 text-left hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {conversation.visibility === "private" ? (
-              <Lock className="h-4 w-4 shrink-0 text-foreground" strokeWidth={2.4} aria-label="Private" />
+              <Lock className="h-3.5 w-3.5 shrink-0 text-foreground" strokeWidth={2.4} aria-label="Private" />
             ) : (
-              <Hash className="h-4 w-4 shrink-0 text-foreground" strokeWidth={2.4} aria-hidden />
+              <Hash className="h-3.5 w-3.5 shrink-0 text-foreground" strokeWidth={2.4} aria-hidden />
             )}
-            <span className="flex min-w-0 flex-col">
-              <h1 className="break-words text-[15px] font-bold leading-5 text-heading">{conversation.title.replace(/^#/, "")}</h1>
-              <span className="text-[12.5px] leading-4 text-muted-foreground">
-                {activeMembers} {activeMembers === 1 ? "member" : "members"}
-                {conversation.community && <> · {conversation.community.name}</>}
+            <h1 className="min-w-0 text-[15px] font-bold leading-5 text-heading">
+              <Truncated text={conversation.title.replace(/^#/, "")} />
+            </h1>
+            {conversation.community && (
+              <span className="min-w-0 max-w-[45%] shrink text-[12.5px] leading-5 text-muted-foreground">
+                <Truncated text={`· ${conversation.community.name}`} />
               </span>
-            </span>
+            )}
           </button>
         ) : (
         <div className="min-w-0 flex-1">
@@ -1162,10 +1186,12 @@ export function ConversationView({
         <button
           type="button"
           onClick={() => {
-            if (searchOpen) {
+            if (searchOpen && chatTab === "messages") {
               setSearchOpen(false);
               return;
             }
+            // Search reads messages, so from the Files tab it brings them back.
+            setChatTab("messages");
             setThreadOf(null);
             setSearchOpen(true);
           }}
@@ -1187,10 +1213,35 @@ export function ConversationView({
         />
       </header>
 
+      {!selecting && (
+        <div role="tablist" aria-label="Chat views" className="flex shrink-0 gap-0.5 border-b border-border bg-surface px-1">
+          {(["messages", "files"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              id={`chat-tab-${t}`}
+              aria-selected={chatTab === t}
+              onClick={() => setChatTab(t)}
+              className={cn(
+                // 32px on a laptop, 36px under a finger.
+                "relative inline-flex min-h-9 items-center gap-1 px-3 text-[13px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-8",
+                chatTab === t ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {t === "messages" ? <MessageCircle className="h-3.5 w-3.5" aria-hidden /> : <FileText className="h-3.5 w-3.5" aria-hidden />}
+              {t === "messages" ? "Messages" : "Files"}
+              {/* The underline is its own bar, so nothing can thin or grey it. */}
+              {chatTab === t && <span aria-hidden className="absolute inset-x-1 -bottom-px h-0.5 rounded-full bg-(--primary)" />}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* PINNED STRIP (user 2026-11-04, the Pulse channel-page board): the newest
           pinned message among those loaded, in a thin bar under a channel's
           header. It opens the Pinned messages sheet, which lists every pin. */}
-      {conversation.kind === "channel" && latestPin && (
+      {chatTab === "messages" && conversation.kind === "channel" && latestPin && (
         <button
           type="button"
           onClick={() => setPinnedOpen(true)}
@@ -1204,8 +1255,11 @@ export function ConversationView({
       )}
 
       {/* The chat and, while 🔍 is on, Search messages beside it (over it on a
-          narrow pane — chat-search-panel.tsx). */}
+          narrow pane — chat-search-panel.tsx). The Files tab lies OVER all of it
+          rather than replacing it: unmounting the chat would lose the scroll
+          position and a half-typed message. `inert` keeps Tab out while covered. */}
       <div className="relative flex min-h-0 flex-1">
+      <div inert={chatTab === "files"} className="relative flex min-h-0 min-w-0 flex-1">
       <div
         className={cn(
           "flex min-w-0 flex-1 flex-col",
@@ -1679,6 +1733,21 @@ export function ConversationView({
         mayDelete={mayDelete}
       />
       </div>
+      {chatTab === "files" && (
+        <div role="tabpanel" aria-labelledby="chat-tab-files" className="absolute inset-0 z-40">
+          <ChatFiles
+            conversationId={id}
+            refreshKey={messages[messages.length - 1]?.id ?? null}
+            dayLabel={dayLabel}
+            onShowInChat={(f) => {
+              setChatTab("messages");
+              void jumpTo({ id: f.message_id, parent_id: f.message_parent_id });
+            }}
+            onOpenFile={(f) => void openFile(f)}
+          />
+        </div>
+      )}
+      </div>
 
       {shareAgain && (
         <button
@@ -1691,6 +1760,8 @@ export function ConversationView({
           <Share2 className="h-4 w-4" aria-hidden />
         </button>
       )}
+
+      <ReminderSheet messageId={remindOf} onClose={() => setRemindOf(null)} />
 
       <ForwardSheet
         messages={forwardOf}

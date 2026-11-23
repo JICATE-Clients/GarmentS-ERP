@@ -11,6 +11,7 @@ import type { AttachmentInput, CommAttachment, CommMessage, ConversationDetail }
 import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
 import { MessageItem } from "./message-item";
+import { ReminderSheet } from "./reminder-sheet";
 
 /**
  * A thread: the first message and its replies, one level deep (0737).
@@ -246,6 +247,8 @@ export function ThreadPanel({
     setEditReq((r) => ({ id: mine.id, n: (r?.n ?? 0) + 1 }));
     return true;
   }
+  // 0934: the reply the Add a reminder sheet is open on.
+  const [remindOf, setRemindOf] = useState<string | null>(null);
   function backToReply() {
     document.querySelector<HTMLTextAreaElement>('aside[aria-label="Thread"] textarea[aria-label="Reply in thread"]')?.focus();
   }
@@ -253,6 +256,7 @@ export function ThreadPanel({
     ? {
         onOpenFile,
         onSave: (m: CommMessage) => void save(m),
+        onRemind: (m: CommMessage) => setRemindOf(m.id),
         onReact: (m: CommMessage, e: string, on: boolean) => void react(m, e, on),
         onEdit: edit,
         onDelete: (m: CommMessage) => setConfirmDelete(m),
@@ -260,7 +264,7 @@ export function ThreadPanel({
         mayDelete,
       }
     : // Delete for me needs no posting rights (0807: anyone who can read).
-      { onOpenFile, onSave: (m: CommMessage) => void save(m), onDelete: (m: CommMessage) => setConfirmDelete(m), mayDelete };
+      { onOpenFile, onSave: (m: CommMessage) => void save(m), onRemind: (m: CommMessage) => setRemindOf(m.id), onDelete: (m: CommMessage) => setConfirmDelete(m), mayDelete };
   const editProps = (m: CommMessage) => ({
     quickEdit: true,
     editRequest: editReq?.id === m.id ? editReq.n : 0,
@@ -402,6 +406,7 @@ export function ThreadPanel({
         onForMe={() => void deleteForMe()}
         onCancel={() => setConfirmDelete(null)}
       />
+      <ReminderSheet messageId={remindOf} onClose={() => setRemindOf(null)} />
     </aside>
   );
 }

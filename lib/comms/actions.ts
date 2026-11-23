@@ -291,6 +291,20 @@ export async function markRead(conversationId: string, until?: string | null): P
   return { ok: true };
 }
 
+/**
+ * 0933: when each person first read one of MY messages, by user id. `null` means
+ * the answer is unavailable (including before 0933 is applied), which the screen
+ * must not present as "no time was recorded".
+ */
+export async function messageReadTimes(messageId: string): Promise<Record<string, string> | null> {
+  if (typeof messageId !== "string" || !UUID_RE.test(messageId)) return null;
+  const s = await createClient();
+  const { data, error } = await s.rpc("comm_message_read_times", { p_message: messageId });
+  if (error) return null;
+  const rows = (data ?? []) as { user_id: string; read_at: string }[];
+  return Object.fromEntries(rows.map((r) => [r.user_id, r.read_at]));
+}
+
 /** 0810: move the read marker back so the chat shows unread again (person chat ⌄ menu). */
 export async function markUnread(conversationId: string): Promise<Result> {
   if (typeof conversationId !== "string" || !UUID_RE.test(conversationId)) return fail("Unknown conversation.");

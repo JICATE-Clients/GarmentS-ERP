@@ -114,6 +114,9 @@ export function SavedView({
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <h1 className="flex-1 text-sm font-semibold text-heading">Saved messages</h1>
+        <Link href="/comms/reminders" className="text-xs font-medium text-primary hover:underline">
+          Reminders
+        </Link>
       </header>
 
       <div className="space-y-2 border-b border-border p-2">

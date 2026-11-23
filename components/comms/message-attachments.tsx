@@ -460,7 +460,7 @@ const MAX_ZOOM = ZOOMS[ZOOMS.length - 1];
  * consumes its own Escape with preventDefault, or the app's Escape ladder would
  * also leave the page.
  */
-function PhotoViewer({
+export function PhotoViewer({
   images,
   index,
   onIndex,
