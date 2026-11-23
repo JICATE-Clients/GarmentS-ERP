@@ -10,6 +10,8 @@ import {
   MAX_ROWS,
   PREVIEW_MAX_BYTES,
   THUMB_MAX_BYTES,
+  EXCEL_THUMB_MAX_BYTES,
+  excelGlance,
   excelSheets,
   fileText,
   openPdf,
@@ -18,7 +20,9 @@ import {
   wordHtml,
   type PreviewKind,
   type Sheet,
+  type SheetGlance,
 } from "@/lib/comms/file-preview";
+import { spanKey, type SheetSpans } from "@/lib/comms/excel-merge";
 import { useModalGuard } from "@/lib/reload-guard";
 import { cn } from "@/lib/utils";
 import { fileSize } from "./message-body";
@@ -352,7 +356,7 @@ function ExcelBook({ path, zoom, onDownload }: { path: string; zoom: number; onD
           ))}
         </div>
       )}
-      <Grid rows={s.rows} zoom={zoom} more={rowsNote(s.totalRows, s.rows.length, s.totalCols)} header={false} />
+      <Grid rows={s.rows} spans={s.spans} zoom={zoom} more={rowsNote(s.totalRows, s.rows.length, s.totalCols)} header={false} />
     </div>
   );
 }
@@ -366,7 +370,20 @@ function rowsNote(totalRows: number, shownRows: number, totalCols = 0): string |
 }
 
 /** A sheet or CSV as a plain spreadsheet: row numbers down the side, column letters on top. */
-function Grid({ rows, zoom, more, header }: { rows: string[][]; zoom: number; more: string | null; header: boolean }) {
+function Grid({
+  rows,
+  spans,
+  zoom,
+  more,
+  header,
+}: {
+  rows: string[][];
+  /** Excel's merged cells; a CSV has none. */
+  spans?: SheetSpans;
+  zoom: number;
+  more: string | null;
+  header: boolean;
+}) {
   const w = rows.reduce((m, r) => Math.max(m, r.length), 0);
   const letter = (i: number) => {
     let s = "";
@@ -395,11 +412,22 @@ function Grid({ rows, zoom, more, header }: { rows: string[][]; zoom: number; mo
                 <td className="sticky left-0 border border-[#d1d5db] bg-[#eef2f7] px-2 py-1 text-right tabular-nums text-[#6b7280]">
                   {ri + 1}
                 </td>
-                {Array.from({ length: w }, (_, ci) => (
-                  <td key={ci} className="max-w-[24rem] whitespace-pre-wrap border border-[#e5e7eb] px-2 py-1 align-top">
-                    {r[ci] ?? ""}
-                  </td>
-                ))}
+                {Array.from({ length: w }, (_, ci) => {
+                  const key = spanKey(ri, ci);
+                  if (spans?.covered[key]) return null;
+                  const s = spans?.at[key];
+                  return (
+                    <td
+                      key={ci}
+                      colSpan={s?.colSpan}
+                      rowSpan={s?.rowSpan}
+                      style={s ? { textAlign: s.align, verticalAlign: "middle" } : undefined}
+                      className={cn("whitespace-pre-wrap border border-[#e5e7eb] px-2 py-1 align-top", !s && "max-w-[24rem]")}
+                    >
+                      {r[ci] ?? ""}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
@@ -498,6 +526,103 @@ export function PdfThumb({ attachment: a, onOpen }: { attachment: CommAttachment
       className="block h-36 w-full overflow-hidden border-b border-border bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <canvas ref={ref} aria-hidden className={cn("w-full", state !== "ok" && "invisible")} />
+    </button>
+  );
+}
+
+const FIGURE = /^[-(]?[\d,.]+%?\)?$/;
+
+/**
+ * The top of an Excel sheet on its file card (user 2026-11-23, artifact "Pulse:
+ * Excel Preview Like PDF", option A; what it may show is in `excelGlance`).
+ * Fetched only when the card nears the screen. A file it cannot read, or one
+ * with nothing visible, simply keeps the plain card.
+ */
+export function ExcelThumb({
+  attachment: a,
+  onOpen,
+  onSheets,
+}: {
+  attachment: CommAttachment;
+  onOpen: () => void;
+  /** How many visible sheets the file has, for the card's second line. */
+  onSheets: (attachmentId: string, sheets: number) => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [glance, setGlance] = useState<SheetGlance | null>(null);
+  const [failed, setFailed] = useState(false);
+  const show = previewKind(a.mime_type, a.file_name) === "excel" && a.size_bytes <= EXCEL_THUMB_MAX_BYTES;
+  const id = a.id;
+  const path = a.storage_path;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!show || !el) return;
+    let live = true;
+    const io = new IntersectionObserver(
+      (es) => {
+        if (!es.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        excelGlance(path)
+          .then((g) => {
+            if (!live) return;
+            if (!g) return setFailed(true);
+            setGlance(g);
+            onSheets(id, g.sheets);
+          })
+          .catch(() => live && setFailed(true));
+      },
+      { rootMargin: "300px 0px" },
+    );
+    io.observe(el);
+    return () => {
+      live = false;
+      io.disconnect();
+    };
+  }, [show, path, id, onSheets]);
+
+  if (!show || failed) return null;
+  return (
+    <button
+      ref={ref}
+      type="button"
+      onClick={onOpen}
+      aria-label={`Open ${a.file_name}`}
+      className="block h-44 w-full overflow-hidden border-b border-border bg-surface-muted text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {/* Spans on a CSS grid: a real <table> may not sit inside a <button>, and a
+          display:table-cell cannot span, which a merged cell has to. */}
+      {glance && (
+        <span
+          aria-hidden
+          className="grid w-full auto-rows-[1.5rem] border-l border-t border-border bg-surface text-[11px] text-foreground"
+          style={{ gridTemplateColumns: `repeat(${glance.rows[0]?.length ?? 1}, minmax(0, auto))` }}
+        >
+          {glance.rows.flatMap((row, r) =>
+            row.map((text, c) => {
+              const key = spanKey(r, c);
+              if (glance.spans.covered[key]) return null;
+              const s = glance.spans.at[key];
+              const right = s ? s.align === "right" : r > 0 && FIGURE.test(text);
+              return (
+                <span
+                  key={key}
+                  style={{ gridColumn: `${c + 1} / span ${s?.colSpan ?? 1}`, gridRow: `${r + 1} / span ${s?.rowSpan ?? 1}` }}
+                  className={cn(
+                    "flex min-w-0 items-center border-b border-r border-border px-1.5",
+                    !s && "max-w-[8rem]",
+                    r === 0 && "bg-[var(--table-head-bg)] font-semibold text-[var(--table-head-fg)]",
+                    s?.align === "center" && "justify-center",
+                    right && "justify-end tabular-nums",
+                  )}
+                >
+                  <span className="truncate">{text}</span>{/* truncate-reveal: exempt -- a preview; tapping it opens the whole sheet */}
+                </span>
+              );
+            }),
+          )}
+        </span>
+      )}
     </button>
   );
 }

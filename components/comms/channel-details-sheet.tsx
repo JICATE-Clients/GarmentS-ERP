@@ -736,8 +736,9 @@ export function ChannelDetailsSheet({
         {/* ---- members ----
             A PEOPLE LIST, NOT A FORM (user 2026-11-10, artifact "Channel Members List",
             from a WhatsApp group-info screenshot): green round action rows on top, then one
-            row per person — a 44px face, the name, the role underneath, and a tag only for
-            Owner / Moderator. The per-row role <Select> and ✕ are gone: a manager TAPS a row
+            row per person — a 44px face, the name and the role underneath. The green Owner /
+            Moderator tag repeated that line and is gone (user 2026-11-23, artifact "Pulse
+            Remove Owner", option B). The per-row role <Select> and ✕ are gone: a manager TAPS a row
             and the person's actions open in a sheet (Message · roles · Remove). */}
         <section id="channel-members" aria-label={`Members, ${active.length}`} className="scroll-mt-4 py-1">
           <div className="flex min-h-[44px] items-center justify-between gap-2 px-5 pt-2">
@@ -770,9 +771,9 @@ export function ChannelDetailsSheet({
           {canAddHere && (
             <MemberActionRow icon={UserPlus} label="Add people" onClick={() => setShowAdd((v) => !v)} expanded={showAdd} />
           )}
-          {/* OWNER ONLY ADDS (user 2026-11-12, artifact "Channel Add — Owner Only", option B):
-              a moderator or member sees no add control, and this one line says why, so the
-              missing button does not read as a fault. 0836 refuses the add in the database. */}
+          {/* EVERY MEMBER ADDS (user 2026-11-23, artifact "Pulse: Who Can Add Channel Members",
+              option A; 0935 reverses 0836's owner-only). The database decides through
+              `can.add_members`, so until 0935 is applied a member still sees this line. */}
           {!can.add_members && !c.is_archived && !isPublic && (
             <p className="mx-5 mb-2 flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
               <Lock className="h-4 w-4 shrink-0" aria-hidden />
@@ -802,7 +803,8 @@ export function ChannelDetailsSheet({
               </Button>
             </div>
           )}
-          {canAddHere && c.department_id && (
+          {/* A whole department in one tap stays the owner's (0935); set_roles is that same test. */}
+          {canAddHere && can.set_roles && c.department_id && (
             <MemberActionRow
               icon={Building2}
               label={`Add ${c.department_name ?? "department"} members`}
@@ -815,6 +817,16 @@ export function ChannelDetailsSheet({
             {(memberQuery.trim() ? foundMembers : showAllMembers ? sortedMembers : sortedMembers.slice(0, MEMBER_PEEK)).map((m) => {
               const me = m.user_id === meId;
               const manageable = !me && (can.set_roles || mayRemove(m));
+              // Now that anyone can add, the list says who did. The creator "added" themselves.
+              const addedBy =
+                m.added_by && m.added_by !== m.user_id
+                  ? m.added_by === meId
+                    ? "Added by you"
+                    : m.added_by_name
+                      ? `Added by ${m.added_by_name}`
+                      : ""
+                  : "";
+              const line = me ? (m.full_name ?? "") : CHANNEL_ROLE_LABEL[m.role];
               const body = (
                 <>
                   <WithPresence userId={m.user_id} size="md">
@@ -824,11 +836,8 @@ export function ChannelDetailsSheet({
                   </WithPresence>
                   <span className="min-w-0 flex-1">
                     <span className="block break-words text-base text-heading">{me ? "You" : (m.full_name ?? "—")}</span>
-                    <span className="block text-[13px] text-muted-foreground">{me ? (m.full_name ?? "") : CHANNEL_ROLE_LABEL[m.role]}</span>
+                    <span className="block break-words text-[13px] text-muted-foreground">{addedBy ? `${line} · ${addedBy}` : line}</span>
                   </span>
-                  {m.role !== "member" && (
-                    <span className="shrink-0 rounded-md bg-success-soft px-2 py-0.5 text-xs font-semibold text-success">{CHANNEL_ROLE_LABEL[m.role]}</span>
-                  )}
                 </>
               );
               return (

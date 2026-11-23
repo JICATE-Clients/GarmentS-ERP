@@ -3,6 +3,7 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { excelCellText } from "./excel-format";
+import { sheetSpans, spanKey, type MergeCell } from "./excel-merge";
 import { sanitizeHtml } from "./file-preview";
 
 /**
@@ -22,6 +23,11 @@ import { sanitizeHtml } from "./file-preview";
 export class NotPdfable extends Error {}
 
 const MARGIN = 28;
+const SHEET_MARGIN = 16;
+const SHEET_FONT = 7;
+const SHEET_MIN_FONT = 5;
+const SHEET_PADDING = 1;
+const SHEET_MAX_ROW_SPAN = 20;
 const DRAWABLE = /^[\t\n\r\x20-\x7E\xA0-\xFF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]*$/;
 
 function drawable(text: string): string {
@@ -30,57 +36,104 @@ function drawable(text: string): string {
   return t;
 }
 
-type MergeAware = { address?: string; master?: { address?: string } };
-
 async function excelPdf(data: ArrayBuffer): Promise<jsPDF> {
   const mod = await import("exceljs");
   const ExcelJS = (mod as unknown as { default?: typeof import("exceljs") }).default ?? mod;
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(data);
-  const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
+  // COMPACT, EVERY COLUMN ON ONE PAGE (user 2026-11-23, artifact "Compact Excel
+  // PDF", option A). Columns used to spill onto extra pages: a 264-row register
+  // took 10 pages and 479 KB, and now takes 5 pages and about 35 KB at the same
+  // text size. A sheet too wide for A4 shrinks to SHEET_MIN_FONT, then wraps.
+  const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4", compress: true });
+  const avail = doc.internal.pageSize.getWidth() - SHEET_MARGIN * 2;
   let drawn = false;
   for (const ws of wb.worksheets) {
     if (ws.state !== "visible") continue;
     const cols: number[] = [];
     for (let c = 1; c <= ws.columnCount; c++) if (!ws.getColumn(c).hidden) cols.push(c);
-    const rows: string[][] = [];
+    // Every cell of a merge reads as its value here, so a row or column that
+    // only continues a merge is not mistaken for a blank one and dropped.
+    const allRows: string[][] = [];
+    const allCells: MergeCell[][] = [];
     for (let r = 1; r <= ws.rowCount; r++) {
       const row = ws.getRow(r);
       if (row.hidden) continue;
-      rows.push(
-        cols.map((c) => {
-          const cell = row.getCell(c);
-          // A merged block prints once, in its top-left cell.
-          const m = cell as unknown as MergeAware;
-          if (m.master?.address && m.master.address !== m.address) return "";
-          return drawable(excelCellText(cell));
-        }),
-      );
+      const text = cols.map((c) => drawable(excelCellText(row.getCell(c))));
+      if (!text.some(Boolean)) continue;
+      allRows.push(text);
+      allCells.push(cols.map((c) => row.getCell(c) as unknown as MergeCell));
     }
-    while (rows.length && rows[rows.length - 1].every((x) => !x)) rows.pop();
-    if (rows.length === 0) continue;
-    const used = rows.reduce((w, r) => Math.max(w, r.reduceRight((i, x, j) => (i < 0 && x ? j : i), -1) + 1), 1);
-    const body = rows.map((r) => r.slice(0, used));
+    if (allRows.length === 0) continue;
+    const keep = cols.map((_, i) => i).filter((i) => allRows.some((r) => r[i]));
+    const rows = allRows.map((r) => keep.map((i) => r[i]));
+    const spans = sheetSpans(allCells.map((r) => keep.map((i) => r[i])));
+    // The PDF table cannot draw a merge taller than a page, so a long one is
+    // drawn in blocks, each carrying the value. A page never shows a blank.
+    for (const [key, s] of Object.entries(spans.at)) {
+      if (s.rowSpan <= SHEET_MAX_ROW_SPAN) continue;
+      const [y, x] = key.split(":").map(Number);
+      for (let off = 0; off < s.rowSpan; off += SHEET_MAX_ROW_SPAN) {
+        const start = spanKey(y + off, x);
+        delete spans.covered[start];
+        spans.at[start] = { ...s, rowSpan: Math.min(SHEET_MAX_ROW_SPAN, s.rowSpan - off) };
+      }
+    }
+
+    // A merged title is not allowed to widen the one column it starts in.
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(SHEET_FONT);
+    const natural = keep.map((_, c) => {
+      let w = 0;
+      rows.forEach((r, y) => {
+        const key = spanKey(y, c);
+        if (spans.covered[key] || (spans.at[key]?.colSpan ?? 1) > 1) return;
+        for (const l of r[c].split("\n")) w = Math.max(w, doc.getTextWidth(l));
+      });
+      return Math.min(150, Math.max(16, w + SHEET_PADDING * 2 + 1));
+    });
+    const total = natural.reduce((a, b) => a + b, 0);
+    const scale = Math.min(1, avail / total);
     const columnStyles: Record<number, { cellWidth: number }> = {};
-    for (let c = 0; c < used; c++) {
-      const longest = body.reduce((n, r) => Math.max(n, r[c].length), 0);
-      columnStyles[c] = { cellWidth: Math.min(180, Math.max(30, longest * 3.8 + 6)) };
-    }
+    natural.forEach((w, c) => {
+      columnStyles[c] = { cellWidth: w * scale };
+    });
+    // A row wholly inside merges has no cell of its own and would draw at zero
+    // height, squashing the merge, so it is left out and the merge spans less.
+    const solid = rows.map((r, y) => r.every((_, x) => spans.covered[spanKey(y, x)]));
+    const body = rows.flatMap((r, y) => {
+      if (solid[y]) return [];
+      return [
+        r.flatMap((content, x) => {
+          const key = spanKey(y, x);
+          if (spans.covered[key]) return [];
+          const s = spans.at[key];
+          if (!s) return [{ content }];
+          return [
+            {
+              content,
+              colSpan: s.colSpan,
+              rowSpan: s.rowSpan - solid.slice(y, y + s.rowSpan).filter(Boolean).length,
+              styles: { valign: "middle" as const, ...(s.align ? { halign: s.align } : {}) },
+            },
+          ];
+        }),
+      ];
+    });
+
     if (drawn) doc.addPage();
     drawn = true;
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
-    doc.text(drawable(ws.name), MARGIN, MARGIN);
+    doc.setFontSize(10);
+    doc.text(drawable(ws.name), SHEET_MARGIN, SHEET_MARGIN + 4);
     autoTable(doc, {
       body,
-      startY: MARGIN + 8,
-      margin: MARGIN,
+      startY: SHEET_MARGIN + 10,
+      margin: SHEET_MARGIN,
       theme: "grid",
-      tableWidth: "wrap",
-      horizontalPageBreak: true,
-      horizontalPageBreakRepeat: 0,
+      tableWidth: total * scale,
       columnStyles,
-      styles: { fontSize: 7, cellPadding: 2, overflow: "linebreak" },
+      styles: { fontSize: Math.max(SHEET_MIN_FONT, SHEET_FONT * scale), cellPadding: SHEET_PADDING, overflow: "linebreak", lineWidth: 0.25 },
     });
   }
   if (!drawn) throw new NotPdfable("The sheet is empty");

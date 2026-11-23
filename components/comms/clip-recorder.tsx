@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Send, Square, X } from "lucide-react";
+import { Circle, Loader2, Send, Square, SwitchCamera, X } from "lucide-react";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { ATTACHMENT_MAX_BYTES } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
@@ -19,9 +19,24 @@ import { cn } from "@/lib/utils";
  *   MP4 / M4A on Safari) and goes through the composer's upload + byte check
  *   (0761) like any file, so readers get the players Pulse already has.
  * - `useUnsavedGuard` holds the silent auto-reload off while a clip exists.
+ * - BACK CAMERA (user 2026-11-23, artifact "Pulse Back Camera", option A): a
+ *   video clip opens as a preview, not recording. Flip the lens, then Record;
+ *   the choice is remembered on this device. The lens cannot change mid-clip
+ *   because a MediaRecorder stops when its video track is replaced.
  */
 
 export type ClipKind = "audio" | "video";
+type Facing = "user" | "environment";
+
+const FACING_KEY = "pulse.clip.camera";
+
+function savedFacing(): Facing {
+  try {
+    return window.localStorage.getItem(FACING_KEY) === "environment" ? "environment" : "user";
+  } catch {
+    return "user";
+  }
+}
 
 const LIMIT_SEC: Record<ClipKind, number> = { audio: 300, video: 120 };
 
@@ -67,16 +82,55 @@ export function ClipRecorder({
   /** A sentence for the composer's problem line (device refused, too big …). */
   onProblem: (text: string) => void;
 }) {
-  const [phase, setPhase] = useState<"starting" | "recording" | "stopped" | "sending">("starting");
+  const [phase, setPhase] = useState<"starting" | "ready" | "recording" | "stopped" | "sending">("starting");
   const [sec, setSec] = useState(0);
   const [clip, setClip] = useState<{ file: File; url: string } | null>(null);
+  const [facing, setFacing] = useState<Facing>(savedFacing);
+  // What the browser actually opened: a laptop webcam reports no direction.
+  const [lens, setLens] = useState<Facing | null>(null);
+  const [canFlip, setCanFlip] = useState(false);
   const streamRef = useRef<MediaStream | null>(null);
   const recRef = useRef<MediaRecorder | null>(null);
   const liveRef = useRef<HTMLVideoElement | null>(null);
+  const primaryRef = useRef<HTMLButtonElement | null>(null);
   const cancelled = useRef(false);
-  useUnsavedGuard(phase !== "starting" || !!clip);
+  useUnsavedGuard(phase === "recording" || phase === "stopped" || phase === "sending" || !!clip);
 
-  // Open the device and start at once — the tap on 📹 / 🎤 was the request.
+  function startRecording(stream: MediaStream) {
+    const mime = pickMime(kind);
+    const rec = new MediaRecorder(stream, {
+      mimeType: mime,
+      audioBitsPerSecond: kind === "video" ? 64_000 : 32_000,
+      ...(kind === "video" ? { videoBitsPerSecond: 800_000 } : {}),
+    });
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      if (cancelled.current) return;
+      const type = mime.split(";")[0];
+      const blob = new Blob(chunks, { type });
+      const ext = type.endsWith("webm") ? "webm" : kind === "video" ? "mp4" : "m4a";
+      const label = kind === "video" ? "Video clip" : "Voice clip";
+      const stamp = new Date().toTimeString().slice(0, 5).replace(":", "");
+      const file = new File([blob], `${label} ${stamp}.${ext}`, { type });
+      if (file.size > ATTACHMENT_MAX_BYTES) {
+        onProblem(`That clip is ${Math.ceil(file.size / 1024 / 1024)} MB; a file can be at most ${ATTACHMENT_MAX_BYTES / 1024 / 1024} MB.`);
+        onClose();
+        return;
+      }
+      setClip({ file, url: URL.createObjectURL(blob) });
+      setPhase("stopped");
+    };
+    rec.start(1000);
+    recRef.current = rec;
+    setPhase("recording");
+  }
+
+  // Open the device. A voice clip starts at once; a video clip waits on its
+  // preview so the lens can be chosen. A flip closes this stream and reopens.
   useEffect(() => {
     let alive = true;
     cancelled.current = false; // StrictMode runs this twice; the second run is the real one
@@ -95,7 +149,7 @@ export function ClipRecorder({
     }
     const constraints: MediaStreamConstraints =
       kind === "video"
-        ? { audio: true, video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" } }
+        ? { audio: true, video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: facing } } }
         : { audio: true };
     navigator.mediaDevices
       .getUserMedia(constraints)
@@ -109,35 +163,23 @@ export function ClipRecorder({
           liveRef.current.srcObject = stream;
           void liveRef.current.play().catch(() => {});
         }
-        const rec = new MediaRecorder(stream, {
-          mimeType: mime,
-          audioBitsPerSecond: kind === "video" ? 64_000 : 32_000,
-          ...(kind === "video" ? { videoBitsPerSecond: 800_000 } : {}),
-        });
-        const chunks: Blob[] = [];
-        rec.ondataavailable = (e) => {
-          if (e.data.size > 0) chunks.push(e.data);
-        };
-        rec.onstop = () => {
-          stream.getTracks().forEach((t) => t.stop());
-          if (cancelled.current) return;
-          const type = mime.split(";")[0];
-          const blob = new Blob(chunks, { type });
-          const ext = type.endsWith("webm") ? "webm" : kind === "video" ? "mp4" : "m4a";
-          const label = kind === "video" ? "Video clip" : "Voice clip";
-          const stamp = new Date().toTimeString().slice(0, 5).replace(":", "");
-          const file = new File([blob], `${label} ${stamp}.${ext}`, { type });
-          if (file.size > ATTACHMENT_MAX_BYTES) {
-            onProblem(`That clip is ${Math.ceil(file.size / 1024 / 1024)} MB; a file can be at most ${ATTACHMENT_MAX_BYTES / 1024 / 1024} MB.`);
-            onClose();
-            return;
-          }
-          setClip({ file, url: URL.createObjectURL(blob) });
-          setPhase("stopped");
-        };
-        rec.start(1000);
-        recRef.current = rec;
-        setPhase("recording");
+        if (kind === "audio") {
+          startRecording(stream);
+          return;
+        }
+        const opened = stream.getVideoTracks()[0]?.getSettings().facingMode;
+        setLens(opened === "environment" ? "environment" : opened === "user" ? "user" : null);
+        setPhase("ready");
+        // Only a camera that reports its direction can be flipped by direction,
+        // so a desk PC's webcam shows no button that would do nothing.
+        if (opened) {
+          void navigator.mediaDevices
+            .enumerateDevices()
+            .then((all) => {
+              if (alive) setCanFlip(all.filter((d) => d.kind === "videoinput").length > 1);
+            })
+            .catch(() => {});
+        }
       })
       .catch((err) => {
         if (!alive) return;
@@ -150,9 +192,14 @@ export function ClipRecorder({
       if (recRef.current && recRef.current.state !== "inactive") recRef.current.stop();
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
-    // Opened once per mount; the composer remounts it for each new clip.
+    // Opened once per mount and per flip; the composer remounts it for each new clip.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [facing]);
+
+  // The lens opens asynchronously, so Record takes the keyboard once it can act.
+  useEffect(() => {
+    if (phase === "ready") primaryRef.current?.focus();
+  }, [phase]);
 
   // The timer, and the stop at the limit.
   useEffect(() => {
@@ -175,6 +222,27 @@ export function ClipRecorder({
     if (recRef.current?.state === "recording") recRef.current.stop();
   }
 
+  function record() {
+    if (!streamRef.current) return;
+    try {
+      startRecording(streamRef.current);
+    } catch (err) {
+      onProblem(deviceProblem(kind, err));
+      onClose();
+    }
+  }
+
+  function flip() {
+    const next: Facing = facing === "user" ? "environment" : "user";
+    try {
+      window.localStorage.setItem(FACING_KEY, next);
+    } catch {
+      // Private browsing: the flip still works, it is just not remembered.
+    }
+    setPhase("starting");
+    setFacing(next);
+  }
+
   function cancel() {
     cancelled.current = true;
     if (recRef.current?.state === "recording") recRef.current.stop();
@@ -189,11 +257,16 @@ export function ClipRecorder({
     else setPhase("stopped");
   }
 
-  const live = phase === "starting" || phase === "recording";
+  const live = phase === "starting" || phase === "ready" || phase === "recording";
+  // A video clip's preview, before Record: nothing is being captured yet.
+  const waiting = kind === "video" && (phase === "starting" || phase === "ready");
 
   return (
     <div
-      className="relative flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-3xl border-2 border-danger bg-surface py-1 pl-4 pr-1"
+      className={cn(
+        "relative flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-3xl border-2 bg-surface py-1 pl-4 pr-1",
+        waiting ? "border-border" : "border-danger",
+      )}
       role="group"
       aria-label={kind === "video" ? "Video clip" : "Voice clip"}
       onKeyDown={(e) => {
@@ -205,23 +278,44 @@ export function ClipRecorder({
       }}
     >
       {kind === "video" && (
-        <div className="absolute bottom-full right-0 z-20 mb-2 w-[min(280px,70vw)] overflow-hidden rounded-xl border-2 border-danger bg-black shadow-lg">
-          {/* The live self-view while recording; the recorded clip after Stop. */}
+        <div className={cn("absolute bottom-full right-0 z-20 mb-2 w-[min(280px,70vw)] overflow-hidden rounded-xl border-2 bg-black shadow-lg", waiting ? "border-border" : "border-danger")}>
+          {/* The live view before and during recording; the recorded clip after Stop. */}
           {clip ? (
             <video src={clip.url} controls playsInline aria-label="Recorded video clip" className="aspect-[4/3] w-full" />
           ) : (
-            <video ref={liveRef} muted playsInline aria-label="Camera" className="aspect-[4/3] w-full -scale-x-100" />
+            <>
+              {/* Only a self-view is mirrored: a back camera shows the world as it is. */}
+              <video ref={liveRef} muted playsInline aria-label="Camera" className={cn("aspect-[4/3] w-full", lens !== "environment" && "-scale-x-100")} />
+              {canFlip && (
+                <span className="absolute left-2 top-2 rounded-md bg-black/70 px-2 py-0.5 text-xs font-semibold text-white">
+                  {lens === "environment" ? "Back camera" : "Front camera"}
+                </span>
+              )}
+              {canFlip && waiting && (
+                // button-shape: exempt -- a round 44px icon over the camera picture
+                <button
+                  type="button"
+                  onClick={flip}
+                  disabled={phase !== "ready"}
+                  aria-label={facing === "user" ? "Switch to back camera" : "Switch to front camera"}
+                  title="Switch camera"
+                  className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-white text-black shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                >
+                  <SwitchCamera className="h-5 w-5" aria-hidden />
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
       {live ? (
         <>
-          <span aria-hidden className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-danger motion-reduce:animate-none" />
+          {!waiting && <span aria-hidden className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-danger motion-reduce:animate-none" />}
           <span className="shrink-0 text-sm font-semibold tabular-nums" role="timer" aria-live="off">
             {clock(sec)}
           </span>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            {phase === "starting" ? "Starting…" : `Recording · up to ${clock(LIMIT_SEC[kind])}`}
+            {phase === "starting" ? "Starting…" : phase === "ready" ? `Ready · up to ${clock(LIMIT_SEC[kind])}` : `Recording · up to ${clock(LIMIT_SEC[kind])}`}
           </span>
         </>
       ) : kind === "audio" && clip ? (
@@ -243,17 +337,18 @@ export function ClipRecorder({
         <X className="h-4 w-4" />
       </button>
       {live ? (
-        // button-shape: exempt -- the round Stop inside the recording bar
+        // button-shape: exempt -- the round Record / Stop inside the recording bar
         <button
+          ref={primaryRef}
           type="button"
-          onClick={stop}
-          disabled={phase !== "recording"}
+          onClick={waiting ? record : stop}
+          disabled={waiting ? phase !== "ready" : phase !== "recording"}
           autoFocus
-          aria-label="Stop recording"
-          title="Stop"
+          aria-label={waiting ? "Start recording" : "Stop recording"}
+          title={waiting ? "Record" : "Stop"}
           className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-danger text-white disabled:opacity-50"
         >
-          <Square className="h-3.5 w-3.5 fill-current" />
+          {waiting ? <Circle className="h-3.5 w-3.5 fill-current" /> : <Square className="h-3.5 w-3.5 fill-current" />}
         </button>
       ) : (
         // button-shape: exempt -- the round Send for the clip, Pulse's round Send
