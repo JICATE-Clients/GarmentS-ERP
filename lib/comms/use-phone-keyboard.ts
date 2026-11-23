@@ -33,7 +33,6 @@ export function usePhoneKeyboardViewport(): void {
       raf = requestAnimationFrame(() => {
         if (vv.scale > 1.01) {
           root.style.removeProperty("--vvh");
-          root.style.removeProperty("--vvt");
           root.removeAttribute("data-kb-open");
           return;
         }
@@ -41,10 +40,10 @@ export function usePhoneKeyboardViewport(): void {
         root.toggleAttribute("data-kb-open", window.innerHeight - vv.height > 120);
         // iOS pans the document to bring the caret into view; the shell now
         // fits above the keyboard, so put the page back where it belongs.
+        // ONLY THIS ANSWERS THE PAN (user 2026-11-23, artifact "Pulse: @ mention
+        // shake", option A). Moving the chat to follow the pan as well made the
+        // two fight, and the chat shook after every @ mention on iPhone.
         if (window.scrollY !== 0) window.scrollTo(0, 0);
-        // The body is pinned on a phone (globals.css): if iOS keeps the visible
-        // area panned anyway, the chat moves with it.
-        root.style.setProperty("--vvt", `${Math.round(vv.offsetTop)}px`);
       });
     };
     sync();
@@ -55,7 +54,6 @@ export function usePhoneKeyboardViewport(): void {
       vv.removeEventListener("resize", sync);
       vv.removeEventListener("scroll", sync);
       root.style.removeProperty("--vvh");
-      root.style.removeProperty("--vvt");
       root.removeAttribute("data-kb-open");
     };
   }, []);

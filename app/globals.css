@@ -2116,11 +2116,6 @@ body {
   body:has([data-chat-page]) [data-app-shell] {
     height: var(--vvh, 100dvh);
   }
-  /* The body is pinned to the page, and iOS can pan the visible area over it
-   * when the keyboard opens: the chat follows, so the box stays on the keyboard. */
-  body:has([data-chat-page]) {
-    top: var(--vvt, 0px);
-  }
   .ty-workspace:has([data-chat-page]) {
     padding: 0;
   }
