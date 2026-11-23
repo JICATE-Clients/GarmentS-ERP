@@ -4,6 +4,7 @@ import { MentionList, mentionCandidates } from "./mention-list";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
+  BellPlus,
   Bookmark,
   BookmarkCheck,
   Check,
@@ -56,6 +57,8 @@ export type MessageActions = {
   /** Set the caller's `emoji` on this message to `on` (0760 — a set, not a flip). */
   onReact?: (m: CommMessage, emoji: string, on: boolean) => void;
   onSave?: (m: CommMessage) => void;
+  /** 0934: bring this message back at a chosen time (reminder-sheet.tsx). */
+  onRemind?: (m: CommMessage) => void;
   onPin?: (m: CommMessage) => void;
   onEdit?: (m: CommMessage, body: string) => Promise<boolean>;
   onDelete?: (m: CommMessage) => void;
@@ -283,6 +286,7 @@ export function MessageItem({
           ...(actions.onSave
             ? [{ label: m.saved ? "Unsave" : "Save", icon: m.saved ? BookmarkCheck : Bookmark, onClick: () => actions.onSave!(m) }]
             : []),
+          ...(actions.onRemind ? [{ label: "Add a reminder", icon: BellPlus, onClick: () => actions.onRemind!(m) }] : []),
           // Delete was on EVERY message (2026-11-04), as Delete for me on
           // someone else's. Since 2026-11-20 ("Pulse – Delete own only") it is
           // offered only where `mayDelete` says yes — own messages, or a group

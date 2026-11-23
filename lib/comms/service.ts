@@ -1155,6 +1155,39 @@ export async function getSavedPage(query: SavedQuery = {}): Promise<{ items: Sav
 }
 
 // ---------------------------------------------------------------------------
+// Reminders (0934, user 2026-11-23, artifact "Pulse: Message reminders", A)
+// ---------------------------------------------------------------------------
+
+/** `hit` is null when the caller can no longer read the message. */
+export type ReminderItem = {
+  id: string;
+  message_id: string;
+  remind_at: string;
+  fired_at: string | null;
+  done_at: string | null;
+  hit: MessageHit | null;
+};
+
+/** The caller's reminders, soonest first. Runs as the caller, like the Saved list. */
+export async function getReminders(): Promise<ReminderItem[]> {
+  const s = await createClient();
+  const me = await myId();
+  if (!me) return [];
+  const { data, error } = await s.rpc("comm_my_reminders");
+  if (error) fail("reminders (comm_my_reminders)", error);
+  const rows = (data ?? []) as (Omit<ReminderItem, "hit"> & { available: boolean })[];
+  const ids = rows.filter((r) => r.available).map((r) => r.message_id);
+  let hits = new Map<string, MessageHit>();
+  if (ids.length > 0) {
+    const { data: msgs, error: mErr } = await s.from("comm_messages").select(MESSAGE_SELECT).in("id", ids);
+    if (mErr) fail("reminders", mErr);
+    const list = await withTitles(s, await hydrate(s, (msgs ?? []) as unknown as RawMessage[], me), me);
+    hits = new Map(list.map((h) => [h.message.id, h]));
+  }
+  return rows.map(({ available: _available, ...r }) => ({ ...r, hit: hits.get(r.message_id) ?? null }));
+}
+
+// ---------------------------------------------------------------------------
 // Mentions (user 2026-11-06, artifact "Pulse: fixing the Mentions shortcut",
 // option A). The shortcut used to open /comms/notifications — every alert —
 // while its badge counted only @mentions.
