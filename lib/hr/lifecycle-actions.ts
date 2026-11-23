@@ -469,3 +469,78 @@ export async function markSettlementPaid(id: string, ref: string): Promise<R> {
 export async function loadSettlementPanel(id: string) {
   return getApprovalPanel(WORKFLOWS.lc_settlement.subjectTable, id);
 }
+
+/**
+ * The ID-proof copies the staff editor attaches (user 2026-11-23: "Aadhaar, ration card,
+ * driving licence — attach the image, not type the number"). One person's CURRENT copy
+ * of each, plus the ids of the document types they file under. Aadhaar and Driving
+ * Licence are checklist types (0771); a ration card has none, so it files as a named
+ * "other" document. Read with the caller's own client, so RLS decides who sees what.
+ */
+export type IdProofSlot = "AADHAAR" | "RATION" | "DL";
+export type IdProofState = {
+  types: Partial<Record<IdProofSlot, string>>;
+  docs: Partial<Record<IdProofSlot, { file_name: string; storage_path: string; status: string; expires_on: string | null }>>;
+};
+const RATION_DOC_NAME = "RATION CARD";
+
+export async function loadIdProofs(person: string): Promise<IdProofState> {
+  const empty: IdProofState = { types: {}, docs: {} };
+  if (!person) return empty;
+  const who = splitPersonKey(person);
+  const s = await createClient();
+  const [types, docs] = await Promise.all([
+    s.from("lc_required_documents").select("id, code").in("code", ["AADHAAR", "DL"]),
+    (who.staff_id
+      ? s.from("lc_documents").select("required_doc_id, doc_name, file_name, storage_path, status, expires_on, created_at").eq("staff_id", who.staff_id)
+      : s.from("lc_documents").select("required_doc_id, doc_name, file_name, storage_path, status, expires_on, created_at").eq("worker_id", who.worker_id as string)
+    )
+      .eq("superseded", false)
+      .order("created_at", { ascending: false }),
+  ]);
+  if (types.error || docs.error) return empty;
+  const out: IdProofState = { types: {}, docs: {} };
+  for (const t of (types.data ?? []) as { id: string; code: string }[]) out.types[t.code as IdProofSlot] = t.id;
+  type Row = { required_doc_id: string | null; doc_name: string; file_name: string; storage_path: string; status: string; expires_on: string | null };
+  for (const d of (docs.data ?? []) as Row[]) {
+    const slot: IdProofSlot | null =
+      d.required_doc_id && d.required_doc_id === out.types.AADHAAR
+        ? "AADHAAR"
+        : d.required_doc_id && d.required_doc_id === out.types.DL
+          ? "DL"
+          : !d.required_doc_id && d.doc_name === RATION_DOC_NAME
+            ? "RATION"
+            : null;
+    // Newest first, so the first one seen for a slot is the current copy.
+    if (slot && !out.docs[slot]) out.docs[slot] = { file_name: d.file_name, storage_path: d.storage_path, status: d.status, expires_on: d.expires_on };
+  }
+  return out;
+}
+
+/** Registers an uploaded ID-proof copy against its slot — the slot, not the caller,
+ *  decides the document type, so the editor cannot file a copy under the wrong one. */
+export async function registerIdProof(payload: {
+  person: string;
+  slot: IdProofSlot;
+  storage_path: string;
+  file_name: string;
+  expires_on: string;
+}): Promise<R> {
+  const s = await createClient();
+  let required: string | null = null;
+  if (payload.slot !== "RATION") {
+    const { data } = await s.from("lc_required_documents").select("id").eq("code", payload.slot).maybeSingle();
+    required = (data as { id: string } | null)?.id ?? null;
+    if (!required) return bad("That document type is not set up — ask HR to add it under People Documents");
+  }
+  return registerDocument({
+    person: payload.person,
+    required_doc_id: required,
+    doc_name: payload.slot === "RATION" ? RATION_DOC_NAME : "",
+    storage_path: payload.storage_path,
+    file_name: payload.file_name,
+    document_no: "",
+    issued_on: "",
+    expires_on: payload.expires_on,
+  });
+}

@@ -67,6 +67,7 @@ export function DayCell({ d }: { d: AttDay | undefined }) {
     .filter(Boolean)
     .join(" · ");
   const sunday = d.parts.some((p) => p.code === "WO");
+  const late = d.lateMin > 0 && d.parts.some((p) => p.code === "P");
   return (
     <td
       title={title}
@@ -74,7 +75,6 @@ export function DayCell({ d }: { d: AttDay | undefined }) {
         "relative h-8 border-l border-border p-0 text-center align-middle",
         sunday && "bg-success/10",
         d.parts.some((p) => p.code === "H") && "bg-danger/10",
-        d.corrected && "ring-1 ring-inset ring-warning",
       )}
     >
       {d.parts.length === 0 ? (
@@ -85,7 +85,14 @@ export function DayCell({ d }: { d: AttDay | undefined }) {
         // a split day — P/CL, P/A …
         <span className="flex flex-col items-center gap-px">
           {d.parts.map((p, i) => (
-            <Mark key={i} code={p.code} />
+            // LATE ON A SPLIT DAY sits beside its P, never under the cell (user 2026-11-23:
+            // the bottom dot landed on the A of a P / A day).
+            <span key={i} className="relative leading-none">
+              <Mark code={p.code} />
+              {late && p.code === "P" && (
+                <span className="absolute -right-1.5 top-1/2 size-1 -translate-y-1/2 rounded-full bg-warning" aria-label="late" />
+              )}
+            </span>
           ))}
         </span>
       )}
@@ -94,7 +101,7 @@ export function DayCell({ d }: { d: AttDay | undefined }) {
           {d.permCoMin && !d.permissionMin ? "PC" : "PR"}
         </span>
       )}
-      {d.lateMin > 0 && d.parts.some((p) => p.code === "P") && (
+      {late && d.parts.length === 1 && (
         <span className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-warning" aria-label="late" />
       )}
     </td>
@@ -169,7 +176,7 @@ export function AttendanceRegister({ kind, personId }: { kind: PersonKind; perso
           <b className="text-success">P</b> present · <b className="text-danger">A</b> absent · <b className="text-warning">PD</b> pending (late, early or a missing punch, nothing applied — A at month end) · WO week off · HL holiday · OD on duty · CL / EL / SL / CO leave · LOP loss of pay · HD half day shown as two marks</span>
         <span>
           <b className="text-warning">PR</b> permission · <b className="text-warning">PC</b> permission comp-off ·{" "}
-          <span className="inline-block size-1.5 rounded-full bg-warning align-middle" /> late · amber box = corrected by HR · hover a day for times
+          <span className="inline-block size-1.5 rounded-full bg-warning align-middle" /> late · hover a day for times
         </span>
       </p>
     </div>

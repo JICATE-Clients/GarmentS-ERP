@@ -708,10 +708,6 @@ function AttendanceKey({ firstMonth }: { firstMonth: boolean }) {
                   <span className="inline-flex min-w-9 justify-center"><span className="size-2 rounded-full bg-warning" /></span>
                   Small dot under the letter — came late
                 </li>
-                <li className="flex items-center gap-3">
-                  {badge("P", "ring-1 ring-inset ring-warning text-foreground")}
-                  Amber box — corrected by HR
-                </li>
               </ul>
             </section>
             <section className="space-y-1.5">

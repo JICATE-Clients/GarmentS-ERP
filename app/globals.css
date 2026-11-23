@@ -1854,6 +1854,35 @@ body {
 [data-field-style="lines"] [data-labels="short"] [data-field]:has(> [data-field-label]) {
   grid-template-columns: 7.25rem minmax(0, 1fr);
 }
+/* LABEL ABOVE ITS LINE (user 2026-11-23, HR person ▸ Personal / Professional Info:
+   "still there is so much gap"). A label column, however narrow, leaves a short label
+   ("ID No") with an empty run before its line; a caption above the line leaves none.
+   Opt-in with `data-labels="stack"`. */
+[data-labels="stack"] [data-field]:has(> [data-field-label]),
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0.125rem;
+  align-items: end;
+}
+[data-labels="stack"] [data-field]:has(> [data-field-label]) > [data-field-label] {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--muted-foreground);
+}
+[data-labels="stack"] [data-field]:has(> [data-field-label]) > [data-field-label]:not([aria-hidden])::after {
+  content: none;
+}
+[data-labels="stack"] [data-field]:has(> [data-field-label]) > p {
+  grid-column: 1;
+}
+/* …ON ITS OWN LINE, TIGHT TO IT (user 2026-11-23: "the answer line like before, not this
+   box"; earlier: "they will get confused which line is for which"). The caption hugs the
+   line under it and the room goes BETWEEN fields (row-gap on the grids below), so a
+   label is always nearer its own line than the line above it. */
+[data-labels="stack"] [data-field]:has(> [data-field-label]) {
+  row-gap: 0;
+}
 [data-field-style="lines"] [data-field-label],
 [data-field-style="lines"] input:not([type="checkbox"]):not([type="radio"]),
 [data-field-style="lines"] select,
@@ -3585,6 +3614,147 @@ table td.text-muted-foreground {
 }
 [data-comms-frame] :is(.font-bold, .font-extrabold) {
   font-weight: 700;
+}
+
+/* THREE TO A LINE ON THE BOXED PANES (user 2026-11-23: "why only 2 boxes in 1 line,
+   can we make it 3"). A label above its box needs no label column, so a field is
+   narrow enough for three across the pane; the space BETWEEN rows shrinks with it,
+   since a box has its own edge. Steps down with the pane's own width: two under
+   42rem, one under 26rem (and on a phone, where the media rule above already
+   stacks every field). HR person ▸ Personal Info / Professional Info only — they
+   opt in with `data-labels="stack"`. */
+[data-field-style="lines"] [data-labels="stack"] [data-field-grid]:not([data-detail-section] *) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 1.5rem;
+  row-gap: 1.5rem;
+}
+@container section (max-width: 42rem) {
+  [data-field-style="lines"] [data-labels="stack"] [data-field-grid]:not([data-detail-section] *) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container section (max-width: 26rem) {
+  [data-field-style="lines"] [data-labels="stack"] [data-field-grid]:not([data-detail-section] *) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A MERGED GROUP'S PAGE IS ONE GRID (user 2026-11-23, HR person ▸ Job & Wages / Tax &
+   Category: "remove that line, all in the same field, treat them as normal next next").
+   Each part still renders its own FieldGrid; every wrapper between this grid and the
+   fields is flattened with `display: contents`, so the fields of all parts flow on as
+   one run, three across, stepping down with the pane like the boxed panes above. */
+[data-merged-pane] {
+  container-type: inline-size;
+  container-name: merged;
+}
+[data-merged-grid] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 1.5rem;
+  row-gap: 1.5rem;
+  align-items: start;
+}
+[data-merged-grid] *:has([data-field-grid]),
+[data-merged-grid] [data-field-grid] {
+  display: contents;
+}
+@container merged (max-width: 42rem) {
+  [data-merged-grid] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container merged (max-width: 26rem) {
+  [data-merged-grid] { grid-template-columns: minmax(0, 1fr); }
+}
+/* A non-field block inside a merged grid (Location's transfer history) takes the
+   whole row rather than one of the three cells. */
+[data-merged-grid] [data-full-row] {
+  grid-column: 1 / -1;
+}
+
+/* AN EMPTY DATE'S dd-mm-yyyy PROMPT, FAINTER STILL in the stacked staff editor (user
+   2026-11-23: "fade it out a little so it is less overwhelming"). Matches only the
+   Input primitive's empty-date class, so a real date keeps full strength. */
+[data-labels="stack"] input[type="date"][class*="datetime-edit]:text-muted-foreground"]::-webkit-datetime-edit {
+  opacity: 0.5;
+}
+
+/* LABELS ANCHORED TO THEIR LINE (user 2026-11-23: "the headings look like they are
+   hanging in the air"). A short accent bar in front of each caption marks it as the
+   head of the one field below, and the field is pulled up under it — the caption and
+   its value read as one unit, not a word floating over a row of lines. */
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) > [data-field-label] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  line-height: 1.1;
+}
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) > [data-field-label]::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 0.8rem;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--primary) 70%, transparent);
+}
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) input:not([type="checkbox"]):not([type="radio"]),
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) select,
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) [data-field-trigger] {
+  height: 2rem;
+  padding-top: 0;
+}
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) {
+  row-gap: 0.25rem;
+}
+
+/* LABELS ARE BADGES (user 2026-11-23: "the line also looks like hanging, make the
+   headings like a badge"). Replaces the accent bar above: each caption is a small
+   soft pill, hugging its text, seated on the line it names. */
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) > [data-field-label]::before {
+  content: none;
+}
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) > [data-field-label] {
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--primary) 10%, var(--surface));
+  color: color-mix(in oklab, var(--primary) 75%, var(--foreground));
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* Badge text darker and bolder, so it reads against its blue pill (user 2026-11-23:
+   "badge blue and letters blue — make them more bold"). */
+[data-field-style="lines"] [data-labels="stack"] [data-field]:has(> [data-field-label]) > [data-field-label] {
+  color: color-mix(in oklab, var(--primary) 45%, var(--foreground));
+  font-weight: 700;
+}
+/* NO FOCUS BOX AROUND A LINE FIELD (user 2026-11-23: "when we click it shows this box,
+   I don't want that"). The focused field keeps its coloured underline and the caret;
+   the rectangle ring around it is dropped. */
+[data-field-style="lines"] [data-labels="stack"] input:focus,
+[data-field-style="lines"] [data-labels="stack"] input:focus-visible,
+[data-field-style="lines"] [data-labels="stack"] select:focus,
+[data-field-style="lines"] [data-labels="stack"] select:focus-visible,
+[data-field-style="lines"] [data-labels="stack"] textarea:focus,
+[data-field-style="lines"] [data-labels="stack"] textarea:focus-visible,
+[data-field-style="lines"] [data-labels="stack"] [data-field-trigger]:focus-within {
+  outline: none !important;
+  box-shadow: none !important;
+}
+/* …and outranks the app-wide pale-blue focus halo (`:is(…):is(:focus-visible,
+   :focus-within)` above), which out-specifies a plain `input:focus`. Same selector,
+   scoped, so the line editor keeps only its green underline. */
+[data-field-style="lines"] [data-labels="stack"] :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    select,
+    textarea,
+    [data-field-trigger]
+  ):is(:focus-visible, :focus-within):not([aria-invalid="true"]):not([data-dup-error]) {
+  box-shadow: none !important;
+  outline: none !important;
 }
 
 /* HOME BENTO, SCOPED (user 2026-11-18, screenshot 4250: "much boxed boxed"). Inside the

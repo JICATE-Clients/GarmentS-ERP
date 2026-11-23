@@ -127,6 +127,14 @@ const ALL_SECTIONS: {
   sub?: boolean;
   /** Owns no pane — clicking it opens its first child. */
   groupOnly?: boolean;
+  /** The full staff / worker editor draws it as a row of its own; My Profile and the
+   *  Management short form do (see `personSections`'s `legacy`). */
+  legacyOnly?: boolean;
+  /** The full editor drops it: its fields now sit inside Personal Info. */
+  mergedIntoPersonal?: boolean;
+  /** The full editor drops it: its fields now sit on its GROUP's own page (Job & Wages,
+   *  Tax & Category) — see `MERGED_GROUPS`. */
+  mergedIntoGroup?: boolean;
 }[] = [
   /*
    * EVERY HEADING IS A ROW (client 2026-09-22: "every heading should be in the
@@ -139,21 +147,32 @@ const ALL_SECTIONS: {
    * ORDER IS THE NESTING: `sub` indents a row under the nearest non-sub row
    * above it, so a parent's children must follow it directly.
    */
-  { key: "detail", label: "Identity", icon: FileText, groupOnly: true },
-  { key: "detail-person", label: "Person", icon: FileText, sub: true },
-  { key: "detail-posting", label: "Posting", icon: FileText, sub: true },
+  // PERSONAL INFO · PROFESSIONAL INFO (user 2026-11-23: "remove the name Identity, make it
+  // Personal Info and Professional Info, two separate fields; in Personal Info all the
+  // Person and About the Person fields go inside"). The old Identity ▸ Person / Posting
+  // rows stay for My Profile and the Management short form, which keep their own shape.
+  { key: "detail", label: "Identity", icon: FileText, groupOnly: true, legacyOnly: true },
+  { key: "detail-person", label: "Personal Info", icon: UserRound },
+  { key: "detail-posting", label: "Professional Info", icon: Briefcase },
   { key: "employment", label: "Job & Wages", icon: ClipboardList, groupOnly: true },
-  { key: "employment-engagement", label: "Engagement", icon: ClipboardList, sub: true },
+  // JOB & WAGES IS ONE PAGE (user 2026-11-23: "if I click Job and Wages, its sub things
+  // should show in the same page, no need of sub heading"). The rows below stay for the
+  // legacy shape (Management's short form keeps Engagement as a row).
+  { key: "employment-engagement", label: "Engagement", icon: ClipboardList, sub: true, mergedIntoGroup: true },
   // WORKERS ONLY — filtered out for staff by `personSections`.
-  { key: "employment-worker-terms-and-wages", label: "Worker Terms & Wages", icon: ClipboardList, sub: true },
+  { key: "employment-worker-terms-and-wages", label: "Worker Terms & Wages", icon: ClipboardList, sub: true, mergedIntoGroup: true },
   // Joining, probation, confirmation, leaving: the dates of the JOB. Date of
   // birth went to About the Person ▸ Basics, and with that "Key Dates" had no
   // reason to be a category of its own (2026-09-22).
-  { key: "employment-service-dates", label: "Service Dates", icon: CalendarDays, sub: true },
-  { key: "employment-card-and-facilities", label: "Facilities", icon: ClipboardList, sub: true },
-  { key: "statutory", label: "Tax & Category", icon: FileCheck, groupOnly: true },
-  { key: "statutory-tax", label: "Tax", icon: FileCheck, sub: true },
-  { key: "statutory-worker-category", label: "Worker Category", icon: FileCheck, sub: true },
+  { key: "employment-service-dates", label: "Service Dates", icon: CalendarDays, sub: true, mergedIntoGroup: true },
+  // Facilities (Hostel Category, Vehicle No, Bus No) removed — user 2026-11-23: "remove the facility completely".
+  // Renamed from "Tax & Category" (user 2026-11-23: "a normal English name"): PAN / TDS,
+  // then migrant, international, physically challenged, disability.
+  { key: "statutory", label: "Tax & Special Status", icon: FileCheck, groupOnly: true },
+  // TAX & CATEGORY IS ONE PAGE too (user 2026-11-23: "remove the sub headings, put them
+  // in Tax and Category itself").
+  { key: "statutory-tax", label: "Tax", icon: FileCheck, sub: true, mergedIntoGroup: true },
+  { key: "statutory-worker-category", label: "Worker Category", icon: FileCheck, sub: true, mergedIntoGroup: true },
   // Dated spells, not a field on Identity — see `hr_shift_assignments` (0554).
   // WORKERS ONLY — filtered out for staff by `personSections` below.
   { key: "shifts", label: "Shift Assignment", icon: Clock },
@@ -165,10 +184,10 @@ const ALL_SECTIONS: {
   // Filtered out by `personSections` unless asked for.
   { key: "mgmt-salary", label: "Salary", icon: Wallet },
   { key: "mgmt-bank", label: "Bank", icon: Landmark },
-  { key: "personal", label: "About the Person", icon: UserRound, groupOnly: true },
-  { key: "personal-basics", label: "Basics", icon: UserRound, sub: true },
-  { key: "personal-physical", label: "Physical", icon: UserRound, sub: true },
-  { key: "personal-medical", label: "Medical", icon: UserRound, sub: true },
+  { key: "personal", label: "About the Person", icon: UserRound, groupOnly: true, mergedIntoPersonal: true },
+  { key: "personal-basics", label: "Basics", icon: UserRound, sub: true, mergedIntoPersonal: true },
+  { key: "personal-physical", label: "Physical", icon: UserRound, sub: true, mergedIntoPersonal: true },
+  { key: "personal-medical", label: "Medical", icon: UserRound, sub: true, mergedIntoPersonal: true },
   { key: "documents", label: "ID & Documents", icon: Fingerprint, groupOnly: true },
   { key: "documents-document-numbers", label: "Document Numbers", icon: Fingerprint, sub: true },
   { key: "documents-copies-collected", label: "Copies Collected", icon: Fingerprint, sub: true },
@@ -181,7 +200,7 @@ const ALL_SECTIONS: {
   { key: "background", label: "Background", icon: ClipboardList, groupOnly: true },
   { key: "background-how-they-joined", label: "How They Joined", icon: ClipboardList, sub: true },
   { key: "background-home-and-family", label: "Home & Family", icon: ClipboardList, sub: true },
-  { key: "background-conduct-and-achievements", label: "Conduct & Achievements", icon: ClipboardList, sub: true },
+  { key: "background-conduct-and-achievements", label: "Conduct & Awards", icon: ClipboardList, sub: true },
   { key: "family", label: "Family Members", icon: Users },
   { key: "experience", label: "Previous Employment", icon: Briefcase },
   { key: "reference", label: "References", icon: Contact, groupOnly: true },
@@ -221,10 +240,53 @@ const ALL_SECTIONS: {
  * had them, from a screen that no longer shows them. It skips the table
  * outright for staff instead.
  */
-export function personSections(kind: PersonKind, opts?: { management?: boolean }) {
+/** The rows Personal Info absorbs, in the order its pane draws them. */
+export const PERSONAL_INFO_PARTS = ALL_SECTIONS.filter((s) => s.mergedIntoPersonal && !s.groupOnly);
+
+/** Rows the full editor drops because Professional Info now draws their fields
+ *  (user 2026-11-23: "put all the Job & Wages things into Professional Info"). */
+const FOLDED_INTO_PROFESSIONAL: ReadonlySet<PersonSectionKey> = new Set<PersonSectionKey>(["employment"]);
+
+/** Groups the full editor draws as ONE page of all their children, with no sub-rows. */
+export const MERGED_GROUPS: ReadonlySet<PersonSectionKey> = new Set<PersonSectionKey>(["employment", "statutory"]);
+
+/** A merged group's children, in order (a child is the run of `sub` rows after its
+ *  parent) — Worker Terms for workers only. */
+export function groupParts(group: PersonSectionKey, kind: PersonKind) {
+  const out: (typeof ALL_SECTIONS)[number][] = [];
+  let parent: PersonSectionKey | null = null;
+  for (const row of ALL_SECTIONS) {
+    if (!row.sub) parent = row.key;
+    else if (parent === group && row.mergedIntoGroup) out.push(row);
+  }
+  return out.filter((r) => kind === "worker" || r.key !== "employment-worker-terms-and-wages");
+}
+
+/**
+ * `legacy`: the old shape — Identity ▸ Person / Posting and About the Person as rows
+ * of their own. My Profile and the Management short form ask for it; the full staff /
+ * worker editor gets Personal Info and Professional Info.
+ */
+export function personSections(kind: PersonKind, opts?: { management?: boolean; legacy?: boolean }) {
   const workerOnly = new Set<PersonSectionKey>(["shifts", "employment-worker-terms-and-wages"]);
   const managementOnly = new Set<PersonSectionKey>(["mgmt-salary", "mgmt-bank"]);
   return ALL_SECTIONS.filter(
-    (s) => (kind === "worker" || !workerOnly.has(s.key)) && (opts?.management || !managementOnly.has(s.key)),
+    (s) =>
+      (kind === "worker" || !workerOnly.has(s.key)) &&
+      (opts?.management || !managementOnly.has(s.key)) &&
+      (opts?.legacy
+        ? true
+        : !s.legacyOnly && !s.mergedIntoPersonal && !s.mergedIntoGroup && !FOLDED_INTO_PROFESSIONAL.has(s.key)),
+  ).map((s) =>
+    // The full editor's merged groups are pages of their own, not groups.
+    !opts?.legacy && MERGED_GROUPS.has(s.key)
+      ? { ...s, groupOnly: false }
+      : 
+    // The legacy shape keeps the old names under Identity.
+    opts?.legacy && s.key === "detail-person"
+      ? { ...s, label: "Person", icon: FileText, sub: true }
+      : opts?.legacy && s.key === "detail-posting"
+        ? { ...s, label: "Posting", icon: FileText, sub: true }
+        : s,
   );
 }

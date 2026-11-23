@@ -24,7 +24,7 @@ import {
   type PayrollSettingsInput,
 } from "@/lib/hr/types";
 
-type Result = { ok: true } | { ok: false; error: string };
+type Result = { ok: true; id?: string } | { ok: false; error: string };
 
 /* ---- Contractors ---- */
 
@@ -131,7 +131,7 @@ export async function createWorker(
     if (childErr) return { ok: false, error: childErr };
   }
   revalidatePath("/hr/workers");
-  return { ok: true };
+  return { ok: true, id: row.id as string };
 }
 
 export async function updateWorker(
@@ -295,7 +295,7 @@ export async function createStaff(
     if (childErr) return { ok: false, error: childErr };
   }
   revalidatePath("/hr/staff");
-  return { ok: true };
+  return { ok: true, id: row.id as string };
 }
 
 export async function updateStaff(

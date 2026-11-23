@@ -94,7 +94,7 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
     <aside
       data-focus-region="header"
       className={cn(
-        "scrollbar-none w-72 shrink-0 space-y-4 overflow-y-auto",
+        "scrollbar-none w-64 shrink-0 space-y-4 overflow-y-auto",
         p.className,
       )}
     >
