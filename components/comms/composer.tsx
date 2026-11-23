@@ -1,6 +1,6 @@
 "use client";
 
-import { MentionList, mentionBest, mentionCandidates } from "./mention-list";
+import { MentionList, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions } from "./mention-list";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
@@ -389,11 +389,12 @@ export function Composer({
   // (below) and comes back after the reload. Files and a send in flight are not.
   useUnsavedGuard(uploads.length > 0 || busy);
 
+  const frequentMentions = useFrequentMentions(conversationId);
   const candidates = useMemo(() => {
     if (!mention) return [];
     // Every member, scrolled (mention-list.tsx) — no longer the first six.
-    return mentionCandidates(members, mention.query, meId);
-  }, [mention, members, meId]);
+    return mentionCandidates(members, mention.query, meId, frequentMentions);
+  }, [mention, members, meId, frequentMentions]);
 
   /** Opens the member list while the caret sits just after "@name" on its line. */
   function readMention(ed: Editor) {
@@ -403,7 +404,7 @@ export function Composer({
     }
     const m = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(textBeforeCaret(ed));
     setMention(m ? { query: m[2], from: ed.state.selection.from - m[2].length - 1 } : null);
-    setHi(m ? mentionBest(mentionCandidates(members, m[2], meId), m[2]) : 0);
+    setHi(m ? mentionBest(mentionCandidates(members, m[2], meId, frequentMentions), m[2]) : 0);
   }
 
   function pickMention(m: CommMember) {
@@ -759,7 +760,13 @@ export function Composer({
         </form>
       )}
       {mention && candidates.length > 0 && (
-        <MentionList candidates={candidates} hi={hi} onPick={pickMention} className="absolute bottom-full left-3 z-20 mb-1" />
+        <MentionList
+          candidates={candidates}
+          oftenCount={mentionOftenCount(candidates, mention.query, frequentMentions)}
+          hi={hi}
+          onPick={pickMention}
+          className="absolute bottom-full left-3 z-20 mb-1"
+        />
       )}
 
       {uploads.length > 0 && (

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { loadFrequentMentions } from "@/lib/comms/actions";
 import type { CommMember } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
 
@@ -18,19 +19,77 @@ import { cn } from "@/lib/utils";
 
 const mentionName = (m: CommMember) => (m.full_name ?? "").trim().toLowerCase();
 
+/** How many people "You mention often" holds at most. */
+const OFTEN_MAX = 5;
+const OFTEN_TTL_MS = 5 * 60 * 1000;
+const NO_OFTEN: string[] = [];
+const oftenCache = new Map<string, { ids: string[]; at: number }>();
+
 /**
- * Who "@query" offers: active, mentionable, not me; no cap. ALWAYS A TO Z (user
+ * Who I mention most in this chat, loaded when the box opens so the list does not
+ * reorder under the operator's finger. Kept five minutes per chat.
+ */
+export function useFrequentMentions(conversationId: string): string[] {
+  const [loaded, setLoaded] = useState<{ conversationId: string; ids: string[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const hit = oftenCache.get(conversationId);
+    const ids =
+      hit && Date.now() - hit.at < OFTEN_TTL_MS
+        ? Promise.resolve(hit.ids)
+        : loadFrequentMentions(conversationId).then((fresh) => {
+            oftenCache.set(conversationId, { ids: fresh, at: Date.now() });
+            return fresh;
+          });
+    ids.then(
+      (next) => {
+        if (live) setLoaded({ conversationId, ids: next });
+      },
+      () => undefined, // The list simply stays A to Z.
+    );
+    return () => {
+      live = false;
+    };
+  }, [conversationId]);
+  return loaded?.conversationId === conversationId ? loaded.ids : NO_OFTEN;
+}
+
+/**
+ * Who "@query" offers: active, mentionable, not me; no cap. A TO Z (user
  * 2026-11-23, artifact "Pulse Mention Order", option A: "channel la @ mention
  * pandra place albhatical aa venum"). Typing only narrows the list; finding the
  * closest name is the highlight's job (`mentionBest`), never the order's.
+ *
+ * A bare "@" puts the people I mention most on top, up to five, and the rest stay
+ * A to Z (user 2026-11-23, artifact "Pulse: Most Mentioned First", option C).
  */
-export function mentionCandidates(members: CommMember[], query: string, meId?: string): CommMember[] {
+export function mentionCandidates(
+  members: CommMember[],
+  query: string,
+  meId?: string,
+  frequent: string[] = NO_OFTEN,
+): CommMember[] {
   const q = query.toLowerCase();
-  return members
+  const az = members
     .filter((m) => !m.removed_at && m.mentionable !== false && m.user_id !== meId && mentionName(m).includes(q))
     .map((m) => ({ m, name: mentionName(m) }))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
     .map((x) => x.m);
+  if (q || frequent.length === 0) return az;
+  const rank = new Map(frequent.map((id, i) => [id, i]));
+  const top = az
+    .filter((m) => rank.has(m.user_id))
+    .sort((a, b) => rank.get(a.user_id)! - rank.get(b.user_id)!)
+    .slice(0, OFTEN_MAX);
+  const onTop = new Set(top.map((m) => m.user_id));
+  return [...top, ...az.filter((m) => !onTop.has(m.user_id))];
+}
+
+/** How many leading rows of `mentionCandidates` are "You mention often". */
+export function mentionOftenCount(candidates: CommMember[], query: string, frequent: string[]): number {
+  if (query) return 0;
+  const often = new Set(frequent);
+  return Math.min(OFTEN_MAX, candidates.filter((m) => often.has(m.user_id)).length);
 }
 
 /**
@@ -50,8 +109,11 @@ export function MentionList({
   hi,
   onPick,
   className,
+  oftenCount = 0,
 }: {
   candidates: CommMember[];
+  /** The first this-many rows sit under "You mention often". */
+  oftenCount?: number;
   /** The highlighted row (↑ ↓); kept in view as it moves. */
   hi: number;
   onPick: (m: CommMember) => void;
@@ -84,8 +146,13 @@ export function MentionList({
         className="max-h-64 overflow-y-auto overscroll-contain"
       >
         {candidates.map((m, i) => (
+          <Fragment key={m.user_id}>
+          {oftenCount > 0 && (i === 0 || i === oftenCount) && (
+            <li role="presentation" className="bg-surface-muted px-3 py-1 text-[11px] font-semibold text-muted-foreground">
+              {i === 0 ? "You mention often" : "All members"}
+            </li>
+          )}
           <li
-            key={m.user_id}
             data-i={i}
             role="option"
             aria-selected={i === hi}
@@ -101,6 +168,7 @@ export function MentionList({
           >
             @{m.full_name ?? "someone"}
           </li>
+          </Fragment>
         ))}
       </ul>
     </div>

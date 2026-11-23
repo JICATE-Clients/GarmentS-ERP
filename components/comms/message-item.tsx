@@ -1,6 +1,6 @@
 "use client";
 
-import { MentionList, mentionBest, mentionCandidates } from "./mention-list";
+import { MentionList, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions } from "./mention-list";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
@@ -1115,7 +1115,8 @@ function EditBox({
   const [hi, setHi] = useState(0);
   const [picked, setPicked] = useState<Map<string, string>>(() => new Map());
   // Every member, scrolled (mention-list.tsx) — no longer the first six.
-  const candidates = !mention ? [] : mentionCandidates(members, mention.query, meId);
+  const frequentMentions = useFrequentMentions(message.conversation_id);
+  const candidates = !mention ? [] : mentionCandidates(members, mention.query, meId, frequentMentions);
   function readMention(el: HTMLTextAreaElement) {
     if (el.selectionStart !== el.selectionEnd) {
       setMention(null);
@@ -1124,7 +1125,7 @@ function EditBox({
     const before = el.value.slice(0, el.selectionStart);
     const hit = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(before);
     setMention(hit ? { query: hit[2], from: before.length - hit[2].length - 1 } : null);
-    setHi(hit ? mentionBest(mentionCandidates(members, hit[2], meId), hit[2]) : 0);
+    setHi(hit ? mentionBest(mentionCandidates(members, hit[2], meId, frequentMentions), hit[2]) : 0);
   }
   function pickMention(x: CommMember) {
     const el = boxRef.current;
@@ -1216,7 +1217,13 @@ function EditBox({
   return (
     <div className="relative mt-1 space-y-1">
       {mention && candidates.length > 0 && (
-        <MentionList candidates={candidates} hi={hi} onPick={pickMention} className="absolute bottom-full left-0 z-30 mb-1" />
+        <MentionList
+          candidates={candidates}
+          oftenCount={mentionOftenCount(candidates, mention.query, frequentMentions)}
+          hi={hi}
+          onPick={pickMention}
+          className="absolute bottom-full left-0 z-30 mb-1"
+        />
       )}
       {/* caps-input: exempt -- a chat message is prose (lib/comms/types.ts) */}
       <Textarea
