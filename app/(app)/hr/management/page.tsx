@@ -25,7 +25,10 @@ import { listDepartmentHeads } from "@/lib/hr/timeoff-service";
 export const metadata = { title: "Management Staff" };
 
 export default async function ManagementPage() {
-  await requirePermission("hr_payroll", "view");
+  const viewer = await requirePermission("hr_payroll", "view");
+  // SUPER ADMINS ONLY (user 2026-11-23: "only for high people") — the sidebar hides the
+  // row; this stops a typed or bookmarked URL.
+  if (!viewer.isSuperAdmin) redirect("/hr");
 
   /* "MY PROFILE" (user 2026-10-01): a regular staff member — HR access but no
      HR role (lib/auth/self-service.ts) — never sees the list. Their own record

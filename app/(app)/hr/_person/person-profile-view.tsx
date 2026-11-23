@@ -148,6 +148,7 @@ export function PersonProfileView({
   onEdit,
   loadChildren,
   title,
+  hideRings = false,
   breadcrumb,
 }: {
   kind: PersonKind;
@@ -170,6 +171,8 @@ export function PersonProfileView({
   loadChildren?: () => Promise<Children>;
   /** Heading and breadcrumb, when the page is not HR ▸ Staff / Workers. */
   title?: string;
+  /** My Profile: no "fields filled" rings and no Pay Structure card (user 2026-11-23). */
+  hideRings?: boolean;
   breadcrumb?: string;
 }) {
   /**
@@ -576,6 +579,7 @@ export function PersonProfileView({
 
         {/* ═══ MIDDLE — rings, pay, experience, documents, people ════════ */}
         <div className="space-y-4 xl:col-span-6">
+          {!hideRings && (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {rings.map((r) => (
               <Card key={r.label}>
@@ -591,7 +595,9 @@ export function PersonProfileView({
               </Card>
             ))}
           </div>
+          )}
 
+          {!hideRings && (
           <Card>
             <CardBody className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
@@ -670,6 +676,7 @@ export function PersonProfileView({
               )}
             </CardBody>
           </Card>
+          )}
 
           <div className="grid gap-4 md:grid-cols-2">
             <Card>

@@ -41,6 +41,7 @@ export function MyProfileClient({
       loadChildren={loadMyStaffChildren}
       onEdit={editHref ? () => router.push(editHref) : undefined}
       title="My Profile"
+      hideRings
       breadcrumb="Your own details from the HR staff master"
     />
   );

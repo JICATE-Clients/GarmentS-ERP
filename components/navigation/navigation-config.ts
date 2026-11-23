@@ -129,9 +129,9 @@ export function navLabel(user: NavUser, pathname: string, label: string): string
 /** May the user open this href — its screen's View (0658)? A hub / group row
  *  is not a screen and answers true; its children decide whether it shows. */
 export function screenVisible(user: NavUser, href: string): boolean {
-  // People ▸ Management is a list of the owners — like the Staff list, never offered to a
-  // regular staff member, whose Staff row is their own My Profile (and the page redirects).
-  if (user?.myStaffId && (href === MANAGEMENT_LIST || href.startsWith(`${MANAGEMENT_LIST}/`))) return false;
+  // People ▸ Management Staff is the owners, with their pay and bank — SUPER ADMINS ONLY
+  // (user 2026-11-23: "it should only be for high people"). Not HR, not a HOD, not staff.
+  if (href === MANAGEMENT_LIST || href.startsWith(`${MANAGEMENT_LIST}/`)) return !!user?.isSuperAdmin;
   const screen = screenOfPath(href);
   if (!screen) return true;
   return hasPermission(user, screen.module, "view", screen);

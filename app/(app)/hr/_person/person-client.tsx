@@ -4893,6 +4893,7 @@ export default function PersonClient({
         kind={kind}
         entity={copy.entity}
         title="My Profile"
+        hideRings
         row={selfRow as unknown as Record<string, unknown> & { id: string }}
         designations={designations}
         departments={departments}
