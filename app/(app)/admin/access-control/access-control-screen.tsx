@@ -158,12 +158,15 @@ export function AccessControlScreen({ data, canCreate, canEdit, canDelete, appro
     // line per row at any zoom"), so the longest description set the table's
     // width and pushed Created User and the row icons off a 1080p screen. A
     // longer one now ends in "…" and shows whole on hover (`Truncated`).
+    // 2026-11-24 (screenshot 4325): 20rem + Access's 22rem still made the
+    // table 1321px in a 1159px pane, so the pinned row icons sat on top of
+    // Created Date. Now 12rem + 18rem, which fits with room to spare.
     {
       header: "Description",
-      className: "max-w-[20rem]",
+      className: "max-w-[12rem]",
       cell: (r) =>
         r.description ? (
-          <Truncated text={r.description} className="block max-w-[20rem] text-sm" />
+          <Truncated text={r.description} className="block max-w-[12rem] text-sm" />
         ) : (
           <span className="text-sm">—</span>
         ),
@@ -172,8 +175,8 @@ export function AccessControlScreen({ data, canCreate, canEdit, canDelete, appro
     { header: "Users", cell: (r) => <span className="text-sm tabular-nums">{r.holders}</span> },
     {
       header: "Access",
-      className: "max-w-[22rem]",
-      cell: (r) => <Truncated text={roleInWords(r.tree, data.offered)} className="block max-w-[22rem] text-sm" />,
+      className: "max-w-[18rem]",
+      cell: (r) => <Truncated text={roleInWords(r.tree, data.offered)} className="block max-w-[18rem] text-sm" />,
     },
   ];
 
@@ -269,7 +272,7 @@ export function AccessControlScreen({ data, canCreate, canEdit, canDelete, appro
                   </p>
                   <p className="text-xs text-muted-foreground">{s.description}</p>
                 </div>
-                <Button type="button" variant="outline" size="sm" onClick={() => openRole(null, s)}>
+                <Button type="button" variant="outline" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => openRole(null, s)}>
                   Review &amp; create
                 </Button>
               </div>
