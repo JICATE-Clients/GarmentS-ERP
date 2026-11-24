@@ -1,8 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type ReactNode } from "react";
-import Link from "next/link";
+import { useState, useTransition, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -15,7 +14,6 @@ import {
   Check,
   Crown,
   Hash,
-  Images,
   Layers,
   Loader2,
   Lock,
@@ -59,8 +57,6 @@ import {
 } from "@/lib/comms/channels";
 import type { CommMember, ConversationDetail, DirectoryPerson, MemberRole } from "@/lib/comms/types";
 import { fmtDate, fmtDateTime } from "@/lib/format";
-import { loadPulseFiles } from "@/lib/comms/pulse-actions";
-import type { PulseFile } from "@/lib/comms/files-service";
 import { Face, PhotoImg, useChannelPhoto } from "./person-photo";
 import { ChannelPhotoCrop, photoFileProblem, saveChannelPhoto, usePhotoFile } from "./channel-photo";
 import { PeoplePicker } from "./people-picker";
@@ -152,19 +148,6 @@ export function ChannelDetailsSheet({
     if (why) toast.error(why);
     else setPhotoFile(f);
   });
-  // This channel's files for "Media, links and docs" — read when the sheet opens, through
-  // the same RLS-scoped reader Pulse's Files filter uses. null = not read yet.
-  const [files, setFiles] = useState<PulseFile[] | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    loadPulseFiles()
-      .then((r) => live && setFiles(r.ok ? r.files.filter((f) => f.conversation_id === c.id) : []))
-      .catch(() => live && setFiles([]));
-    return () => {
-      live = false;
-    };
-  }, [open, c.id]);
 
   const active = c.members.filter((m) => !m.removed_at);
   // Who can be kept when it goes private: every active member but me.
@@ -233,8 +216,8 @@ export function ChannelDetailsSheet({
 
   // WHATSAPP'S GROUP INFO (user 2026-11-10, five screenshots and the artifact "Channel
   // Info Full Page"): a big round picture, the name with a pencil, "Public channel · N
-  // members", three round buttons, the description, the chat's files, then plain rows
-  // divided by hairlines — no cards. Forms open in their own small sheets.
+  // members", three round buttons, the description, then plain rows (the files tiles were
+  // removed 2026-11-24, user) divided by hairlines — no cards. Forms open in their own small sheets.
   const canTransfer = can.transfer && transferCandidates.length > 0;
   const creator = c.members.find((m) => m.added_by === m.user_id) ?? owners[0];
   const muted = c.me?.notify_level === "none";
@@ -443,29 +426,6 @@ export function ChannelDetailsSheet({
             )}
           </section>
         )}
-
-        <section className="pb-3 pt-1">
-          <InfoRow icon={Images} label="Media, links and docs" value={files === null ? undefined : String(files.length)} onClick={() => router.push("/comms?filter=files")} />
-          {files && files.length > 0 && (
-            <div className="flex gap-2.5 px-5">
-              {files.slice(0, 3).map((f) => (
-                <Link
-                  key={f.id}
-                  href={`/comms/files/${f.id}`}
-                  title={f.file_name}
-                  className="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-[11px] font-bold uppercase text-muted-foreground hover:bg-primary-soft hover:text-primary"
-                >
-                  {fileBadge(f.file_name)}
-                </Link>
-              ))}
-              {files.length > 3 && (
-                <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-sm font-semibold text-muted-foreground">
-                  +{files.length - 3}
-                </span>
-              )}
-            </div>
-          )}
-        </section>
 
         <section className="py-1.5">
           <InfoRow icon={Bookmark} label="Saved messages" onClick={() => router.push("/comms/saved")} />
@@ -1094,10 +1054,4 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
       {children}
     </button>
   );
-}
-
-/** The tile word for a file: its extension, or FILE. */
-function fileBadge(name: string): string {
-  const ext = name.includes(".") ? name.split(".").pop() : "";
-  return ext && ext.length <= 4 ? ext : "file";
 }
