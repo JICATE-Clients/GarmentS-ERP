@@ -69,7 +69,7 @@ export function PayslipClient({
                 <option value=""></option>
                 {workers.map((w) => (
                   <option key={w.id} value={w.id} data-person={`worker:${w.id}`}>
-                    {w.code ? `${w.code} — ` : ""}{w.name}
+                    {w.code ? `${w.code} - ` : ""}{w.name}
                   </option>
                 ))}
               </Select>
@@ -116,7 +116,7 @@ export function PayslipClient({
       {line && run && worker && (
         <Card>
           <CardHeader>
-            <CardTitle>Payslip — {worker.name}</CardTitle>
+            <CardTitle>Payslip - {worker.name}</CardTitle>
             <span className="text-xs text-muted-foreground">
               Run: {run.code ?? "—"} · {fmtDate(run.period_start)} to {fmtDate(run.period_end)}
             </span>
@@ -151,7 +151,7 @@ export function PayslipClient({
             {/* A/C 1 — Actual wage */}
             <div>
               <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary">
-                Account 1 — Actual Wage
+                Account 1 - Actual Wage
               </p>
               <div className="rounded-md border border-info/25 bg-info-soft/40 p-3 space-y-1">
                 <div className="flex justify-between text-sm">
@@ -192,7 +192,7 @@ export function PayslipClient({
             {/* A/C 2 — Extra wage */}
             <div>
               <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-warning">
-                Account 2 — Extra Wage (no deductions)
+                Account 2 - Extra Wage (no deductions)
               </p>
               <div className="rounded-md border border-warning/25 bg-warning-soft/40 p-3 space-y-1">
                 {line.pieces > 0 && (

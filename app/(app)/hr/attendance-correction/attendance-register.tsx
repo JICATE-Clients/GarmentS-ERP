@@ -173,7 +173,7 @@ export function AttendanceRegister({ kind, personId }: { kind: PersonKind; perso
       </div>
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         <span>
-          <b className="text-success">P</b> present · <b className="text-danger">A</b> absent · <b className="text-warning">PD</b> pending (late, early or a missing punch, nothing applied — A at month end) · WO week off · HL holiday · OD on duty · CL / EL / SL / CO leave · LOP loss of pay · HD half day shown as two marks</span>
+          <b className="text-success">P</b> present · <b className="text-danger">A</b> absent · <b className="text-warning">PD</b> pending (late, early or a missing punch, nothing applied - A at month end) · WO week off · HL holiday · OD on duty · CL / EL / SL / CO leave · LOP loss of pay · HD half day shown as two marks</span>
         <span>
           <b className="text-warning">PR</b> permission · <b className="text-warning">PC</b> permission comp-off ·{" "}
           <span className="inline-block size-1.5 rounded-full bg-warning align-middle" /> late · hover a day for times

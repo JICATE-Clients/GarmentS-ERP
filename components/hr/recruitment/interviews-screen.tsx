@@ -307,7 +307,7 @@ export function InterviewsScreen({ rows, schedulable, staff, myStaffId, canEdit,
       <Sheet
         open={!!marksFor}
         onClose={() => setMarksFor(null)}
-        title={marksFor ? `Marks — ${marksFor.candidate_name}, round ${marksFor.round_no}` : "Marks"}
+        title={marksFor ? `Marks - ${marksFor.candidate_name}, round ${marksFor.round_no}` : "Marks"}
         size="sm"
         footer={
           <div className="flex items-center justify-between gap-2">
@@ -336,7 +336,7 @@ export function InterviewsScreen({ rows, schedulable, staff, myStaffId, canEdit,
                   {marksFor.panel.map((id, n) => (
                     <option key={id} value={id}>
                       {marksFor.panel_names[n]}
-                      {marksFor.scorecards.some((x) => x.interviewer_id === id) ? " — entered" : ""}
+                      {marksFor.scorecards.some((x) => x.interviewer_id === id) ? " - entered" : ""}
                     </option>
                   ))}
                 </Select>

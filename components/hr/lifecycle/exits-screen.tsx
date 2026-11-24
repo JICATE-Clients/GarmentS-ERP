@@ -213,7 +213,7 @@ export function ExitsScreen({ rows, people, noticeDays, selfOnly, canEdit }: Pro
         toastError(r.error);
         return;
       }
-      success(markLeft ? "Exit completed — marked as left" : "Exit completed");
+      success(markLeft ? "Exit completed - marked as left" : "Exit completed");
       setCompleteFor(null);
       setViewFor(null);
       router.refresh();
@@ -391,7 +391,7 @@ export function ExitsScreen({ rows, people, noticeDays, selfOnly, canEdit }: Pro
               <p className="text-xs text-muted-foreground">
                 Notice period {requiredNotice} day(s); this serves {served}.
                 {served < requiredNotice && !d.notice_waived
-                  ? ` ${requiredNotice - served} day(s) short — recovered in the full & final unless waived.`
+                  ? ` ${requiredNotice - served} day(s) short - recovered in the full & final unless waived.`
                   : ""}
               </p>
               {!selfOnly && (
@@ -414,7 +414,7 @@ export function ExitsScreen({ rows, people, noticeDays, selfOnly, canEdit }: Pro
       <Sheet
         open={!!live}
         onClose={() => setViewFor(null)}
-        title={live ? `${live.code ?? "Exit"} — ${live.person_name}` : "Exit"}
+        title={live ? `${live.code ?? "Exit"} - ${live.person_name}` : "Exit"}
         size="md"
         footer={
           live && canEdit && live.status === "open" ? (

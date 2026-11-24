@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { CarFront, ExternalLink, IdCard, Paperclip, ShoppingBasket, type LucideIcon } from "lucide-react";
+import { CarFront, CreditCard, ExternalLink, IdCard, Paperclip, ShoppingBasket, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -31,6 +31,8 @@ import { DOC_ACCEPT, DOC_BUCKET, DOC_MAX_BYTES, lifecycleLabel } from "@/lib/hr/
 
 const SLOTS: { slot: IdProofSlot; title: string; icon: LucideIcon }[] = [
   { slot: "AADHAAR", title: "Aadhaar Card", icon: IdCard },
+  // PAN joined 2026-11-24 (user: "for PAN card also we need attachment").
+  { slot: "PAN", title: "PAN Card", icon: CreditCard },
   { slot: "RATION", title: "Ration Card", icon: ShoppingBasket },
   { slot: "DL", title: "Driving Licence", icon: CarFront },
 ];
@@ -56,7 +58,7 @@ export async function uploadIdProof(person: string, slot: IdProofSlot, file: Fil
   const ext = (file.name.split(".").pop() ?? "bin").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin";
   const path = `${f.folder}/${crypto.randomUUID()}.${ext}`;
   const up = await createClient().storage.from(DOC_BUCKET).upload(path, file, { upsert: false, contentType: file.type });
-  if (up.error) return `Upload failed — ${up.error.message}`;
+  if (up.error) return `Upload failed - ${up.error.message}`;
   const r = await registerIdProof({ person, slot, storage_path: path, file_name: file.name, expires_on: slot === "DL" ? dlExpiry : "" });
   if (!r.ok) {
     await discardDocumentUpload(path);
@@ -118,7 +120,7 @@ export function IdProofUploads({
       try {
         const e = await uploadIdProof(person, slot, file, dlExpiry);
         if (e) return toastError(e);
-        success("Attached — waiting for HR to verify");
+        success("Attached - waiting for HR to verify");
         refresh();
       } finally {
         setBusy(null);
@@ -140,7 +142,7 @@ export function IdProofUploads({
       {/* A new record has no folder yet: the tiles stand, Attach greyed (user 2026-11-23
           asked for the "save first" sentence to go). */}
       {(
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           {SLOTS.map(({ slot, title, icon: Icon }) => {
             const doc = state?.docs[slot];
             const held = !person ? pending.files[slot] : undefined;

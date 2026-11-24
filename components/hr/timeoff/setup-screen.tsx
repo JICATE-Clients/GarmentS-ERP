@@ -576,8 +576,8 @@ function YearsTab({ years, canEdit }: Props) {
 
 const STAGE_HELP = {
   hod: "The head of the person's department. No HOD named, or the HOD is the one on leave → the HR Manager stage takes it.",
-  hr: "Anyone in HR Approvers can decide — one is enough. Nobody listed → the ED stage takes it.",
-  ed: "Anyone in ED Approvers can decide — one is enough. Nobody listed → the HR Manager's decision is final and \"Send to ED\" does not appear.",
+  hr: "Anyone in HR Approvers can decide - one is enough. Nobody listed → the ED stage takes it.",
+  ed: "Anyone in ED Approvers can decide - one is enough. Nobody listed → the HR Manager's decision is final and \"Send to ED\" does not appear.",
 };
 
 /**
@@ -704,13 +704,13 @@ function FlowTab({ heads, hodOptions, stagePeople, canEdit }: Props) {
         {list.length === 0 && (
           <p className="text-xs text-warning">
             {stage === "hr"
-              ? "Nobody named — requests skip HR and go to the ED stage."
-              : "Nobody named — the HR Manager's decision is final."}
+              ? "Nobody named - requests skip HR and go to the ED stage."
+              : "Nobody named - the HR Manager's decision is final."}
           </p>
         )}
         {cannot.length > 0 && (
           <p className="text-xs text-warning">
-            Cannot approve: {cannot.map((p) => `${p.name} (${p.inactive ? "inactive" : "no login — staff email must match their login email"})`).join(", ")}
+            Cannot approve: {cannot.map((p) => `${p.name} (${p.inactive ? "inactive" : "no login - staff email must match their login email"})`).join(", ")}
           </p>
         )}
       </section>
@@ -733,7 +733,7 @@ function FlowTab({ heads, hodOptions, stagePeople, canEdit }: Props) {
             disabled={!canEdit || isPending}
             onChange={(e) => pick(h, e.target.value)}
           >
-            <option value="">No HOD — HR Manager approves</option>
+            <option value="">No HOD - HR Manager approves</option>
             {own.length > 0 && (
               <optgroup label="In this department">
                 {own.map((o) => (

@@ -700,7 +700,7 @@ function NeedsAttention({ attention: a, now, className, photos }: { attention: H
       action={total > 0 ? <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-xs font-bold tabular-nums text-white">{total}</span> : undefined}
     >
       {total === 0 ? (
-        <Empty icon={BadgeCheck}>Nothing needs attention — no repeated late-coming, no absence runs, every punch closed.</Empty>
+        <Empty icon={BadgeCheck}>Nothing needs attention - no repeated late-coming, no absence runs, every punch closed.</Empty>
       ) : (
         <div className="grid gap-3 lg:grid-cols-2">
           <AttnGroup
@@ -722,7 +722,7 @@ function NeedsAttention({ attention: a, now, className, photos }: { attention: H
           <AttnGroup
             icon={DoorOpen}
             tone="duty"
-            title={`In but no Out — ${yesterday}`}
+            title={`In but no Out - ${yesterday}`}
             hint="Correct the day before payroll reads it"
             people={a.missedOut}
             render={(p) => (
@@ -1559,7 +1559,7 @@ export function HrDashboardView({
             {joiners.length > 0 && (
               <div className="mt-3 rounded-xl bg-indigo-50/70 px-3 py-2.5 text-xs text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
                 <span className="font-semibold">Welcome aboard · </span>
-                {joiners.length} joined in the last 30 days — {joiners.slice(0, 3).map((p) => p.name).join(", ")}
+                {joiners.length} joined in the last 30 days - {joiners.slice(0, 3).map((p) => p.name).join(", ")}
                 {joiners.length > 3 ? ` and ${joiners.length - 3} more` : ""}.
               </div>
             )}

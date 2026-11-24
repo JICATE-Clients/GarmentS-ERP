@@ -251,7 +251,7 @@ export function ApprovalsScreen({ items }: Props) {
       <Sheet
         open={!!viewing}
         onClose={() => setViewing(null)}
-        title={viewing ? `${viewing.person_name} — ${KIND_LABEL[viewing.kind]}` : ""}
+        title={viewing ? `${viewing.person_name} - ${KIND_LABEL[viewing.kind]}` : ""}
         asPage
         footer={
           viewing?.can_act ? (
@@ -300,7 +300,7 @@ export function ApprovalsScreen({ items }: Props) {
               </Fact>
             </dl>
             {panel?.id === viewing.id && !panel.run && viewing.kind === "claim" ? (
-              <p className="text-muted-foreground">Filed before the three stages — decided by HR directly, one step.</p>
+              <p className="text-muted-foreground">Filed before the three stages - decided by HR directly, one step.</p>
             ) : panel?.id === viewing.id ? (
               <ApprovalTrail panel={panel} subjectPath="/hr/time-off/approvals" decide={false} />
             ) : (
@@ -357,7 +357,7 @@ export function ApprovalsScreen({ items }: Props) {
               </p>
             )}
             {deciding.action === "approve" && (
-              <p className="text-muted-foreground">Approving closes the request — nobody after you is asked.</p>
+              <p className="text-muted-foreground">Approving closes the request - nobody after you is asked.</p>
             )}
             <Field
               label={deciding.action === "reject" ? "Reason" : deciding.action === "forward" ? "Note for them (optional)" : "Comment (optional)"}

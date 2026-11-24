@@ -3670,6 +3670,18 @@ table td.text-muted-foreground {
 [data-merged-grid] [data-full-row] {
   grid-column: 1 / -1;
 }
+/* LABEL ON THE LEFT, TWO ACROSS (user 2026-11-24: New Staff "the same design as Edit
+   Profile"). A label beside its line needs a label column, so a merged page of the
+   plain editor is two fields across — the Address pane's two columns — and one on a
+   narrow pane. */
+[data-merged-pane][data-labels="short"] [data-merged-grid] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 2.5rem;
+  row-gap: 1.25rem;
+}
+@container merged (max-width: 42rem) {
+  [data-merged-pane][data-labels="short"] [data-merged-grid] { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* AN EMPTY DATE'S dd-mm-yyyy PROMPT, FAINTER STILL in the stacked staff editor (user
    2026-11-23: "fade it out a little so it is less overwhelming"). Matches only the
@@ -3767,4 +3779,147 @@ table td.text-muted-foreground {
   --glass-row: var(--surface-muted);
   --glass-edge: transparent;
   --glass-shadow: none;
+}
+
+/* PLAIN PERSON EDITOR (user 2026-11-24, New Staff: "left side I cannot see the box things,
+   same like in the Edit Profile layout and design"). My Profile is outside /hr, so it
+   wears no skin: its rail is boxed items and its field lines are grey. The staff / worker
+   editor is under the HR skin, which flattens the rail into a list with a blue pill and
+   paints every field line green. `data-plain-editor` hands those properties back to the
+   components' own classes (`revert-layer` drops this unlayered skin rule and lands on the
+   Tailwind layer), so New Staff and Edit Profile are drawn by the same classes. */
+[data-skin="raagam"] [data-plain-editor] [role="tablist"][aria-orientation="vertical"],
+[data-skin="raagam"] [data-plain-editor] [aria-orientation="vertical"] [role="tab"],
+[data-skin="raagam"] [data-plain-editor] [aria-orientation="vertical"] [role="tab"]:hover,
+[data-skin="raagam"] [data-plain-editor] [aria-orientation="vertical"] [role="tab"][aria-selected="true"],
+.dark [data-skin="raagam"] [data-plain-editor] [aria-orientation="vertical"] [role="tab"][aria-selected="true"] {
+  background: revert-layer;
+  border-radius: revert-layer;
+  color: revert-layer;
+  /* Not revert-layer: the box's edge is the app-wide `* { border-color: var(--border) }`,
+     which is unlayered too, so reverting would take the box away with the skin.
+     --border-strong, not --border (user 2026-11-24: "the boxes are too much less
+     prominent, make it a little darker"). */
+  border-color: var(--border-strong);
+}
+[data-skin="raagam"] [data-plain-editor] [aria-orientation="vertical"] [role="tab"] svg {
+  color: revert-layer;
+}
+/* :where() keeps this at the skin rule's own weight, so it beats the skin's green by
+   coming later but still loses to the focus / error / held-field colours. */
+/* The line is --border-strong, not --border (user 2026-11-24: "make the lines more
+   prominent, it is too light") — a picker's line, drawn on its wrapper, too. */
+[data-skin="raagam"] :where([data-plain-editor]) input:not([type="checkbox"]):not([type="radio"]),
+[data-skin="raagam"] :where([data-plain-editor]) select,
+[data-skin="raagam"] :where([data-plain-editor]) textarea,
+[data-skin="raagam"] :where([data-plain-editor]) [data-field-trigger],
+[data-skin="raagam"] :where([data-plain-editor]) :where(*:has(> [data-field-affordance])) {
+  /* A literal: the skin re-points --border-strong to a light #bcc4ce. */
+  border-color: #8f99a8;
+}
+.dark [data-skin="raagam"] :where([data-plain-editor]) input:not([type="checkbox"]):not([type="radio"]),
+.dark [data-skin="raagam"] :where([data-plain-editor]) select,
+.dark [data-skin="raagam"] :where([data-plain-editor]) textarea,
+.dark [data-skin="raagam"] :where([data-plain-editor]) [data-field-trigger],
+.dark [data-skin="raagam"] :where([data-plain-editor]) :where(*:has(> [data-field-affordance])) {
+  border-color: #5b6575;
+}
+/* The footer's Skip / Next (and every button in the editor) as My Profile draws them:
+   the plain outline and the solid primary, not the skin's green ring and pastel fill. */
+[data-skin="raagam"] [data-plain-editor] button[class*="bg-primary"]:not([disabled]),
+[data-skin="raagam"] [data-plain-editor] button[class*="bg-primary"]:not([disabled]):hover,
+[data-skin="raagam"] [data-plain-editor] button[class*="border-border"]:not([role="tab"]):not([disabled]):not([data-field-affordance]),
+[data-skin="raagam"] [data-plain-editor] button[class*="border-border"]:not([role="tab"]):not([disabled]):not([data-field-affordance]):hover {
+  background: revert-layer;
+  color: revert-layer;
+  border-color: var(--border);
+}
+/* A long page name wraps to a second line rather than ending in "…" (2026-11-24: the
+   eight pages — "Employment History & References" — are longer than the old rows). */
+[data-plain-editor] [aria-orientation="vertical"] [role="tab"] > span.truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.25;
+}
+/* NEW STAFF WITHOUT SCROLLING (user 2026-11-24: "the client does not like the scrolling").
+   On a page wide enough for it (60rem+ of pane — a Full HD screen), a person page reads
+   three fields across instead of two, and every page's rows sit closer: the line-to-next-
+   label gap drops from 1.5rem to 1rem, still clearly more than a label's gap to its own
+   line (2026-09-16's "which line is for which"). The address blocks keep their own one-
+   per-line tracks (the [data-detail-section] rule outranks this one). */
+[data-field-style="lines"] [data-person-page] [data-field-grid],
+[data-person-page] [data-merged-grid] {
+  row-gap: 1rem;
+}
+@container personpage (min-width: 60rem) {
+  [data-field-style="lines"] [data-person-page] [data-field-grid] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 2rem;
+  }
+  [data-field-style="lines"] [data-person-page] [data-detail-section] [data-field-grid] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A CLEAR GAP BETWEEN THE INNER TABS' UNDERLINES (user 2026-11-24, screenshot 125419:
+   "give more space between these lines"). The strip's own 4px gap left each tab's grey
+   line running into the next; 20px keeps every tab's line its own. */
+[data-person-page] [role="tablist"][aria-orientation="horizontal"] {
+  gap: 1.25rem;
+}
+/* LABELS ON ONE LINE, LEVEL WITH THEIR LINE (user 2026-11-24, screenshot 125710: "the
+   alignment and colons are in bad position"). At 7.25rem the longer labels ("Handicap
+   Details", "Willing To Donate Blood") wrapped and the colon fell onto a line of its own,
+   so the label stood above its underline. On a person page the label column is 10.5rem,
+   the colon is tied to the last word, and the label sits level with the line. */
+/* …AND THE LINE STARTS RIGHT AFTER ITS LABEL (user 2026-11-24, screenshot 135908: "the
+   field and the line in between has so much gap everywhere"). A fixed 10.5rem column left
+   "Name :" with ~120px of nothing before a short line; the label column now hugs its own
+   text and the line takes the rest of the cell. */
+[data-field-style="lines"] [data-person-page] [data-field]:has(> [data-field-label]) {
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+}
+[data-field-style="lines"] [data-person-page] [data-field]:has(> [data-field-label]) > [data-field-label] {
+  overflow-wrap: normal;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+[data-field-style="lines"] [data-person-page] [data-field]:has(> [data-field-label]) > [data-field-label]:not([aria-hidden])::after {
+  content: "\00a0:";
+}
+/* EMPLOYMENT DETAILS ON ONE SCREEN (user 2026-11-24: "it is slightly scrolling, fix it in
+   the 1 page"). Its labels sit BESIDE their lines, so the wide gap that kept a stacked
+   caption off the line above (2026-09-16) has nothing to protect here: rows close up to
+   0.5rem, which puts the whole page inside a 1366 laptop's browser window. */
+[data-person-page][data-merged-pane][data-labels="short"] [data-merged-grid] {
+  row-gap: 0.5rem;
+}
+/* Three across on a wide pane. The merged pane's own container is named `merged` (its
+   unlayered rule outranks the Tailwind `@container/personpage` on the same element), so
+   the query names that one. */
+@container merged (min-width: 60rem) {
+  [data-person-page][data-merged-pane][data-labels="short"] [data-merged-grid] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 2rem;
+  }
+}
+/* NO FOCUS BOX ON THE STAFF EDITOR (user 2026-11-24, screenshot 135349: "when we click
+   something it shows in this box thing, remove it"). The app-wide pale-blue halo above is
+   dropped here; the field's own line turning green and thicker is the focus mark. */
+[data-plain-editor]
+  :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    select,
+    textarea,
+    [data-field-trigger]
+  ):is(:focus-visible, :focus-within):not([aria-invalid="true"]):not([data-dup-error]),
+.dark [data-plain-editor]
+  :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    select,
+    textarea,
+    [data-field-trigger]
+  ):is(:focus-visible, :focus-within):not([aria-invalid="true"]):not([data-dup-error]) {
+  box-shadow: none !important;
 }

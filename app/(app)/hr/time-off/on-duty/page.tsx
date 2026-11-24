@@ -20,7 +20,7 @@ export default async function Page() {
   const rows = ownRows(all, viewer).filter((r) => isOnDuty(r.leave_code, r.leave_name));
   return (
     <div className="space-y-4">
-      <PageHeader title="On Duty Requests" description="Apply in advance for work away from the desk — client visits, audits, outside work. Approved on duty counts as present, not as leave." />
+      <PageHeader title="On Duty Requests" description="Apply in advance for work away from the desk - client visits, audits, outside work. Approved on duty counts as present, not as leave." />
       {/* useOpenIntent / useCreateIntent read the URL, so the screen sits in Suspense. */}
       <Suspense>
         <RequestsScreen

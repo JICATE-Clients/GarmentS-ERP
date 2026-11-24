@@ -187,7 +187,7 @@ export default function DeviceSheet({
             <span className="font-medium">
               Restart the device afterwards
             </span>{" "}
-            — it only asks for its settings when it boots or reconnects, not on
+            - it only asks for its settings when it boots or reconnects, not on
             every heartbeat.
           </p>
         </div>

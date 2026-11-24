@@ -19,7 +19,7 @@ export default async function FinesPage() {
     <div className="space-y-4">
       <PageHeader
         title="Fines & Deductions"
-        description="Staff fines — entered as a draft, confirmed, then approved by the MD or an HR Manager before payroll deducts them."
+        description="Staff fines - entered as a draft, confirmed, then approved by the MD or an HR Manager before payroll deducts them."
       />
       {/* useOpenIntent reads the URL, so the screen sits in a Suspense boundary. */}
       <Suspense>

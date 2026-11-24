@@ -233,7 +233,7 @@ export function JoiningScreen({ rows, templates, people, canEdit }: Props) {
       <Sheet
         open={!!viewFor}
         onClose={() => setViewFor(null)}
-        title={viewFor ? `${viewFor.code ?? "Checklist"} — ${viewFor.person_name}` : "Checklist"}
+        title={viewFor ? `${viewFor.code ?? "Checklist"} - ${viewFor.person_name}` : "Checklist"}
         size="sm"
       >
         {viewFor && (
@@ -244,7 +244,7 @@ export function JoiningScreen({ rows, templates, people, canEdit }: Props) {
                 {viewFor.template_name} · joined {fmtDate(viewFor.start_date)}
               </span>
             </div>
-            {viewFor.cancel_reason && <p className="text-xs text-muted-foreground">Cancelled — {viewFor.cancel_reason}</p>}
+            {viewFor.cancel_reason && <p className="text-xs text-muted-foreground">Cancelled - {viewFor.cancel_reason}</p>}
             {viewSteps ? (
               <ul className="space-y-2">
                 {viewSteps.map((s) => (

@@ -316,10 +316,10 @@ export default function MusterClient({
                             key={d}
                             title={
                               mark
-                                ? `${MARK_LABEL[mark]} — ${d}${
+                                ? `${MARK_LABEL[mark]} - ${d}${
                                     holiday ? ` (${holiday.name})` : ""
                                   }`
-                                : `Not recorded — ${d}`
+                                : `Not recorded - ${d}`
                             }
                             className={cn(
                               "border-l border-border px-0 py-1 text-center font-semibold",

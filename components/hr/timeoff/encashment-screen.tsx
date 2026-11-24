@@ -117,7 +117,7 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
         return;
       }
       setOpen(false);
-      success("Encashment requested — sent for approval");
+      success("Encashment requested - sent for approval");
       router.refresh();
     });
   }
@@ -145,7 +145,7 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
       const r = await withdrawTimeoff("encashment", id, why);
       if (!r.ok) toastError(r.error);
       else {
-        success("Withdrawn — the days are back in the balance");
+        success("Withdrawn - the days are back in the balance");
         setWithdrawFor(null);
         router.refresh();
       }
@@ -205,7 +205,7 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
         <span className="text-xs text-muted-foreground">
           {encashable.length
             ? `Encashable: ${encashable.map((t) => t.name).join(", ")}.`
-            : "No leave type is encashable yet — tick Encashable on Time Off Setup."}
+            : "No leave type is encashable yet - tick Encashable on Time Off Setup."}
         </span>
         {people.length > 0 && encashable.length > 0 && (
           <Button className="hidden md:inline-flex" onClick={openNew}>
@@ -299,7 +299,7 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
       <Sheet
         open={!!viewFor}
         onClose={() => setViewFor(null)}
-        title={viewFor && !selfOnly && viewFor.person_name !== "—" ? `${viewFor.person_name} — Encashment` : "Encashment"}
+        title={viewFor && !selfOnly && viewFor.person_name !== "—" ? `${viewFor.person_name} - Encashment` : "Encashment"}
         asPage
       >
         {viewFor && (
@@ -316,7 +316,7 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
               {viewFor.paid_at && (
                 <Fact label="Paid">
                   {fmtDateTime(viewFor.paid_at)}
-                  {viewFor.paid_ref ? ` — ${viewFor.paid_ref}` : ""}
+                  {viewFor.paid_ref ? ` - ${viewFor.paid_ref}` : ""}
                 </Fact>
               )}
             </dl>
@@ -332,7 +332,7 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
         busy={isPending}
         onClose={() => setWithdrawFor(null)}
         onConfirm={doWithdraw}
-        title={`Withdraw — ${withdrawFor?.person_name ?? ""}`}
+        title={`Withdraw - ${withdrawFor?.person_name ?? ""}`}
         confirmLabel="Withdraw"
         intro="This takes the encashment out of the approver's queue and returns its days to the balance."
       />
@@ -340,7 +340,7 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
       <Sheet
         open={!!payFor}
         onClose={() => setPayFor(null)}
-        title={`Mark paid — ${payFor?.person_name ?? ""}`}
+        title={`Mark paid - ${payFor?.person_name ?? ""}`}
         asPage
         footer={
           <div className="flex justify-end gap-2">
@@ -357,7 +357,7 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
           <p>
             {payFor?.person_name} · {payFor ? fmtMoney(payFor.amount) : ""}
           </p>
-          <Field label="Payment reference" hint="Optional — a voucher, a cheque or the payroll run it went through.">
+          <Field label="Payment reference" hint="Optional - a voucher, a cheque or the payroll run it went through.">
             <Input value={payRef} onChange={(e) => setPayRef(e.target.value)} />
           </Field>
         </div>

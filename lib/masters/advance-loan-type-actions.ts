@@ -14,12 +14,13 @@ function fail(msg: string): { ok: false; error: string } {
 }
 function rev(): void {
   revalidatePath("/masters");
+  revalidatePath("/hr/pay-setup"); // 0936 — the same master, edited on HR ▸ Pay ▸ Pay Setup
   revalidatePath("/masters/hr");
   revalidatePath("/masters/hr/advance-loan-type");
 }
 
 export async function createAdvanceLoanType(data: AdvanceLoanTypeInput): Promise<Result> {
-  if (!(await can("masters", "create"))) return fail("Forbidden");
+  if (!((await can("masters", "create")) || (await can("hr_payroll", "edit")))) return fail("Forbidden");
   const p = advanceLoanTypeInput.safeParse(data);
   if (!p.success) return fail(p.error.issues[0]?.message ?? "Validation failed");
   const s = await createClient();
@@ -30,7 +31,7 @@ export async function createAdvanceLoanType(data: AdvanceLoanTypeInput): Promise
 }
 
 export async function updateAdvanceLoanType(id: string, data: AdvanceLoanTypeInput): Promise<Result> {
-  if (!(await can("masters", "edit"))) return fail("Forbidden");
+  if (!((await can("masters", "edit")) || (await can("hr_payroll", "edit")))) return fail("Forbidden");
   const p = advanceLoanTypeInput.safeParse(data);
   if (!p.success) return fail(p.error.issues[0]?.message ?? "Validation failed");
   const s = await createClient();
@@ -41,7 +42,7 @@ export async function updateAdvanceLoanType(id: string, data: AdvanceLoanTypeInp
 }
 
 export async function deleteAdvanceLoanType(id: string): Promise<DeleteResult> {
-  if (!(await can("masters", "delete"))) return fail("Forbidden");
+  if (!((await can("masters", "delete")) || (await can("hr_payroll", "delete")))) return fail("Forbidden");
   const s = await createClient();
   const res = await deleteOrDeactivate(s, "advance_loan_types", id, "inactive");
   if (!res.ok) return fail(res.error);

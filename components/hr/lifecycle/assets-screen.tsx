@@ -298,7 +298,7 @@ export function AssetsScreen({ rows, people, canCreate, canEdit, canDelete }: Pr
       <Sheet
         open={!!backFor}
         onClose={() => setBackFor(null)}
-        title={backFor ? `${backFor.asset_name} — ${backFor.person_name}` : "Take back"}
+        title={backFor ? `${backFor.asset_name} - ${backFor.person_name}` : "Take back"}
         size="sm"
         footer={
           <div className="flex justify-end gap-2">

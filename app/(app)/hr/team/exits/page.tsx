@@ -14,7 +14,7 @@ export default async function Page() {
     <div className="space-y-4">
       <PageHeader
         title="Exits"
-        description="Resignations, retirements, terminations and other exits — each step ticked off, then the person marked as left."
+        description="Resignations, retirements, terminations and other exits - each step ticked off, then the person marked as left."
       />
       <Suspense>
         <ExitsScreen

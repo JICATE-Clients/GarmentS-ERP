@@ -263,11 +263,88 @@ export function groupParts(group: PersonSectionKey, kind: PersonKind) {
 }
 
 /**
+ * THE FULL EDITOR'S EIGHT PAGES (user 2026-11-24, after Raagam_ERP_Staff_Application_
+ * Form_Structure.xlsx: "I want everything in New Staff in this order, so the left side
+ * bar headings will be fewer"). The order is the form's: what the applicant fills, then
+ * what HR fills. Each page draws its `parts` one under another, each under its own small
+ * heading — so nothing is removed, related sections only share a page. The page takes
+ * its first part's key, which is what the validity rules and "go to the problem" name.
+ */
+export const FULL_PAGES: { key: PersonSectionKey; label: string; icon: LucideIcon; parts: PersonSectionKey[] }[] = [
+  {
+    key: "detail-person",
+    label: "Personal Information",
+    icon: UserRound,
+    // Languages Known sits here (user 2026-11-24: "languages can go inside Personal Info").
+    parts: ["detail-person", "personal-basics", "languages", "personal-physical", "personal-medical"],
+  },
+  { key: "addresses", label: "Address", icon: Home, parts: ["addresses"] },
+  {
+    key: "documents",
+    label: "ID Documents", // user 2026-11-24: "instead of Identity & Documents make it ID Documents"
+    icon: Fingerprint,
+    parts: ["documents-document-numbers", "documents-copies-collected", "documents-licences-held", "documents-verification"],
+  },
+  {
+    key: "education",
+    label: "Education & Training",
+    icon: GraduationCap,
+    parts: ["education-schooling", "education-technical-training"],
+  },
+  {
+    key: "background",
+    label: "Family Background", // user 2026-11-24
+    icon: Users,
+    parts: ["background-how-they-joined", "background-home-and-family", "background-conduct-and-achievements", "family"],
+  },
+  // Two items, not one (user 2026-11-24: "make Employment History and References separate tabs").
+  { key: "experience", label: "Employment History", icon: Briefcase, parts: ["experience"] },
+  { key: "reference", label: "References", icon: Contact, parts: ["external-refs", "internal-ref"] },
+  { key: "nomination", label: "Emergency Contact & Nominee", icon: HeartHandshake, parts: ["emergency", "nomination"] },
+  {
+    key: "detail-posting",
+    label: "Employment Details",
+    icon: ClipboardList,
+    parts: [
+      "detail-posting",
+      "employment-engagement",
+      "employment-worker-terms-and-wages",
+      "employment-service-dates",
+      "statutory-tax",
+      "statutory-worker-category",
+    ],
+  },
+];
+
+/** A full-editor page's parts as section rows — Worker Terms for workers only. */
+export function pageParts(page: PersonSectionKey, kind: PersonKind) {
+  const def = FULL_PAGES.find((p) => p.key === page);
+  if (!def) return [];
+  return def.parts
+    .filter((k) => kind === "worker" || k !== "employment-worker-terms-and-wages")
+    .map((k) => ALL_SECTIONS.find((r) => r.key === k))
+    .filter((r): r is (typeof ALL_SECTIONS)[number] => !!r);
+}
+
+/** Which full-editor page shows a section (a part's own key → its page). */
+export function pageOf(key: PersonSectionKey): PersonSectionKey {
+  return FULL_PAGES.find((p) => p.key === key || p.parts.includes(key))?.key ?? key;
+}
+
+/**
  * `legacy`: the old shape — Identity ▸ Person / Posting and About the Person as rows
  * of their own. My Profile and the Management short form ask for it; the full staff /
  * worker editor gets Personal Info and Professional Info.
  */
 export function personSections(kind: PersonKind, opts?: { management?: boolean; legacy?: boolean }) {
+  if (!opts?.legacy && !opts?.management) {
+    const pages: (typeof ALL_SECTIONS)[number][] = FULL_PAGES.map((p) => ({ key: p.key, label: p.label, icon: p.icon }));
+    if (kind === "worker") {
+      const shifts = ALL_SECTIONS.find((r) => r.key === "shifts");
+      if (shifts) pages.push(shifts);
+    }
+    return pages;
+  }
   const workerOnly = new Set<PersonSectionKey>(["shifts", "employment-worker-terms-and-wages"]);
   const managementOnly = new Set<PersonSectionKey>(["mgmt-salary", "mgmt-bank"]);
   return ALL_SECTIONS.filter(

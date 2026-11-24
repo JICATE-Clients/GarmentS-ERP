@@ -201,7 +201,7 @@ export async function listApprovedReviews(): Promise<{ id: string; person: strin
   return ((data ?? []) as Row[]).map((r) => ({
     id: r.id,
     person: r.staff_id ? personKey("staff", r.staff_id) : personKey("worker", r.worker_id as string),
-    label: `${one(r.round)?.name ?? "Appraisal"} — ${r.final_score != null ? Number(r.final_score) : "—"} / 100`,
+    label: `${one(r.round)?.name ?? "Appraisal"} - ${r.final_score != null ? Number(r.final_score) : "—"} / 100`,
   }));
 }
 
@@ -238,7 +238,7 @@ export async function listPromotions(): Promise<Promotion[]> {
       to_designation: one(to_d)?.name ?? "—",
       current_salary: numOrNull(r.current_salary),
       proposed_salary: numOrNull(r.proposed_salary),
-      review_label: rv ? `${one(rv.round)?.name ?? "Appraisal"} — ${rv.final_score != null ? Number(rv.final_score) : "—"} / 100` : null,
+      review_label: rv ? `${one(rv.round)?.name ?? "Appraisal"} - ${rv.final_score != null ? Number(rv.final_score) : "—"} / 100` : null,
     };
   });
   return withCreators(out);

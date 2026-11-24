@@ -90,7 +90,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
     if (!googleParam) return;
     const r = GOOGLE_RESULT[googleParam];
     if (r) {
-      const text = detailParam ? `${r.text} — ${detailParam}` : r.text;
+      const text = detailParam ? `${r.text} - ${detailParam}` : r.text;
       if (r.tone === "success") success(text);
       else toastError(text);
     }
@@ -114,7 +114,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
     () =>
       people.map((p) => ({
         id: p.key,
-        label: `${p.code ?? "—"} — ${p.name}${p.kind === "worker" ? " · Worker" : ""}${p.email ? "" : " · NO EMAIL"}`,
+        label: `${p.code ?? "—"} - ${p.name}${p.kind === "worker" ? " · Worker" : ""}${p.email ? "" : " · NO EMAIL"}`,
         person: p.key,
       })),
     [people],
@@ -186,7 +186,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
       }
       setDirty(false);
       setOpen(false);
-      success(editId ? `Updated — ${r.count} people notified by Google` : `Invitations sent to ${r.count} people`);
+      success(editId ? `Updated - ${r.count} people notified by Google` : `Invitations sent to ${r.count} people`);
       router.refresh();
     });
   }
@@ -198,7 +198,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
       const r = await cancelEvent(e.id, reason);
       if (!r.ok) toastError(r.error);
       else {
-        success("Event cancelled — Google has told the guests");
+        success("Event cancelled - Google has told the guests");
         setCancelFor(null);
         router.refresh();
       }
@@ -268,7 +268,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
       view={false}
       onEdit={() => openEdit(e)}
       canEdit={canEdit}
-      editDisabledReason={e.status === "cancelled" ? "Cancelled — not edited" : null}
+      editDisabledReason={e.status === "cancelled" ? "Cancelled - not edited" : null}
       canDelete={false}
       isPending={isPending}
       menu={[
@@ -307,7 +307,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
           </>
         ) : (
           <>
-            <span className="text-muted-foreground">Connect your Google account once — events are created in its calendar and Google emails the invitations.</span>
+            <span className="text-muted-foreground">Connect your Google account once - events are created in its calendar and Google emails the invitations.</span>
             {canCreate && <Button onClick={() => (window.location.href = "/api/google/connect")}>Connect Google Calendar</Button>}
           </>
         )}
@@ -391,7 +391,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
             Add a Google Meet video link
           </label>
           <MultiSelect
-            label="Invite — search by Employee ID or name"
+            label="Invite - search by Employee ID or name"
             required
             options={options}
             values={d.guests}
@@ -400,7 +400,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
           />
           {missingEmail.length > 0 && (
             <p className="text-xs text-danger">
-              No email on file for {missingEmail.map((p) => `${p.code ?? ""} ${p.name}`.trim()).join(", ")} — add it on their Staff / Worker
+              No email on file for {missingEmail.map((p) => `${p.code ?? ""} ${p.name}`.trim()).join(", ")} - add it on their Staff / Worker
               record, or remove them.
             </p>
           )}
@@ -411,7 +411,7 @@ export function EventsScreen({ rows, people, google, canCreate, canEdit }: Props
       </Sheet>
 
       {/* ── Guests & replies ── */}
-      <Sheet open={!!liveG} onClose={() => setGuestsFor(null)} title={liveG ? `${liveG.code ?? "Event"} — ${liveG.title}` : "Event"} size="md">
+      <Sheet open={!!liveG} onClose={() => setGuestsFor(null)} title={liveG ? `${liveG.code ?? "Event"} - ${liveG.title}` : "Event"} size="md">
         {liveG && (
           <div className="space-y-5 text-sm">
             <dl className="space-y-1">

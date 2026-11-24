@@ -1540,6 +1540,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/hr/bank-details", label: "Bank Details", description: "Bank accounts salaries are paid into" },
           { href: "/hr/payroll", label: "Payroll Runs", description: "Run payroll for a period" },
           { href: "/hr/payslip", label: "Payslips", description: "Generate and issue payslips" },
+          // 0936 — an employee asks; HOD → HR Manager → ED approve (user 2026-11-24).
+          { href: "/hr/advance-requests", label: "Advance Requests", description: "Ask for a salary advance and follow its approval" },
           { href: "/hr/advances", label: "Advances", description: "Advances and loans against pay" },
           { href: "/hr/adjustments", label: "Allowances & Deductions", description: "One-off and recurring pay adjustments" },
           // 0629 — doc/order/punishment fine.md. Beside Allowances & Deductions
@@ -1548,6 +1550,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // recurring adjustment is not.
           { href: "/hr/fines", label: "Fines & Deductions", description: "Staff fines — draft, confirm, MD / HR Manager approval, then payroll" },
           { href: "/hr/comp-events", label: "Bonus & Increments", description: "Bonus, increment and compensation events" },
+          // 0936 — like Time Off Setup: the pay masters, edited by HR (user 2026-11-24).
+          { href: "/hr/pay-setup", label: "Pay Setup", description: "Allowance, deduction and advance / loan types" },
         ],
       },
       {

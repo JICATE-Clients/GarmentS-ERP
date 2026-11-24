@@ -233,7 +233,7 @@ export function AttendanceCorrectionClient({
     <div className="space-y-4">
       <PageHeader
         title="Attendance"
-        description="The month's final attendance per person — present, on duty, leave and loss of pay, counted from the punches and approved Time Off."
+        description="The month's final attendance per person - present, on duty, leave and loss of pay, counted from the punches and approved Time Off."
         // NO EMPTY BAND ABOVE THE FILTERS (user 2026-11-16: "fix this space,
         // move everything a little bit up"). The header row held only Back and
         // Download; Download now ends the filter row, and the tab's ✕ / Esc go back.
@@ -293,12 +293,12 @@ export function AttendanceCorrectionClient({
       </FieldRow>
       {!sheet.correctionsReady && (
         <p className="text-sm text-warning">
-          Corrections are off until migration 0848 is run — the totals below are as calculated.
+          Corrections are off until migration 0848 is run - the totals below are as calculated.
         </p>
       )}
       {sheet.sharedCards.map((c) => (
         <p key={c.card} className="rounded-control border border-danger/40 bg-danger/5 px-3 py-2 text-sm text-danger">
-          Card number {c.card} is on {c.names.length} records — {c.names.join(", ")}. Its punches are counted for {c.names[0]} only, so the others read absent. Correct the card
+          Card number {c.card} is on {c.names.length} records - {c.names.join(", ")}. Its punches are counted for {c.names[0]} only, so the others read absent. Correct the card
           number on the wrong record (People ▸ Staff / Workers).
         </p>
       ))}
@@ -475,7 +475,7 @@ function PersonDays({
 
 
   return (
-    <section ref={top} className="scroll-mt-4 space-y-3" aria-label={`${person.name} — attendance`}>
+    <section ref={top} className="scroll-mt-4 space-y-3" aria-label={`${person.name} - attendance`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border pb-2">
         <button type="button" onClick={onClose} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
           <ArrowLeft className="size-4" aria-hidden />
@@ -513,7 +513,7 @@ function PersonDays({
               { value: "attention", label: `Needs a look (${days.filter(needsLook).length})` },
             ]}
           />
-          {!canEdit && <span className="text-xs text-muted-foreground">Read only — correcting a day needs HR edit access.</span>}
+          {!canEdit && <span className="text-xs text-muted-foreground">Read only - correcting a day needs HR edit access.</span>}
         </div>
 
         <ul className="divide-y divide-border overflow-hidden rounded-control border border-border bg-surface">
@@ -662,8 +662,8 @@ function AttendanceKey({ firstMonth }: { firstMonth: boolean }) {
   const codes: [string, string, string][] = [
     ["P", DAY_LOOK.P.badge, "Present"],
     ["A", DAY_LOOK.A.badge, "Absent"],
-    ["PD", DAY_LOOK.PD.badge, "Pending — came late, left early or missed a punch, with nothing applied. Clears with a permission or a Regularise; becomes A at month end."],
-    ["HD", DAY_LOOK.HD.badge, "Half day — the cell shows both halves"],
+    ["PD", DAY_LOOK.PD.badge, "Pending - came late, left early or missed a punch, with nothing applied. Clears with a permission or a Regularise; becomes A at month end."],
+    ["HD", DAY_LOOK.HD.badge, "Half day - the cell shows both halves"],
     ["WO", DAY_LOOK.WO.badge, "Week off"],
     ["HL", DAY_LOOK.H.badge, "Holiday"],
     ["OD", DAY_LOOK.OD.badge, "On duty"],
@@ -706,7 +706,7 @@ function AttendanceKey({ firstMonth }: { firstMonth: boolean }) {
               <ul className="space-y-1.5">
                 <li className="flex items-center gap-3">
                   <span className="inline-flex min-w-9 justify-center"><span className="size-2 rounded-full bg-warning" /></span>
-                  Small dot under the letter — came late
+                  Small dot under the letter - came late
                 </li>
               </ul>
             </section>

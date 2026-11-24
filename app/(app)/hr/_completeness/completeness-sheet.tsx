@@ -164,7 +164,7 @@ export default function CompletenessSheet({
     <Sheet
       open
       onClose={onClose}
-      title={`${isSalary ? "Salary Registry" : "Bank Details"} — ${row.name}`}
+      title={`${isSalary ? "Salary Registry" : "Bank Details"} - ${row.name}`}
       // `Sheet`'s own default (`lg`). AGENTS.md's `size="sm"` rule is for a
       // `[Click]`-opened SUB-detail inside an already-open editor; this is a
       // record editor opened from a list row, which is the shape `lg` is the
@@ -204,7 +204,7 @@ export default function CompletenessSheet({
                 own, and it falls to one column when the sheet is narrow. */}
             <SectionGrid>
               <SectionColumn>
-                <DetailSection label="Pay — Statutory" cols={12}>
+                <DetailSection label="Pay - Statutory" cols={12}>
                   {money("Gross Salary", "stat_gross", "sr-stat-gross")}
                   {money("Basic", "stat_basic", "sr-stat-basic")}
                   {money("DA", "stat_da", "sr-stat-da")}
@@ -219,7 +219,7 @@ export default function CompletenessSheet({
                 </DetailSection>
               </SectionColumn>
               <SectionColumn>
-                <DetailSection label="Pay — Actual" cols={12}>
+                <DetailSection label="Pay - Actual" cols={12}>
                   {money("Gross Salary", "act_gross", "sr-act-gross")}
                   {money("Basic", "act_basic", "sr-act-basic")}
                   {money("DA", "act_da", "sr-act-da")}

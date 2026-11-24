@@ -420,7 +420,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
           {fmtDate(round.period_from)} – {fmtDate(round.period_to)}
           {round.self_due ? ` · self-rating due ${fmtDate(round.self_due)}` : ""}
           {round.review_due ? ` · supervisor due ${fmtDate(round.review_due)}` : ""}
-          {round.status === "draft" ? " · this round is a draft — open it on Appraisal Rounds so people can rate" : ""}
+          {round.status === "draft" ? " · this round is a draft - open it on Appraisal Rounds so people can rate" : ""}
         </p>
       )}
 
@@ -478,7 +478,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
       <Sheet
         open={!!live}
         onClose={() => setViewId(null)}
-        title={live ? `${live.person_name} — ${live.round_name}` : "Appraisal"}
+        title={live ? `${live.person_name} - ${live.round_name}` : "Appraisal"}
         size="md"
         footer={live ? footer(live) : undefined}
       >
@@ -493,7 +493,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
               </span>
             </div>
             <dl className="space-y-1">
-              <Fact label="Supervisor">{live.reviewer_name ?? "Not set — HR enters the rating"}</Fact>
+              <Fact label="Supervisor">{live.reviewer_name ?? "Not set - HR enters the rating"}</Fact>
               {live.returned_note && (live.status === "self" || live.status === "supervisor") && (
                 <Fact label="Sent back" className="text-warning">
                   {live.returned_note}
@@ -525,7 +525,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
                 ) : live.status === "self" ? (
                   <p className="text-muted-foreground">
                     Waiting for {live.person_name} to rate themself
-                    {live.round_status !== "open" ? " — self-rating is closed for this round, so HR can move it on" : ""}.
+                    {live.round_status !== "open" ? " - self-rating is closed for this round, so HR can move it on" : ""}.
                   </p>
                 ) : (
                   <>
@@ -594,7 +594,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
       <Sheet
         open={adding}
         onClose={() => setAdding(false)}
-        title={`Add people — ${round?.name ?? ""}`}
+        title={`Add people - ${round?.name ?? ""}`}
         size="sm"
         footer={
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -629,7 +629,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
               onChange={setAddSelf}
               options={[
                 { value: "yes", label: "Yes" },
-                { value: "no", label: "No — supervisor rates directly" },
+                { value: "no", label: "No - supervisor rates directly" },
               ]}
             />
           </Field>
@@ -640,7 +640,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
       <Sheet
         open={!!supFor}
         onClose={() => setSupFor(null)}
-        title={supFor?.length === 1 ? `Supervisor — ${supFor[0].person_name}` : `Supervisor for ${supFor?.length ?? 0} people`}
+        title={supFor?.length === 1 ? `Supervisor - ${supFor[0].person_name}` : `Supervisor for ${supFor?.length ?? 0} people`}
         size="sm"
         footer={
           <div className="flex justify-end gap-2">
@@ -663,7 +663,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
         busy={isPending}
         onClose={() => setBackFor(null)}
         onConfirm={doBack}
-        title={`Send back — ${backFor?.person_name ?? ""}`}
+        title={`Send back - ${backFor?.person_name ?? ""}`}
         confirmLabel="Send back"
         intro="It goes back to the person to rate themself again. Say what to look at."
       />
@@ -672,7 +672,7 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
         busy={isPending}
         onClose={() => setRecallFor(null)}
         onConfirm={doRecall}
-        title={`Recall — ${recallFor?.person_name ?? ""}`}
+        title={`Recall - ${recallFor?.person_name ?? ""}`}
         confirmLabel="Recall"
         intro="The approval is cancelled and the appraisal comes back to the supervisor."
       />

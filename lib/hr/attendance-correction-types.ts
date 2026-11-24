@@ -36,7 +36,7 @@ export const DAY_CODE_LABEL: Record<DayCode, string> = {
   LOP: "Loss of pay",
   WO: "Week off",
   H: "Holiday",
-  PD: "Pending — late, early or a missing punch, nothing applied",
+  PD: "Pending - late, early or a missing punch, nothing applied",
 };
 
 export interface DayPart {

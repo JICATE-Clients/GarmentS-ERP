@@ -242,6 +242,16 @@ export async function calculatePayroll(runId: string): Promise<ActionResult> {
     }
   }
 
+  /* ADVANCE INSTALMENTS (0936): each approved advance's monthly instalment is
+     cut from the person's net — never more than is still owed, never past a
+     zero net. Recorded per line in hr_advance_recoveries; it becomes "repaid"
+     only when the run is approved. Before 0936 is applied the function does not
+     exist (PGRST202) and payroll runs exactly as before. */
+  {
+    const { error: aErr } = await supabase.rpc("hr_payroll_apply_advances", { p_run_id: runId });
+    if (aErr && aErr.code !== "PGRST202") return { ok: false, error: aErr.message };
+  }
+
   // mark calculated
   const { error: updateErr } = await supabase
     .from("payroll_runs")
@@ -283,6 +293,12 @@ export async function approvePayroll(runId: string): Promise<ActionResult> {
     .eq("id", runId);
 
   if (error) return { ok: false, error: error.message };
+
+  // 0936 — the instalments this run cut now count as repaid (closes a cleared advance).
+  {
+    const { error: sErr } = await supabase.rpc("hr_payroll_settle_advances", { p_run_id: runId });
+    if (sErr && sErr.code !== "PGRST202") return { ok: false, error: `Approved, but advances were not updated: ${sErr.message}` };
+  }
 
   await writeAudit({
     action: "payroll_run.approved",
@@ -351,7 +367,8 @@ export async function lockPayroll(runId: string): Promise<ActionResult> {
     const admin = createAdminClient();
     const { data: linesData } = await admin
       .from("payroll_lines")
-      .select("actual_gross, actual_net, esi, pf, extra_wage, fine_deduction")
+      // "*" so the journal still posts before 0936 adds advance_deduction.
+      .select("*")
       .eq("payroll_run_id", runId);
     const agg = (
       (linesData ?? []) as {
@@ -361,6 +378,7 @@ export async function lockPayroll(runId: string): Promise<ActionResult> {
         pf: number;
         extra_wage: number;
         fine_deduction: number;
+        advance_deduction?: number;
       }[]
     ).reduce(
       (a, l) => ({
@@ -370,8 +388,9 @@ export async function lockPayroll(runId: string): Promise<ActionResult> {
         pf: a.pf + (l.pf || 0),
         extra: a.extra + (l.extra_wage || 0),
         fines: a.fines + Number(l.fine_deduction || 0),
+        advances: a.advances + Number(l.advance_deduction || 0),
       }),
-      { gross: 0, net: 0, esi: 0, pf: 0, extra: 0, fines: 0 },
+      { gross: 0, net: 0, esi: 0, pf: 0, extra: 0, fines: 0, advances: 0 },
     );
 
     if (agg.gross > 0) {
@@ -382,13 +401,15 @@ export async function lockPayroll(runId: string): Promise<ActionResult> {
       const wagesCode = run.run_kind === "staff" ? "5210" : "5200";
       const jlines = [
         { code: wagesCode, debit: money(agg.gross + agg.extra), credit: 0, description: "Wages" },
-        { code: "1010", debit: 0, credit: money(agg.net), description: "Net wages — A/C 1" },
+        { code: "1010", debit: 0, credit: money(agg.net), description: "Net wages - A/C 1" },
         { code: "2100", debit: 0, credit: money(agg.esi), description: "ESI payable" },
         { code: "2110", debit: 0, credit: money(agg.pf), description: "PF payable" },
-        { code: "1020", debit: 0, credit: money(agg.extra), description: "Extra wages — A/C 2" },
+        { code: "1020", debit: 0, credit: money(agg.extra), description: "Extra wages - A/C 2" },
         // 0629 — fines recovered from salary: the net above is already net of
         // them, so without this credit the journal would not balance.
         { code: "4100", debit: 0, credit: money(agg.fines), description: "Staff fine recoveries" },
+        // 0936 — advance instalments recovered: reduces the Staff Advances asset.
+        { code: "1150", debit: 0, credit: money(agg.advances), description: "Advance recoveries" },
       ].filter((l) => l.debit > 0 || l.credit > 0);
 
       const {

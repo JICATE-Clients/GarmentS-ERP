@@ -247,7 +247,7 @@ export function MemosScreen({ rows, people, myStaffId, canEdit }: Props) {
     },
     dispute: {
       title: "Dispute",
-      intro: step && mine(step.memo) ? "Say why you disagree. HR reads it before closing the memo." : "Record the person's reply — why they disagree.",
+      intro: step && mine(step.memo) ? "Say why you disagree. HR reads it before closing the memo." : "Record the person's reply - why they disagree.",
       label: "Why",
       min: 10,
       confirm: "Send",
@@ -261,7 +261,7 @@ export function MemosScreen({ rows, people, myStaffId, canEdit }: Props) {
     },
     withdraw: {
       title: "Withdraw",
-      intro: "Take the memo back — it was issued in error. It stays on record as withdrawn.",
+      intro: "Take the memo back - it was issued in error. It stays on record as withdrawn.",
       label: "Reason",
       min: 1,
       confirm: "Withdraw",
@@ -319,7 +319,7 @@ export function MemosScreen({ rows, people, myStaffId, canEdit }: Props) {
               {history.length} memo{history.length === 1 ? "" : "s"} before
               {stillOpen ? ` · ${stillOpen} still open` : ""}
               {` · ${counted} counted in the last 12 months`}
-              {counted >= 3 ? " — consider a disciplinary case" : ""}
+              {counted >= 3 ? " - consider a disciplinary case" : ""}
             </p>
           )}
           <Field label="About" required>
@@ -355,7 +355,7 @@ export function MemosScreen({ rows, people, myStaffId, canEdit }: Props) {
       <Sheet
         open={!!live}
         onClose={() => setViewId(null)}
-        title={live ? `${live.code ?? "Memo"} — ${live.person_name}` : "Memo"}
+        title={live ? `${live.code ?? "Memo"} - ${live.person_name}` : "Memo"}
         size="sm"
         footer={
           live && OPEN.has(live.status) && canAnswer(live) ? (
@@ -407,7 +407,7 @@ export function MemosScreen({ rows, people, myStaffId, canEdit }: Props) {
                 </Fact>
               )}
               {live.resolution_note && <Fact label="Resolved">{live.resolution_note}</Fact>}
-              {live.status === "resolved" && <Fact label="Counts">{live.counts ? "Yes — toward further action" : "No"}</Fact>}
+              {live.status === "resolved" && <Fact label="Counts">{live.counts ? "Yes - toward further action" : "No"}</Fact>}
               {live.withdrawn_reason && <Fact label="Withdrawn">{live.withdrawn_reason}</Fact>}
               {live.case_code && <Fact label="Case">{live.case_code}</Fact>}
             </dl>

@@ -295,7 +295,7 @@ export function PromotionsScreen({ rows, people, roles, designations, reviews, c
             <Textarea rows={3} value={d.reason} onChange={(e) => put({ reason: e.target.value })} />
           </Field>
           <p className="text-xs text-muted-foreground">
-            Approving it sets the new designation. The pay is for the approver to see — change the salary itself on{" "}
+            Approving it sets the new designation. The pay is for the approver to see - change the salary itself on{" "}
             {"Pay ▸ Salary Registry"}.
           </p>
         </div>
@@ -304,7 +304,7 @@ export function PromotionsScreen({ rows, people, roles, designations, reviews, c
       <Sheet
         open={!!live}
         onClose={() => setViewId(null)}
-        title={live ? `${live.code ?? "Promotion"} — ${live.person_name}` : "Promotion"}
+        title={live ? `${live.code ?? "Promotion"} - ${live.person_name}` : "Promotion"}
         size="sm"
         footer={
           live && canEdit && live.status === "pending_approval" ? (
