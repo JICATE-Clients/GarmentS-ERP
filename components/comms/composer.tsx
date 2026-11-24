@@ -55,6 +55,7 @@ import { fileSize } from "./message-body";
 import { RecordPickerSheet } from "./record-picker-sheet";
 import { AttachMenu, type AttachItem } from "./attach-menu";
 import { ClipRecorder, type ClipKind } from "./clip-recorder";
+import { CameraScreen, type CameraMode } from "./camera-screen";
 import { ContactSheet, EventSheet, PollSheet } from "./attach-sheets";
 import { STICKER_TOKEN, contactBody } from "@/lib/comms/cards";
 
@@ -250,7 +251,6 @@ export function Composer({
   const fileRef = useRef<HTMLInputElement>(null);
   // The 📎 menu's pickers (attach-menu.tsx): each opens the chooser for its kind.
   const mediaRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLInputElement>(null);
   const stickerRef = useRef<HTMLInputElement>(null);
   const [card, setCard] = useState<null | "contact" | "poll" | "event">(null);
@@ -313,7 +313,10 @@ export function Composer({
             "[&_code]:rounded [&_code]:bg-surface-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
             "[&_pre]:rounded-md [&_pre]:bg-surface-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:p-0",
             "[&_a]:text-primary [&_a]:underline",
-            "[&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:float-left [&_.is-editor-empty:first-child]:before:h-0 [&_.is-editor-empty:first-child]:before:max-w-full [&_.is-editor-empty:first-child]:before:overflow-hidden [&_.is-editor-empty:first-child]:before:text-ellipsis [&_.is-editor-empty:first-child]:before:whitespace-nowrap [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
+            // The hint ("Type a message"). Laid OVER the empty line, one line with "…" on a
+            // narrow phone. Never a zero-height float with overflow-hidden: that clips the
+            // text to nothing, which is how the hint vanished on 2026-11-20.
+            "[&_.is-editor-empty:first-child]:relative [&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:absolute [&_.is-editor-empty:first-child]:before:inset-x-0 [&_.is-editor-empty:first-child]:before:top-0 [&_.is-editor-empty:first-child]:before:truncate [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
           ),
         },
         handleKeyDown: (_view, e) => keyRef.current(e),
@@ -384,6 +387,9 @@ export function Composer({
   // 📹 / 🎤 — the clip being recorded (artifact "Pulse Audio Video Clips",
   // 2026-11-20); the recording bar stands in the pill's place while it is set.
   const [clipKind, setClipKind] = useState<ClipKind | null>(null);
+  // 📹 and 📎 ▸ Camera open the full-screen camera (2026-11-24, artifact
+  // "Chat camera — full screen"); only 🎤 still uses the bar above.
+  const [camera, setCamera] = useState<CameraMode | null>(null);
   const uploading = uploads.some((u) => u.status === "uploading" || u.status === "checking");
   // Typed text no longer holds off the silent update: it is kept as a draft
   // (below) and comes back after the reload. Files and a send in flight are not.
@@ -564,7 +570,10 @@ export function Composer({
   function pickAttach(item: AttachItem) {
     if (item === "doc") fileRef.current?.click();
     else if (item === "media") mediaRef.current?.click();
-    else if (item === "camera") cameraRef.current?.click();
+    else if (item === "camera") {
+      setProblem(null);
+      setCamera("photo");
+    }
     else if (item === "audio") audioRef.current?.click();
     else if (item === "sticker") stickerRef.current?.click();
     else if (item === "record") setLinking(true);
@@ -597,7 +606,7 @@ export function Composer({
   }
 
   /** A recorded clip: uploaded, checked (0761) and posted on its own, like a sticker. */
-  async function sendClip(file: File): Promise<boolean> {
+  async function sendClip(file: File, caption: string | null = null): Promise<boolean> {
     const bad = attachmentProblem(file);
     if (bad) {
       setProblem(`${file.name}: ${bad}`);
@@ -616,7 +625,8 @@ export function Composer({
       setProblem(v.error);
       return false;
     }
-    const ok = await onSend(null, [{ storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size }]);
+    const body = caption ? withTokens(caption) : null;
+    const ok = await onSend(body, [{ storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size }]);
     if (!ok) void discardUpload(path);
     return ok;
   }
@@ -904,6 +914,19 @@ export function Composer({
             onProblem={setProblem}
           />
         )}
+        {camera && (
+          <CameraScreen
+            key={camera}
+            initialMode={camera}
+            onSend={sendClip}
+            onClose={() => setCamera(null)}
+            onProblem={setProblem}
+            onGallery={() => {
+              setCamera(null);
+              mediaRef.current?.click();
+            }}
+          />
+        )}
         <div className={cn(chat ? (clipKind ? "hidden" : "contents") : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1", !chat && clipKind && "hidden")}>
           <input
             ref={fileRef}
@@ -919,7 +942,6 @@ export function Composer({
               others narrow the dialog to their kind. Every file is still
               checked by attachmentProblem and, on the server, by its bytes. */}
           <input ref={mediaRef} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mp4,.mov,.webm" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
-          <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={audioRef} type="file" multiple accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/wav,audio/x-wav,audio/webm,.mp3,.m4a,.aac,.ogg,.wav" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={stickerRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => void sendSticker(e.target.files?.[0])} />
           <span title={`Attach: ${ATTACHMENT_TYPES_LABEL}`} className={cn(chat && "absolute bottom-[5px] right-14 z-10")}>
@@ -966,7 +988,8 @@ export function Composer({
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 setProblem(null);
-                setClipKind(k);
+                if (k === "video") setCamera("video");
+                else setClipKind(k);
               }}
               disabled={busy || uploading}
               aria-label={k === "video" ? "Record a video clip" : "Record a voice clip"}
