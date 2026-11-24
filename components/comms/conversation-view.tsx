@@ -1,5 +1,6 @@
 "use client";
 
+import { refreshChatList } from "@/lib/comms/list-refresh";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
@@ -328,10 +329,11 @@ export function ConversationView({
     const first = lastMarked.current === null;
     lastMarked.current = newest;
     void markRead(id).then((r) => {
-      // Once on opening, so the sidebar's badge for this conversation clears.
-      if (r.ok && first) router.refresh();
+      // Once on opening, so the list's badge for this conversation clears — the
+      // list alone, not the whole route (lib/comms/list-refresh.ts).
+      if (r.ok && first) refreshChatList();
     });
-  }, [id, me?.active, newest, router]);
+  }, [id, me?.active, newest]);
 
   // ---- Scroll: hold the bottom, and hold the reading position on a prepend ----
   const holdPin = useRef<HeldPin | null>(null);

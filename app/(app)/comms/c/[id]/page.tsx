@@ -26,16 +26,20 @@ export default async function ConversationPage({
 }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const focus = sp.m && UUID.test(sp.m) ? { messageId: sp.m, threadParentId: sp.t && UUID.test(sp.t) ? sp.t : null } : null;
-  const [user, conversation] = await Promise.all([requirePermission("communication", "view"), getConversation(id)]);
-  if (!conversation) notFound();
-  const [page, abilities] = await Promise.all([
+  // ONE TRIP, NOT TWO (2026-11-24, artifact "Make Pulse fast", change 3): the
+  // messages used to wait for the conversation. Both read through RLS, so an id
+  // the caller may not see gives null + no messages, and still renders
+  // not-found below; nothing is shown before that check.
+  const [user, conversation, page] = await Promise.all([
+    requirePermission("communication", "view"),
+    getConversation(id),
     getMessages(id),
-    // A channel's settings are drawn from what the caller may do (0751). Before
-    // 0751 is applied the read fails and the older details sheet is used.
-    conversation.kind === "channel"
-      ? channelAbilities(id).catch((): ChannelAbilities | null => null)
-      : Promise.resolve(null),
   ]);
+  if (!conversation) notFound();
+  // A channel's settings are drawn from what the caller may do (0751). Before
+  // 0751 is applied the read fails and the older details sheet is used.
+  const abilities =
+    conversation.kind === "channel" ? await channelAbilities(id).catch((): ChannelAbilities | null => null) : null;
   return (
     <ConversationView
       key={id}
