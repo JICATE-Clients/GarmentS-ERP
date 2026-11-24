@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -53,6 +53,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
+import { ChatRowSheet } from "./chat-row-sheet";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
@@ -339,6 +340,17 @@ export function ConversationList({
   // PER-SECTION "UNREAD ONLY" SWITCH (user 2026-11-05, chat-app reference
   // "Toggle unread filter"): on a heading, narrows just that section.
   const [unreadOnly, setUnreadOnly] = useState<Record<string, boolean>>({});
+  // THE OPEN CHANNEL STAYS WHERE YOU CLICKED IT (user 2026-11-24, artifact
+  // "Open Channel Stays Put"): an unread channel is lifted to the top, and
+  // opening it marked it read and dropped it straight back to its A-to-Z place
+  // under the cursor. Its place (bucket + time) is frozen at the moment it
+  // opens and released when another chat opens or you leave; only then does it
+  // settle. Set during render, not in an effect, so there is no frame where it jumps.
+  const [held, setHeld] = useState<HeldPlace>({ id: null, rank: "rest", at: 0 });
+  if (held.id !== (activeId ?? null)) {
+    const open = activeId ? conversations.find((c) => c.id === activeId) : undefined;
+    setHeld({ id: activeId ?? null, rank: open ? channelRank(open) : "rest", at: open ? lastAt(open) : 0 });
+  }
   // SHOW ALL / SHOW FEWER (user 2026-11-05, chat-app reference): a section
   // longer than SECTION_PEEK rows can be shortened to its newest SECTION_PEEK.
   // OPEN BY DEFAULT (user 2026-11-19, screenshot of "Show all (4 more)"): every
@@ -420,7 +432,8 @@ export function ConversationList({
   const lower = term.toLowerCase();
   const shown = searching
     ? all.filter((c) => c.title.toLowerCase().includes(lower) || (c.last_body ?? "").toLowerCase().includes(lower))
-    : active.filter(tests[filter]);
+    : // Under the Unread chip the open chat stays listed after it is read (same rule as the envelope).
+      active.filter((c) => tests[filter](c) || (filter === "unread" && c.id === activeId));
   // Announcements and community groups go under Groups: anything that is not a
   // person-to-person chat or a channel.
   // A chat moved into one of your sections leaves its kind's heading.
@@ -440,7 +453,7 @@ export function ConversationList({
     // the top of Channels, newest mention first; a channel with only plain
     // unread messages keeps its place and just turns bold with a grey count.
     // Opening it clears the mention, so it drops back to where it was.
-    { key: "channel", title: "Channels", items: liftMentioned(loose.filter((c) => c.kind === "channel"), activeId) },
+    { key: "channel", title: "Channels", items: liftMentioned(loose.filter((c) => c.kind === "channel"), activeId, held) },
     { key: "direct", title: "Direct messages", items: loose.filter((c) => c.kind !== "channel") },
   ];
   const takenNames = new Set(["DIRECT MESSAGES", "GROUPS", "CHANNELS", ...mySections.map((ms) => ms.name.toUpperCase())]);
@@ -1773,6 +1786,15 @@ export function ChatAvatar({ c, size }: { c: ConversationSummary; size: "row" | 
  * message, the star and the unread count. No star / archive buttons on the
  * row (user 2026-11-02) — favourite and archive live in the open chat's menu.
  */
+type Rank = "up" | "unread" | "rest";
+/** Where the open channel sat when it was opened — held until another chat opens. */
+type HeldPlace = { id: string | null; rank: Rank; at: number };
+const lastAt = (c: ConversationSummary) => (c.last_message_at ? Date.parse(c.last_message_at) : 0);
+/** A channel's bucket as it reads to someone who has NOT opened it yet. */
+function channelRank(c: ConversationSummary): Rank {
+  return tagged(c, null) ? "up" : unreadChannel(c, null) ? "unread" : "rest";
+}
+
 /** A channel that @mentions you, while it is not the open one. */
 function tagged(c: ConversationSummary, activeId: string | null | undefined): boolean {
   return c.kind === "channel" && c.id !== activeId && c.mention_count > 0;
@@ -1794,14 +1816,18 @@ function unreadChannel(c: ConversationSummary, activeId: string | null | undefin
  * down in its A-to-Z place. Read channels keep A to Z, so the list still does
  * not reshuffle on every message you have already seen.
  */
-function liftMentioned(list: ConversationSummary[], activeId: string | null | undefined): ConversationSummary[] {
-  const time = (c: ConversationSummary) => (c.last_message_at ? Date.parse(c.last_message_at) : 0);
+function liftMentioned(list: ConversationSummary[], activeId: string | null | undefined, held?: HeldPlace): ConversationSummary[] {
+  // The open channel keeps the bucket and time it had when it was opened (see `held`).
+  const keep = (c: ConversationSummary) => !!held && held.id === c.id;
+  const time = (c: ConversationSummary) => (keep(c) ? held!.at : lastAt(c));
+  const rank = (c: ConversationSummary): Rank =>
+    keep(c) ? held!.rank : tagged(c, activeId) ? "up" : unreadChannel(c, activeId) ? "unread" : "rest";
   const pinned = list.filter((c) => c.pinned);
   const loose = list.filter((c) => !c.pinned);
-  const up = loose.filter((c) => tagged(c, activeId)).sort((a, b) => time(b) - time(a));
-  const unread = loose.filter((c) => !tagged(c, activeId) && unreadChannel(c, activeId)).sort((a, b) => time(b) - time(a));
+  const up = loose.filter((c) => rank(c) === "up").sort((a, b) => time(b) - time(a));
+  const unread = loose.filter((c) => rank(c) === "unread").sort((a, b) => time(b) - time(a));
   const rest = loose
-    .filter((c) => !tagged(c, activeId) && !unreadChannel(c, activeId))
+    .filter((c) => rank(c) === "rest")
     .sort((a, b) => a.title.replace(/^#/, "").localeCompare(b.title.replace(/^#/, ""), undefined, { sensitivity: "base", numeric: true }));
   return [...pinned, ...up, ...unread, ...rest];
 }
@@ -1827,6 +1853,8 @@ function Row({
   /** The ⌄ menu's items (ConversationList's `rowMenu`). */
   menu: DropdownItem[];
 }) {
+  // On a touch phone the ⌄ is hover-only, so a LONG-PRESS opens its actions (chat-row-sheet.tsx).
+  const hold = useRowHold();
   const unread = active || c.muted ? 0 : c.unread_count;
   // A channel's count says WHY it is lit (artifact "Channel Unread Rules"): a
   // red "@ n" for mentions of you, a grey count for plain unread messages.
@@ -1849,6 +1877,7 @@ function Row({
     <li data-unread={unread > 0 || mentions > 0 ? "" : undefined} className="group/row relative flex items-center">
       <Link
         href={`/comms/c/${c.id}`}
+        {...hold.props}
         aria-current={active ? "page" : undefined}
         aria-label={`${label}${unread ? `, ${unread} unread` : ""}${c.mention_count && !active ? `, ${c.mention_count} mentioning you` : ""}${c.favorite ? ", favourite" : ""}${draft ? ", draft" : ""}`}
         // ONE LINE, A PILL (user 2026-11-05, chat-app mockup): avatar, name,
@@ -1859,6 +1888,8 @@ function Row({
           // LAPTOP, ONE NEAT COLUMN (user 2026-11-14, artifact "Pulse Laptop
           // Sidebar"): 30px rows, every icon in one 20px column 12px in, every
           // name 42px in; the open chat a filled theme-colour row.
+          // Phone: no iOS link preview or text selection on a held row — the hold is ours.
+          "max-md:select-none max-md:[-webkit-touch-callout:none]",
           "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2 pr-2 transition-colors md:rounded-md max-md:gap-3.5 max-md:rounded-none max-md:px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           // A row with a draft grows to two lines (the "Draft: …" line below); every other row keeps its height.
           draft ? "py-1" : "h-8 md:h-[30px] max-md:h-9",
@@ -1969,7 +2000,7 @@ function Row({
                 (a sibling of the link, below) sits in the gap. */}
             <span
               aria-hidden
-              className="w-0 transition-[width] max-md:hidden md:group-focus-within/row:w-4 md:group-hover/row:w-4 md:group-has-[[aria-expanded=true]]/row:w-4 [@media(hover:none)]:md:w-4"
+              className="w-0 transition-[width] md:group-focus-within/row:w-4 md:group-hover/row:w-4 md:group-has-[[aria-expanded=true]]/row:w-4 [@media(hover:none)]:md:w-4 max-md:group-focus-within/row:w-7 max-md:group-hover/row:w-7 max-md:group-has-[[aria-expanded=true]]/row:w-7"
             />
           </span>
         </span>
@@ -1979,17 +2010,80 @@ function Row({
           count, shown on hover / focus / while its menu is open; the time above
           stays. A sibling of the link, never inside it, so opening the menu
           never opens the chat. It sits over the slot the link opens for it. */}
-      <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 max-md:hidden transition-opacity focus-within:opacity-100 group-hover/row:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
+      {/* HOVER ONLY, AT EVERY WIDTH (user 2026-11-24: "mouse hover pannaa mattum varanum,
+          mobile view"). A narrow window with a mouse shows the ⌄ on hover, 32px to
+          click. A touch phone has no hover, so there the ⌄ is not rendered at all —
+          an invisible button would still catch taps meant for the chat — and the
+          long-press sheet (useRowHold) is the way to the same actions. A touch
+          TABLET (md and up) keeps its ⌄ shown, as before. */}
+      <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover/row:opacity-100 has-[[aria-expanded=true]]:opacity-100 md:[@media(hover:none)]:opacity-100 max-md:[@media(hover:none)]:hidden">
         <DropdownMenu
           label={`Actions for ${label}`}
-          trigger={<ChevronDown className="h-3.5 w-3.5" aria-hidden />}
-          triggerClassName="inline-flex h-4 w-4 items-center justify-center rounded-md text-muted-foreground group-has-[[aria-current=page]]/row:text-primary-foreground hover:bg-surface-muted hover:text-foreground aria-[expanded=true]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          trigger={<ChevronDown className="h-3.5 w-3.5 max-md:h-[18px] max-md:w-[18px]" aria-hidden />}
+          triggerClassName="inline-flex h-4 w-4 max-md:h-8 max-md:w-8 items-center justify-center rounded-md text-muted-foreground group-has-[[aria-current=page]]/row:text-primary-foreground hover:bg-surface-muted hover:text-foreground aria-[expanded=true]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           items={menu}
           // Compact (user 2026-11-04): still wide enough for "Remove from favourites".
           compact
           menuWidth={196}
         />
       </div>
+      <ChatRowSheet open={hold.open} title={label} items={menu} onClose={hold.close} />
     </li>
   );
+}
+
+/**
+ * WhatsApp's long-press on a chat, for phones only (below md). On a touch phone
+ * the row's ⌄ is not shown (it is hover-only), so this is the way to its actions. 450ms without moving more than 8px opens the row's actions;
+ * the click that ends the hold is swallowed so the chat does not also open,
+ * and a scroll (finger moving) cancels it. Android fires `contextmenu` on a
+ * long-press, which is refused on a phone so the browser's own menu does not
+ * appear over ours. A laptop is untouched: no touch, no hold, the ⌄ as before.
+ */
+function useRowHold() {
+  const [open, setOpen] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const fired = useRef(false);
+  const phone = () => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
+  const cancel = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    start.current = null;
+  };
+  const close = useCallback(() => setOpen(false), []);
+  return {
+    open,
+    close,
+    props: {
+      onTouchStart: (e: React.TouchEvent) => {
+        fired.current = false;
+        if (!phone() || e.touches.length !== 1) return;
+        start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        timer.current = setTimeout(() => {
+          timer.current = null;
+          fired.current = true;
+          navigator.vibrate?.(12);
+          setOpen(true);
+        }, 450);
+      },
+      onTouchMove: (e: React.TouchEvent) => {
+        const s0 = start.current;
+        if (!s0) return;
+        const t = e.touches[0];
+        if (Math.abs(t.clientX - s0.x) > 8 || Math.abs(t.clientY - s0.y) > 8) cancel();
+      },
+      onTouchEnd: cancel,
+      onTouchCancel: cancel,
+      onClick: (e: React.MouseEvent) => {
+        if (fired.current) {
+          e.preventDefault();
+          fired.current = false;
+        }
+      },
+      onContextMenu: (e: React.MouseEvent) => {
+        if (phone()) e.preventDefault();
+      },
+    },
+  };
 }

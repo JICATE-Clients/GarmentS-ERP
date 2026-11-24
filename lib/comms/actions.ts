@@ -20,6 +20,7 @@ import {
   type SavedQuery,
   getPinned,
   getThread,
+  listMyConversations,
   searchDirectory,
   searchMessages,
 } from "./service";
@@ -38,6 +39,7 @@ import {
   updateConversationInput,
   type CommMessage,
   type CommReaction,
+  type ConversationSummary,
   type CreateGroupInput,
   type DirectoryPerson,
   type MessageHit,
@@ -646,6 +648,23 @@ export async function attachmentUrl(storagePath: string): Promise<{ ok: true; ur
 // ---------------------------------------------------------------------------
 // Reads the screen calls after first paint (older pages, threads, pickers)
 // ---------------------------------------------------------------------------
+
+/**
+ * THE CHAT LIST ALONE (2026-11-24, artifact "Make Pulse fast", change 1). A new
+ * message used to `router.refresh()` the whole Pulse layout and the open page —
+ * the list, workspace, communities, both photo maps, favourites, the open chat
+ * and its messages — on every open Pulse, for every message. The list is the
+ * only thing a new message changes, so this re-reads exactly that. Unread
+ * counts still come from the database, never counted in the browser. Read
+ * through RLS as the caller, like the layout's own read.
+ */
+export async function loadMyChats(): Promise<{ ok: true; chats: ConversationSummary[] } | Fail> {
+  try {
+    return { ok: true, chats: await listMyConversations() };
+  } catch {
+    return fail("The chat list could not be loaded.");
+  }
+}
 
 export async function loadMessages(
   conversationId: string,
