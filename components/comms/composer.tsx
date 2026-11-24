@@ -313,7 +313,10 @@ export function Composer({
             "[&_code]:rounded [&_code]:bg-surface-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
             "[&_pre]:rounded-md [&_pre]:bg-surface-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:p-0",
             "[&_a]:text-primary [&_a]:underline",
-            "[&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:float-left [&_.is-editor-empty:first-child]:before:h-0 [&_.is-editor-empty:first-child]:before:max-w-full [&_.is-editor-empty:first-child]:before:overflow-hidden [&_.is-editor-empty:first-child]:before:text-ellipsis [&_.is-editor-empty:first-child]:before:whitespace-nowrap [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
+            // The hint ("Type a message"). Laid OVER the empty line, one line with "…" on a
+            // narrow phone. Never a zero-height float with overflow-hidden: that clips the
+            // text to nothing, which is how the hint vanished on 2026-11-20.
+            "[&_.is-editor-empty:first-child]:relative [&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:absolute [&_.is-editor-empty:first-child]:before:inset-x-0 [&_.is-editor-empty:first-child]:before:top-0 [&_.is-editor-empty:first-child]:before:truncate [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
           ),
         },
         handleKeyDown: (_view, e) => keyRef.current(e),
