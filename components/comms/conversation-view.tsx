@@ -8,6 +8,7 @@ import { cardKind } from "@/lib/comms/cards";
 import { ArrowLeft, BellPlus, Bookmark, Check, Copy, FileText, Forward, Hash, Info, Loader2, Lock, Megaphone, MessageCircle, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Share2, Star, Trash2, Users, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
+import { useRubberBand } from "./use-rubber-band";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/components/ui/toast";
 import { Truncated } from "@/components/ui/truncated";
@@ -162,6 +163,14 @@ export function ConversationView({
   const [pending, setPending] = useState<Pending[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  // WhatsApp's light bounce past the last message (use-rubber-band.ts). The band is
+  // the list's inner wrapper: only the messages move, never the page or the box.
+  const bandRef = useRef<HTMLDivElement>(null);
+  // The end-of-chat signal the pull reveals ("No more messages" / "Start of the chat").
+  const endHintRef = useRef<HTMLSpanElement>(null);
+  const startHintRef = useRef<HTMLSpanElement>(null);
+  const bandHints = useMemo(() => ({ bottom: endHintRef, top: startHintRef }), []);
+  useRubberBand(listRef, bandRef, { top: !cursor, hints: bandHints });
   const [liveError, setLiveError] = useState<string | null>(null);
   const [connected, setConnected] = useState(true);
   const [threadOf, setThreadOf] = useState<CommMessage | null>(null);
@@ -1274,6 +1283,11 @@ export function ConversationView({
         style={wall ? ({ "--pulse-wall": CHAT_WALL_MASK } as CSSProperties) : undefined}
       >
 
+      {/* The pull's signal at either end (use-rubber-band.ts). Zero-height and
+          outside the scroller, so it adds nothing to the list's scroll height. */}
+      <div className="relative h-0" aria-hidden>
+        <span ref={startHintRef} className={cn("pointer-events-none absolute inset-x-0 z-10 mx-auto w-fit rounded-full border border-border bg-surface px-3 py-1 text-[12px] font-semibold text-muted-foreground opacity-0 shadow-sm", "top-2")}>Start of the chat</span>
+      </div>
       <div
         ref={listRef}
         onScroll={onScroll}
@@ -1282,6 +1296,7 @@ export function ConversationView({
         aria-live="polite"
         aria-label={`Messages in ${conversation.title}`}
       >
+      <div ref={bandRef}>
         {cursor ? (
           <div className="flex justify-center py-2">
             {olderError ? (
@@ -1593,6 +1608,10 @@ export function ConversationView({
             </button>
           </p>
         )}
+      </div>
+      </div>
+      <div className="relative h-0" aria-hidden>
+        <span ref={endHintRef} className={cn("pointer-events-none absolute inset-x-0 z-10 mx-auto w-fit rounded-full border border-border bg-surface px-3 py-1 text-[12px] font-semibold text-muted-foreground opacity-0 shadow-sm", "bottom-2")}>No more messages</span>
       </div>
 
       {selecting && !holdSelect && (
