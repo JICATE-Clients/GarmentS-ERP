@@ -298,7 +298,7 @@ export async function saveApprovalFlow(draft: ApprovalFlowDraft): Promise<Result
   if (!(await can("approvals", "edit"))) return fail("Forbidden");
   try {
     const flow = await svcSaveFlow(draft);
-    revalidatePath("/approvals/flows");
+    revalidatePath("/admin/approval-settings");
     return okay(flow.id);
   } catch (e) {
     return fail(explain(e, "Could not save the flow"));
@@ -321,7 +321,7 @@ export async function setApprovalFlowActive(
   if (!(await can("approvals", "edit"))) return fail("Forbidden");
   try {
     await svcSetFlowActive(flowId, isActive);
-    revalidatePath("/approvals/flows");
+    revalidatePath("/admin/approval-settings");
     return okay();
   } catch (e) {
     return fail(explain(e, "Could not change the flow"));

@@ -499,6 +499,8 @@ const OLD_NAV_LEAVES: Record<string, string[]> = {
 // through MODULE_GROUPS and never consults this table — an entry for it now
 // would be dead weight that reads as a live rule.
 const REDIRECTED: Record<string, string> = {
+  // Approval Flows MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
+  "/approvals/flows": "/admin/approval-settings",
   // Stores ▸ Processing MOVED to Process ▸ Processing (user 2026-11-17, decision S2): a dyeing / finishing
   // order is a Processing Delivery now. The hub and the list redirect; an order's own page still answers.
   "/stores/process-orders": "/process/processing-delivery",

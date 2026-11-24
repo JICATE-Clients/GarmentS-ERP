@@ -233,7 +233,7 @@ export const NAV: NavItem[] = [
     label: "Approvals",
     module: "approvals",
     icon: Stamp, // was BadgeCheck (user 2026-11-03): approving is signing off
-    children: [{ href: "/approvals/flows", label: "Approval Flows" }],
+    // Its Flows child MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
     // HIDDEN FOR NOW (user 2026-11-06): the queue is worked from Pulse ▸ My
     // Approvals (/comms/approvals). /approvals and /approvals/flows keep their URLs.
     hidden: true,

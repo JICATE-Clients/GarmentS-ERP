@@ -34,6 +34,6 @@ export async function savePoRouting(routing: PoRouting): Promise<Result> {
     return { ok: false, error: e instanceof Error ? e.message : "The routing could not be saved" };
   }
   revalidatePath("/purchase/po-approval-routing");
-  revalidatePath("/approvals/flows");
+  revalidatePath("/admin/approval-settings");
   return { ok: true };
 }
