@@ -286,7 +286,7 @@ export function TrainingScreen({ rows, enrolments, people, myStaffId, canCreate,
       const path = `${t.location_id}/${t.id}/${crypto.randomUUID()}.${ext}`;
       const up = await createClient().storage.from(CERT_BUCKET).upload(path, file, { upsert: false, contentType: file.type });
       if (up.error) {
-        toastError(`Upload failed — ${up.error.message}`);
+        toastError(`Upload failed - ${up.error.message}`);
         return;
       }
       const r = await attachCertificate(e.id, path, file.name);
@@ -351,7 +351,7 @@ export function TrainingScreen({ rows, enrolments, people, myStaffId, canCreate,
         view={false}
         onEdit={() => openEdit(t)}
         canEdit={canEdit}
-        editDisabledReason={t.status === "completed" || t.status === "cancelled" ? `${performanceLabel(t.status)} — not edited` : null}
+        editDisabledReason={t.status === "completed" || t.status === "cancelled" ? `${performanceLabel(t.status)} - not edited` : null}
         onDelete={() =>
           startTransition(async () => {
             const r = await deleteTraining(t.id);
@@ -363,7 +363,7 @@ export function TrainingScreen({ rows, enrolments, people, myStaffId, canCreate,
           })
         }
         canDelete={canDelete}
-        deleteDisabledReason={t.status !== "draft" ? "Only a draft training can be deleted — cancel it instead" : null}
+        deleteDisabledReason={t.status !== "draft" ? "Only a draft training can be deleted - cancel it instead" : null}
         isPending={isPending}
         menu={[
           { label: "People", icon: Users, onClick: () => openPeople(t) },
@@ -577,7 +577,7 @@ export function TrainingScreen({ rows, enrolments, people, myStaffId, canCreate,
                 value={d.status}
                 onChange={(v) => put({ status: v })}
                 options={[
-                  { value: "open", label: "Open — add people now" },
+                  { value: "open", label: "Open - add people now" },
                   { value: "draft", label: "Draft" },
                 ]}
               />
@@ -590,7 +590,7 @@ export function TrainingScreen({ rows, enrolments, people, myStaffId, canCreate,
       <Sheet
         open={!!liveT}
         onClose={() => setPeopleFor(null)}
-        title={liveT ? `${liveT.code ?? "Training"} — ${liveT.title}` : "Training"}
+        title={liveT ? `${liveT.code ?? "Training"} - ${liveT.title}` : "Training"}
         size="md"
       >
         {liveT && (
@@ -607,7 +607,7 @@ export function TrainingScreen({ rows, enrolments, people, myStaffId, canCreate,
               {liveT.venue && <Fact label="Venue">{liveT.venue}</Fact>}
               <Fact label="Seats" className="tabular-nums">
                 {liveT.counts.taken}
-                {liveT.seats != null ? ` of ${liveT.seats} taken` : " — no limit"}
+                {liveT.seats != null ? ` of ${liveT.seats} taken` : " - no limit"}
               </Fact>
               {liveT.cancel_reason && <Fact label="Cancelled">{liveT.cancel_reason}</Fact>}
             </dl>

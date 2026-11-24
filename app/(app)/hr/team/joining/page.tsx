@@ -14,7 +14,7 @@ export default async function Page() {
     <div className="space-y-4">
       <PageHeader
         title="Joining Checklists"
-        description="Every new joiner's checklist — documents, bank, PF / ESI, biometric, ID card, induction — ticked off step by step."
+        description="Every new joiner's checklist - documents, bank, PF / ESI, biometric, ID card, induction - ticked off step by step."
       />
       <Suspense>
         <JoiningScreen rows={rows} templates={templates} people={people} canEdit={viewer.canEdit} />

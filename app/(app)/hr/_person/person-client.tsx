@@ -3,13 +3,9 @@
 import { PersonCell } from "@/components/ui/person-avatar";
 
 import { useMemo, useRef, useState, useTransition } from "react";
-import { UserRound as UserRoundIcon,
-  IdCard,
-  UserRound,
-  Ruler,
-  HeartPulse,
-} from "lucide-react";
+import { UserRound as UserRoundIcon } from "lucide-react";
 import { Sheet } from "@/components/ui/sheet";
+import { Tabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { SEG_IDLE, SEG_ITEM, SEG_LIT, SEG_TRACK } from "@/components/ui/segmented";
 import { SubSheetFooter } from "@/components/orders/sub-sheet-footer";
@@ -49,7 +45,7 @@ import {
   updateMyProfile,
 } from "@/lib/hr/masters-actions";
 import { SELF_SECTION_KEYS } from "@/lib/hr/self-profile";
-import { MERGED_GROUPS, PERSONAL_INFO_PARTS, groupParts, type PersonSectionKey } from "./person-sections";
+import { pageParts, type PersonSectionKey } from "./person-sections";
 
 /** The short form a Management (owner) record gets — see `isManagement`. */
 const MANAGEMENT_SECTION_KEYS: ReadonlySet<PersonSectionKey> = new Set<PersonSectionKey>([
@@ -620,7 +616,7 @@ const COPY = {
     entity: "Management Staff",
     tab: "Management Staff",
     pageTitle: "Management Staff",
-    pageDescription: "Owners and directors — basic details only, so they can sign in to the ERP.",
+    pageDescription: "Owners and directors - basic details only, so they can sign in to the ERP.",
     lower: "management staff",
     ioKey: "staff",
     empty: "No management staff yet.",
@@ -723,6 +719,9 @@ export default function PersonClient({
   const pathname = usePathname();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
+  /** The open inner tab of each long page, keyed `<record>:<page>` so a new record
+   *  opens on its first tab (user 2026-11-24, "the client does not like scrolling"). */
+  const [partTab, setPartTab] = useState<Record<string, string>>({});
   const [showForm, setShowForm] = useState(false);
   /**
    * The record whose Details page is open, or null. A row opens its Details
@@ -1052,7 +1051,7 @@ export default function PersonClient({
        back empty — family, bank accounts, nominees gone. Refuse until they are on screen
        (2026-11-13, when My Profile began saving every list). */
     if (childrenLoading) {
-      toastError("Still loading the lists below — try Save again in a moment.");
+      toastError("Still loading the lists below - try Save again in a moment.");
       return;
     }
     const children = childPayload;
@@ -1078,7 +1077,7 @@ export default function PersonClient({
         // A new person's held ID-proof copies go up now that their folder exists.
         if (!editId && !selfRow && "id" in result && result.id && Object.keys(pendingProofs.files).length > 0) {
           const errs = await uploadPendingIdProofs(`${kind}:${result.id}`, pendingProofs);
-          if (errs.length > 0) toastError(`Saved, but some copies were not attached — ${errs.join("; ")}`);
+          if (errs.length > 0) toastError(`Saved, but some copies were not attached - ${errs.join("; ")}`);
         }
         success(selfRow ? "Profile updated." : `${copy.entity} ${editId ? "updated" : "created"}.`);
         cancel();
@@ -1328,9 +1327,13 @@ export default function PersonClient({
       xs.map((x) => (x.key === key ? { ...x, ...patch } : x)),
     );
 
+  // THE TWO FIRST COLUMNS' NAMES WERE SWAPPED (user 2026-11-24: "education and technical
+  // training fields swapped inside"): the schooling grid said "Type of Training" and the
+  // training grid said "Qualification". Names only — the columns they write are unchanged
+  // (education.type_of_training, technical.qualification).
   const educationColumns: ChildGridColumn<EducationRow>[] = [
     {
-      header: "Type of Training",
+      header: "Course / Degree",
       cell: (r) => (
         <Input
           uppercase
@@ -1338,7 +1341,7 @@ export default function PersonClient({
           onChange={(e) =>
             setEducationAt(r.key, { type_of_training: e.target.value })
           }
-          aria-label="Type of training"
+          aria-label="Course or degree"
         />
       ),
     },
@@ -1400,7 +1403,7 @@ export default function PersonClient({
 
   const technicalColumns: ChildGridColumn<TechnicalRow>[] = [
     {
-      header: "Qualification",
+      header: "Type of Training",
       cell: (r) => (
         <Input
           uppercase
@@ -1408,7 +1411,7 @@ export default function PersonClient({
           onChange={(e) =>
             setTechnicalAt(r.key, { qualification: e.target.value })
           }
-          aria-label="Technical qualification"
+          aria-label="Type of training"
         />
       ),
     },
@@ -1903,7 +1906,7 @@ export default function PersonClient({
           min={r.effective_from || undefined}
           value={r.effective_to}
           onChange={(e) => setShiftAt(r.key, { effective_to: e.target.value })}
-          aria-label="Effective to — blank while current"
+          aria-label="Effective to - blank while current"
         />
       ),
     },
@@ -2021,6 +2024,8 @@ export default function PersonClient({
    * not just a message.
    */
   const revealFirstProblem = () => {
+    // Every required field sits on Personal Information's first tab (Identity).
+    setPartTab((t) => ({ ...t, [`${editId ?? "new"}:detail-person`]: "detail-person" }));
     if (codeDup) {
       toastError(codeDup);
       shellRef.current?.goToSection("detail-person", { fieldId: "st-code" });
@@ -2748,17 +2753,19 @@ export default function PersonClient({
                   belong with the other statutory facts, not with where the
                   salary is sent.
                 */}
-                <Field label="PAN No" size="sm" htmlFor="st-pan">
-                  {/* Typing lowercase is fine: the Zod schema uppercases and
-                      shape-checks it, and the column carries the same regex. */}
-                  <Input
-                    id="st-pan"
-                    uppercase
-                    maxLength={10}
-                    value={form.pan_no ?? ""}
-                    onChange={(e) => set({ pan_no: e.target.value || null })}
-                  />
-                </Field>
+                {!mergePersonal && (
+                  <Field label="PAN No" size="sm" htmlFor="st-pan">
+                    {/* Typing lowercase is fine: the Zod schema uppercases and
+                        shape-checks it, and the column carries the same regex. */}
+                    <Input
+                      id="st-pan"
+                      uppercase
+                      maxLength={10}
+                      value={form.pan_no ?? ""}
+                      onChange={(e) => set({ pan_no: e.target.value || null })}
+                    />
+                  </Field>
+                )}
 
                 <Field label="TDS" size="sm">
                   <div className="flex h-8 items-center">
@@ -2957,7 +2964,7 @@ export default function PersonClient({
             // Short labels and short lines (user 2026-11-21: "shrink the gap … shorten the
             // answer lines"): a 116px label column, the pane capped at 26rem.
             <div data-labels="short" className="max-w-[26rem]">
-            <DetailSection label="Pay — Actual" cols={12} frameless>
+            <DetailSection label="Pay - Actual" cols={12} frameless>
               {money("Gross Salary", "act_gross", "mg-act-gross")}
               {money("Basic", "act_basic", "mg-act-basic")}
               {money("DA", "act_da", "mg-act-da")}
@@ -3394,7 +3401,7 @@ export default function PersonClient({
                 </Field>
 
                 <TextField
-                  label="Mother Tongue / Languages"
+                  label="Mother Tongue"
                   value={form.mother_tongue}
                   onChange={(v) => set({ mother_tongue: v })}
                   id="od-tongue"
@@ -3610,7 +3617,7 @@ export default function PersonClient({
                   />
                 </div>
                 <div className="max-md:hidden">
-                  <Field label="Willing To Donate Blood" size="sm">
+                  <Field label="Blood Donor" size="sm">
                     <Toggle
                       checked={form.willing_donate_blood}
                       onChange={(v) => set({ willing_donate_blood: v })}
@@ -3657,6 +3664,19 @@ export default function PersonClient({
                 {/* The full editor ATTACHES Aadhaar, ration card and driving licence on
                     Tax & Special Status instead of typing them (user 2026-11-23); the
                     stored numbers are untouched, and the legacy form still shows them. */}
+                {/* PAN sits with the identity numbers in the full editor (the Staff Application
+                    Form, 2026-11-24); the legacy form keeps it on Tax. */}
+                {mergePersonal && (
+                  <Field label="PAN No" size="sm" htmlFor="st-pan">
+                    <Input
+                      id="st-pan"
+                      uppercase
+                      maxLength={10}
+                      value={form.pan_no ?? ""}
+                      onChange={(e) => set({ pan_no: e.target.value || null })}
+                    />
+                  </Field>
+                )}
                 {!mergePersonal && (<>
                 <Field label="Aadhaar" size="sm" htmlFor="st-aadhaar">
                   <Input
@@ -3864,6 +3884,23 @@ export default function PersonClient({
                   right (`flex-row-reverse`); Tab order is unchanged.
                   Cap: 3 tiles × ~7rem + 2 × 6px gaps ≈ 22rem — wide enough for
                   "Four" plus the switch, and no wider on a laptop. */}
+              {/* NEW STAFF: LABEL : SWITCH, like every other page (user 2026-11-24: "fix the
+                  other ID Documents tabs like other pages"). My Profile keeps the tiles. */}
+              {mergePersonal ? (
+                <FieldGrid>
+                  {(
+                    [
+                      ["two_wheeler_licence", "Two Wheeler Licence"],
+                      ["four_wheeler_licence", "Four Wheeler Licence"],
+                      ["has_passport", "Passport"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <Field key={key} label={label} size="sm">
+                      <Toggle checked={form[key]} onChange={(v) => set({ [key]: v })} ariaLabel={label} />
+                    </Field>
+                  ))}
+                </FieldGrid>
+              ) : (
               <div className="grid max-w-[22rem] grid-cols-3 gap-x-1.5 gap-y-1">
                 <span className="col-span-2 border-b-[1.5px] border-border pb-1 text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground">
                   Wheeler Licence
@@ -3888,6 +3925,7 @@ export default function PersonClient({
                   />
                 ))}
               </div>
+              )}
             </div>
           ),
         };
@@ -3926,7 +3964,8 @@ export default function PersonClient({
                     <Toggle
                       checked={form.general_flag}
                       onChange={(v) => set({ general_flag: v })}
-                      label="Set"
+                      label={mergePersonal ? undefined : "Set"}
+                      ariaLabel="Flag"
                     />
                   </div>
                 </Field>
@@ -4778,70 +4817,94 @@ export default function PersonClient({
   };
   const sectionsRaw: FullScreenSection[] = railSections.map((s) => {
     const sec = buildSection(s);
-    // TIGHT LABELS (user 2026-11-23: "so much gap between the field name and the line,
-    // shrink it"): the 116px label column Address uses, on both Info panes.
-    // PROFESSIONAL INFO TAKES JOB & WAGES (user 2026-11-23: "put all the Job & Wages things
-    // into Professional Info"): Posting, then Engagement, (Worker Terms,) Service Dates,
-    // as one run of fields.
-    if (mergePersonal && s.key === "detail-posting") {
-      const parts = groupParts("employment", kind).map((p) => buildSection({ ...p, sub: false, groupOnly: false }));
+    if (!mergePersonal) return sec;
+    /* THE EIGHT PAGES (user 2026-11-24, the Staff Application Form order — FULL_PAGES in
+       person-sections.tsx). A page draws its parts one under another. */
+    const parts = pageParts(s.key as PersonSectionKey, kind).map((p) => ({
+      row: p,
+      sec: buildSection({ ...p, sub: false, groupOnly: false }),
+    }));
+    if (parts.length === 0) return sec;
+    const done = parts.every((x) => x.sec.done !== false);
+    // EMPLOYMENT DETAILS is ONE RUN OF FIELDS, no headings (user 2026-11-23: "remove the sub
+    // headings, all in the same field") — Posting, Engagement, (Worker Terms,) Service
+    // Dates, Tax and Worker Category, two across.
+    if (s.key === "detail-posting") {
       return {
         ...sec,
-        done: sec.done && parts.every((x) => x.done),
+        done,
         content: (
-          <div data-labels="stack" data-merged-pane>
+          <div data-labels="short" data-merged-pane data-person-page className="@container/personpage">
             <div data-merged-grid>
-              <div>{sec.content}</div>
               {parts.map((x) => (
-                <div key={x.key}>{x.content}</div>
+                <div key={x.row.key}>{x.sec.content}</div>
               ))}
             </div>
           </div>
         ),
       };
     }
-    // A MERGED GROUP (Job & Wages, Tax & Category) is one page of all its parts, no
-    // headings — a thin rule between them (user 2026-11-23).
-    if (mergePersonal && MERGED_GROUPS.has(s.key)) {
-      const parts = groupParts(s.key, kind).map((p) => buildSection({ ...p, sub: false, groupOnly: false }));
+    // Every other page: each part under its own small heading (Personal Information's
+    // first part is the Identity block).
+    // Schooling reads "Education" here (user 2026-11-24); My Profile keeps its own name.
+    const titleOf = (x: (typeof parts)[number], i: number) =>
+      s.key === "detail-person" && i === 0 ? "Identity" : x.row.key === "education-schooling"
+        ? "Education"
+        : x.row.key === "background-conduct-and-achievements"
+          ? "Achievements & Conduct"
+          : x.row.label;
+    const body = (x: (typeof parts)[number]) => (
+      <>
+        {x.sec.content}
+        {/* The ID proof copies sit with the identity numbers (ID Documents). */}
+        {x.row.key === "documents-document-numbers" && (
+          <div className="mt-3">
+            <IdProofUploads
+              person={editId ? `${kind}:${editId}` : null}
+              dlValidUpto={form.driving_licence_valid_upto ?? null}
+              pending={pendingProofs}
+              onPending={setPendingProofs}
+            />
+          </div>
+        )}
+      </>
+    );
+    // A LONG PAGE SHOWS ONE PART AT A TIME (user 2026-11-24: "the client does not like the
+    // scrolling"). Three parts or more is a page taller than a laptop screen, so its parts
+    // become tabs along the top; Tab / Enter off a tab's last field opens the next tab
+    // (the Tabs primitive's content edge). Shorter pages keep their parts one under another.
+    // Every page of two parts or more (user 2026-11-24: Education, Emergency & Nominee, then
+    // References — "same item, but separate inside like the others").
+    if (parts.length >= 2) {
+      const tabKey = `${editId ?? "new"}:${s.key}`;
       return {
         ...sec,
-        done: parts.every((x) => x.done),
+        done,
         content: (
-          // ONE RUN OF FIELDS, NO DIVIDER (user 2026-11-23: "remove that line, all in the same
-          // field, treat them as normal next next"): `data-merged-grid` lays every part's
-          // fields into a single three-across grid (globals.css).
-          <div data-labels="stack" data-merged-pane>
-            <div data-merged-grid>
-              {parts.map((x) => (
-                <div key={x.key}>{x.content}</div>
-              ))}
-              {s.key === "statutory" && (
-                <IdProofUploads
-                  person={editId ? `${kind}:${editId}` : null}
-                  dlValidUpto={form.driving_licence_valid_upto ?? null}
-                  pending={pendingProofs}
-                  onPending={setPendingProofs}
-                />
-              )}
-            </div>
+          <div data-labels="short" data-person-page className="@container/personpage">
+            <Tabs
+              value={partTab[tabKey] ?? parts[0].row.key}
+              onChange={(k) => setPartTab((t) => ({ ...t, [tabKey]: k }))}
+              items={parts.map((x, i) => ({
+                key: x.row.key,
+                label: titleOf(x, i),
+                done: x.sec.done === true,
+                content: body(x),
+              }))}
+            />
           </div>
         ),
       };
     }
-    if (!mergePersonal || s.key !== "detail-person") return sec;
-    // PERSONAL INFO = Person + Basics + Physical + Medical, one pane (user 2026-11-23).
-    const parts = PERSONAL_INFO_PARTS.map((p) => buildSection({ ...p, sub: false, groupOnly: false }));
     return {
       ...sec,
-      done: sec.done && parts.every((x) => x.done),
+      done,
       content: (
-        <div data-labels="stack" className="space-y-5">
-          <InfoBlock look="identity">{sec.content}</InfoBlock>
-          {parts.map((x) => (
-            <InfoBlock key={x.key} look={x.key as InfoLook}>
-              {x.content}
-            </InfoBlock>
+        <div data-labels="short" data-person-page className="@container/personpage space-y-8">
+          {parts.map((x, i) => (
+            <PartBlock key={x.row.key} title={titleOf(x, i)} solo={parts.length === 1}>
+              {body(x)}
+            </PartBlock>
           ))}
         </div>
       ),
@@ -4853,25 +4916,12 @@ export default function PersonClient({
    * cards; every other page gets one, its colour fixed by the section so it never shifts,
    * its fields label-on-top. My Profile and the Management form keep their plain panes.
    */
-  const sections: FullScreenSection[] = mergePersonal
-    ? sectionsRaw.map((sec, i) =>
-        sec.key === "detail-person" || !sec.content
-          ? sec
-          : {
-              ...sec,
-              content: (
-                <ColourCard
-                  tone={SECTION_TONE[sec.key as PersonSectionKey] ?? TONE_CYCLE[i % TONE_CYCLE.length]}
-                  title={railSections[i]?.label ?? ""}
-                  hint={SECTION_HINT[sec.key as PersonSectionKey]}
-                  icon={railSections[i]?.icon ?? UserRound}
-                >
-                  <div data-labels="stack">{sec.content}</div>
-                </ColourCard>
-              ),
-            },
-      )
-    : sectionsRaw;
+  /**
+   * PLAIN PANES, LIKE MY PROFILE (user 2026-11-24: "I want the same design as Edit
+   * Profile in Add New Staff"). No coloured cards: each page is the pane's own title and
+   * its fields, label on the left of an underline, as the self editor draws them.
+   */
+  const sections: FullScreenSection[] = sectionsRaw;
 
   /**
    * THE LIST DIFFERS BY TWO COLUMNS, and only two.
@@ -5080,6 +5130,10 @@ export default function PersonClient({
       // globals.css. One attribute, this screen only.
       <div
         data-field-style="lines"
+        // THE SAME LOOK AS MY PROFILE (user 2026-11-24): My Profile sits outside /hr and so
+        // wears no skin; this marker stands the HR skin down on the rail and the field lines
+        // (globals.css "PLAIN PERSON EDITOR"), so the two editors are drawn alike.
+        data-plain-editor
         className="flex min-h-0 flex-1 flex-col gap-4"
       >
         {/*
@@ -5134,7 +5188,7 @@ export default function PersonClient({
               variant="outline"
               onClick={() => setProfileOpen(true)}
               aria-label={
-                form.photo_url ? "View profile" : "View profile — photo missing"
+                form.photo_url ? "View profile" : "View profile - photo missing"
               }
               className="relative xl:hidden max-md:h-11 max-md:w-11 max-md:px-0"
             >
@@ -5217,6 +5271,7 @@ export default function PersonClient({
                 null,
               onStepBlocked: (reason) => {
                 toastError(reason);
+                setPartTab((t) => ({ ...t, [`${editId ?? "new"}:detail-person`]: "detail-person" }));
                 const p = validity.blocking.find((b) => b.message === reason);
                 if (p?.fieldId) {
                   shellRef.current?.goToSection(p.section, {
@@ -5229,7 +5284,7 @@ export default function PersonClient({
 
           {/* The right-hand column: from `xl` only. Below it the same card
               closes each section instead (`paneSections`). */}
-          {profileCard("hidden xl:block")}
+          {profileCard("hidden xl:flex")}
           <Sheet
             open={profileOpen}
             onClose={() => setProfileOpen(false)}
@@ -5611,138 +5666,15 @@ function DateField({
   );
 }
 
-/**
- * PERSONAL INFO'S BLOCKS, EACH ITS OWN COLOUR (user 2026-11-23: "the headings and fields
- * all look the same and so basic — something creative and separable … add colours").
- * A card per block: a coloured edge, a tinted header band with an icon, and a line saying
- * what it holds — so Identity, Basics, Physical and Medical read apart at a glance.
- */
-type InfoLook = "identity" | "personal-basics" | "personal-physical" | "personal-medical";
-const INFO_LOOK: Record<
-  InfoLook,
-  { title: string; hint: string; icon: typeof UserRound; edge: string; band: string; chip: string }
-> = {
-  identity: {
-    title: "Identity",
-    hint: "ID, name and family names",
-    icon: IdCard,
-    edge: "border-l-sky-500",
-    band: "bg-sky-500/10",
-    chip: "bg-sky-500 text-white",
-  },
-  "personal-basics": {
-    title: "Basics",
-    hint: "Birth, family status, religion and contact",
-    icon: UserRound,
-    edge: "border-l-violet-500",
-    band: "bg-violet-500/10",
-    chip: "bg-violet-500 text-white",
-  },
-  "personal-physical": {
-    title: "Physical",
-    hint: "Blood group, height, weight, eyesight and identification marks",
-    icon: Ruler,
-    edge: "border-l-teal-500",
-    band: "bg-teal-500/10",
-    chip: "bg-teal-500 text-white",
-  },
-  "personal-medical": {
-    title: "Medical",
-    hint: "Disability, operations, illness and blood donation",
-    icon: HeartPulse,
-    edge: "border-l-rose-500",
-    band: "bg-rose-500/10",
-    chip: "bg-rose-500 text-white",
-  },
-};
 
-function InfoBlock({ look, children }: { look: InfoLook; children: React.ReactNode }) {
-  const l = INFO_LOOK[look] ?? INFO_LOOK.identity;
+function PartBlock({ title, solo, children }: { title: string; solo?: boolean; children: React.ReactNode }) {
+  // The same small capitals sub-heading as Address's "Permanent Address". A page of one
+  // part needs none: the pane's own title already names it.
   return (
-    <ColourCard tone={{ edge: l.edge, band: l.band, chip: l.chip }} title={l.title} hint={l.hint} icon={l.icon}>
+    <section className="space-y-3">
+      {!solo && <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>}
       {children}
-    </ColourCard>
-  );
-}
-
-type Tone = { edge: string; band: string; chip: string };
-/** Static class strings (Tailwind only sees literals). */
-const TONES = {
-  amber: { edge: "border-l-amber-500", band: "bg-amber-500/10", chip: "bg-amber-500 text-white" },
-  emerald: { edge: "border-l-emerald-500", band: "bg-emerald-500/10", chip: "bg-emerald-500 text-white" },
-  indigo: { edge: "border-l-indigo-500", band: "bg-indigo-500/10", chip: "bg-indigo-500 text-white" },
-  orange: { edge: "border-l-orange-500", band: "bg-orange-500/10", chip: "bg-orange-500 text-white" },
-  cyan: { edge: "border-l-cyan-500", band: "bg-cyan-500/10", chip: "bg-cyan-500 text-white" },
-  fuchsia: { edge: "border-l-fuchsia-500", band: "bg-fuchsia-500/10", chip: "bg-fuchsia-500 text-white" },
-  lime: { edge: "border-l-lime-600", band: "bg-lime-500/10", chip: "bg-lime-600 text-white" },
-  pink: { edge: "border-l-pink-500", band: "bg-pink-500/10", chip: "bg-pink-500 text-white" },
-  blue: { edge: "border-l-blue-500", band: "bg-blue-500/10", chip: "bg-blue-500 text-white" },
-  violet: { edge: "border-l-violet-500", band: "bg-violet-500/10", chip: "bg-violet-500 text-white" },
-  teal: { edge: "border-l-teal-500", band: "bg-teal-500/10", chip: "bg-teal-500 text-white" },
-  rose: { edge: "border-l-rose-500", band: "bg-rose-500/10", chip: "bg-rose-500 text-white" },
-} satisfies Record<string, Tone>;
-const TONE_CYCLE: Tone[] = Object.values(TONES);
-const SECTION_TONE: Partial<Record<PersonSectionKey, Tone>> = {
-  "detail-posting": TONES.amber,
-  statutory: TONES.indigo,
-  shifts: TONES.cyan,
-  addresses: TONES.emerald,
-  "mgmt-salary": TONES.lime,
-  "mgmt-bank": TONES.blue,
-  "documents-document-numbers": TONES.orange,
-  "documents-copies-collected": TONES.orange,
-  "documents-licences-held": TONES.orange,
-  "documents-verification": TONES.orange,
-  "education-schooling": TONES.violet,
-  "education-technical-training": TONES.violet,
-  languages: TONES.cyan,
-  "background-how-they-joined": TONES.teal,
-  "background-home-and-family": TONES.teal,
-  "background-conduct-and-achievements": TONES.teal,
-  family: TONES.pink,
-  experience: TONES.fuchsia,
-  "external-refs": TONES.blue,
-  emergency: TONES.rose,
-  "internal-ref": TONES.blue,
-  nomination: TONES.lime,
-};
-const SECTION_HINT: Partial<Record<PersonSectionKey, string>> = {
-  "detail-posting": "Posting, type, manager, grade and service dates",
-  statutory: "PAN, TDS and worker category",
-  shifts: "The shifts this worker is assigned",
-  addresses: "Permanent and correspondence address",
-  languages: "Languages read, written and spoken",
-  family: "Spouse, children, parents and dependants",
-  experience: "Earlier employers and roles",
-  nomination: "Who receives dues and benefits",
-};
-
-/** A coloured card: an edge, a tinted header band with an icon, a title and a hint. */
-function ColourCard({
-  tone,
-  title,
-  hint: _hint,
-  icon: Icon,
-  children,
-}: {
-  tone: Tone;
-  title: string;
-  hint?: string;
-  icon: typeof UserRound;
-  children: React.ReactNode;
-}) {
-  const l = tone;
-  return (
-    <section className={`overflow-hidden rounded-xl border border-border bg-surface`}>
-      <header className={`flex items-center gap-3 px-4 py-2.5 ${l.band}`}>
-        <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${l.chip}`}>
-          <Icon className="size-4" aria-hidden />
-        </span>
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-        </div>
-      </header>
-      <div className="px-4 py-4">{children}</div>
     </section>
   );
 }
+

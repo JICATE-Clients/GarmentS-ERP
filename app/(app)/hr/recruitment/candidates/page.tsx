@@ -29,7 +29,7 @@ export default async function Page() {
     <div className="space-y-4">
       <PageHeader
         title="Candidates"
-        description="Every applicant from first contact to joining — shortlist, interview, send the offer for approval, then mark them joined."
+        description="Every applicant from first contact to joining - shortlist, interview, send the offer for approval, then mark them joined."
       />
       <Suspense>
         <CandidatesScreen

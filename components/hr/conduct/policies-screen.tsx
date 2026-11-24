@@ -221,7 +221,7 @@ export function PoliciesScreen({ rows, myStaffId, canEdit, locationId }: Props) 
       const path = `${p.id}/${crypto.randomUUID()}.pdf`;
       const up = await createClient().storage.from(POLICY_BUCKET).upload(path, file, { upsert: false, contentType: file.type });
       if (up.error) {
-        toastError(`Upload failed — ${up.error.message}`);
+        toastError(`Upload failed - ${up.error.message}`);
         return;
       }
       const r = await attachPolicyDoc(vId, path, file.name);
@@ -286,7 +286,7 @@ export function PoliciesScreen({ rows, myStaffId, canEdit, locationId }: Props) 
       editDisabledReason={p.retired ? "The policy is retired" : null}
       onDelete={() => run(() => deletePolicy(p.id), "Deleted")}
       canDelete={canEdit}
-      deleteDisabledReason={p.live || p.versions.some((v) => v.status !== "draft") ? "It has been published — retire it instead" : null}
+      deleteDisabledReason={p.live || p.versions.some((v) => v.status !== "draft") ? "It has been published - retire it instead" : null}
       isPending={isPending}
       menu={
         canEdit
@@ -332,11 +332,11 @@ export function PoliciesScreen({ rows, myStaffId, canEdit, locationId }: Props) 
       <Sheet
         open={open}
         onClose={() => setOpen(false)}
-        title={editId ? (isRevision ? `New version — ${editing?.title ?? ""}` : "Edit the draft") : "New policy"}
+        title={editId ? (isRevision ? `New version - ${editing?.title ?? ""}` : "Edit the draft") : "New policy"}
         size="md"
         footer={
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">{problem ?? "Saved as a draft — publish it from the policy when ready."}</span>
+            <span className="text-xs text-muted-foreground">{problem ?? "Saved as a draft - publish it from the policy when ready."}</span>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setOpen(false)}>
                 Cancel
@@ -393,7 +393,7 @@ export function PoliciesScreen({ rows, myStaffId, canEdit, locationId }: Props) 
           <Field label="The policy">
             <Textarea rows={14} value={d.body} onChange={(e) => put({ body: e.target.value })} />
           </Field>
-          <p className="text-xs text-muted-foreground">Write it here, or attach the signed PDF from the policy once the draft is saved — either is enough to publish.</p>
+          <p className="text-xs text-muted-foreground">Write it here, or attach the signed PDF from the policy once the draft is saved - either is enough to publish.</p>
         </div>
       </Sheet>
 
@@ -401,12 +401,12 @@ export function PoliciesScreen({ rows, myStaffId, canEdit, locationId }: Props) 
       <Sheet
         open={!!live}
         onClose={() => setViewId(null)}
-        title={live ? `${live.code ?? "Policy"} — ${live.title}` : "Policy"}
+        title={live ? `${live.code ?? "Policy"} - ${live.title}` : "Policy"}
         size="md"
         footer={
           live && isSelf && live.live && live.requires_ack && !live.mine_acked ? (
             <div className="flex justify-end">
-              <Button disabled={isPending} onClick={() => run(() => acknowledgePolicy(live.live!.id), "Thank you — recorded")}>
+              <Button disabled={isPending} onClick={() => run(() => acknowledgePolicy(live.live!.id), "Thank you - recorded")}>
                 I have read and understood this policy
               </Button>
             </div>
@@ -442,7 +442,7 @@ export function PoliciesScreen({ rows, myStaffId, canEdit, locationId }: Props) 
             {!isSelf && canEdit && !live.retired && (
               <section className="space-y-2 rounded-control border border-dashed border-border p-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  {live.draft ? `Draft — version ${live.draft.version_no}` : "Next version"}
+                  {live.draft ? `Draft - version ${live.draft.version_no}` : "Next version"}
                 </h3>
                 {live.draft ? (
                   <>
@@ -530,7 +530,7 @@ export function PoliciesScreen({ rows, myStaffId, canEdit, locationId }: Props) 
                           checked={picked.length === unacked.length}
                           onChange={(v) => setPicked(v ? unacked.map((a) => a.person_key) : [])}
                         >
-                          <span className="text-xs text-muted-foreground">Tick all — they signed the paper copy</span>
+                          <span className="text-xs text-muted-foreground">Tick all - they signed the paper copy</span>
                         </Tick>
                       )}
                       <ul className="max-h-72 space-y-1 overflow-y-auto">

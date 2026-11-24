@@ -57,7 +57,7 @@ async function resolveGuests(keys: string[]): Promise<{ ok: true; guests: Invite
     ...((st.data ?? []) as P[]).map((p) => ({ ...p, kind: "staff" as const })),
     ...((wk.data ?? []) as P[]).map((p) => ({ ...p, kind: "worker" as const })),
   ];
-  if (people.length !== keys.length) return { ok: false, error: "Some of the people picked could not be found — reload and pick again" };
+  if (people.length !== keys.length) return { ok: false, error: "Some of the people picked could not be found - reload and pick again" };
   const noEmail = people.filter((p) => !p.email?.trim());
   if (noEmail.length) {
     const names = noEmail.map((p) => `${p.code ?? ""} ${p.name}`.trim()).join(", ");
@@ -173,7 +173,7 @@ export async function saveEvent(id: string | null, payload: EventInput): Promise
     made = await updateGoogleEvent(ev.organizer_user_id, ev.google_event_id, googleInput(ev.id));
   } catch (e) {
     const m = errText(e, "Google Calendar refused the change");
-    return bad(ev.organizer_user_id !== user.id && /connect/i.test(m) ? `${m} — the event belongs to ${ev.organizer_email ?? "another login"}'s calendar` : m);
+    return bad(ev.organizer_user_id !== user.id && /connect/i.test(m) ? `${m} - the event belongs to ${ev.organizer_email ?? "another login"}'s calendar` : m);
   }
   const replies = new Map(made.attendees.map((a) => [a.email, reply(a.responseStatus)]));
 

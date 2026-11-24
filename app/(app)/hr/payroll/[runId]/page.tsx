@@ -180,6 +180,16 @@ const staffColumns: Column<LineWithName>[] = [
       </span>
     ),
   },
+  /* 0936 — the advance instalment cut this month (stored on the line's details,
+     so this page reads it before and after the migration alike). */
+  {
+    header: "Advance",
+    align: "right",
+    cell: (row) => {
+      const adv = Number((row.details as Record<string, unknown> | null)?.advance ?? 0);
+      return <span className="tabular-nums text-sm text-danger">{adv > 0 ? `(${fmtMoney(adv)})` : "—"}</span>;
+    },
+  },
   {
     header: "Net",
     align: "right",
@@ -362,7 +372,7 @@ export default async function RunDetailPage({
             {flaggedLines > 0 && (
               <p>
                 <span className="font-medium text-warning">{flaggedLines} line{flaggedLines === 1 ? "" : "s"} flagged for review</span>{" "}
-                — approved fines exceed the cap set in Payroll Settings, so only the capped amount was deducted.
+                - approved fines exceed the cap set in Payroll Settings, so only the capped amount was deducted.
               </p>
             )}
           </CardBody>
@@ -379,11 +389,11 @@ export default async function RunDetailPage({
             <div className="flex gap-3 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1">
                 <span className="inline-block h-3 w-3 rounded bg-info-soft" />
-                A/C 1 — Actual wage (shift + OT, ESI/PF deducted)
+                A/C 1 - Actual wage (shift + OT, ESI/PF deducted)
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="inline-block h-3 w-3 rounded bg-warning-soft" />
-                A/C 2 — Extra wage (no deductions)
+                A/C 2 - Extra wage (no deductions)
               </span>
             </div>
           )}

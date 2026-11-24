@@ -47,9 +47,9 @@ export default async function MovementRegisterPage({ searchParams }: Props) {
   }));
 
   const notice = clipped
-    ? `Showing ${MAX_RANGE_DAYS} days from ${fmtDate(from)} — pick a shorter range to see the rest.`
+    ? `Showing ${MAX_RANGE_DAYS} days from ${fmtDate(from)} - pick a shorter range to see the rest.`
     : register.capped
-      ? "This range holds more punches than one read can carry — pick a shorter range."
+      ? "This range holds more punches than one read can carry - pick a shorter range."
       : null;
 
   return (

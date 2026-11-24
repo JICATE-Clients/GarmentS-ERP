@@ -371,7 +371,7 @@ export function CasesScreen({ rows, memos, people, canEdit }: Props) {
   });
 
   const stepText: Record<Step, { title: string; intro: string; label: string; min: number; confirm: string; danger?: boolean }> = {
-    note: { title: "Add a note", intro: "A line in the case diary — a call made, a paper received.", label: "Note", min: 1, confirm: "Add" },
+    note: { title: "Add a note", intro: "A line in the case diary - a call made, a paper received.", label: "Note", min: 1, confirm: "Add" },
     advance: {
       title: step ? `Move to ${stageLabel(nextStage(step.c.stage) ?? step.c.stage)}` : "Move on",
       intro: "Move the case one stage on. Add a line for the diary if there is one.",
@@ -494,7 +494,7 @@ export function CasesScreen({ rows, memos, people, canEdit }: Props) {
       <Sheet
         open={!!live}
         onClose={() => setViewId(null)}
-        title={live ? `${live.code ?? "Case"} — ${live.person_name}` : "Case"}
+        title={live ? `${live.code ?? "Case"} - ${live.person_name}` : "Case"}
         size="md"
         footer={
           live && canEdit && LIVE.has(live.status) ? (
@@ -650,7 +650,7 @@ export function CasesScreen({ rows, memos, people, canEdit }: Props) {
       <Sheet
         open={!!witFor}
         onClose={() => setWitFor(null)}
-        title={`Statement — ${witFor?.code ?? ""}`}
+        title={`Statement - ${witFor?.code ?? ""}`}
         size="sm"
         footer={
           <div className="flex items-center justify-between gap-2">
@@ -692,7 +692,7 @@ export function CasesScreen({ rows, memos, people, canEdit }: Props) {
       <Sheet
         open={!!decFor}
         onClose={() => setDecFor(null)}
-        title={`Decision — ${decFor?.code ?? ""}`}
+        title={`Decision - ${decFor?.code ?? ""}`}
         size="sm"
         footer={
           <div className="flex items-center justify-between gap-2">
@@ -744,7 +744,7 @@ export function CasesScreen({ rows, memos, people, canEdit }: Props) {
           </Field>
           <p className="text-xs text-muted-foreground">
             {dec.outcome === "termination"
-              ? "Once approved, the person's exit opens on Team Lifecycle ▸ Exits with this case as its grounds — no second approval."
+              ? "Once approved, the person's exit opens on Team Lifecycle ▸ Exits with this case as its grounds - no second approval."
               : dec.outcome === "suspension"
                 ? "The suspension is recorded on the case. Mark the days on attendance as usual."
                 : "The approver sees the case, the statements and these reasons."}
@@ -757,7 +757,7 @@ export function CasesScreen({ rows, memos, people, canEdit }: Props) {
         busy={isPending}
         onClose={() => setStep(null)}
         onConfirm={act}
-        title={step ? `${stepText[step.kind].title} — ${step.c.code ?? ""}` : ""}
+        title={step ? `${stepText[step.kind].title} - ${step.c.code ?? ""}` : ""}
         intro={step ? stepText[step.kind].intro : ""}
         label={step ? stepText[step.kind].label : "Note"}
         min={step ? stepText[step.kind].min : 1}

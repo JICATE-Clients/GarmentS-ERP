@@ -142,7 +142,7 @@ export function CalendarGrid({
     start(async () => {
       const r = await removeCalendarHoliday(draft.id as string);
       if (!r.ok) return error(r.error);
-      success("Holiday removed — it is a working day again");
+      success("Holiday removed - it is a working day again");
       setDraft(null);
       router.refresh();
     });
@@ -175,7 +175,7 @@ export function CalendarGrid({
               key={date}
               role={canEdit ? "button" : undefined}
               tabIndex={canEdit ? 0 : undefined}
-              aria-label={canEdit ? `${fmtDate(date)}${h ? ` — ${h.name}` : ""}: mark or change a holiday` : undefined}
+              aria-label={canEdit ? `${fmtDate(date)}${h ? ` - ${h.name}` : ""}: mark or change a holiday` : undefined}
               onClick={(e) => open(date, e.currentTarget.getBoundingClientRect())}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -253,8 +253,8 @@ export function CalendarGrid({
       </div>
       <p className="text-xs text-muted-foreground">
         <span className="mr-1 inline-block size-2.5 rounded-sm bg-danger/30 align-middle" /> HL holiday (paid)
-        <span className="ml-3 mr-1 inline-block size-2.5 rounded-sm bg-success/30 align-middle" /> WO week off (Sunday — a holiday on a Sunday stays WO)
-        {myDays && " · P present · A absent · PD pending — late, early or a missing punch: regularise it before the month ends or it counts as absent · CL / EL / SL / CO leave · OD on duty · LOP loss of pay"}
+        <span className="ml-3 mr-1 inline-block size-2.5 rounded-sm bg-success/30 align-middle" /> WO week off (Sunday - a holiday on a Sunday stays WO)
+        {myDays && " · P present · A absent · PD pending - late, early or a missing punch: regularise it before the month ends or it counts as absent · CL / EL / SL / CO leave · OD on duty · LOP loss of pay"}
         {canEdit && " · Click a day to mark it a holiday, or to change or remove one."}
       </p>
 

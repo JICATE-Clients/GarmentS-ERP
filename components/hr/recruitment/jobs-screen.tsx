@@ -244,7 +244,7 @@ export function JobsScreen({ rows, departments, designations, canCreate, canEdit
         })
       }
       canDelete={canDelete}
-      deleteDisabledReason={j.counts.total > 0 ? "This job has candidates — close it instead" : null}
+      deleteDisabledReason={j.counts.total > 0 ? "This job has candidates - close it instead" : null}
       isPending={isPending}
       menu={[
         {
@@ -397,7 +397,7 @@ export function JobsScreen({ rows, departments, designations, canCreate, canEdit
                 value={d.status}
                 onChange={(v) => put({ status: v })}
                 options={[
-                  { value: "open", label: "Open — take candidates now" },
+                  { value: "open", label: "Open - take candidates now" },
                   { value: "draft", label: "Draft" },
                 ]}
               />

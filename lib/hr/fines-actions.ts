@@ -121,7 +121,7 @@ export async function abandonFine(id: string, reason: string): Promise<R> {
   } else if (status === "pending") {
     try {
       const run = await getRunForSubject(SUBJECT, id);
-      if (!run || run.status !== "in_progress") return bad("This fine has no open approval to withdraw — reload");
+      if (!run || run.status !== "in_progress") return bad("This fine has no open approval to withdraw - reload");
       await cancelRun(run.id, reason.trim());
     } catch (e) {
       return bad(e instanceof Error ? e.message : "Could not withdraw the approval");

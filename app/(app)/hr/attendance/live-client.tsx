@@ -360,7 +360,7 @@ export default function LiveClient({
       {devices.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No biometric device has connected yet. A device appears here by itself
-          the first time it reaches the ERP — nothing needs creating.
+          the first time it reaches the ERP - nothing needs creating.
         </p>
       ) : (
         <div className="flex flex-wrap gap-2">
@@ -415,7 +415,7 @@ export default function LiveClient({
               <span className="font-medium">{c.label}</span>: clock looks about{" "}
               <span className="tabular-nums">{c.minutes} min</span>{" "}
               {c.behind ? "behind" : "ahead"}. Every punch from it is being
-              recorded at the wrong time — set the device&apos;s date and time to
+              recorded at the wrong time - set the device&apos;s date and time to
               IST.
             </p>
           ))}

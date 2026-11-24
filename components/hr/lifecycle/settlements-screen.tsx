@@ -358,7 +358,7 @@ export function SettlementsScreen({ rows, exits, canEdit, gratuity }: Props) {
       <Sheet
         open={!!exitFor}
         onClose={() => setExitFor(null)}
-        title={exitFor ? `Full & final — ${exitFor.person_name} (${exitFor.code ?? ""})` : "Full & final"}
+        title={exitFor ? `Full & final - ${exitFor.person_name} (${exitFor.code ?? ""})` : "Full & final"}
         size="lg"
         footer={
           <div className="flex items-center justify-between gap-2">
@@ -464,7 +464,7 @@ export function SettlementsScreen({ rows, exits, canEdit, gratuity }: Props) {
       <Sheet
         open={!!viewFor}
         onClose={() => setViewFor(null)}
-        title={viewFor ? `${viewFor.code ?? "Settlement"} — ${viewFor.person_name}` : "Settlement"}
+        title={viewFor ? `${viewFor.code ?? "Settlement"} - ${viewFor.person_name}` : "Settlement"}
         size="md"
       >
         {viewFor && (
@@ -493,7 +493,7 @@ export function SettlementsScreen({ rows, exits, canEdit, gratuity }: Props) {
             {viewFor.paid_at && (
               <p>
                 Paid {fmtDateTime(viewFor.paid_at)}
-                {viewFor.paid_ref ? ` — ${viewFor.paid_ref}` : ""}
+                {viewFor.paid_ref ? ` - ${viewFor.paid_ref}` : ""}
               </p>
             )}
             {panel?.id === viewFor.id && panel.run && (
@@ -544,7 +544,7 @@ export function SettlementsScreen({ rows, exits, canEdit, gratuity }: Props) {
           <p>
             {payFor?.person_name} · {payFor ? fmtMoney(payFor.net_payable) : ""}
           </p>
-          <Field label="Payment reference" hint="Optional — a voucher, a cheque or the bank transfer.">
+          <Field label="Payment reference" hint="Optional - a voucher, a cheque or the bank transfer.">
             <Input value={payRef} onChange={(e) => setPayRef(e.target.value)} />
           </Field>
         </div>

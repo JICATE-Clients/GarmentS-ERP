@@ -861,12 +861,12 @@ export function PersonProfileView({
                   </tr>
                 </thead>
                 <tbody className="[&_td]:py-1.5">
-                  <SummaryGroup title="Pay — Actual" />
+                  <SummaryGroup title="Pay - Actual" />
                   <SummaryRow label="Basic" value={pay.act.basic} />
                   <SummaryRow label="DA" value={pay.act.da} />
                   <SummaryRow label="HRA" value={pay.act.hra} />
                   <SummaryRow label="Others" value={pay.act.others} />
-                  <SummaryGroup title="Pay — Statutory" />
+                  <SummaryGroup title="Pay - Statutory" />
                   <SummaryRow label="Gross" value={pay.stat.gross} />
                   <SummaryGroup title="Statutory" />
                   <SummaryText

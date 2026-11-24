@@ -242,7 +242,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
         const path = `${job.location_id}/${job.id}/${crypto.randomUUID()}.${ext}`;
         const up = await createClient().storage.from(RESUME_BUCKET).upload(path, file, { upsert: false, contentType: file.type });
         if (up.error) {
-          toastError(`Upload failed — ${up.error.message}`);
+          toastError(`Upload failed - ${up.error.message}`);
           return;
         }
         draft = { ...d, resume_path: path, resume_name: file.name };
@@ -397,7 +397,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
         toastError(r.error);
         return;
       }
-      success(join.template_id ? "Joined — joining checklist started" : "Joined");
+      success(join.template_id ? "Joined - joining checklist started" : "Joined");
       setJoinFor(null);
       setViewFor(null);
       router.refresh();
@@ -465,7 +465,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
         onView={() => openView(c)}
         onEdit={() => openEdit(c)}
         canEdit={canEdit}
-        editDisabledReason={closed ? `${recruitmentLabel(c.status)} — not edited` : null}
+        editDisabledReason={closed ? `${recruitmentLabel(c.status)} - not edited` : null}
         onDelete={() =>
           startTransition(async () => {
             const r = await deleteCandidate(c.id);
@@ -477,7 +477,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
           })
         }
         canDelete={canDelete}
-        deleteDisabledReason={c.status !== "new" || c.rounds_done || c.next_interview_at ? "Only a new candidate with no interviews — reject instead" : null}
+        deleteDisabledReason={c.status !== "new" || c.rounds_done || c.next_interview_at ? "Only a new candidate with no interviews - reject instead" : null}
         isPending={isPending}
         menu={[
           ...(c.resume_path ? [{ label: "Résumé", icon: FileText, onClick: () => openResume(c.resume_path!) }] : []),
@@ -486,7 +486,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
             ? [{ label: "Schedule interview", icon: CalendarPlus, onClick: () => setScheduleFor(c) }]
             : []),
           ...(canEdit && (c.status === "shortlisted" || c.status === "interview") && !hasScheduled(c)
-            ? [{ label: "Select — send for approval", icon: BadgeCheck, onClick: () => openSelection(c) }]
+            ? [{ label: "Select - send for approval", icon: BadgeCheck, onClick: () => openSelection(c) }]
             : []),
           ...(canEdit && c.status === "approved" ? [{ label: "Offer given", icon: Send, onClick: () => ask([c], "offered") }] : []),
           ...(canEdit && (c.status === "approved" || c.status === "offered")
@@ -671,7 +671,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
           <Field label="Notes">
             <Textarea rows={2} value={d.notes} onChange={(e) => put({ notes: e.target.value })} />
           </Field>
-          <Field label={editId ? "Replace résumé" : "Résumé"} hint="PDF, Word, JPEG or PNG — up to 5 MB">
+          <Field label={editId ? "Replace résumé" : "Résumé"} hint="PDF, Word, JPEG or PNG - up to 5 MB">
             {/* autofill: exempt -- a file input has no suggestion list */}
             <input
               key={fileKey}
@@ -691,7 +691,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
       <Sheet
         open={!!live}
         onClose={() => setViewFor(null)}
-        title={live ? `${live.code ?? "Candidate"} — ${live.name}` : "Candidate"}
+        title={live ? `${live.code ?? "Candidate"} - ${live.name}` : "Candidate"}
         size="md"
         footer={live && canEdit ? viewFooter(live) : undefined}
       >
@@ -744,7 +744,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
               )}
               <Fact label="Came through">
                 {SOURCE_LABELS[live.source]}
-                {live.referred_by_name ? ` — ${live.referred_by_name}` : live.source_note ? ` — ${live.source_note}` : ""}
+                {live.referred_by_name ? ` - ${live.referred_by_name}` : live.source_note ? ` - ${live.source_note}` : ""}
               </Fact>
               {live.notes && (
                 <Fact label="Notes" className="whitespace-pre-wrap">
@@ -828,7 +828,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
                           <p key={sc.id} className="text-xs">
                             <span className="font-medium">{sc.interviewer_name}</span>: {scoreOf(sc).toFixed(1)} / 5 ·{" "}
                             {RECOMMENDATION_LABELS[sc.recommendation]}
-                            {sc.comments ? ` — ${sc.comments}` : ""}
+                            {sc.comments ? ` - ${sc.comments}` : ""}
                           </p>
                         ))}
                         {i.outcome_note && <p className="text-xs text-muted-foreground">{i.outcome_note}</p>}
@@ -846,7 +846,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
                     <li key={e.id} className="text-xs">
                       <span className="tabular-nums text-muted-foreground">{fmtDateTime(e.created_at)}</span>{" "}
                       <span className="font-medium">{eventWords(e)}</span>
-                      {e.note ? ` — ${e.note}` : ""}
+                      {e.note ? ` - ${e.note}` : ""}
                       {e.actor_name ? <span className="text-muted-foreground"> · {e.actor_name}</span> : null}
                     </li>
                   ))}
@@ -884,7 +884,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
         onClose={() => setSelFor(null)}
         title={
           selFor && REVISING.includes(selFor.status)
-            ? `Revise the offer — ${selFor.name}`
+            ? `Revise the offer - ${selFor.name}`
             : `Select ${selFor?.name ?? ""}`
         }
         size="sm"
@@ -968,7 +968,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
           <Field label="Joined on" w="code">
             <Input type="date" value={join.joined_on} onChange={(e) => setJoin((x) => ({ ...x, joined_on: e.target.value }))} />
           </Field>
-          <Field label="Start a joining checklist" hint="Optional — Team Lifecycle ▸ Joining Checklists">
+          <Field label="Start a joining checklist" hint="Optional - Team Lifecycle ▸ Joining Checklists">
             <Select value={join.template_id} onChange={(e) => setJoin((x) => ({ ...x, template_id: e.target.value }))}>
               <option value="">Don&apos;t start one</option>
               {joinTemplates.map((t) => (
@@ -986,7 +986,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
         busy={isPending}
         onClose={() => setMoving(null)}
         onConfirm={(reason) => moving && doMove(moving.ids, moving.to, reason)}
-        title={moving ? `${MOVE_WORDS[moving.to].title} — ${moving.ids.length > 1 ? `${moving.ids.length} candidates` : moving.names}` : ""}
+        title={moving ? `${MOVE_WORDS[moving.to].title} - ${moving.ids.length > 1 ? `${moving.ids.length} candidates` : moving.names}` : ""}
         confirmLabel={moving ? MOVE_WORDS[moving.to].button : ""}
         danger={moving?.to === "rejected"}
         intro={moving ? MOVE_WORDS[moving.to].intro : ""}
@@ -1054,7 +1054,7 @@ function eventWords(e: CandidateEvent): string {
       if (d.rescheduled_to) return `Round ${d.round} moved to ${fmtDateTime(String(d.rescheduled_to))}`;
       return `Round ${d.round} ${d.round_name ?? ""} scheduled for ${d.at ? fmtDateTime(String(d.at)) : ""}`;
     case "offer":
-      return `Sent for approval — ${fmtMoney(Number(d.salary))}${d.basis === "daily" ? " / day" : " / month"}${
+      return `Sent for approval - ${fmtMoney(Number(d.salary))}${d.basis === "daily" ? " / day" : " / month"}${
         d.designation ? `, ${d.designation}` : ""
       }${d.joining_date ? `, joining ${fmtDate(String(d.joining_date))}` : ""}`;
     case "decision":

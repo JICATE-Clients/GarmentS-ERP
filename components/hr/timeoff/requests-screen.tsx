@@ -258,10 +258,10 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
     // things happening in Raagam are beforehand") — the database refuses a
     // past From date too; this says so before Save rather than after.
     if (mode === "regularise") {
-      if (draft.start_date > t0) return "A regularise is for a day already worked — the date cannot be after today";
-    } else if (draft.start_date < t0) return "Time off is applied in advance — the date cannot be before today";
+      if (draft.start_date > t0) return "A regularise is for a day already worked - the date cannot be after today";
+    } else if (draft.start_date < t0) return "Time off is applied in advance - the date cannot be before today";
     if (mode === "permission") {
-      if (isPco && coAvail === 0) return "No comp-off hours to use on this date — claim the extra hours on Compensatory Off first";
+      if (isPco && coAvail === 0) return "No comp-off hours to use on this date - claim the extra hours on Compensatory Off first";
       if (!draft.start_time || !draft.end_time) return "Enter the From and To time";
       if (draft.end_time <= draft.start_time) return "To must be after From";
     } else if (mode !== "regularise" && (!draft.end_date || draft.end_date < draft.start_date)) return "The To date cannot be before the From date";
@@ -285,7 +285,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
         const path = `${uid}/${crypto.randomUUID()}.${ext}`;
         const up = await sb.storage.from(TIMEOFF_FILE_BUCKET).upload(path, file, { upsert: false, contentType: file.type });
         if (up.error) {
-          toastError(`Upload failed — ${up.error.message}`);
+          toastError(`Upload failed - ${up.error.message}`);
           return;
         }
         upload = { path, name: file.name };
@@ -307,7 +307,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
       setDirty(false);
       setOpen(false);
       if (r.warning) toastError(r.warning);
-      else success("Applied — sent for approval");
+      else success("Applied - sent for approval");
       router.refresh();
     });
   }
@@ -336,7 +336,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
         toastError(r.error);
         return;
       }
-      success(m === "withdraw" ? "Withdrawn" : m === "cancel" ? "Cancelled — the days are back in the balance" : "Revoked");
+      success(m === "withdraw" ? "Withdrawn" : m === "cancel" ? "Cancelled - the days are back in the balance" : "Revoked");
       setClosing(null);
       router.refresh();
     });
@@ -442,7 +442,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
       )}
 
       {/* Phone: each request as a ticket; the table below is desktop only. */}
-      <PhoneCards empty={scope === "open" ? `Nothing pending or upcoming — switch to All to see past ${noun}.` : `No ${noun} yet.`}>
+      <PhoneCards empty={scope === "open" ? `Nothing pending or upcoming - switch to All to see past ${noun}.` : `No ${noun} yet.`}>
         {visible.map((r) => (
           <PhoneCard
             key={r.id}
@@ -465,7 +465,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
           columns={[...withCreatedColumns(columns, visible), statusColumn, actions]}
           rows={visible}
           getKey={(r) => r.id}
-          empty={scope === "open" ? `Nothing pending or upcoming — switch to All to see past ${noun}.` : `No ${noun} yet.`}
+          empty={scope === "open" ? `Nothing pending or upcoming - switch to All to see past ${noun}.` : `No ${noun} yet.`}
         />
       </div>
 
@@ -623,7 +623,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
                 ? "Reading the comp-off hours…"
                 : coAvail === null
                   ? "Comp-off hours are not set up yet (migration 0849)."
-                  : `Comp-off hours usable on ${fmtDate(draft.start_date)}: ${fmtMinutes(coAvail)}. Uses extra hours already worked and approved — not the monthly permission limit.`}
+                  : `Comp-off hours usable on ${fmtDate(draft.start_date)}: ${fmtMinutes(coAvail)}. Uses extra hours already worked and approved - not the monthly permission limit.`}
             </p>
           )}
           {type && mode === "permission" && !isPco && (
@@ -660,7 +660,7 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
       <Sheet
         open={!!viewFor}
         onClose={() => setViewFor(null)}
-        title={viewFor ? (selfOnly || viewFor.person_name === "—" ? viewFor.leave_name : `${viewFor.person_name} — ${viewFor.leave_name}`) : "Request"}
+        title={viewFor ? (selfOnly || viewFor.person_name === "—" ? viewFor.leave_name : `${viewFor.person_name} - ${viewFor.leave_name}`) : "Request"}
         asPage
       >
         {viewFor && (
@@ -689,13 +689,13 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
               {viewFor.decided_at && (
                 <Fact label="Decided">
                   {fmtDateTime(viewFor.decided_at)}
-                  {viewFor.decision_remark ? ` — ${viewFor.decision_remark}` : ""}
+                  {viewFor.decision_remark ? ` - ${viewFor.decision_remark}` : ""}
                 </Fact>
               )}
               {viewFor.closed_at && (
                 <Fact label={viewFor.status === "revoked" ? "Revoked" : "Cancelled"}>
                   {fmtDateTime(viewFor.closed_at)}
-                  {viewFor.close_reason ? ` — ${viewFor.close_reason}` : ""}
+                  {viewFor.close_reason ? ` - ${viewFor.close_reason}` : ""}
                 </Fact>
               )}
             </dl>
@@ -714,10 +714,10 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
         danger={closing?.mode === "revoke"}
         title={
           closing?.mode === "withdraw"
-            ? `Withdraw — ${closing.row.person_name}`
+            ? `Withdraw - ${closing.row.person_name}`
             : closing?.mode === "cancel"
-              ? `Cancel — ${closing.row.person_name}`
-              : `Revoke — ${closing?.row.person_name ?? ""}`
+              ? `Cancel - ${closing.row.person_name}`
+              : `Revoke - ${closing?.row.person_name ?? ""}`
         }
         confirmLabel={closing?.mode === "withdraw" ? "Withdraw" : closing?.mode === "cancel" ? "Cancel leave" : "Revoke"}
         intro={

@@ -202,7 +202,7 @@ export function VerifyScreen({ docs, canEdit }: Props) {
         title={
           deciding
             ? `${deciding.action === "verified" ? "Verify" : "Reject"} ${
-                deciding.docs.length === 1 ? `${deciding.docs[0].doc_name} — ${deciding.docs[0].person_name}` : `${deciding.docs.length} documents`
+                deciding.docs.length === 1 ? `${deciding.docs[0].doc_name} - ${deciding.docs[0].person_name}` : `${deciding.docs.length} documents`
               }`
             : ""
         }

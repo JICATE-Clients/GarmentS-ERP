@@ -14,6 +14,7 @@ function fail(msg: string): { ok: false; error: string } {
 }
 function rev(): void {
   revalidatePath("/masters");
+  revalidatePath("/hr/pay-setup"); // 0936 — the same master, edited on HR ▸ Pay ▸ Pay Setup
   revalidatePath("/masters/hr");
   revalidatePath("/masters/hr/allowance");
 }
@@ -31,7 +32,7 @@ function normalize(data: AllowanceInput): AllowanceInput {
 }
 
 export async function createAllowance(data: AllowanceInput): Promise<Result> {
-  if (!(await can("masters", "create"))) return fail("Forbidden");
+  if (!((await can("masters", "create")) || (await can("hr_payroll", "edit")))) return fail("Forbidden");
   const p = allowanceInput.safeParse(data);
   if (!p.success) return fail(p.error.issues[0]?.message ?? "Validation failed");
   const s = await createClient();
@@ -42,7 +43,7 @@ export async function createAllowance(data: AllowanceInput): Promise<Result> {
 }
 
 export async function updateAllowance(id: string, data: AllowanceInput): Promise<Result> {
-  if (!(await can("masters", "edit"))) return fail("Forbidden");
+  if (!((await can("masters", "edit")) || (await can("hr_payroll", "edit")))) return fail("Forbidden");
   const p = allowanceInput.safeParse(data);
   if (!p.success) return fail(p.error.issues[0]?.message ?? "Validation failed");
   const s = await createClient();
@@ -53,7 +54,7 @@ export async function updateAllowance(id: string, data: AllowanceInput): Promise
 }
 
 export async function deleteAllowance(id: string): Promise<DeleteResult> {
-  if (!(await can("masters", "delete"))) return fail("Forbidden");
+  if (!((await can("masters", "delete")) || (await can("hr_payroll", "delete")))) return fail("Forbidden");
   const s = await createClient();
   const res = await deleteOrDeactivate(s, "allowances", id, "inactive");
   if (!res.ok) return fail(res.error);

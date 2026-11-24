@@ -402,6 +402,15 @@ export async function getAttendanceSheet(
       .map(([id, name]) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
+  // GROUPED BY DEPARTMENT, A → Z, as the HR dashboard lists people (user 2026-11-24:
+  // "department-wise ascending order, like in the dashboard"). No department last;
+  // A → Z by name inside each. The register, its pages and the Excel all read this order.
+  out.sort(
+    (a, b) =>
+      (a.departmentName ? 0 : 1) - (b.departmentName ? 0 : 1) ||
+      (a.departmentName ?? "").localeCompare(b.departmentName ?? "") ||
+      a.name.localeCompare(b.name),
+  );
   return {
     month,
     kind,

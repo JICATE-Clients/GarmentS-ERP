@@ -119,7 +119,7 @@ export function ImproperPunches({
         error(r.error);
         return;
       }
-      success(`${line.p.name} — ${fmtDate(line.d.date)} marked ${status === "HD" ? "a half day" : "present"}.`);
+      success(`${line.p.name} - ${fmtDate(line.d.date)} marked ${status === "HD" ? "a half day" : "present"}.`);
       setMarking(null);
       onSaved();
     });
@@ -270,7 +270,7 @@ export function ImproperPunches({
         dense="spacing"
         empty={
           show === "open"
-            ? "Nothing waiting — every improper punch this month is cleared."
+            ? "Nothing waiting - every improper punch this month is cleared."
             : show === "all"
               ? "No improper punches this month."
               : "No " + COUNTS.find((c) => c.status === show)?.word + " days this month."
@@ -282,7 +282,7 @@ export function ImproperPunches({
           size="sm"
           alignToPane
           onClose={() => !busy && setMarking(null)}
-          title={`Mark present — ${marking.line.p.name}, ${fmtDate(marking.line.d.date)}`}
+          title={`Mark present - ${marking.line.p.name}, ${fmtDate(marking.line.d.date)}`}
           footer={
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => setMarking(null)}>
@@ -307,7 +307,7 @@ export function ImproperPunches({
             </p>
             {isShortDay(marking.line.d) && (
               <p className="rounded-control bg-warning/10 px-3 py-2 text-xs text-warning">
-                Less than half the shift — Half day is suggested. Choose Full day only if they really worked the day.
+                Less than half the shift - Half day is suggested. Choose Full day only if they really worked the day.
               </p>
             )}
             <ToggleGroup<"P" | "HD">

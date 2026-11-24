@@ -25,6 +25,9 @@ import {
 import type { HrAdjustment } from "@/lib/hr/extras-types";
 import type { EmployeeOption } from "@/lib/hr/extras-service";
 import { withCreatedColumns } from "@/components/ui/created-columns";
+import Link from "next/link";
+
+type TypeOption = { id: string; name: string };
 
 interface Props {
   rows: HrAdjustment[];
@@ -32,9 +35,10 @@ interface Props {
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  types: Record<AdjustmentKind, TypeOption[]>;
 }
 
-export function AdjustmentsClient({ rows, employees, canCreate, canEdit, canDelete }: Props) {
+export function AdjustmentsClient({ rows, employees, canCreate, canEdit, canDelete, types }: Props) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
@@ -43,7 +47,9 @@ export function AdjustmentsClient({ rows, employees, canCreate, canEdit, canDele
 
   const [empKey, setEmpKey] = useState("");
   const [kind, setKind] = useState<AdjustmentKind>("allowance");
-  const [label, setLabel] = useState("");
+  const [typeId, setTypeId] = useState("");
+  const typeOptions = types[kind] ?? [];
+  const picked = typeOptions.find((t) => t.id === typeId) ?? null;
   const [amount, setAmount] = useState("");
   const [month, setMonth] = useState("");
   const [recurring, setRecurring] = useState(false);
@@ -65,20 +71,26 @@ export function AdjustmentsClient({ rows, employees, canCreate, canEdit, canDele
       toastError("Select an employee");
       return;
     }
+    if (!picked) {
+      toastError(`Pick the ${kind} type`);
+      return;
+    }
     startTransition(async () => {
       const r = await createAdjustment({
         employee_type: emp.type,
         employee_id: emp.id,
         employee_name: emp.name,
         kind,
-        label,
+        label: picked.name,
+        allowance_id: kind === "allowance" ? picked.id : null,
+        deduction_id: kind === "deduction" ? picked.id : null,
         amount: parseFloat(amount) || 0,
         effective_month: month || null,
         recurring,
       });
       if (r.ok) {
         success("Adjustment created");
-        setEmpKey(""); setKind("allowance"); setLabel(""); setAmount(""); setMonth(""); setRecurring(false);
+        setEmpKey(""); setKind("allowance"); setTypeId(""); setAmount(""); setMonth(""); setRecurring(false);
         setOpen(false);
         router.refresh();
       } else toastError(r.error);
@@ -96,7 +108,7 @@ export function AdjustmentsClient({ rows, employees, canCreate, canEdit, canDele
       ),
     },
     { header: "Kind", cell: (r) => <span className="text-sm">{ADJUSTMENT_KIND_LABELS[r.kind]}</span> },
-    { header: "Label", cell: (r) => <span className="text-sm">{r.label}{r.recurring ? " · recurring" : ""}</span> },
+    { header: "Type", cell: (r) => <span className="text-sm">{r.label}{r.recurring ? " · recurring" : ""}</span> },
     { header: "Amount", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.amount)}</span> },
     { header: "Status", cell: (r) => <StatusPill tone={statusTone(r.status === "active" ? "active" : "ended")}>{r.status === "active" ? "Active" : "Ended"}</StatusPill> },
     {
@@ -135,11 +147,22 @@ export function AdjustmentsClient({ rows, employees, canCreate, canEdit, canDele
                   </div>
                   <div>
                     <Label htmlFor="aj-kind">Kind</Label>
-                    <Select id="aj-kind" value={kind} onChange={(e) => setKind(e.target.value as AdjustmentKind)}>
+                    <Select id="aj-kind" value={kind} onChange={(e) => { setKind(e.target.value as AdjustmentKind); setTypeId(""); }}>
                       {ADJUSTMENT_KINDS.map((k) => <option key={k} value={k}>{ADJUSTMENT_KIND_LABELS[k]}</option>)}
                     </Select>
                   </div>
-                  <div><Label htmlFor="aj-label">Label</Label><Input id="aj-label" value={label} onChange={(e) => setLabel(e.target.value)} required /></div>
+                  <div>
+                    <Label htmlFor="aj-type">{kind === "allowance" ? "Allowance type" : "Deduction type"}</Label>
+                    <Select id="aj-type" value={typeId} onChange={(e) => setTypeId(e.target.value)} required>
+                      <option value=""></option>
+                      {typeOptions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </Select>
+                    {typeOptions.length === 0 && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        No {kind} types yet - add them on <Link href={`/hr/pay-setup?tab=${kind === "allowance" ? "allowances" : "deductions"}`} className="text-primary hover:underline">Pay Setup</Link>.
+                      </p>
+                    )}
+                  </div>
                   <div><Label htmlFor="aj-amt">Amount</Label><Input id="aj-amt" type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
                   <div><Label htmlFor="aj-month">Effective month</Label><Input id="aj-month" type="date" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
                   <div className="flex items-end">

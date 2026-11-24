@@ -78,7 +78,7 @@ export async function deleteJob(id: string): Promise<R> {
   const s = await createClient();
   const { error } = await s.from("rc_jobs").delete().eq("id", id);
   if (error) {
-    if (error.code === "23503") return bad("This job has candidates — close it instead");
+    if (error.code === "23503") return bad("This job has candidates - close it instead");
     return bad(dbMessage(error, "Could not delete"));
   }
   revalidateRecruitment();

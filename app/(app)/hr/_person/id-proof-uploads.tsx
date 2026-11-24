@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { CarFront, ExternalLink, IdCard, Paperclip, ShoppingBasket, type LucideIcon } from "lucide-react";
+import { CarFront, CreditCard, ExternalLink, IdCard, Paperclip, ShoppingBasket, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -31,6 +31,8 @@ import { DOC_ACCEPT, DOC_BUCKET, DOC_MAX_BYTES, lifecycleLabel } from "@/lib/hr/
 
 const SLOTS: { slot: IdProofSlot; title: string; icon: LucideIcon }[] = [
   { slot: "AADHAAR", title: "Aadhaar Card", icon: IdCard },
+  // PAN joined 2026-11-24 (user: "for PAN card also we need attachment").
+  { slot: "PAN", title: "PAN Card", icon: CreditCard },
   { slot: "RATION", title: "Ration Card", icon: ShoppingBasket },
   { slot: "DL", title: "Driving Licence", icon: CarFront },
 ];
@@ -56,7 +58,7 @@ export async function uploadIdProof(person: string, slot: IdProofSlot, file: Fil
   const ext = (file.name.split(".").pop() ?? "bin").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin";
   const path = `${f.folder}/${crypto.randomUUID()}.${ext}`;
   const up = await createClient().storage.from(DOC_BUCKET).upload(path, file, { upsert: false, contentType: file.type });
-  if (up.error) return `Upload failed — ${up.error.message}`;
+  if (up.error) return `Upload failed - ${up.error.message}`;
   const r = await registerIdProof({ person, slot, storage_path: path, file_name: file.name, expires_on: slot === "DL" ? dlExpiry : "" });
   if (!r.ok) {
     await discardDocumentUpload(path);
@@ -118,7 +120,7 @@ export function IdProofUploads({
       try {
         const e = await uploadIdProof(person, slot, file, dlExpiry);
         if (e) return toastError(e);
-        success("Attached — waiting for HR to verify");
+        success("Attached - waiting for HR to verify");
         refresh();
       } finally {
         setBusy(null);
@@ -135,53 +137,58 @@ export function IdProofUploads({
   }
 
   return (
-    <div data-full-row className="space-y-2 pt-2">
+    <div data-full-row className="space-y-2">
       <h4 className="text-xs font-bold uppercase tracking-wide text-muted-foreground">ID Proof Copies</h4>
       {/* A new record has no folder yet: the tiles stand, Attach greyed (user 2026-11-23
           asked for the "save first" sentence to go). */}
       {(
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2">
           {SLOTS.map(({ slot, title, icon: Icon }) => {
             const doc = state?.docs[slot];
             const held = !person ? pending.files[slot] : undefined;
             return (
-              <div key={slot} className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-                <div className="flex items-center gap-2">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
-                    <Icon className="size-4" aria-hidden />
-                  </span>
-                  <span className="text-sm font-semibold">{title}</span>
-                  {doc && <span className="ml-auto text-xs text-muted-foreground">{lifecycleLabel(doc.status as never)}</span>}
+              /* ONE ROW PER CARD (user 2026-11-24: "make Document Numbers fit the screen"):
+                 icon · name over its state · Attach on the right, instead of three stacked
+                 lines — the four cards take two short rows, not two tall ones. */
+              <div key={slot} className="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+                <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
+                  <Icon className="size-4" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold">{title}</span>
+                    {doc && <span className="text-xs text-muted-foreground">{lifecycleLabel(doc.status as never)}</span>}
+                  </div>
+                  {doc ? (
+                    <button
+                      type="button"
+                      onClick={() => open(doc.storage_path)}
+                      className="flex min-w-0 max-w-full items-center gap-1.5 text-left text-xs text-primary hover:underline"
+                    >
+                      <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+                      <span className="truncate">{doc.file_name}</span>
+                    </button>
+                  ) : held ? (
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs">
+                      <span className="truncate">{held.name}</span>
+                      <span className="shrink-0 text-muted-foreground">· attaches on Save</span>
+                    </span>
+                  ) : (
+                    <span className="block text-xs text-muted-foreground">Not attached</span>
+                  )}
+                  {slot === "DL" && (
+                    <label className="flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground">
+                      Valid Upto
+                      <Input
+                        type="date"
+                        className="h-8 w-40"
+                        value={dlExpiry}
+                        onChange={(e) => setDlExpiry(e.target.value)}
+                      />
+                      {doc?.expires_on && !dlExpiry && <span>{fmtDate(doc.expires_on)}</span>}
+                    </label>
+                  )}
                 </div>
-                {doc ? (
-                  <button
-                    type="button"
-                    onClick={() => open(doc.storage_path)}
-                    className="flex min-w-0 items-center gap-1.5 text-left text-sm text-primary hover:underline"
-                  >
-                    <ExternalLink className="size-3.5 shrink-0" aria-hidden />
-                    <span className="truncate">{doc.file_name}</span>
-                  </button>
-                ) : held ? (
-                  <span className="flex min-w-0 items-center gap-1.5 text-sm">
-                    <span className="truncate">{held.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">· attaches on Save</span>
-                  </span>
-                ) : (
-                  <span className="text-sm text-muted-foreground">Not attached</span>
-                )}
-                {slot === "DL" && (
-                  <label className="flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground">
-                    Valid Upto
-                    <Input
-                      type="date"
-                      className="h-8 w-40"
-                      value={dlExpiry}
-                      onChange={(e) => setDlExpiry(e.target.value)}
-                    />
-                    {doc?.expires_on && !dlExpiry && <span>{fmtDate(doc.expires_on)}</span>}
-                  </label>
-                )}
                 <input
                   ref={(el) => {
                     inputs.current[slot] = el;
@@ -198,7 +205,8 @@ export function IdProofUploads({
                 <Button
                   type="button"
                   variant="outline"
-                  className="self-start"
+                  size="sm"
+                  className="shrink-0"
                   disabled={busy !== null}
                   onClick={() => inputs.current[slot]?.click()}
                 >

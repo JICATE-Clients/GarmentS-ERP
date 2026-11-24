@@ -139,7 +139,7 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
     : dates.length === 0
       ? "Add at least one worked date"
       : credit === "hours" && (!from || !to)
-        ? "Pick when the extra time was worked — From and To"
+        ? "Pick when the extra time was worked - From and To"
         : credit === "hours" && spanOf(from, to) < 15
           ? "To must be at least 15 minutes after From"
           : !reason.trim()
@@ -157,7 +157,7 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
         return;
       }
       setOpen(false);
-      success(`${r.count} credit(s) claimed — sent for approval`);
+      success(`${r.count} credit(s) claimed - sent for approval`);
       router.refresh();
     });
   }
@@ -390,7 +390,7 @@ export function CompOffScreen({ rows, people, selfOnly, me }: Props) {
           )}
           {credit === "hours" && (
             <p className="text-xs text-muted-foreground">
-              Approved hours are used on Permission Requests as PERMISSION COMP-OFF — they do not count against the monthly
+              Approved hours are used on Permission Requests as PERMISSION COMP-OFF - they do not count against the monthly
               permission limit, and lapse a month after the day worked.
             </p>
           )}

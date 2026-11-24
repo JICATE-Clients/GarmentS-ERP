@@ -202,7 +202,7 @@ export async function deleteRequiredDoc(id: string): Promise<R> {
   const s = await createClient();
   const { error } = await s.from("lc_required_documents").delete().eq("id", id);
   if (error) {
-    if (error.code === "23503") return bad("Documents have been uploaded against this — switch it to Inactive instead");
+    if (error.code === "23503") return bad("Documents have been uploaded against this - switch it to Inactive instead");
     return bad(dbMessage(error, "Could not delete"));
   }
   revalidateLifecycle();
@@ -477,7 +477,7 @@ export async function loadSettlementPanel(id: string) {
  * Licence are checklist types (0771); a ration card has none, so it files as a named
  * "other" document. Read with the caller's own client, so RLS decides who sees what.
  */
-export type IdProofSlot = "AADHAAR" | "RATION" | "DL";
+export type IdProofSlot = "AADHAAR" | "PAN" | "RATION" | "DL";
 export type IdProofState = {
   types: Partial<Record<IdProofSlot, string>>;
   docs: Partial<Record<IdProofSlot, { file_name: string; storage_path: string; status: string; expires_on: string | null }>>;
@@ -490,7 +490,7 @@ export async function loadIdProofs(person: string): Promise<IdProofState> {
   const who = splitPersonKey(person);
   const s = await createClient();
   const [types, docs] = await Promise.all([
-    s.from("lc_required_documents").select("id, code").in("code", ["AADHAAR", "DL"]),
+    s.from("lc_required_documents").select("id, code").in("code", ["AADHAAR", "PAN", "DL"]),
     (who.staff_id
       ? s.from("lc_documents").select("required_doc_id, doc_name, file_name, storage_path, status, expires_on, created_at").eq("staff_id", who.staff_id)
       : s.from("lc_documents").select("required_doc_id, doc_name, file_name, storage_path, status, expires_on, created_at").eq("worker_id", who.worker_id as string)
@@ -506,6 +506,8 @@ export async function loadIdProofs(person: string): Promise<IdProofState> {
     const slot: IdProofSlot | null =
       d.required_doc_id && d.required_doc_id === out.types.AADHAAR
         ? "AADHAAR"
+        : d.required_doc_id && d.required_doc_id === out.types.PAN
+          ? "PAN"
         : d.required_doc_id && d.required_doc_id === out.types.DL
           ? "DL"
           : !d.required_doc_id && d.doc_name === RATION_DOC_NAME
@@ -531,7 +533,7 @@ export async function registerIdProof(payload: {
   if (payload.slot !== "RATION") {
     const { data } = await s.from("lc_required_documents").select("id").eq("code", payload.slot).maybeSingle();
     required = (data as { id: string } | null)?.id ?? null;
-    if (!required) return bad("That document type is not set up — ask HR to add it under People Documents");
+    if (!required) return bad("That document type is not set up - ask HR to add it under People Documents");
   }
   return registerDocument({
     person: payload.person,

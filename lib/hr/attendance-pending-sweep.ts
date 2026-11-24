@@ -54,7 +54,7 @@ export async function sweepAttendancePending(): Promise<{ told: number; reminded
           { employeeIds: [p.id] },
           {
             title: `${n} attendance day${n === 1 ? "" : "s"} still pending`,
-            body: `Regularise ${n === 1 ? "it" : "them"} by ${fmtDate(last)} — a day still pending when the month closes counts as absent.`,
+            body: `Regularise ${n === 1 ? "it" : "them"} by ${fmtDate(last)} - a day still pending when the month closes counts as absent.`,
             href: "/hr/time-off/calendar",
             type: "warning",
           },

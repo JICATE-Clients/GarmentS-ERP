@@ -79,7 +79,7 @@ export async function deleteRound(id: string): Promise<R> {
   const s = await createClient();
   const { error, count } = await s.from("pf_rounds").delete({ count: "exact" }).eq("id", id);
   if (error) {
-    if (error.code === "23503") return bad("People are in this round — remove them first");
+    if (error.code === "23503") return bad("People are in this round - remove them first");
     return bad(msg(error, "Could not delete"));
   }
   if (!count) return bad("Only a draft round can be deleted");
@@ -240,7 +240,7 @@ export async function deleteTraining(id: string): Promise<R> {
   const s = await createClient();
   const { error, count } = await s.from("pf_trainings").delete({ count: "exact" }).eq("id", id);
   if (error) return bad(msg(error, "Could not delete"));
-  if (!count) return bad("Only a draft training can be deleted — cancel it instead");
+  if (!count) return bad("Only a draft training can be deleted - cancel it instead");
   revalidatePerformance();
   return { ok: true };
 }

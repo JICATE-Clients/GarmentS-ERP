@@ -44,6 +44,7 @@ export type WorkflowKey =
   | "timeoff_request"
   | "timeoff_encashment"
   | "timeoff_comp_off"
+  | "hr_advance_request"
   | "lc_termination"
   | "lc_settlement"
   | "rc_hire"
@@ -229,6 +230,14 @@ export const WORKFLOWS: Record<WorkflowKey, WorkflowDecl> = {
     subjectTable: "timeoff_comp_off_credits",
     label: "Comp-off Claim",
     href: "/hr/time-off/approvals?open=:id",
+  },
+  /* 0936 — an employee's salary advance request, on the same HOD → HR Manager
+     → ED ladder as Time Off. Started inside `hr_advance_request`. */
+  hr_advance_request: {
+    key: "hr_advance_request",
+    subjectTable: "hr_advances",
+    label: "Advance Request",
+    href: "/hr/advance-requests?open=:id",
   },
   // HR ▸ Team Lifecycle (0771). Both runs are started inside the SECURITY
   // DEFINER function that writes the subject (`lc_open_exit` for a

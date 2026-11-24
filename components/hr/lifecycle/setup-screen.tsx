@@ -444,7 +444,7 @@ function ExitStepsTab({ exitSteps, canEdit }: Props) {
     <div className="space-y-4 pt-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">
-          Every new exit copies the active steps. Switch a step off rather than deleting it — exits already open keep theirs.
+          Every new exit copies the active steps. Switch a step off rather than deleting it - exits already open keep theirs.
         </span>
         {canEdit && <Button onClick={() => openEdit()}>+ Add Step</Button>}
       </div>

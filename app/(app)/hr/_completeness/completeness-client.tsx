@@ -234,7 +234,7 @@ export default function CompletenessClient({
           live.length === 0
             ? "No active staff or workers yet."
             : state === "pending"
-              ? "Nothing pending — every active person has this filled in."
+              ? "Nothing pending - every active person has this filled in."
               : "No records."
         }
       />
