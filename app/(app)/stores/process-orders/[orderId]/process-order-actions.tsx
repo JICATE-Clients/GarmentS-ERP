@@ -123,7 +123,9 @@ export function ProcessOrderActions({
         </Button>
       ) : null}
       {status === "draft" ? (
-        <Button variant="danger" disabled={isPending} onClick={handleCancel}>
+        // ONE FILLED BUTTON (AGENTS.md "Buttons"): Delivery Now / Issue is the next step; Cancel is an
+        // outline in the danger colour, so the two never read as equal choices (user 2026-11-24).
+        <Button variant="outline" className="text-danger" disabled={isPending} onClick={handleCancel}>
           Cancel Order
         </Button>
       ) : null}

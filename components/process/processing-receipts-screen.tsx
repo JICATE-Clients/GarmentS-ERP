@@ -10,6 +10,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ToggleGroup } from "@/components/ui/segmented";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { statusTone } from "@/lib/ui/status-tone";
 import { fmtDate, fmtNumber } from "@/lib/format";
@@ -55,6 +56,14 @@ export function ProcessingReceiptsScreen({
   const { success, error: toastError } = useToast();
   const [deleting, startDelete] = useTransition();
   const [view, setView] = useState<View>(open.length ? "waiting" : "received");
+  /* THE SAME FILTER ROW AS THE DC REGISTER (user 2026-11-24, "look proper ui"): search + switch in one
+     FilterBar, which rises beside ← Back — a bare ToggleGroup sat on a row of its own under it. The
+     search narrows both views, and the counts follow it. */
+  const [search, setSearch] = useState("");
+  const q = search.trim().toLowerCase();
+  const hit = (...vals: (string | null)[]) => !q || vals.some((v) => v?.toLowerCase().includes(q));
+  const openShown = open.filter((d) => hit(d.code, d.order_code, d.process_name, d.vendor_name));
+  const receiptsShown = receipts.filter((r) => hit(r.code, r.dc_code, r.order_code, r.process_name, r.vendor_name));
 
   /* DELETE — the newest link of the reverse-delete chain (user 2026-11-19, 0873). The receipt's stock
      is reversed and the DC is back at the processor. What the list can know greys the bin with its
@@ -119,19 +128,31 @@ export function ProcessingReceiptsScreen({
 
   return (
     <div className="space-y-3">
-      <ToggleGroup<View>
-        label="Show"
-        value={view}
-        onChange={setView}
-        options={[
-          { value: "waiting", label: `Waiting to come back (${open.length})` },
-          { value: "received", label: `Received (${receipts.length})` },
-        ]}
+      <FilterBar
+        search={search}
+        onSearch={setSearch}
+        searchPlaceholder="Search GRN, DC, delivery, process or processor…"
+        leading={
+          <ToggleGroup<View>
+            label="Show"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "waiting", label: `Waiting to come back (${openShown.length})` },
+              { value: "received", label: `Received (${receiptsShown.length})` },
+            ]}
+          />
+        }
       />
       {view === "waiting" ? (
-        <DataTable columns={openColumns} rows={open} getKey={(d) => d.id} empty="Nothing is at a processor." />
+        <DataTable columns={openColumns} rows={openShown} getKey={(d) => d.id} empty={open.length ? "No DC matches." : "Nothing is at a processor."} />
       ) : (
-        <DataTable columns={withCreatedColumns(receiptColumns, receipts)} rows={receipts} getKey={(r) => r.id} empty="No processed fabric received yet." />
+        <DataTable
+          columns={withCreatedColumns(receiptColumns, receiptsShown)}
+          rows={receiptsShown}
+          getKey={(r) => r.id}
+          empty={receipts.length ? "No receipt matches." : "No processed fabric received yet."}
+        />
       )}
     </div>
   );
