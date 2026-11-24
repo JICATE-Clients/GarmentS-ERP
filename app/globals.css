@@ -3850,7 +3850,9 @@ table td.text-muted-foreground {
    per-line tracks (the [data-detail-section] rule outranks this one). */
 [data-field-style="lines"] [data-person-page] [data-field-grid],
 [data-person-page] [data-merged-grid] {
-  row-gap: 1rem;
+  /* 0.5rem since the labels moved beside their lines (2026-11-24, Document Numbers on one
+     screen): no caption sits under the line above any more. */
+  row-gap: 0.5rem;
 }
 @container personpage (min-width: 60rem) {
   [data-field-style="lines"] [data-person-page] [data-field-grid] {
@@ -3922,4 +3924,130 @@ table td.text-muted-foreground {
     [data-field-trigger]
   ):is(:focus-visible, :focus-within):not([aria-invalid="true"]):not([data-dup-error]) {
   box-shadow: none !important;
+}
+
+/* ── NEW STAFF IN COLOUR (user 2026-11-24: "add some colours to the left side bar and the
+   right side headings"). Each page has ONE colour, fixed by its key so it never shifts:
+   its icon in the rail, the open row's tint and edge, the page heading and its bar, and
+   the open inner tab. Full staff / worker editor only (it alone draws [data-person-page]);
+   My Profile and the Management form keep the plain look. */
+:where([data-plain-editor]:has([data-person-page])) {
+  --sec-detail-person: #ea580c; /* orange, not blue (user 2026-11-24) */
+  --sec-addresses: #0d9488;
+  --sec-documents: #7c3aed;
+  --sec-education: #ca8a04; /* gold, apart from the orange above */
+  --sec-background: #e11d48;
+  --sec-experience: #4f46e5;
+  --sec-reference: #0891b2;
+  --sec-nomination: #db2777;
+  --sec-detail-posting: #16a34a;
+  --sec-shifts: #475569;
+}
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="detail-person"] { --sec: var(--sec-detail-person); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="addresses"] { --sec: var(--sec-addresses); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="documents"] { --sec: var(--sec-documents); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="education"] { --sec: var(--sec-education); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="background"] { --sec: var(--sec-background); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="experience"] { --sec: var(--sec-experience); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="reference"] { --sec: var(--sec-reference); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="nomination"] { --sec: var(--sec-nomination); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="detail-posting"] { --sec: var(--sec-detail-posting); }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="shifts"] { --sec: var(--sec-shifts); }
+/* The open page's colour, for everything on the right. */
+[data-plain-editor]:has([role="tab"][data-section-key="detail-person"][aria-selected="true"]) { --sec-on: var(--sec-detail-person); }
+[data-plain-editor]:has([role="tab"][data-section-key="addresses"][aria-selected="true"]) { --sec-on: var(--sec-addresses); }
+[data-plain-editor]:has([role="tab"][data-section-key="documents"][aria-selected="true"]) { --sec-on: var(--sec-documents); }
+[data-plain-editor]:has([role="tab"][data-section-key="education"][aria-selected="true"]) { --sec-on: var(--sec-education); }
+[data-plain-editor]:has([role="tab"][data-section-key="background"][aria-selected="true"]) { --sec-on: var(--sec-background); }
+[data-plain-editor]:has([role="tab"][data-section-key="experience"][aria-selected="true"]) { --sec-on: var(--sec-experience); }
+[data-plain-editor]:has([role="tab"][data-section-key="reference"][aria-selected="true"]) { --sec-on: var(--sec-reference); }
+[data-plain-editor]:has([role="tab"][data-section-key="nomination"][aria-selected="true"]) { --sec-on: var(--sec-nomination); }
+[data-plain-editor]:has([role="tab"][data-section-key="detail-posting"][aria-selected="true"]) { --sec-on: var(--sec-detail-posting); }
+[data-plain-editor]:has([role="tab"][data-section-key="shifts"][aria-selected="true"]) { --sec-on: var(--sec-shifts); }
+
+/* Rail: the icon always in its page's colour; the open row tinted, edged and lettered in it. */
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key] svg {
+  color: var(--sec) !important;
+}
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key]:hover {
+  background-color: color-mix(in srgb, var(--sec) 6%, var(--surface)) !important;
+}
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key][aria-selected="true"] {
+  background-color: color-mix(in srgb, var(--sec) 12%, var(--surface)) !important;
+  border-color: var(--sec) !important;
+  color: color-mix(in srgb, var(--sec) 75%, var(--foreground)) !important;
+  /* The HR skin rings the open row with a 2px blue inset; the page colour is its edge now. */
+  box-shadow: none !important;
+}
+/* Right: the page heading in its colour, with a bar before it; the open inner tab too. */
+[data-plain-editor]:has([data-person-page]) h2.ty-subsection {
+  color: var(--sec-on);
+  border-left: 4px solid var(--sec-on);
+  padding-left: 0.625rem;
+  line-height: 1.4;
+}
+[data-person-page] [role="tablist"][aria-orientation="horizontal"] [role="tab"][aria-selected="true"] {
+  color: var(--sec-on) !important;
+  border-bottom-color: var(--sec-on) !important;
+}
+[data-person-page] section > h3 {
+  color: var(--sec-on);
+}
+/* PASTEL, NOT LOUD (user 2026-11-24: "is it actually looking good … can we fix it with
+   all pastel colours?"). Nine saturated hues at once read as a rainbow, so the colour now
+   lives in soft FILLS — a pastel tile behind each rail icon, a pastel wash on the open row —
+   while the icon and the heading take a DEEPER shade of the same hue, because pastel ink
+   on white is too faint to read. Overrides the stronger rules above. */
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key] svg {
+  box-sizing: content-box;
+  width: 0.9rem !important;
+  height: 0.9rem !important;
+  padding: 0.25rem;
+  border-radius: 0.4rem;
+  background-color: color-mix(in srgb, var(--sec) 14%, white);
+  color: color-mix(in srgb, var(--sec) 80%, black) !important;
+}
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key]:hover {
+  background-color: color-mix(in srgb, var(--sec) 5%, white) !important;
+}
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key][aria-selected="true"] {
+  background-color: color-mix(in srgb, var(--sec) 10%, white) !important;
+  border-color: color-mix(in srgb, var(--sec) 35%, white) !important;
+  color: var(--foreground) !important;
+}
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key][aria-selected="true"] svg {
+  background-color: color-mix(in srgb, var(--sec) 24%, white);
+}
+[data-plain-editor]:has([data-person-page]) h2.ty-subsection {
+  color: color-mix(in srgb, var(--sec-on) 80%, black);
+  border-left-color: color-mix(in srgb, var(--sec-on) 40%, white);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sec-on) 9%, white), transparent 60%);
+  padding-block: 0.25rem;
+  border-radius: 0 0.375rem 0.375rem 0;
+}
+[data-person-page] [role="tablist"][aria-orientation="horizontal"] [role="tab"][aria-selected="true"] {
+  color: color-mix(in srgb, var(--sec-on) 80%, black) !important;
+  border-bottom-color: color-mix(in srgb, var(--sec-on) 45%, white) !important;
+}
+[data-person-page] section > h3 {
+  color: color-mix(in srgb, var(--sec-on) 75%, black);
+}
+.dark [data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key] svg {
+  background-color: color-mix(in srgb, var(--sec) 22%, transparent);
+  color: color-mix(in srgb, var(--sec) 70%, white) !important;
+}
+.dark [data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key][aria-selected="true"] {
+  background-color: color-mix(in srgb, var(--sec) 16%, transparent) !important;
+  border-color: color-mix(in srgb, var(--sec) 45%, transparent) !important;
+}
+.dark [data-plain-editor]:has([data-person-page]) h2.ty-subsection {
+  color: color-mix(in srgb, var(--sec-on) 65%, white);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sec-on) 18%, transparent), transparent 60%);
+}
+/* ONE WEIGHT FOR EVERY ROW (user 2026-11-24, screenshots 144431 / 144438): the open row
+   used to turn bold, and bold "Personal Information" no longer fit its line — it wrapped
+   to two and the row grew. Every row is medium; the pastel wash and edge say which is open. */
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key],
+[data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key][aria-selected="true"] {
+  font-weight: 500 !important;
 }

@@ -1327,9 +1327,13 @@ export default function PersonClient({
       xs.map((x) => (x.key === key ? { ...x, ...patch } : x)),
     );
 
+  // THE TWO FIRST COLUMNS' NAMES WERE SWAPPED (user 2026-11-24: "education and technical
+  // training fields swapped inside"): the schooling grid said "Type of Training" and the
+  // training grid said "Qualification". Names only — the columns they write are unchanged
+  // (education.type_of_training, technical.qualification).
   const educationColumns: ChildGridColumn<EducationRow>[] = [
     {
-      header: "Type of Training",
+      header: "Course / Degree",
       cell: (r) => (
         <Input
           uppercase
@@ -1337,7 +1341,7 @@ export default function PersonClient({
           onChange={(e) =>
             setEducationAt(r.key, { type_of_training: e.target.value })
           }
-          aria-label="Type of training"
+          aria-label="Course or degree"
         />
       ),
     },
@@ -1399,7 +1403,7 @@ export default function PersonClient({
 
   const technicalColumns: ChildGridColumn<TechnicalRow>[] = [
     {
-      header: "Qualification",
+      header: "Type of Training",
       cell: (r) => (
         <Input
           uppercase
@@ -1407,7 +1411,7 @@ export default function PersonClient({
           onChange={(e) =>
             setTechnicalAt(r.key, { qualification: e.target.value })
           }
-          aria-label="Technical qualification"
+          aria-label="Type of training"
         />
       ),
     },
@@ -3880,6 +3884,23 @@ export default function PersonClient({
                   right (`flex-row-reverse`); Tab order is unchanged.
                   Cap: 3 tiles × ~7rem + 2 × 6px gaps ≈ 22rem — wide enough for
                   "Four" plus the switch, and no wider on a laptop. */}
+              {/* NEW STAFF: LABEL : SWITCH, like every other page (user 2026-11-24: "fix the
+                  other ID Documents tabs like other pages"). My Profile keeps the tiles. */}
+              {mergePersonal ? (
+                <FieldGrid>
+                  {(
+                    [
+                      ["two_wheeler_licence", "Two Wheeler Licence"],
+                      ["four_wheeler_licence", "Four Wheeler Licence"],
+                      ["has_passport", "Passport"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <Field key={key} label={label} size="sm">
+                      <Toggle checked={form[key]} onChange={(v) => set({ [key]: v })} ariaLabel={label} />
+                    </Field>
+                  ))}
+                </FieldGrid>
+              ) : (
               <div className="grid max-w-[22rem] grid-cols-3 gap-x-1.5 gap-y-1">
                 <span className="col-span-2 border-b-[1.5px] border-border pb-1 text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground">
                   Wheeler Licence
@@ -3904,6 +3925,7 @@ export default function PersonClient({
                   />
                 ))}
               </div>
+              )}
             </div>
           ),
         };
@@ -3942,7 +3964,8 @@ export default function PersonClient({
                     <Toggle
                       checked={form.general_flag}
                       onChange={(v) => set({ general_flag: v })}
-                      label="Set"
+                      label={mergePersonal ? undefined : "Set"}
+                      ariaLabel="Flag"
                     />
                   </div>
                 </Field>
@@ -4825,13 +4848,17 @@ export default function PersonClient({
     // first part is the Identity block).
     // Schooling reads "Education" here (user 2026-11-24); My Profile keeps its own name.
     const titleOf = (x: (typeof parts)[number], i: number) =>
-      s.key === "detail-person" && i === 0 ? "Identity" : x.row.key === "education-schooling" ? "Education" : x.row.label;
+      s.key === "detail-person" && i === 0 ? "Identity" : x.row.key === "education-schooling"
+        ? "Education"
+        : x.row.key === "background-conduct-and-achievements"
+          ? "Achievements & Conduct"
+          : x.row.label;
     const body = (x: (typeof parts)[number]) => (
       <>
         {x.sec.content}
         {/* The ID proof copies sit with the identity numbers (ID Documents). */}
         {x.row.key === "documents-document-numbers" && (
-          <div className="mt-6">
+          <div className="mt-3">
             <IdProofUploads
               person={editId ? `${kind}:${editId}` : null}
               dlValidUpto={form.driving_licence_valid_upto ?? null}
@@ -5257,7 +5284,7 @@ export default function PersonClient({
 
           {/* The right-hand column: from `xl` only. Below it the same card
               closes each section instead (`paneSections`). */}
-          {profileCard("hidden xl:block")}
+          {profileCard("hidden xl:flex")}
           <Sheet
             open={profileOpen}
             onClose={() => setProfileOpen(false)}

@@ -295,10 +295,12 @@ export const FULL_PAGES: { key: PersonSectionKey; label: string; icon: LucideIco
     key: "background",
     label: "Family Background", // user 2026-11-24
     icon: Users,
-    parts: ["background-how-they-joined", "background-home-and-family", "background-conduct-and-achievements", "family"],
+    parts: ["background-how-they-joined", "background-home-and-family", "family"],
   },
   // Two items, not one (user 2026-11-24: "make Employment History and References separate tabs").
-  { key: "experience", label: "Employment History", icon: Briefcase, parts: ["experience"] },
+  // Conduct & Awards moved here from Family Background (user 2026-11-24: "it is in an odd
+  // place") — membership, achievements and disciplinary record are a work history.
+  { key: "experience", label: "Employment History", icon: Briefcase, parts: ["experience", "background-conduct-and-achievements"] },
   { key: "reference", label: "References", icon: Contact, parts: ["external-refs", "internal-ref"] },
   { key: "nomination", label: "Emergency Contact & Nominee", icon: HeartHandshake, parts: ["emergency", "nomination"] },
   {
