@@ -1946,7 +1946,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "system",
         label: "System",
         icon: Server,
-        description: "Notifications, scheduled jobs, the audit log, Home tiles and the design reference",
+        description: "Notifications, scheduled jobs, the audit log, approval settings, Home tiles and the design reference",
         // doc/admin/notification-management-plan.md §5. Scheduled Jobs is its
         // own row, not a Notifications tab: the jobs advance approvals and
         // raise order alerts, not only notifications.
@@ -1962,6 +1962,9 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
             description: "The automatic jobs — when each last ran, whether it is late, and Run now",
           },
           { href: "/admin/audit", label: "Audit Log", description: "Who changed what, and when" },
+          // 2026-11-24 (doc/admin/approval-settings-plan.md): every module's approval chain —
+          // replaces /approvals/flows, which redirects here.
+          { href: "/admin/approval-settings", label: "Approval Settings", description: "Who approves what in every module — rules, tiers, time limits" },
           // 0881 (client 2026-11-19): app-wide limits — the knitting Max Allowed Fabric Gain %.
           { href: "/admin/master-rules", label: "Master Rules", description: "App-wide limits the screens enforce — fabric gain % on knitting receipts" },
           // 0812 (user 2026-11-05): the tiles each role starts with on Home — "Everyone"
