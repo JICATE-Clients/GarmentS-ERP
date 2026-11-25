@@ -216,6 +216,7 @@ export function Composer({
   header,
   focusKey = 0,
   draftParent = null,
+  stackTools = false,
 }: {
   conversationId: string;
   members: CommMember[];
@@ -246,6 +247,9 @@ export function Composer({
   header?: ReactNode;
   /** 0876: bump to put the caret in the box (a swipe chose a message to quote). */
   focusKey?: number;
+  /** A narrow pane's box (the thread panel): once the text runs past one line,
+   *  the icons drop to a strip under it and the words take the full width. */
+  stackTools?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -725,6 +729,33 @@ export function Composer({
   });
 
   const hasText = text.trim().length > 0;
+  /* THE ICONS STEP BELOW A LONG MESSAGE (user 2026-11-25, screenshot 122512,
+     artifact "Thread Reply Box", option A). The pill keeps 156px on its right
+     for 📹 🎤 Aa 📎 at every height; in the ~330px thread panel that left the
+     words ~120px, one or two Tamil words a line, and the box grew until the
+     thread was gone. With `stackTools`, once the text wraps the icons sit in a
+     strip under it (Slack's box), the words take the full width, and the box
+     stops at about six lines and scrolls inside. LATCHED: it goes back only when
+     the box is empty — the wider text can fit on one line again, and switching
+     back on that would flip the layout with every keystroke. */
+  const [tall, setTall] = useState(false);
+  if (tall && !hasText) setTall(false);
+  const stacked = chat && stackTools && tall && hasText;
+  useEffect(() => {
+    if (!stackTools || !editor) return;
+    let dom: HTMLElement;
+    try {
+      dom = editor.view.dom as HTMLElement;
+    } catch {
+      return; // the editor's view is not mounted yet
+    }
+    // One line is ~21px (24px on a phone); a second line passes 30.
+    const ro = new ResizeObserver(() => {
+      if (dom.offsetHeight > 30) setTall(true);
+    });
+    ro.observe(dom);
+    return () => ro.disconnect();
+  }, [stackTools, editor]);
   const canSend = !busy && !uploading && (text.trim().length > 0 || uploads.some((u) => u.status === "done"));
 
   const formatButtons = FORMAT.map((f) => (
@@ -931,11 +962,22 @@ export function Composer({
                   // PHONE PILL (user 2026-11-20, screenshot: "Type a / message" on
                   // two lines): no Aa on a phone, so the pill keeps 📹 🎤 📎 only.
                   hasText && "max-md:pr-[48px]",
+                  // `peer`: the icon strip below follows the pill's focus colour.
+                  "peer",
+                  stacked && "pb-[46px] pl-4 pr-4 max-md:pr-4 max-h-[13rem] max-md:max-h-[13rem]",
                   clipKind && "hidden",
                 )
               : "max-h-[calc(100dvh-210px)] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[50dvh] md:text-sm"
           }
         />
+        {/* The strip the icons sit on under a long message (`stacked`): text
+            scrolled down passes beneath it, not under the icons. */}
+        {stacked && !clipKind && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute bottom-[2px] left-[2px] right-[52px] z-[5] h-[42px] rounded-b-[22px] border-t border-border bg-[#f0f2f5] peer-focus-within:bg-surface dark:bg-surface-muted dark:peer-focus-within:bg-surface"
+          />
+        )}
         {clipKind && (
           <ClipRecorder
             key={clipKind}

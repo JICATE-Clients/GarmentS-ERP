@@ -382,6 +382,8 @@ export function ThreadPanel({
           onEditLast={editLast}
           autoFocus
           chat
+          // Narrow pane: a long reply drops the icons under its text (option A).
+          stackTools
           // Slack keeps "Also send to # channel" INSIDE the reply box
           // (user 2026-11-19, "apply"), so it reads as part of the reply.
           footer={
