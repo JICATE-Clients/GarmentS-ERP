@@ -60,15 +60,61 @@ export function Segmented<T extends string>({
   options,
   disabled = false,
   className,
+  caption,
 }: {
   /** Unique per group ON THE PAGE — see the note above. */
   name: string;
   value: T;
   onChange: (next: T) => void;
-  options: { value: T; label: string; disabled?: boolean }[];
+  options: { value: T; label: string; disabled?: boolean; icon?: ComponentType<{ className?: string; "aria-hidden"?: boolean }> }[];
   disabled?: boolean;
   className?: string;
+  /**
+   * A FILTER-ROW TOGGLE (user 2026-11-25, Processing Delivery ▸ Process Type: "make some better button
+   * ui"). The caption sits INSIDE the box, as "Processor*" / "Order No*" do on the FilterPills beside
+   * it, and the lit word is a soft tint with a primary edge rather than the solid primary fill — in a
+   * row of pills the solid fill out-shouted the one filled button on screen (Delivery Now). Same 8px
+   * corners and the same height as the pills, so it stays inside the 2026-10-06 one-shape rule.
+   */
+  caption?: string;
 }) {
+  if (caption)
+    return (
+      <div
+        data-segmented=""
+        className={cn(
+          "inline-flex shrink-0 flex-col justify-center gap-0.5 rounded-control border border-border bg-surface px-1 pb-1 pt-1",
+          disabled && "opacity-60",
+          className,
+        )}
+      >
+        <span className="px-1.5 text-[10.5px] font-semibold leading-none text-muted-foreground">{caption}</span>
+        <div className="inline-flex h-6 items-center gap-0.5 text-xs">
+          {options.map((o) => {
+            const off = disabled || o.disabled;
+            const Icon = o.icon;
+            return (
+              <label key={o.value} className={cn("relative inline-flex h-full cursor-pointer items-center px-2", off && "cursor-not-allowed")}>
+                <input type="radio" name={name} value={o.value} className="peer sr-only" checked={value === o.value} disabled={off} onChange={() => onChange(o.value)} />
+                {/* Soft lit: a primary tint + primary edge, painted before the word (see the note below). */}
+                <span
+                  aria-hidden
+                  className={cn(
+                    "pointer-events-none absolute inset-0 rounded-control transition-colors",
+                    "peer-hover:bg-surface-muted peer-checked:bg-(--primary)/10 peer-checked:ring-1 peer-checked:ring-(--primary)",
+                    "peer-focus-visible:ring-2 peer-focus-visible:ring-ring",
+                  )}
+                />
+                <span className="relative inline-flex items-center gap-1.5 font-semibold text-muted-foreground transition-colors peer-checked:text-(--primary) [&_svg]:size-3.5 [&_svg]:shrink-0">
+                  {Icon ? <Icon aria-hidden /> : null}
+                  {o.label}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+    );
   return (
     <div
       // `role` is left to the native radios. An explicit `radiogroup` on the

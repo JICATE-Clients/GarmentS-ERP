@@ -67,6 +67,9 @@
      some colouring difference … overall application"). Slate-blue, 5.6:1 on white: tinted so a
      code / colour / spec line reads as detail of the value above it, not as more of it. */
   --cell-detail: #4f6a8a;
+  /* A WORKED-OUT CELL in a sheet grid (`td[data-cell="calc"]`, user 2026-11-25, Processing Delivery):
+     grey = the app filled it, white = you type here — Excel's locked-cell convention. */
+  --cell-calc: #f1f4f7;
   /* A CAPTION over a list, one step quieter than --muted-foreground
    * (user 2026-10-01, screenshot 3188: the sidebar's group captions and the
    * screens under them read at the same size and the same grey, so the menu
@@ -370,6 +373,7 @@
    * --foreground, so the hierarchy survives here too. */
   --muted-foreground: #b3bdcb;
   --cell-detail: #9fb4cf; /* dark twin of the table cell's detail line */
+  --cell-calc: #212933; /* dark twin of the worked-out sheet cell */
   /* Dark twin of --caption: one step quieter than #b3bdcb, ~6:1 on the
    * dark panel. */
   --caption: #8b96a5;
@@ -3245,6 +3249,12 @@ html[data-type-scale="compact"] [data-sheet-row="head"] > :is(.text-foreground, 
 [data-grid-style="sheet"][data-grid-cells="flat"] td input[data-dup-error] {
   border-color: transparent;
   box-shadow: inset 0 0 0 1px var(--danger);
+}
+/* WORKED OUT, NOT TYPED (user 2026-11-25, Processing Delivery): a sheet cell the app fills — a plan
+   figure, stock, a sum — is tinted, so the white cells left are the ones the operator types into.
+   Opt-in by marker; the fields themselves keep no box (the 2026-11-06 sheet rule). */
+[data-grid-style="sheet"] td[data-cell="calc"] {
+  background: var(--cell-calc);
 }
 
 /* A TOTALS BAND WITH NO BORDERS, ON EVERY SHEET GRID (user 2026-10-08, Sample

@@ -206,15 +206,27 @@ export async function getProcessingCandidates(
   exceptOrderId: string | null = null,
   /** The sub-process (0874) — only the route steps naming it; null = the plain process's. */
   subCategoryId: string | null = null,
-): Promise<{ ok: true; candidates: ProcessingCandidate[] } | { ok: false; error: string }> {
+): Promise<{ ok: true; candidates: ProcessingCandidate[]; /** Fabrics whose route here is knitting only. */ knit_only: number } | { ok: false; error: string }> {
   const cur = await currentFabricBom(reId);
   if (isFabricSheetRefusal(cur)) return { ok: false, error: cur.refused };
   const rep = await yarnFabricRequirementReport(cur.bom.id, { allocation: false });
   if (isReportRefusal(rep)) return { ok: false, error: rep.refused };
-  const groups = processId == null ? rep.stageBreakdown : rep.stageBreakdown.filter((g) => g.processId === processId);
-  if (!groups.length) return { ok: true, candidates: [] };
-
   const s = await createClient();
+  /* KNITTING IS NEVER A PROCESSING STEP (user 2026-11-25, screenshot 4332): a Fabric BOM route starts at
+     KNITTING, and a line whose processor priced none of its steps fell back to that first step — offering
+     a knitting rate on a dyeing DC. Knitting goes on a Knitting Order, so its groups are skipped here; a
+     fabric that only had knitting is counted (`knit_only`) for the RE header, never silently dropped. */
+  const { data: knitRows } = await s.from("processes").select("id").eq("is_knitting", true);
+  const knitIds = new Set(((knitRows ?? []) as { id: string }[]).map((p) => p.id));
+  const allGroups = processId == null ? rep.stageBreakdown : rep.stageBreakdown.filter((g) => g.processId === processId);
+  const groups = allGroups.filter((g) => !knitIds.has(g.processId));
+  const knitKeys = new Set(
+    allGroups
+      .filter((g) => knitIds.has(g.processId))
+      .flatMap((g) => g.lines.filter((l) => l.itemId).map((l) => `${l.itemId}#${(l.combo ?? l.fabricColour ?? "").trim().toUpperCase()}`)),
+  );
+  if (!groups.length) return { ok: true, candidates: [], knit_only: knitKeys.size };
+
   const [soRes, placedRes] = await Promise.all([
     s.from("sales_orders").select("order_number").eq("id", reId).maybeSingle(),
     processId == null
@@ -314,7 +326,7 @@ export async function getProcessingCandidates(
       }
     }
   }
-  return { ok: true, candidates: list };
+  return { ok: true, candidates: list, knit_only: [...knitKeys].filter((k) => !byKey.has(k)).length };
 }
 
 /**
