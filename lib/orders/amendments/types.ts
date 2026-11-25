@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { capsTextNullable, requiredKind } from "@/lib/validation/formats";
+import { capsTextNullable, nullableKind } from "@/lib/validation/formats";
 import { draftTone, type StatusTone } from "@/lib/ui/status-tone";
 /* Client-safe (no `server-only`), same as `inactive.ts` itself — the option
    rules below run in the browser, inside the picker. */
@@ -1501,9 +1501,9 @@ export interface AmendmentQuantity {
    */
   pack_type: string | null;
   /**
-   * The buyer PO this destination belongs to (0427), asked only while the
-   * header's `multi_order` is on. Null on every single-PO order, where the
-   * header's own `po_no` answers for the whole document — see the migration.
+   * The buyer PO this destination belongs to (0427). Asked on EVERY line since
+   * 2026-11-25 (0933), and the source of the header's `po_no`, which is now
+   * the lines' distinct POs joined (`orderPoNos`). Null only on a draft.
    */
   po_no: string | null;
   po_qty: number;
@@ -2514,7 +2514,12 @@ export const amendmentInput = z.object({
      buyer's PO number is stored exactly as typed — any case, any visible
      character. Values saved before then stay in the capitals they were saved
      in; nothing rewrites them. */
-  po_no: requiredKind("po_ref", "PO No is required"),
+  /* A CACHE OF THE LINES since 2026-11-25 (client: the header PO No field was
+     withdrawn; every Quantities line names its own buyer PO). Nullable because
+     a draft may have no line yet; the action OVERWRITES whatever arrives here
+     with `orderPoNos(lines)` and refuses a finished order that has none, so
+     this is never the operator's word, only the screen's preview of it. */
+  po_no: nullableKind("po_ref"),
   po_date: nullableText,
   /**
    * MANDATORY, and an `employees` row rather than a login since 0478.

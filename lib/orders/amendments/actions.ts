@@ -54,6 +54,7 @@ import { orderTaLadder, isRefusal } from "@/lib/orders/ta/order-ladder";
    header for why this port omits the production-ladder PP Sample bridge and
    holiday-awareness that the unmerged branch it came from has. */
 import { computeApprovalSchedule } from "@/lib/orders/ta/approval-schedule";
+import { orderPoNos } from "@/lib/orders/po-no";
 
 /** `id` is the document a create just minted — Order Entry's CAD tab writes
  *  the CAD steps typed on a NEW order against it once the order exists. */
@@ -1004,10 +1005,9 @@ function normalizeQuantities(data: AmendmentInput) {
          method on a mis-click would have its colourway rows silently stop
          being derived from anything. */
       pack_type: clean(r.pack_type),
-      // The buyer PO this destination belongs to (0427). Written whatever the
-      // header's `multi_order` says: turning the switch off HIDES the column,
-      // and a value the operator typed while it was on must survive that —
-      // clearing here would delete data on a mis-click of a checkbox.
+      // The buyer PO this destination belongs to (0427). Required on every
+      // line since 2026-11-25 (`poNoProblem`), and the source of the header's
+      // `po_no` cache (`headerOnly`).
       po_no: clean(r.po_no),
       po_qty: Number(r.po_qty) || 0,
       delivery_date: clean(r.delivery_date),
@@ -2077,7 +2077,27 @@ function headerOnly(data: AmendmentInput) {
   void _ta;
   void _taa;
   void _qt;
-  return header;
+  /* THE HEADER'S PO NO IS THE LINES' (client 2026-11-25). Whatever the
+     client sent is replaced by the distinct POs of the lines this save keeps,
+     so the cache cannot disagree with the grid it summarises: a stale tab, an
+     embedded editor and the screen all get one answer. */
+  return { ...header, po_no: orderPoNos(normalizeQuantities(data).map((q) => q.po_no)) };
+}
+
+/**
+ * A FINISHED ORDER NAMES A PO ON EVERY LINE (client 2026-11-25). The screen
+ * holds the cell and deadens Save on the same rule (`quantityProblems`); this
+ * is the half a stale client or a direct post cannot skip. A draft stands down,
+ * like the other completeness guards: Order Info is parked before Quantities.
+ */
+function poNoProblem(data: AmendmentInput): string | null {
+  const lines = normalizeQuantities(data);
+  if (!lines.length) return "Enter the buyer's PO No on a Quantities line.";
+  const missing = lines.find((q) => !q.po_no);
+  if (missing) {
+    return `${missing.style_ref_no ?? "A Quantities line"}: PO No is required.`;
+  }
+  return null;
 }
 
 export async function createAmendment(data: AmendmentInput): Promise<Result> {
@@ -2104,6 +2124,8 @@ export async function createAmendment(data: AmendmentInput): Promise<Result> {
      client or a direct post cannot skip. */
   const qtyProblem = p.data.is_draft ? null : qtyBalanceProblem(p.data);
   if (qtyProblem) return fail(qtyProblem);
+  const poProblem = p.data.is_draft ? null : poNoProblem(p.data);
+  if (poProblem) return fail(poProblem);
   const s = await createClient();
 
   /* THE APPROVAL LOCK IS PER RE No (0576): a new document attached to an RE
@@ -2360,6 +2382,8 @@ async function saveAmendment(
      client or a direct post cannot skip. */
   const qtyProblem = p.data.is_draft ? null : qtyBalanceProblem(p.data);
   if (qtyProblem) return fail(qtyProblem);
+  const poProblem = p.data.is_draft ? null : poNoProblem(p.data);
+  if (poProblem) return fail(poProblem);
   const s = await createClient();
   /* A colourway the Fabric BOM uses cannot be renamed or removed here — the
      BOM names it as text, and the requirement report breaks on every line
