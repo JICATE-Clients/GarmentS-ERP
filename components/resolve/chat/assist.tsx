@@ -297,6 +297,7 @@ export function Chip({
   ring,
   danger = false,
   disabled = false,
+  selected,
 }: {
   label: ReactNode;
   sub?: string | null;
@@ -307,6 +308,8 @@ export function Chip({
   ring?: string;
   danger?: boolean;
   disabled?: boolean;
+  /** One half of a two-part answer, picked but not yet sent. Undefined = an ordinary tap answer. */
+  selected?: boolean;
 }) {
   const Glyph = danger ? TriangleAlert : Icon;
   return (
@@ -316,8 +319,9 @@ export function Chip({
       data-assist-chip
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={selected}
       className={cn(
-        "inline-flex min-w-0 items-center gap-2 rounded-full border-[1.5px] border-border bg-surface py-1 text-left text-[13.5px] font-medium leading-4 shadow-sm",
+        "inline-flex min-w-0 items-center gap-2 rounded-full border-[1.5px] border-border bg-surface py-1 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground text-left text-[13.5px] font-medium leading-4 shadow-sm",
         "transition duration-150 hover:-translate-y-px hover:shadow-md active:translate-y-0 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
         sub ? "min-h-11 pr-4" : "min-h-9 pr-3.5",
         Glyph ? "pl-1" : "pl-3.5",

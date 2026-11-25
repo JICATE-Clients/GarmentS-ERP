@@ -53,7 +53,7 @@ export default async function PeopleBoardPage({ searchParams }: { searchParams: 
       <div className="space-y-3">
         {header}
         {!p.tickets.ok ? (
-          p.tickets.reason === "access" ? <NoAccess what="Problems" screen="Problem Summary" /> : <LoadError message={p.tickets.message} />
+          p.tickets.reason === "access" ? <NoAccess what="Problems" screen="Help & Repairs ▸ See Progress ▸ Summary" /> : <LoadError message={p.tickets.message} />
         ) : (
           <DataTable
             rows={tk!.oldest}
@@ -89,7 +89,7 @@ export default async function PeopleBoardPage({ searchParams }: { searchParams: 
             : locked("On leave today", "Calendar"),
           tk
             ? { label: "Problems open", value: fmtCompactNumber(tk.open), hint: tk.late ? `${tk.late} past the deadline` : "none late", mood: tk.late ? "problem" : "good", href: "/resolve/analytics" }
-            : locked("Problems open", "Problem Summary"),
+            : locked("Problems open", "Help & Repairs ▸ See Progress ▸ Summary"),
           p.leave.ok
             ? { label: "Leave to approve", value: fmtCompactNumber(waitingLeave), hint: waitingLeave ? "waiting a decision" : "nothing waiting", mood: waitingLeave ? "look" : "good", href: "/hr/time-off/approvals" }
             : locked("Leave to approve", "Calendar"),
@@ -111,7 +111,7 @@ export default async function PeopleBoardPage({ searchParams }: { searchParams: 
               empty="Nothing open."
             />
           ) : (
-            <NoAccess what="Problems" screen="Problem Summary" />
+            <NoAccess what="Problems" screen="Help & Repairs ▸ See Progress ▸ Summary" />
           )}
         </VizCard>
         <VizCard title="How old are the open problems?" question="Days since reported" padded>
@@ -121,7 +121,7 @@ export default async function PeopleBoardPage({ searchParams }: { searchParams: 
               format={(v) => fmtCompactNumber(v)}
             />
           ) : (
-            <NoAccess what="Problems" screen="Problem Summary" />
+            <NoAccess what="Problems" screen="Help & Repairs ▸ See Progress ▸ Summary" />
           )}
         </VizCard>
         <VizCard title="How is leave going?" question={`Requests starting in ${period.label}`} padded>

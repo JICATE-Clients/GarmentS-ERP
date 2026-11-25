@@ -11,12 +11,17 @@ import {
   EyeOff,
   LocateFixed,
   MapPin,
+  Monitor,
   PencilLine,
+  Printer,
   Search,
   ShieldCheck,
   TriangleAlert,
   UserRound,
   Users,
+  Wifi,
+  X,
+  type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,7 +58,6 @@ import {
   CHAT_BOX_ID,
   Chip,
   Chips,
-  Me,
   PRIMARY_LINK,
   ReviewRow,
   ROUTE_LOOK,
@@ -64,7 +68,6 @@ import { AssistBuddy, type BuddyMood } from "./assist-buddy";
 import { AssistBackContext } from "./assist-back";
 
 type Impact = "cannot_work" | "degraded" | "request";
-const LANES: AssistLane[] = ["fix", "it", "buy", "concern"];
 const OTHER = "__other__";
 const SHOW_ITEMS = 6;
 const SHOW_PLACES = 6;
@@ -88,8 +91,43 @@ const IMPACTS: { value: Impact; label: string; sub: string; tile: string }[] = [
   { value: "request", label: "Just a request", sub: "Nothing is broken", tile: "bg-surface-muted text-foreground" },
 ];
 
+/**
+ * The Yes / No quick fixes — asked right after the problem is picked, before
+ * anything is raised ("Yes or No Helper", user 2026-11-25). Keyed by catalog
+ * AREA code (0751). A "No" shows the fix and asks "Is it working now?"; a Yes
+ * there ends the chat with nothing sent. Never asked on a dangerous item —
+ * nobody is told to go and touch a live fault.
+ */
+const QUICK_CHECKS: Record<string, { q: string; fix: string }[]> = {
+  "I-PC": [{ q: "Have you restarted the computer?", fix: "Restart it once." }],
+  "I-PRN": [
+    { q: "Is the printer switched on?", fix: "Switch it on and wait 1 minute." },
+    { q: "Is there paper inside?", fix: "Put paper in the tray." },
+  ],
+  "I-NET": [{ q: "Is the cable plugged in, or WiFi on?", fix: "Plug in the cable or turn WiFi on." }],
+  "F-SEW": [{ q: "Is the power switch on?", fix: "Switch the power on at the wall." }],
+  "F-MAC": [{ q: "Is the power switch on?", fix: "Switch the power on at the wall." }],
+};
+
+/**
+ * The first question is "What is the problem with?" — six big tiles, the
+ * "Yes or No Helper" opening (user 2026-11-25: make the chat look like the
+ * artifact). An IT tile lands straight on its catalog area (0751 code); the
+ * rest open their lane. "Other IT help" below the tiles keeps ERP, email and
+ * new-setup reachable, and the search box still searches the whole catalog.
+ */
+type TileKey = "printer" | "computer" | "internet" | "machine" | "buy" | "concern";
+const TILES: { key: TileKey; label: string; lane: AssistLane; area: string | null; icon: LucideIcon }[] = [
+  { key: "printer", label: "Printer", lane: "it", area: "I-PRN", icon: Printer },
+  { key: "computer", label: "Computer", lane: "it", area: "I-PC", icon: Monitor },
+  { key: "internet", label: "Internet", lane: "it", area: "I-NET", icon: Wifi },
+  { key: "machine", label: "Machine", lane: "fix", area: null, icon: ROUTE_LOOK.fix.icon },
+  { key: "buy", label: "Need to buy", lane: "buy", area: null, icon: ROUTE_LOOK.buy.icon },
+  { key: "concern", label: "A concern", lane: "concern", area: null, icon: ROUTE_LOOK.concern.icon },
+];
+
 type Step =
-  | "lane" | "area" | "item" | "custom" | "detail" | "kb" | "place" | "similar" | "danger"
+  | "lane"| "area" | "item" | "custom" | "check" | "checkFix" | "detail" | "kb" | "place" | "similar" | "danger"
   | "impact" | "qty" | "needed" | "reason" | "superior" | "anon" | "photo" | "note"
   | "review" | "sent" | "fixed";
 
@@ -97,9 +135,17 @@ type Step =
 type State = {
   step: Step;
   lane: AssistLane | null;
+  /** The opening tile tapped, if any — it stands in for the lane (and area) lines. */
+  tile: TileKey | null;
   areaId: string | null;
   itemId: string | null; // OTHER = "Something else"
   custom: string | null;
+  /** How many QUICK_CHECKS the picked item gets (0 = none). */
+  quickCount: number;
+  /** One per check answered: "yes" = it was already fine, "tried" = the fix did not help. */
+  checks: ("yes" | "tried")[];
+  /** The current check was answered No — showing its fix and asking "Is it working now?". */
+  checkFix: boolean;
   detail: string | null;
   kbHits: KbSearchHit[] | null;
   kbDone: boolean;
@@ -122,7 +168,7 @@ type State = {
 };
 
 const EMPTY: Omit<State, "step" | "lane"> = {
-  areaId: null, itemId: null, custom: null, detail: null, kbHits: null, kbDone: false,
+  tile: null, areaId: null, itemId: null, custom: null, quickCount: 0, checks: [], checkFix: false, detail: null, kbHits: null, kbDone: false,
   placeId: null, placeText: null, similar: null, similarAt: 0, similarDone: false, danger: null,
   impact: null, qty: null, neededBy: null, reason: null, superior: null, anonymous: null, anonOk: false,
   photoDone: false, noteAsked: false,
@@ -185,6 +231,9 @@ export function AssistChat({
   const [receipt, setReceipt] = useState<AssistReceipt | null>(null);
   const [tracking, setTracking] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  /** IT "Since when, and who's affected?" — the two halves picked before the answer is sent. */
+  const [pickSince, setPickSince] = useState<string | null>(null);
+  const [pickWho, setPickWho] = useState<string | null>(null);
 
   const logRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -236,6 +285,8 @@ export function AssistChat({
     });
     setDraft("");
     setMoreItems(false);
+    setPickSince(null);
+    setPickWho(null);
   }
   /** "Change" on the newest answer: the chat exactly as it was before it. */
   function back() {
@@ -245,6 +296,8 @@ export function AssistChat({
     setS(prev);
     setDraft("");
     setMoreItems(false);
+    setPickSince(null);
+    setPickWho(null);
   }
   const canBack = history.length > 0 && !isPending && s.step !== "sent" && s.step !== "fixed";
   function focusBox() {
@@ -291,6 +344,10 @@ export function AssistChat({
   function pickLane(lane: AssistLane) {
     answer({ ...EMPTY, lane });
   }
+  function pickTile(t: (typeof TILES)[number]) {
+    const a = t.area ? areas.find((x) => x.lane === t.lane && x.code === t.area) : null;
+    answer({ ...EMPTY, lane: t.lane, tile: t.key, areaId: a?.id ?? null });
+  }
   function pickItem(a: AssistArea, i: AssistItem | null) {
     // A search hit may sit in another lane: switching lanes clears that lane's answers.
     const base: Partial<State> = s.lane === a.lane ? {} : { ...EMPTY, lane: a.lane };
@@ -299,6 +356,9 @@ export function AssistChat({
       areaId: a.id,
       itemId: i ? i.id : OTHER,
       custom: null,
+      quickCount: i && !i.dangerous ? (QUICK_CHECKS[a.code]?.length ?? 0) : 0,
+      checks: [],
+      checkFix: false,
       detail: null,
       kbHits: null,
       kbDone: false,
@@ -378,7 +438,8 @@ export function AssistChat({
     fd.set("item_id", s.itemId && s.itemId !== OTHER ? s.itemId : "");
     fd.set("title", s.itemId === OTHER ? (s.custom ?? "") : "");
     fd.set("detail", s.detail ?? "");
-    fd.set("note", note.trim());
+    // What was already tried travels with the note, so the desk does not ask again.
+    fd.set("note", [triedFixes.length ? `ALREADY TRIED: ${triedFixes.join(" ").toUpperCase()}` : "", note.trim()].filter(Boolean).join("\n"));
     fd.set("place_id", s.placeId ?? "");
     fd.set("place_text", s.placeText ?? "");
     fd.set("dangerous", dangerous ? "true" : "false");
@@ -423,6 +484,113 @@ export function AssistChat({
   // ── The conversation so far ────────────────────────────────────────────────
   const at = (step: Step) => s.step === step;
   const shownItems = area ? (moreItems ? area.items : area.items.slice(0, SHOW_ITEMS)) : [];
+  const tile = TILES.find((t) => t.key === s.tile) ?? null;
+  /** The tapped tile already named the area — no "What kind?" line for it. */
+  const tileOwnsArea = !!tile?.area && area?.code === tile.area;
+  const quick = area ? (QUICK_CHECKS[area.code] ?? []).slice(0, s.quickCount) : [];
+  /** The fixes the person tried that did not help — shown on the review and sent in the note. */
+  const triedFixes = quick.filter((_, i) => s.checks[i] === "tried").map((c) => c.fix);
+  const detailChips =item?.details.length ? item.details : (area?.items[0]?.details ?? DETAIL_FALLBACK[s.lane ?? "fix"]);
+  // IT asks "Since when, and who's affected?" — two questions, so two rows,
+  // and the answer is sent only once both are picked (one tap used to answer
+  // only half). An item whose chips carry no "Since…" (New setup) keeps one row.
+  const sinceChips = s.lane === "it" ? detailChips.filter((d) => /^since\b/i.test(d)) : [];
+  const whoChips = s.lane === "it" ? detailChips.filter((d) => !/^since\b/i.test(d)) : [];
+  const splitDetail = sinceChips.length > 0 && whoChips.length > 0;
+  function pickHalf(since: string | null, who: string | null) {
+    setPickSince(since);
+    setPickWho(who);
+    if (since && who) answer({ detail: `${since} · ${who}`.toUpperCase() });
+  }
+
+  // ── The card look: answers so far as rows, the open question in a card ────
+  const canEdit = !isPending && s.step !== "sent" && s.step !== "fixed";
+  const showTrail = s.step !== "review" && s.step !== "sent" && s.step !== "fixed";
+  const cardNo = showTrail;
+  const photoQ = s.lane === "fix" ? "A photo helps them bring the right tools. Add one?" : "A photo of the screen or error helps. Add one?";
+  const DETAIL_CLEAR: Partial<State> = { quickCount: 0, checks: [], checkFix: false, detail: null, kbHits: null, kbDone: false };
+  /** Every question answered so far, in the order asked, with what "Change" clears. */
+  const trail: { key: string; q: string; a: string; img?: string; clear: Partial<State> }[] = [];
+  if (s.lane && look && s.lane !== startLane) {
+    trail.push({ key: "lane", q: "Problem with", a: tile ? tile.label : look.label, clear: { ...EMPTY, lane: null } });
+  }
+  if (s.lane && s.areaId && !tileOwnsArea) {
+    trail.push({ key: "area", q: AREA_Q[s.lane].split("?")[0], a: s.areaId === OTHER ? "Something else" : (area?.label ?? ""), clear: { areaId: null, itemId: null, custom: null, ...DETAIL_CLEAR } });
+  }
+  if (area && s.itemId) {
+    trail.push({ key: "item", q: "Which one", a: s.itemId === OTHER ? "Something else" : softLabel(subject), clear: { itemId: null, custom: null, ...DETAIL_CLEAR } });
+  }
+  if (s.itemId === OTHER && s.custom) trail.push({ key: "custom", q: "In a few words", a: s.custom, clear: { custom: null } });
+  quick.forEach((c, i) => {
+    if (s.checks[i]) {
+      trail.push({ key: `check${i}`, q: c.q, a: s.checks[i] === "yes" ? "Yes" : "No — tried it, still not working", clear: { checks: s.checks.slice(0, i), checkFix: false } });
+    }
+  });
+  if (s.lane && s.detail !== null && s.lane !== "buy") {
+    trail.push({ key: "detail", q: DETAIL_Q[s.lane].replace(/\?$/, ""), a: s.detail || "Skipped", clear: { detail: null } });
+  }
+  if (s.kbDone && s.kbHits?.length) trail.push({ key: "kb", q: "Tried the fix", a: "Still need help", clear: { kbDone: false } });
+  if (s.lane === "fix" && (s.placeId || s.placeText)) {
+    trail.push({ key: "place", q: "Where", a: place?.name ?? s.placeText ?? "", clear: { placeId: null, placeText: null, similar: null, similarDone: false } });
+  }
+  if (s.lane === "fix" && s.similarDone && (s.similar?.length ?? 0) > 0) {
+    trail.push({ key: "similar", q: "Open reports here", a: "Mine is different", clear: { similarDone: false } });
+  }
+  if (s.lane === "fix" && s.danger !== null) trail.push({ key: "danger", q: "Could it hurt someone", a: s.danger ? "Yes — dangerous" : "No", clear: { danger: null } });
+  if (s.lane === "it" && s.impact) {
+    trail.push({ key: "impact", q: "Effect on work", a: IMPACTS.find((o) => o.value === s.impact)?.label ?? "", clear: { impact: null } });
+  }
+  if (s.lane === "buy" && s.qty) trail.push({ key: "qty", q: "How many", a: String(s.qty), clear: { qty: null } });
+  if (s.lane === "buy" && s.neededBy) trail.push({ key: "needed", q: "Needed by", a: NEEDED_BY_LABEL[s.neededBy], clear: { neededBy: null } });
+  if (s.lane === "buy" && s.reason) trail.push({ key: "reason", q: "Why", a: RQ_REASON_LABEL[s.reason], clear: { reason: null } });
+  if (s.lane === "concern" && s.superior !== null) trail.push({ key: "superior", q: "About my superior", a: s.superior ? "Yes" : "No", clear: { superior: null } });
+  if (s.lane === "concern" && s.anonOk && s.anonymous !== null) {
+    trail.push({ key: "anon", q: "Sent as", a: s.anonymous ? "Anonymously" : "With my name", clear: { anonymous: null } });
+  }
+  if ((s.lane === "fix" || s.lane === "it") && s.photoDone) {
+    trail.push({ key: "photo", q: "Photo", a: photo ? "1 photo" : "Skipped", img: photo?.url, clear: { photoDone: false } });
+  }
+  /** The open question's heading — the same words the chat bubbles used. */
+  const heading: { q: string; help?: string } =
+    s.step === "lane"
+      ? { q: `Hi${firstName ? ` ${firstName}` : ""}! What is the problem with?`, help: "Tap one — or search below." }
+      : s.step === "area"
+        ? { q: s.lane ? AREA_Q[s.lane] : "" }
+        : s.step === "item"
+          ? { q: "Which one?" }
+          : s.step === "custom"
+            ? { q: "Say it in a few words.", help: "Type it in the box below." }
+            : s.step === "check"
+              ? { q: quick[s.checks.length]?.q ?? "" }
+              : s.step === "checkFix"
+                ? { q: "Is it working now?" }
+                : s.step === "detail"
+                  ? { q: DETAIL_Q[s.lane ?? "fix"], help: splitDetail ? "Pick one from each row." : undefined }
+                  : s.step === "kb"
+                    ? { q: "This usually fixes it. Want to try it first?" }
+                    : s.step === "place"
+                      ? { q: "Where is it?" }
+                      : s.step === "similar"
+                        ? { q: "This place already has open reports.", help: "If one is yours, join it — you'll be told when it's fixed." }
+                        : s.step === "danger"
+                          ? { q: "Could it hurt someone?", help: "A live wire, a gas smell, a loose shelf." }
+                          : s.step === "impact"
+                            ? { q: "How is it affecting your work?" }
+                            : s.step === "qty"
+                              ? { q: "How many?" }
+                              : s.step === "needed"
+                                ? { q: "When do you need it?" }
+                                : s.step === "reason"
+                                  ? { q: "Why is it needed?" }
+                                  : s.step === "superior"
+                                    ? { q: "Is it about your own superior?" }
+                                    : s.step === "anon"
+                                      ? { q: "Send it with your name, or anonymously?" }
+                                      : s.step === "photo"
+                                        ? { q: photoQ, help: "You can skip this." }
+                                        : s.step === "note"
+                                          ? { q: "Anything else they should know?", help: "Type it below, or tap No." }
+                                          : { q: "Ready to send", help: "Tap anything to change it." };
 
   if (!canReport) {
     return (
@@ -443,49 +611,88 @@ export function AssistChat({
       <div
         ref={logRef}
         className="flex min-h-[40dvh] flex-col gap-2.5 px-3.5 pt-3.5 pb-3 md:min-h-0 md:flex-1 md:overflow-y-auto"
+        style={SPOOL_GLOW}
         aria-live="polite"
       >
-        {/* Nool says hello before the first question; it scrolls away with
-            the conversation, and the header's buddy carries on from there. */}
-        <AssistBuddy size={72} className="mx-auto mb-1 text-foreground" />
-        <Bot>
-          Hi{firstName ? ` ${firstName}` : ""}! What do you need? Tap one — or search below.
-        </Bot>
-        {s.lane && look && <Me tone={s.lane}>{look.label}</Me>}
-
-        {s.lane && <Bot>{AREA_Q[s.lane]}</Bot>}
-        {s.areaId === OTHER && <Me tone={s.lane ?? undefined}>Something else</Me>}
-        {area && <Me tone={s.lane ?? undefined}>{area.label}</Me>}
-
-        {area && <Bot>Which one?</Bot>}
-        {area && s.itemId && <Me tone={s.lane ?? undefined}>{s.itemId === OTHER ? "Something else" : softLabel(subject)}</Me>}
-
-        {s.itemId === OTHER && <Bot>Say it in a few words.</Bot>}
-        {s.itemId === OTHER && s.custom && <Me tone={s.lane ?? undefined}>{s.custom}</Me>}
-
-        {dangerous && s.lane === "fix" && (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-sm text-red-900 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200"
-          >
-            <TriangleAlert className="mt-0.5 size-4 flex-none" aria-hidden="true" />
-            <span>
-              <b>Marked urgent</b> — whoever fixes it is alerted now and it is due today.{" "}
-              {emergencyContact
-                ? `If anyone is hurt or in danger right now, call ${emergencyContact} first.`
-                : "If anyone is hurt or in danger right now, call your supervisor and the first-aider first."}
-            </span>
-          </div>
+        {/* ── The answers so far — one row each, "Change" walks back to it ──
+            (user 2026-11-25: the "Yes or No Helper" card look, one question
+            at a time). Read off the state, like the review, so a changed
+            answer replaces its row instead of adding one. */}
+        {showTrail && trail.length > 0 && (
+          <ol aria-label="Your answers" className="flex flex-col gap-1.5">
+            {trail.map((t) => (
+              <li key={t.key}>
+                {/* button-shape: exempt -- a row of the answers list, not an action button */}
+                <button
+                  type="button"
+                  onClick={() => answer(t.clear)}
+                  disabled={!canEdit}
+                  className="flex w-full items-center gap-2.5 rounded-xl border border-border bg-surface/90 px-3 py-2 text-left text-[13px] shadow-sm backdrop-blur-sm hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-70"
+                >
+                  <span className="min-w-0 flex-1 text-muted-foreground">{t.q}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-right font-semibold text-foreground">
+                    {t.img && (
+                      // eslint-disable-next-line @next/next/no-img-element -- a local object URL preview
+                      <img src={t.img} alt="" className="size-7 rounded-md border border-border object-cover" />
+                    )}
+                    {t.a}
+                  </span>
+                  {canEdit && <span className="text-xs font-semibold text-primary">Change</span>}
+                </button>
+              </li>
+            ))}
+          </ol>
         )}
 
-        {(s.detail !== null || at("detail")) && <Bot>{DETAIL_Q[s.lane ?? "fix"]}</Bot>}
-        {s.detail && <Me tone={s.lane ?? undefined}>{s.detail}</Me>}
+        {/* ── The one question now open, in its card ─────────────────────── */}
+        <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface px-4 py-5 shadow-[0_8px_28px_-16px_rgba(30,40,90,.35)] motion-safe:animate-rise [&_[data-assist-chips]]:mx-auto [&_[data-assist-chips]]:justify-center [&_[data-assist-chips]]:pl-0">
+          {at("lane") && <AssistBuddy size={64} className="mx-auto text-foreground" />}
+          {cardNo && (
+            <span className="text-center text-xs font-bold uppercase tracking-wider text-primary">Question {trail.length + 1}</span>
+          )}
 
-        {s.lane === "it" && s.kbHits && s.kbHits.length > 0 && (at("kb") || s.kbDone) && (
-          <>
-            <Bot>This usually fixes it. Want to try it first?</Bot>
-            {s.kbHits.map((h) => (
-              <div key={h.id} className="overflow-hidden rounded-xl border border-sky-200 bg-surface shadow-sm dark:border-sky-500/30">
+          {dangerous && s.lane === "fix" && !at("sent") && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-sm text-red-900 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200"
+            >
+              <TriangleAlert className="mt-0.5 size-4 flex-none" aria-hidden="true" />
+              <span>
+                <b>Marked urgent</b> — whoever fixes it is alerted now and it is due today.{" "}
+                {emergencyContact
+                  ? `If anyone is hurt or in danger right now, call ${emergencyContact} first.`
+                  : "If anyone is hurt or in danger right now, call your supervisor and the first-aider first."}
+              </span>
+            </div>
+          )}
+
+          {at("checkFix") && quick[s.checks.length] && (
+            <div className="flex items-start gap-2.5 rounded-xl bg-amber-50 px-3.5 py-3 text-sm text-amber-950 dark:bg-amber-400/10 dark:text-amber-100">
+              <span aria-hidden="true">👉</span>
+              <span>
+                <b className="text-amber-700 dark:text-amber-300">Try this:</b> {quick[s.checks.length].fix}
+              </span>
+            </div>
+          )}
+
+          {at("fixed") ? (
+            <div className="flex flex-col items-center gap-2 text-center">
+              <span className="flex size-16 items-center justify-center rounded-full bg-emerald-600 text-white">
+                <Check className="size-8" strokeWidth={3} aria-hidden="true" />
+              </span>
+              <h2 className="text-xl font-extrabold text-balance">Great, it&apos;s working!</h2>
+              <p className="text-sm text-muted-foreground">No request was raised, so nobody will chase you about it.</p>
+            </div>
+          ) : at("sent") ? null : (
+            <div className="flex flex-col gap-1.5 text-center">
+              <h2 className="text-xl font-extrabold leading-snug text-balance">{heading.q}</h2>
+              {heading.help && <p className="text-sm text-muted-foreground">{heading.help}</p>}
+            </div>
+          )}
+
+          {at("kb") &&
+            s.kbHits?.map((h) => (
+              <div key={h.id} className="overflow-hidden rounded-xl border border-sky-200 bg-surface text-left shadow-sm dark:border-sky-500/30">
                 <div className="flex items-start gap-2.5 px-3 pt-2.5">
                   <span className="flex size-7 flex-none items-center justify-center rounded-lg bg-sky-100 text-sky-800 dark:bg-sky-400/15 dark:text-sky-300">
                     <BookOpen className="size-4" aria-hidden="true" />
@@ -500,173 +707,134 @@ export function AssistChat({
                 </div>
               </div>
             ))}
-          </>
-        )}
-        {s.lane === "it" && s.kbDone && s.kbHits && s.kbHits.length > 0 && <Me tone="it">Still need help</Me>}
 
-        {s.lane === "fix" && (s.placeId || s.placeText || at("place")) && <Bot>Where is it?</Bot>}
-        {s.lane === "fix" && (s.placeId || s.placeText) && (
-          <Me tone="fix">
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="size-4" aria-hidden="true" />
-              {place?.name ?? s.placeText}
-            </span>
-          </Me>
-        )}
-        {s.lane === "fix" && at("similar") && s.similar && (
-          <>
-            <Bot>This place already has open reports. If one is yours, join it — you&apos;ll be told when it&apos;s fixed.</Bot>
+          {at("similar") && s.similar && (
             <SimilarReports items={s.similar} checkedAtMs={s.similarAt} dangerous={dangerous} joiningId={joiningId} onJoin={join} />
-          </>
-        )}
-        {s.lane === "fix" && s.similarDone && (s.similar?.length ?? 0) > 0 && <Me tone="fix">Mine is different</Me>}
+          )}
 
-        {s.lane === "fix" && s.itemId === OTHER && (s.danger !== null || at("danger")) && (
-          <Bot>Could it hurt someone — a live wire, a gas smell, a loose shelf?</Bot>
-        )}
-        {s.lane === "fix" && s.danger !== null && (
-          <Me tone="fix">{s.danger ? "Yes — it's dangerous" : "No"}</Me>
-        )}
+          {at("superior") && item?.sensitive && (
+            <p className="rounded-xl bg-surface-muted px-3 py-2.5 text-center text-sm">
+              This is a <b>sensitive</b> kind: only its named handler and committee can read it — not managers, not triage.
+            </p>
+          )}
+          {at("anon") && s.superior && (
+            <p className="rounded-xl bg-surface-muted px-3 py-2.5 text-center text-sm">
+              It goes to a handler outside your reporting line. Your manager and anyone above them will not see it.
+            </p>
+          )}
 
-        {s.lane === "it" && (s.impact || at("impact")) && <Bot>How is it affecting your work?</Bot>}
-        {s.lane === "it" && s.impact && <Me tone="it">{IMPACTS.find((o) => o.value === s.impact)?.label}</Me>}
-
-        {s.lane === "buy" && (s.qty || at("qty")) && <Bot>How many?</Bot>}
-        {s.lane === "buy" && s.qty && <Me tone="buy">{s.qty}</Me>}
-        {s.lane === "buy" && (s.neededBy || at("needed")) && <Bot>When do you need it?</Bot>}
-        {s.lane === "buy" && s.neededBy && <Me tone="buy">{NEEDED_BY_LABEL[s.neededBy]}</Me>}
-        {s.lane === "buy" && (s.reason || at("reason")) && <Bot>Why is it needed?</Bot>}
-        {s.lane === "buy" && s.reason && <Me tone="buy">{RQ_REASON_LABEL[s.reason]}</Me>}
-
-        {s.lane === "concern" && item?.sensitive && s.itemId && (
-          <Bot>
-            This is a <b>sensitive</b> kind: only its named handler and committee can read it — not managers, not
-            triage.
-          </Bot>
-        )}
-        {s.lane === "concern" && (s.superior !== null || at("superior")) && <Bot>Is it about your own superior?</Bot>}
-        {s.lane === "concern" && s.superior !== null && (
-          <Me tone="concern">{s.superior ? "Yes, it's about my superior" : "No"}</Me>
-        )}
-        {s.lane === "concern" && s.superior && (
-          <Bot>Then it goes to a handler outside your reporting line. Your manager and anyone above them will not see it.</Bot>
-        )}
-        {s.lane === "concern" && s.anonOk && (s.anonymous !== null || at("anon")) && (
-          <Bot>Send it with your name, or anonymously?</Bot>
-        )}
-        {s.lane === "concern" && s.anonOk && s.anonymous !== null && (
-          <Me tone="concern">{s.anonymous ? "Anonymously" : "With my name"}</Me>
-        )}
-
-        {(s.lane === "fix" || s.lane === "it") && (s.photoDone || at("photo")) && (
-          <Bot>{s.lane === "fix" ? "A photo helps them bring the right tools. Add one?" : "A photo of the screen or error helps. Add one?"}</Bot>
-        )}
-        {(s.lane === "fix" || s.lane === "it") &&
-          s.photoDone &&
-          (photo ? (
-            // eslint-disable-next-line @next/next/no-img-element -- a local object URL preview
-            <img src={photo.url} alt="Your photo" className="h-28 w-40 self-end rounded-xl border border-border object-cover" />
-          ) : (
-            <Me tone={s.lane}>Skip</Me>
-          ))}
-
-        {at("note") && <Bot>Anything else they should know?</Bot>}
-
-        {(at("review") || at("sent")) && s.lane && (
-          <>
-            <Bot>Here&apos;s what I&apos;ll send. Tap anything to change it.</Bot>
-            <div className="flex flex-col rounded-xl border border-border bg-surface shadow-sm">
-              <ReviewRow label="Problem" value={subject} onEdit={at("review") ? () => answer({ areaId: null, itemId: null, custom: null, detail: null, kbHits: null, kbDone: false }) : undefined} />
-              {s.detail !== null && s.lane !== "buy" && (
-                <ReviewRow label="What happened" value={s.detail || "—"} onEdit={at("review") ? () => answer({ detail: null }) : undefined} />
-              )}
-              {s.lane === "fix" && (
-                <>
-                  <ReviewRow label="Where" value={place?.name ?? s.placeText ?? "—"} onEdit={at("review") ? () => answer({ placeId: null, placeText: null, similar: null, similarDone: false }) : undefined} />
-                  <ReviewRow
-                    label="Dangerous"
-                    plain
-                    value={dangerous ? "Yes — urgent, due today" : "No"}
-                    onEdit={at("review") && s.itemId === OTHER ? () => answer({ danger: null }) : undefined}
-                  />
-                  <ReviewRow
-                    label="Location (optional)"
-                    plain
-                    value={gps ? `Attached (${gps.lat.toFixed(3)}, ${gps.lng.toFixed(3)})` : (gpsNote ?? "Not attached")}
-                    onEdit={at("review") ? (gps ? () => setGps(null) : attachLocation) : undefined}
-                  />
-                </>
-              )}
-              {s.lane === "it" && (
-                <ReviewRow label="Effect on work" plain value={IMPACTS.find((o) => o.value === s.impact)?.label ?? "—"} onEdit={at("review") ? () => answer({ impact: null }) : undefined} />
-              )}
-              {s.lane === "buy" && (
-                <>
-                  <ReviewRow label="How many" plain value={String(s.qty ?? "—")} onEdit={at("review") ? () => answer({ qty: null }) : undefined} />
-                  <ReviewRow label="Needed by" plain value={s.neededBy ? NEEDED_BY_LABEL[s.neededBy] : "—"} onEdit={at("review") ? () => answer({ neededBy: null }) : undefined} />
-                  <ReviewRow label="Why" plain value={s.reason ? RQ_REASON_LABEL[s.reason] : "—"} onEdit={at("review") ? () => answer({ reason: null }) : undefined} />
-                </>
-              )}
+          {at("review") && s.lane && (
+            <>
+              <div className="flex flex-col rounded-xl border border-border bg-surface text-left">
+                <ReviewRow label="Problem" value={subject} onEdit={() => answer({ areaId: null, itemId: null, custom: null, quickCount: 0, checks: [], checkFix: false, detail: null, kbHits: null, kbDone: false })} />
+                {triedFixes.length > 0 && <ReviewRow label="Already tried" plain value={triedFixes.join(" ")} />}
+                {s.detail !== null && s.lane !== "buy" && (
+                  <ReviewRow label={s.lane === "it" ? "Since when · who" : "What happened"} value={s.detail || "—"} onEdit={() => answer({ detail: null })} />
+                )}
+                {s.lane === "fix" && (
+                  <>
+                    <ReviewRow label="Where" value={place?.name ?? s.placeText ?? "—"} onEdit={() => answer({ placeId: null, placeText: null, similar: null, similarDone: false })} />
+                    <ReviewRow
+                      label="Dangerous"
+                      plain
+                      value={dangerous ? "Yes — urgent, due today" : "No"}
+                      onEdit={s.itemId === OTHER ? () => answer({ danger: null }) : undefined}
+                    />
+                    <ReviewRow
+                      label="Location (optional)"
+                      plain
+                      value={gps ? `Attached (${gps.lat.toFixed(3)}, ${gps.lng.toFixed(3)})` : (gpsNote ?? "Not attached")}
+                      onEdit={gps ? () => setGps(null) : attachLocation}
+                    />
+                  </>
+                )}
+                {s.lane === "it" && (
+                  <ReviewRow label="Effect on work" plain value={IMPACTS.find((o) => o.value === s.impact)?.label ?? "—"} onEdit={() => answer({ impact: null })} />
+                )}
+                {s.lane === "buy" && (
+                  <>
+                    <ReviewRow label="How many" plain value={String(s.qty ?? "—")} onEdit={() => answer({ qty: null })} />
+                    <ReviewRow label="Needed by" plain value={s.neededBy ? NEEDED_BY_LABEL[s.neededBy] : "—"} onEdit={() => answer({ neededBy: null })} />
+                    <ReviewRow label="Why" plain value={s.reason ? RQ_REASON_LABEL[s.reason] : "—"} onEdit={() => answer({ reason: null })} />
+                  </>
+                )}
+                {s.lane === "concern" && (
+                  <>
+                    <ReviewRow label="About my superior" plain value={s.superior ? "Yes" : "No"} onEdit={() => answer({ superior: null })} />
+                    {s.anonOk && (
+                      <ReviewRow label="Sent as" plain value={s.anonymous ? "Anonymous — no name kept" : "With my name"} onEdit={() => answer({ anonymous: null })} />
+                    )}
+                  </>
+                )}
+                {(s.lane === "fix" || s.lane === "it") && (
+                  <ReviewRow label="Photo" plain value={photo ? "1 photo attached" : "None"} onEdit={() => answer({ photoDone: false })} />
+                )}
+                <ReviewRow label="Note (optional)" value={note.trim() || "—"} onEdit={() => answer({ step: "note" })} />
+              </div>
               {s.lane === "concern" && (
-                <>
-                  <ReviewRow label="About my superior" plain value={s.superior ? "Yes" : "No"} onEdit={at("review") ? () => answer({ superior: null }) : undefined} />
-                  {s.anonOk && (
-                    <ReviewRow label="Sent as" plain value={s.anonymous ? "Anonymous — no name kept" : "With my name"} onEdit={at("review") ? () => answer({ anonymous: null }) : undefined} />
-                  )}
-                </>
+                <p className="rounded-xl border border-border bg-surface-muted/60 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
+                  {s.anonymous
+                    ? "Anonymous: your name is not stored anywhere, so nobody can see who sent it. You get a private link once to follow it — keep it safe."
+                    : "With your name: the person looking into it can reply to you, and you can follow it under My Reports."}{" "}
+                  {s.superior || item?.sensitive
+                    ? "Only the person looking into it" + (s.superior ? "" : " and a small committee") + " can read it."
+                    : "The person looking into it and your unit's managers can read it."}
+                </p>
               )}
-              {(s.lane === "fix" || s.lane === "it") && (
-                <ReviewRow label="Photo" plain value={photo ? "1 photo attached" : "None"} onEdit={at("review") ? () => answer({ photoDone: false }) : undefined} />
-              )}
-              <ReviewRow label="Note (optional)" value={note.trim() || "—"} onEdit={at("review") ? () => answer({ step: "note" }) : undefined} />
-            </div>
-            {s.lane === "concern" && (
-              <p className="rounded-xl border border-border bg-surface-muted/60 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
-                {s.anonymous
-                  ? "Anonymous: your name is not stored anywhere, so nobody can see who sent it. You get a private link once to follow it — keep it safe."
-                  : "With your name: the person looking into it can reply to you, and you can follow it under My Reports."}{" "}
-                {s.superior || item?.sensitive
-                  ? "Only the person looking into it" + (s.superior ? "" : " and a small committee") + " can read it."
-                  : "The person looking into it and your unit's managers can read it."}
-              </p>
-            )}
-          </>
-        )}
+            </>
+          )}
 
-        {serverError && at("review") && (
-          <p role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
-            {serverError}
-          </p>
-        )}
+          {serverError && at("review") && (
+            <p role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+              {serverError}
+            </p>
+          )}
 
-        {at("fixed") && (
-          <>
-            <Me tone="it">This fixed it</Me>
-            <Bot>Glad it&apos;s working. No request was raised, so nobody will chase you about it.</Bot>
-          </>
-        )}
-
-        {at("sent") && receipt && !tracking && <Receipt r={receipt} />}
-        {at("sent") && receipt && tracking && (
-          <AnonymousReceipt
-            refNo={receipt.ref_no}
-            trackingUrl={tracking}
-            responseDueAt={receipt.response_due_at}
-            onDone={() => {
-              setTracking(null);
-              restart();
-            }}
-          />
-        )}
-
+          {at("sent") && receipt && !tracking && <Receipt r={receipt} />}
+          {at("sent") && receipt && tracking && (
+            <AnonymousReceipt
+              refNo={receipt.ref_no}
+              trackingUrl={tracking}
+              responseDueAt={receipt.response_due_at}
+              onDone={() => {
+                setTracking(null);
+                restart();
+              }}
+            />
+          )}
         {/* ── The choices for the current question — right under it ──────── */}
         {at("lane") && (
-          <Chips label="What do you need">
-            {LANES.map((k) => {
-              const r = ROUTE_LOOK[k];
-              return <Chip key={k} label={r.label} sub={r.sub} icon={r.icon} tile={r.tile} ring={r.ring} onClick={() => pickLane(k)} />;
-            })}
-          </Chips>
+          <>
+            <div
+              role="group"
+              aria-label="What is the problem with"
+              data-assist-chips
+              className="ml-[34px] grid max-w-md grid-cols-2 gap-2 motion-safe:animate-[rise_0.3s_ease_0.45s_both] sm:grid-cols-3"
+            >
+              {TILES.map((t) => {
+                const r = ROUTE_LOOK[t.lane];
+                const Icon = t.icon;
+                return (
+                  // button-shape: exempt -- a picture tile answering the chat's first question, not an action button
+                  <button
+                    key={t.key}
+                    type="button"
+                    data-assist-chip
+                    onClick={() => pickTile(t)}
+                    className={`flex flex-col items-center gap-2 rounded-2xl border-[1.5px] border-border bg-surface px-1.5 py-3.5 text-[13.5px] font-bold shadow-sm transition hover:-translate-y-px hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${r.ring}`}
+                  >
+                    <span className={`flex size-11 items-center justify-center rounded-xl ${r.tile}`} aria-hidden="true">
+                      <Icon className="size-6" />
+                    </span>
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+            <Chips label="More">
+              <Chip label="Other IT help" sub="ERP, email, phone, new setup" icon={ROUTE_LOOK.it.icon} tile={ROUTE_LOOK.it.tile} onClick={() => pickLane("it")} />
+            </Chips>
+          </>
         )}
 
         {at("area") && (
@@ -722,9 +890,41 @@ export function AssistChat({
             </Chips>
           ))}
 
-        {at("detail") && (
+        {at("check") && (
+          <YesNo label="Yes or No" onYes={() => answer({ checks: [...s.checks, "yes"] })} onNo={() => answer({ checkFix: true })} />
+        )}
+
+        {at("checkFix") && (
+          <YesNo
+            label="Is it working now"
+            onYes={() => answer({ step: "fixed" })}
+            onNo={() => answer({ checks: [...s.checks, "tried"], checkFix: false })}
+          />
+        )}
+
+        {at("detail") && splitDetail && (
+          <>
+            <span className="pl-[34px] text-xs font-semibold uppercase tracking-wide text-muted-foreground">Since when</span>
+            <Chips label="Since when">
+              {sinceChips.map((d) => (
+                <Chip key={d} label={d} ring={look?.ring} selected={pickSince === d} onClick={() => pickHalf(d, pickWho)} />
+              ))}
+            </Chips>
+            <span className="pl-[34px] text-xs font-semibold uppercase tracking-wide text-muted-foreground">Who&apos;s affected</span>
+            <Chips label="Who's affected">
+              {whoChips.map((d) => (
+                <Chip key={d} label={d} ring={look?.ring} selected={pickWho === d} onClick={() => pickHalf(pickSince, d)} />
+              ))}
+            </Chips>
+            <Chips>
+              <Chip label="Type it" icon={PencilLine} onClick={focusBox} />
+              <Chip label="Skip" onClick={() => answer({ detail: "" })} />
+            </Chips>
+          </>
+        )}
+        {at("detail") && !splitDetail && (
           <Chips>
-            {(item?.details.length ? item.details : area?.items[0]?.details ?? DETAIL_FALLBACK[s.lane ?? "fix"]).map((d) => (
+            {detailChips.map((d) => (
               <Chip key={d} label={d} ring={look?.ring} onClick={() => answer({ detail: d.toUpperCase() })} />
             ))}
             <Chip label="Type it" icon={PencilLine} onClick={focusBox} />
@@ -898,6 +1098,15 @@ export function AssistChat({
           </Chips>
         )}
 
+
+          {canBack && (
+            // button-shape: exempt -- a quiet text link under the question, not an action button
+            <button type="button" onClick={back} className="mx-auto text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
+              ← Back
+            </button>
+          )}
+        </div>
+
         <div ref={endRef} />
       </div>
       </AssistBackContext.Provider>
@@ -958,6 +1167,7 @@ function nextStep(s: State): Step {
   if (!s.areaId) return "area";
   if (!s.itemId) return "item";
   if (s.itemId === OTHER && !s.custom) return "custom";
+  if (s.checks.length < s.quickCount) return s.checkFix ? "checkFix" : "check";
   if (s.lane !== "buy" && s.detail === null) return "detail";
   if (s.lane === "it" && s.kbHits && s.kbHits.length > 0 && !s.kbDone) return "kb";
   if (s.lane === "fix") {
@@ -1009,6 +1219,58 @@ function SEND_LABEL(lane: AssistLane | null, dangerous: boolean, anonymous: bool
 
 // ── Pieces ────────────────────────────────────────────────────────────────────
 
+/**
+ * "Thread spools" — the conversation's background (user 2026-11-25, picked
+ * from the background artifact): four soft glows in thread colours, like
+ * spools out of focus, over the page's own background token. Each glow is a
+ * colour mixed toward transparent, so it sits as lightly on the dark theme as
+ * on the light one. The default `background-attachment: scroll` keeps the
+ * glows still while the messages scroll over them.
+ */
+const SPOOL_GLOW: React.CSSProperties = {
+  backgroundImage: [
+    "radial-gradient(160px 160px at 8% 18%, color-mix(in srgb, #f59e0b 18%, transparent), transparent 70%)",
+    "radial-gradient(200px 200px at 92% 30%, color-mix(in srgb, #ec4899 14%, transparent), transparent 70%)",
+    "radial-gradient(220px 220px at 20% 92%, color-mix(in srgb, #10b981 16%, transparent), transparent 70%)",
+    "radial-gradient(180px 180px at 85% 95%, color-mix(in srgb, #3b82f6 16%, transparent), transparent 70%)",
+  ].join(", "),
+};
+
+/** Two big answers — green Yes, red No — for the quick-fix questions. */
+function YesNo({ label, onYes, onNo }: { label: string; onYes: () => void; onNo: () => void }) {
+  const base =
+    "flex h-14 items-center justify-center gap-2 rounded-2xl border-2 text-lg font-extrabold transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      data-assist-chips
+      className="ml-[34px] grid max-w-sm grid-cols-2 gap-2.5 motion-safe:animate-[rise_0.3s_ease_0.45s_both]"
+    >
+      {/* button-shape: exempt -- the big Yes / No answer of the quick-fix check, not an action button */}
+      <button
+        type="button"
+        data-assist-chip
+        onClick={onYes}
+        className={`${base} border-emerald-600 bg-emerald-50 text-emerald-700 dark:border-emerald-400 dark:bg-emerald-400/10 dark:text-emerald-300`}
+      >
+        <Check className="size-5" strokeWidth={3} aria-hidden="true" />
+        Yes
+      </button>
+      {/* button-shape: exempt -- the big Yes / No answer of the quick-fix check, not an action button */}
+      <button
+        type="button"
+        data-assist-chip
+        onClick={onNo}
+        className={`${base} border-red-600 bg-red-50 text-red-700 dark:border-red-400 dark:bg-red-400/10 dark:text-red-300`}
+      >
+        <X className="size-5" strokeWidth={3} aria-hidden="true" />
+        No
+      </button>
+    </div>
+  );
+}
+
 function Frame({
   lane,
   replyMinutes,
@@ -1047,17 +1309,17 @@ function Frame({
 function Receipt({ r }: { r: AssistReceipt }) {
   const firstBy = r.lane === "it" || r.lane === "concern" ? r.response_due_at : null;
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-emerald-300 bg-surface p-3 shadow-sm">
-      <div className="flex items-center gap-2.5">
-        <span className="flex size-8 flex-none items-center justify-center rounded-full bg-emerald-50 text-emerald-800">
-          <Check className="size-4" aria-hidden="true" />
+    <div className="flex flex-col gap-3">
+      {/* The "Sent!" card of the Yes or No Helper: a big tick and the number to quote. */}
+      <div className="flex flex-col items-center gap-1.5 text-center">
+        <span className="flex size-16 items-center justify-center rounded-full bg-emerald-600 text-white">
+          <Check className="size-8" strokeWidth={3} aria-hidden="true" />
         </span>
-        <div className="flex flex-col">
-          <span className="text-[15px] font-semibold">Sent — {r.ref_no}</span>
-          <span className="text-xs text-muted-foreground">
-            {r.needs_sorting ? "It will be passed to the right person shortly" : `${r.owner_name ?? "The right person"} has it`}
-          </span>
-        </div>
+        <h2 className="mt-1 text-xl font-extrabold">Sent!</h2>
+        <span className="text-2xl font-extrabold tabular-nums text-primary">{r.ref_no}</span>
+        <span className="text-sm text-muted-foreground">
+          {r.needs_sorting ? "It will be passed to the right person shortly" : `${r.owner_name ?? "The right person"} has it`}
+        </span>
       </div>
       <div className="grid grid-cols-2 gap-2">
         {firstBy && (

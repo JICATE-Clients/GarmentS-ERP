@@ -6,17 +6,36 @@ import { ToggleGroup } from "@/components/ui/segmented";
 
 export type JobType = "repair" | "it";
 
+/** `?type=` off the query string, falling back to whichever side the person may open. */
+export function pickJobType(raw: string | undefined, canRepair: boolean, canIt: boolean): JobType {
+  if (raw === "it" && canIt) return "it";
+  if (raw === "repair" && canRepair) return "repair";
+  return canRepair ? "repair" : "it";
+}
+
 /**
- * Repair / IT on Give Out Jobs (user 2026-11-25: "Sort New Jobs" and "Give Out
- * IT Jobs" merged into one sidebar row). The word lives in the URL (`?type=`)
- * so the old /resolve/desk address can redirect straight to the IT view.
+ * Repair / IT on a merged Resolve screen (user 2026-11-25): Give Out Jobs
+ * (Sort New Jobs + Give Out IT Jobs), Summary (Problem Summary + IT Summary)
+ * and People (Work per Person + IT Staff Scores). The word lives in the URL
+ * (`?type=`) so each old address can redirect straight to its side. A side the
+ * person may not open is left off, and with one side left there is no switch.
  */
-export function JobTypeSwitch({ value, canRepair }: { value: JobType; canRepair: boolean }) {
+export function JobTypeSwitch({
+  value,
+  canRepair,
+  canIt = true,
+  basePath = "/resolve/triage",
+}: {
+  value: JobType;
+  canRepair: boolean;
+  canIt?: boolean;
+  basePath?: string;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const options = [
     ...(canRepair ? [{ value: "repair" as const, label: "Repair" }] : []),
-    { value: "it" as const, label: "IT" },
+    ...(canIt ? [{ value: "it" as const, label: "IT" }] : []),
   ];
   if (options.length < 2) return null;
   return (
@@ -25,7 +44,7 @@ export function JobTypeSwitch({ value, canRepair }: { value: JobType; canRepair:
       role="tablist"
       value={value}
       options={options}
-      onChange={(next) => startTransition(() => router.push(`/resolve/triage?type=${next}`))}
+      onChange={(next) => startTransition(() => router.push(`${basePath}?type=${next}`))}
     />
   );
 }
