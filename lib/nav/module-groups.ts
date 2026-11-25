@@ -1804,10 +1804,10 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         children: [
           { href: "/resolve/report", label: "Tell a Problem", description: "Something broken, IT help, something to buy, or a complaint — tell us in one chat" },
           { href: "/resolve/my-reports", label: "My Problems", description: "Everything you told us — say it is fixed, open it again, or give stars" },
-          // Redirects to the PUBLIC /p/track (no login — an anonymous concern
-          // is followed by its link alone). The row is an in-module hop because
-          // check:nav resolves every leaf under app/(app); see that page.
-          { href: "/resolve/track", label: "Check My Complaint", description: "Check a secret complaint with its private link" },
+          // "Check My Complaint" (/resolve/track → the PUBLIC /p/track) left the
+          // sidebar 2026-11-25 (user: "remove check my complaint"). The URL is
+          // kept: the anonymous receipt and the help chat still link to /p/track,
+          // and that is the way in — a secret complaint is followed by its link.
         ],
       },
       {
@@ -1820,11 +1820,14 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // One inbox for every lane (2026-10-26) — it replaced My Work,
           // Requirements and Complaints, whose URLs redirect here.
           { href: "/resolve/inbox", label: "My Jobs", description: "Every job given to you — repair, IT, buying and complaints — in one list" },
-          { href: "/resolve/triage", label: "Sort New Jobs", description: "New repair jobs — decide, give to someone, and check — most urgent first" },
-          // The hub was `desk-hub` until 2026-10-26: `/resolve/desk` is the queue itself.
-          { href: "/resolve/desk", label: "Give Out IT Jobs", description: "IT requests to give to someone — urgent first, then oldest first" },
+          // Sort New Jobs + Give Out IT Jobs merged (user 2026-11-25): one row,
+          // a Repair / IT switch on the page. `/resolve/desk` redirects here.
+          { href: "/resolve/triage", label: "Give Out Jobs", description: "New repair jobs and IT requests to give to someone — urgent first, then oldest first" },
           { href: "/resolve/desk/log", label: "Note a Phone Call", description: "Write down a problem for someone who called, emailed or sent a WhatsApp" },
-          { href: "/resolve/kb", label: "How to Fix", description: "Easy fix steps written from old jobs — search them" },
+          // "How to Fix" (/resolve/kb) left the sidebar 2026-11-25 (user:
+          // "remove how to fix", screenshot 111159). The screen and its URL are
+          // kept: a ticket's "save as fix steps", the help chat and Note a Phone
+          // Call still suggest and open its articles.
         ],
       },
       {
