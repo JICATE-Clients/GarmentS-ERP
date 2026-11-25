@@ -379,13 +379,19 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
   const body = d.body && d.body.trim() ? d.body : null;
   if (!body && d.attachments.length === 0) return fail("Type a message or attach a file.");
 
-  const me = await getAppUser();
-  if (!me) return fail("You are signed out.");
+  // THE ID FROM THE TOKEN (2026-11-25, artifact "Pulse at chat speed", change
+  // 2): the full user — a database round trip — was loaded before the message
+  // could go, only for the sender's name in the alert. The JWT is verified
+  // locally; the name is read in after(), once the reply has gone back.
+  // comm_send_message's comm_actor() is still the guard.
+  const s = await createClient();
+  const { data: claims } = await s.auth.getClaims();
+  const meId = typeof claims?.claims?.sub === "string" ? claims.claims.sub : null;
+  if (!meId) return fail("You are signed out.");
   // Per-instance only (lib/rate-limit.ts says so); it stops a stuck key or a
   // script, it is not the guard. 30 sends in 10 s is far past any typist.
-  if (!allow(`comm-send:${me.id}`, 30, 10_000)) return fail("You are sending too fast. Wait a moment.");
+  if (!allow(`comm-send:${meId}`, 30, 10_000)) return fail("You are sending too fast. Wait a moment.");
 
-  const s = await createClient();
   const { data, error } = await s.rpc("comm_send_message", {
     p_conv: d.conversation_id,
     p_client_id: d.client_id,
@@ -421,16 +427,17 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
     await s.rpc("comm_mark_quote", { p_message: r.id, p_quoted: d.quote_of_id });
   }
   if (r.created && !isThreadCopy) {
-    after(() =>
-      notifyForMessage({
+    after(async () => {
+      const me = await getAppUser().catch(() => null);
+      await notifyForMessage({
         conversationId: d.conversation_id,
         messageId: r.id,
         mentioned: r.mentioned ?? [],
-        senderId: me.id,
-        senderName: me.fullName,
+        senderId: meId,
+        senderName: me?.fullName ?? null,
         isNewMessage: true,
-      }).catch(() => {}),
-    );
+      }).catch(() => {});
+    });
   }
   return { ok: true, id: r.id, created_at: r.created_at, created: r.created };
 }

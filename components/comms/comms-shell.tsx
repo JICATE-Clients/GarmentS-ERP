@@ -16,7 +16,7 @@ import { NewConversationSheet } from "./new-conversation-sheet";
 import { PhotosProvider } from "./person-photo";
 import { ShareSetupStrip } from "@/components/pwa/share-setup-strip";
 import { READ_SYNC_EVENT } from "./read-sync";
-import { loadMyChats } from "@/lib/comms/actions";
+import { loadMyChats } from "@/lib/comms/live-reads";
 import { LIST_REFRESH_EVENT } from "@/lib/comms/list-refresh";
 import type { MyFavorite } from "@/lib/favorites/service";
 
