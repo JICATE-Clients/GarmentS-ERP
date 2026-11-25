@@ -1,7 +1,6 @@
 import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { getAppUser } from "@/lib/auth/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { foldReactions } from "./reactions";
 import { cardKind, type EventData, type PollData, type RsvpAnswer } from "./cards";
@@ -115,9 +114,19 @@ async function departmentNames(s: Sb, ids: (string | null)[]): Promise<Map<strin
   return new Map(((data ?? []) as { id: string; name: string }[]).map((d) => [d.id, d.name]));
 }
 
-async function myId(): Promise<string | null> {
-  return (await getAppUser())?.id ?? null;
-}
+/* THE ID FROM THE TOKEN, NOT THE WHOLE USER (2026-11-25, artifact "Pulse at
+   chat speed", change 1). Every read here needs only who is asking — and
+   getAppUser() is a database round trip (profile, permissions, roles, screen
+   permissions) that React's cache() does not dedupe inside a server action, so
+   every new message paid it again before its own query could start. The JWT is
+   verified locally (getClaims, as in lib/auth/server.ts), so this costs no
+   trip; RLS still decides every row. */
+const myId = cache(async function myId(): Promise<string | null> {
+  const s = await createClient();
+  const { data } = await s.auth.getClaims();
+  const sub = data?.claims?.sub;
+  return typeof sub === "string" ? sub : null;
+});
 
 /**
  * Titles for a set of conversations, as the caller should see them: a DM is

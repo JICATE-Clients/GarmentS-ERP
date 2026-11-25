@@ -25,18 +25,17 @@ import {
   editMessage,
   hideMessage,
   joinChannel,
-  loadMessages,
   markRead,
   sendMessage,
   setPinned,
   setSaved,
   setReaction,
-  loadMessagesById,
   leaveConversation,
   setChatFlags,
   setMuted,
   clearChatForMe,
 } from "@/lib/comms/actions";
+import { loadMessages, loadMessagesById } from "@/lib/comms/live-reads";
 import { attachmentDownloadUrl } from "@/lib/comms/attachment-actions";
 import { shareMessage, useCanShare } from "@/lib/comms/share-file";
 import { plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
@@ -88,6 +87,44 @@ function merge(a: CommMessage[], b: CommMessage[]): CommMessage[] {
   return [...byId.values()].sort((x, y) =>
     x.created_at === y.created_at ? (x.id < y.id ? -1 : 1) : x.created_at < y.created_at ? -1 : 1,
   );
+}
+
+/**
+ * A NEW MESSAGE ON SCREEN THE MOMENT IT ARRIVES (2026-11-25, artifact "Pulse at
+ * chat speed", change 3). Realtime already carries the row — and delivers it
+ * only to someone its SELECT policy lets read it — so a plain text message from
+ * someone else is drawn from it at once, the way WhatsApp does, instead of after
+ * a server re-read of the whole page. The re-read still follows and replaces it
+ * (same id, `merge`) with the hydrated copy. Anything that needs that re-read to
+ * draw correctly — files, a card, a quote, a thread copy, a reply, a system
+ * line, my own message (its pending bubble is already there) — waits for it.
+ */
+function instantMessage(row: Record<string, unknown> | undefined, meId: string, names: Map<string, string | null>): CommMessage | null {
+  if (!row || typeof row.id !== "string" || typeof row.created_at !== "string") return null;
+  if (row.kind !== "message" || row.parent_id || row.deleted_at) return null;
+  if (row.quote_of_id || row.thread_reply_id || row.forwarded) return null;
+  const body = typeof row.body === "string" ? row.body : null;
+  if (!body || !body.trim() || cardKind(body)) return null;
+  const author = typeof row.author_id === "string" ? row.author_id : null;
+  if (!author || author === meId) return null;
+  return {
+    id: row.id,
+    conversation_id: String(row.conversation_id),
+    author_id: author,
+    author_name: names.get(author) ?? null,
+    kind: "message",
+    body,
+    parent_id: null,
+    reply_count: 0,
+    last_reply_at: null,
+    edited_at: null,
+    deleted_at: null,
+    created_at: row.created_at,
+    pinned: false,
+    saved: false,
+    attachments: [],
+    reactions: [],
+  };
 }
 
 /** The message under a long press, and how far below the list's top it sat. */
@@ -253,6 +290,13 @@ export function ConversationView({
     [conversation.members],
   );
   const memberIds = useMemo(() => conversation.members.filter((m) => !m.removed_at).map((m) => m.user_id), [conversation.members]);
+  // Read by the Realtime handlers without re-subscribing when they change.
+  const namesRef = useRef(names);
+  const realtimeUp = useRef(true);
+  useEffect(() => {
+    namesRef.current = names;
+    realtimeUp.current = connected;
+  }, [names, connected]);
 
   const refreshLatest = useCallback(async () => {
     const r = await loadMessages(id, null);
@@ -293,10 +337,15 @@ export function ConversationView({
       if (typeof payload.new?.id === "string") changed.add(payload.new.id);
       ring();
     };
+    const onInsert = (payload: { new?: Record<string, unknown> }) => {
+      const m = instantMessage(payload.new, meId, namesRef.current);
+      if (m) setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : merge(prev, [m])));
+      ring();
+    };
     const filter = `conversation_id=eq.${id}`;
     const channel = supabase
       .channel(`comm:${id}:${instance}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages", filter }, ring)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages", filter }, onInsert)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "comm_messages", filter }, onUpdate)
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
@@ -319,7 +368,7 @@ export function ConversationView({
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
-  }, [id, instance, refreshLatest]);
+  }, [id, instance, refreshLatest, meId]);
 
   // ---- Read marker: move it when the newest message changes and we can see it --
   const newest = messages[messages.length - 1]?.created_at ?? null;
@@ -526,7 +575,10 @@ export function ConversationView({
     });
     if (r.ok) {
       setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "sent", server_id: r.id } : y)));
-      void refreshLatest();
+      // ONE RE-READ PER SEND, NOT TWO (artifact "Pulse at chat speed", change
+      // 4): the message's own Realtime INSERT already rings the re-read above.
+      // Only while Realtime is down does the send fetch it itself.
+      if (!realtimeUp.current) void refreshLatest();
     } else {
       setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "failed", error: r.error } : y)));
     }

@@ -11,6 +11,7 @@ import { isTrackingToken } from "@/lib/resolve/token";
 import { LaneTile, StepChain } from "@/components/resolve/inbox/inbox-bits";
 import { stepOf } from "@/components/resolve/inbox/inbox-flow";
 import { WithdrawButton } from "./withdraw-button";
+import { TrackBack } from "../track-back";
 
 /**
  * /p/track/<token> — an anonymous complaint's tracking page. PUBLIC, outside
@@ -47,7 +48,8 @@ export default async function TrackedComplaintPage({ params }: { params: Promise
   const open = view && view.status !== "resolved" && view.status !== "withdrawn";
 
   return (
-    <main className="min-h-dvh bg-background px-4 py-8 text-foreground">
+    <main className="relative min-h-dvh bg-background px-4 py-8 text-foreground">
+      <TrackBack />
       <div className="mx-auto w-full max-w-lg space-y-5">
         <header className="text-center">
           <Image
