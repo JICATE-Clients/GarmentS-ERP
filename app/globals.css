@@ -4115,10 +4115,25 @@ table td.text-muted-foreground {
   grid-column: 1 / -1;
 }
 /* Education's institution line ENDS WHERE MONTH & YEAR ENDS (user 2026-11-25, screenshot
-   112458): it spans the course and month columns exactly, rather than three-quarters. */
-[data-field-style="lines"] [data-person-page] [data-edu-row="education"] [data-field-grid] > [data-span-all] {
-  grid-column: 1 / 3;
-  width: 100%;
+   112458): it spans the course and month columns exactly, rather than three-quarters.
+   WIDE ONLY: on a phone the row is one column, and "columns 1 to 3" there invented a
+   second column and squeezed Course / Degree to nothing (labels on top of each other). */
+@container personpage (min-width: 40rem) {
+  [data-field-style="lines"] [data-person-page] [data-edu-row="education"] [data-field-grid] > [data-span-all] {
+    grid-column: 1 / 3;
+    width: 100%;
+  }
+}
+/* NO BOX AROUND A LIST (user 2026-11-25, screenshot 194847: "there is overall box thing for
+   everything, so remove them all"). Education, Training, Family, Experience, References,
+   Emergency and Nominee lists each sat inside a bordered card; on this editor they are
+   plain rows on the page, like every other field. Rows keep their own numbers and the
+   lines between them. */
+[data-person-page] [data-grid-card] {
+  border-width: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
 }
 /* How Joined on ONE line: Advertisement · Voluntarily · Interview Dt (user 2026-11-25). */
 @container personpage (min-width: 40rem) {
