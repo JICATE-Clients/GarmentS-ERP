@@ -622,6 +622,12 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // orders which are grouped together". doc/orders-six-step.md sketched
           // one order per budget and is superseded.
           { href: "/orders/budgets", label: "Budgeting", description: "Cost a group of orders from their BOMs — rates, expenses and the profit position" },
+          // T&A HUB (client T&A review, 2026-11-25): every milestone of an order in one
+          // place — office, order ladder, approvals, fabric 6–11, trims 12–17. Sits in
+          // the order's own flow ABOVE Approval (user 2026-11-25: "move the T&A hub to
+          // approval above") — the proposal's "after Order/BOM entry, before final
+          // approval", and budget submit refuses an order with no T&A.
+          { href: "/orders/ta-hub", label: "T&A Hub", description: "Every order's milestones in one place — mark Done or Delayed with a revised date, see capacity alerts" },
           { href: "/orders/budget-approval", label: "Approval", description: "Approve or reject a submitted order budget — the last gate before purchase may act on it" },
           // (TA Followup and TA Worklist were children here from 2026-09-12
           // until 2026-09-24 — they are now the "Time & Action" sub-module
@@ -696,6 +702,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         icon: CalendarClock,
         description: "Follow up T&A approvals and work your department's due activities",
         children: [
+          // (T&A Hub moved to Order Management, above Approval — 2026-11-25.)
           { href: "/orders/ta-followup", label: "TA Followup", description: "Mark PP and other T&A approvals Sent / Approved / Rework, and chase what is overdue" },
           { href: "/orders/ta-worklist", label: "TA Worklist", description: "Your department's activities due today, and what is running late" },
         ],
