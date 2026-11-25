@@ -737,6 +737,10 @@ export function BudgetScreen({
     purchase: PURCHASE_TABS[0].source,
     process: PROCESS_TABS[0].source,
   }));
+  /* EMPTY KINDS ARE HIDDEN (client 2026-11-25): a Yarn / Fabric / Accessories /
+     process kind with no line on this budget draws no card. This is the
+     operator asking to see them again, per section, to add a line by hand. */
+  const [showEmptyKinds, setShowEmptyKinds] = useState<Record<string, boolean>>({});
   /** Open the card a line of this source lives on, before jumping to it. */
   const openKindOf = (source: string) => {
     const g = KIND_GROUP_OF[source];
@@ -1161,7 +1165,14 @@ export function BudgetScreen({
        step the operator could forget, and `submitBudget` refused them for it.
        An approved or submitted budget is frozen (0576) and is not touched. */
     if (b.status === "draft" || b.status === "rejected") {
-      refreshFromBoms((b.orders ?? []).map((o) => o.garment_order_id), "open", rows);
+      refreshFromBoms(
+        (b.orders ?? []).map((o) => o.garment_order_id),
+        "open",
+        rows,
+        // The OPENED budget's own status. `budgetOverride` is not read here:
+        // in this click it is still the previous budget's.
+        b.status === "draft" || b.status === "rejected",
+      );
     }
     /* THE ORDER BUDGET MODULE RULE (0619) — asked on every open of an
        editable budget; a late answer for an earlier open is dropped. */
@@ -1193,7 +1204,8 @@ export function BudgetScreen({
     }
     openNew();
     setOrders([{ key: newKey(), garment_order_id: o.id }]);
-    refreshFromBoms([o.id], "pick", []);
+    // A new budget is a draft: it takes rates, whatever was open before.
+    refreshFromBoms([o.id], "pick", [], true);
   }
 
 
@@ -1252,7 +1264,14 @@ export function BudgetScreen({
    * closure is still the PREVIOUS budget's. Merged against those, its lines for
    * the same order would read as "already here" and never be added.
    */
-  function refreshFromBoms(ids: readonly string[], why: "pick" | "open", base?: readonly CostRow[]) {
+  function refreshFromBoms(
+    ids: readonly string[],
+    why: "pick" | "open",
+    base?: readonly CostRow[],
+    /** Whether the budget being FILLED takes rates — see `sampleOpen`. Passed
+     *  by the two openers, whose render still shows the previous budget. */
+    canEdit: boolean = editable,
+  ) {
     if (ids.length === 0) return;
     const pool = base ?? costs;
     const seq = why === "open" ? driftSeq.current : null;
@@ -1273,7 +1292,10 @@ export function BudgetScreen({
       });
       if (seq != null && seq !== driftSeq.current) return;
       if (!sr.ok) console.warn(sr.error);
-      const sampleIx = sr.ok ? mergeSampleRates(sampleRates, sr.index) : sampleRates;
+      /* A fresh open starts a fresh index (`base` is passed exactly then):
+         this closure's `sampleRates` is the previous budget's, as `costs` is. */
+      const priorIx = base ? EMPTY_SAMPLE_RATES : sampleRates;
+      const sampleIx = sr.ok ? mergeSampleRates(priorIx, sr.index) : priorIx;
       if (sr.ok) setSampleRates(sampleIx);
 
       const scope = new Set(ids);
@@ -1415,7 +1437,7 @@ export function BudgetScreen({
          line is included. Counted on the same predicate the pass applies. */
       const sampleFill = (x: CostRow) => {
         if (!x.garment_order_id || !scope.has(x.garment_order_id)) return null;
-        return samplePatchFor(x, sampleIx);
+        return samplePatchFor(x, sampleIx, canEdit);
       };
       const predicted = [
         ...pool.filter(
@@ -1544,11 +1566,18 @@ export function BudgetScreen({
     uom_id: r.uom_id,
     rate_type: r.rate_type,
   });
-  const sampleOpen = (r: CostRow) =>
-    editable &&
+  /* `canEdit` defaults to this render's `editable`. The BOM pull passes the
+     budget it is FILLING instead (client 2026-11-25: rates "not calculating the
+     first time, only after saving"): a budget opened from a queue card sets its
+     status and starts the pull in one click, so this render's `editable` is
+     still the PREVIOUS budget's, and when that one was submitted every blank
+     rate was skipped until Save reopened it as a draft. `rateLock` is spelled
+     out for the same reason: it reads `editable` too. */
+  const sampleOpen = (r: CostRow, canEdit: boolean = editable) =>
+    canEdit &&
     !r.is_foc &&
     r.rate.trim() === "" &&
-    !rateLock(r) &&
+    !(!!scopeIx && rateLockedByAmendment(scopeIx, r as unknown as BudgetScopeLine)) &&
     !(r.source === "cmt" && r.cmt_ops.some((o) => !!o.cmt_process_id || o.rate.trim() !== ""));
   const sampleDefaultFor = (r: CostRow, ix: SampleRateIndex) => (sampleOpen(r) ? sampleRateFor(sampleLineOf(r), ix) : null);
   /**
@@ -1557,8 +1586,12 @@ export function BudgetScreen({
    * blank end row after them), and its rate follows the breakup's total — the
    * `setBreakup` rule. Any other line takes the rate alone. Null = nothing.
    */
-  const samplePatchFor = (r: CostRow, ix: SampleRateIndex): Partial<CostRow> | null => {
-    if (!sampleOpen(r)) return null;
+  const samplePatchFor = (
+    r: CostRow,
+    ix: SampleRateIndex,
+    canEdit: boolean = editable,
+  ): Partial<CostRow> | null => {
+    if (!sampleOpen(r, canEdit)) return null;
     const cmt = sampleCmtOpsFor(sampleLineOf(r), ix);
     if (cmt) {
       const rows = cmtOpRowsOf(cmt.ops);
@@ -4453,7 +4486,20 @@ export function BudgetScreen({
        * visible beside the grid; the rail row carries the section's total.
        */
       if (s.key === "purchase" || s.key === "process") {
-        const kinds = s.key === "purchase" ? PURCHASE_TABS : PROCESS_TABS;
+        const allKinds = s.key === "purchase" ? PURCHASE_TABS : PROCESS_TABS;
+        /* ONLY WHAT THE ORDER PLANNED (client 2026-11-25: "no plan, hide it").
+           A kind with no line on this budget is not drawn. A line comes from
+           the order's plans (Fabric Plan, Accessories Plan, the process
+           routes) or is typed here, so a hidden kind is one with nothing to
+           rate. On an editable budget the operator can bring the empty ones
+           back (`showEmptyKinds`) to add a line the plan does not carry; on a
+           submitted or approved one, nothing comes back, and a section with
+           nothing planned at all leaves the rail. */
+        const hasLines = (source: string) => lines.some((c) => c.source === source);
+        const emptyKinds = allKinds.filter((t) => !hasLines(t.source));
+        const kinds =
+          editable && showEmptyKinds[s.key] ? allKinds : allKinds.filter((t) => hasLines(t.source));
+        if (kinds.length === 0 && !editable) return [];
         const gridOf = (source: string) =>
           source === "yarn"
             ? yarnPurchaseGrid
@@ -4468,7 +4514,8 @@ export function BudgetScreen({
                     : source === "material_process"
                       ? accessoryProcessGrid
                       : garmentProcessGrid;
-        const current = kinds.find((t) => t.source === openKind[s.key]) ?? kinds[0];
+        const current: (typeof allKinds)[number] | undefined =
+          kinds.find((t) => t.source === openKind[s.key]) ?? kinds[0];
         /* ↑/↓ walk the cards, as on ChildGrid's rail. Tab stays on fields. */
         const onCardKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -4498,7 +4545,7 @@ export function BudgetScreen({
                       (user 2026-10-22). */}
                   <div data-md-list data-focus-optional className="flex w-[180px] shrink-0 flex-col self-start max-md:w-full">
                     {kinds.map((t, i) => {
-                      const isOpen = t.source === current.source;
+                      const isOpen = t.source === current?.source;
                       const problems = tabProblems(t.source);
                       const has = lines.some((c) => c.source === t.source);
                       return (
@@ -4541,6 +4588,21 @@ export function BudgetScreen({
                         </button>
                       );
                     })}
+                    {/* OUTSIDE the cards' `data-md-list-item`s, so ↑↓ never land
+                        on it. A text link, not a button: it changes what is
+                        shown, not what is stored. */}
+                    {editable && emptyKinds.length > 0 && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="mt-1 px-3 py-1.5 text-left text-xs text-muted-foreground hover:text-foreground hover:underline"
+                        onClick={() => setShowEmptyKinds((m) => ({ ...m, [s.key]: !m[s.key] }))}
+                      >
+                        {showEmptyKinds[s.key]
+                          ? "Hide empty"
+                          : `Show ${emptyKinds.length} empty (${emptyKinds.map((t) => t.label.replace(/ (Purchases|Processes)$/, "")).join(", ")})`}
+                      </button>
+                    )}
                   </div>
                   {/* THE SPREADSHEET LOOK (client 2026-10-05, the
                       `erp-sheet-grid` skill on every Budgeting table): ruled
@@ -4553,9 +4615,13 @@ export function BudgetScreen({
                   <div
                     className="min-w-0 flex-1"
                     data-grid-style="sheet"
-                    data-grid-cells={s.key === "process" || current.source === "yarn" || current.source === "fabric" ? "flat" : undefined}
+                    data-grid-cells={s.key === "process" || current?.source === "yarn" || current?.source === "fabric" ? "flat" : undefined}
                   >
-                    {gridOf(current.source)}
+                    {current ? (
+                      gridOf(current.source)
+                    ) : (
+                      <p className="py-2 text-sm text-muted-foreground">Nothing planned here for this order.</p>
+                    )}
                   </div>
                 </div>
               </SectionBody>

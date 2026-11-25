@@ -2,6 +2,7 @@
 
 import { gridKeyNav } from "@/components/masters/child-grid";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/ui/money-input";
 import { Truncated } from "@/components/ui/truncated";
 import { fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -115,6 +116,9 @@ export interface PriceMatrixProps {
    *  weight is in the band already, and a figure under every square is noise
    *  while typing. */
   showQty?: boolean;
+  /** The order's currency CODE. Every rate box draws its symbol ($, €, ₹),
+   *  client 2026-11-25. Blank draws none. */
+  currency?: string | null;
 }
 
 const cellKey = (combo: string, sizeId: string | null) =>
@@ -332,6 +336,7 @@ export function PriceMatrix({
   onPrice,
   onFill,
   showQty = false,
+  currency = null,
 }: PriceMatrixProps) {
   const byCell = new Map(rates.map((r) => [cellKey(r.combo, r.size_id), r]));
   const hasColour = colours.length > 0;
@@ -655,8 +660,8 @@ export function PriceMatrix({
                     style={r ? undefined : HATCH}
                   >
                     {r ? (
-                      <Input
-                        type="number"
+                      <MoneyInput
+                        currency={currency}
                         required
                         value={r.price}
                         onChange={(e) => onPrice(r.key, e.target.value)}

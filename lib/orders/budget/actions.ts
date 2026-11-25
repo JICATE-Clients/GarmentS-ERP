@@ -35,6 +35,7 @@ import { listMaterialBomTasks } from "@/lib/orders/material-bom-amendment/servic
 import { bomStatusText } from "@/lib/orders/bom-status";
 import { amendmentTypesLabel, marginDelta } from "@/lib/orders/amendments/amendment-entry";
 import { amendmentSubmitProblem } from "@/lib/orders/amendments/submit-gate";
+import { taSubmitProblem } from "@/lib/orders/ta-hub/submit-gate";
 import { budgetAmendmentScopeOf } from "./lock";
 import { budgetOverrideCommitOf, saveUnderOverride, type OverrideSave } from "@/lib/orders/overrides/commit";
 import { budgetScopeProblem, type BudgetScopeLine } from "./amendment-scope";
@@ -551,7 +552,7 @@ export async function submitBudget(id: string): Promise<Result> {
       (value) => ({ ok: true as const, value }),
       (e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : fallback }),
     );
-  const [unready, outOfScope, moduleCheck, pulled] = await Promise.all([
+  const [unready, outOfScope, moduleCheck, pulled, taCheck] = await Promise.all([
     refuseUnreadyOrders(s, orderIds),
     /* THE AMENDMENT'S MODULE RULES (0619, spec §2 rule 2): Order Entry's style
        quantities re-verified from the stored order, the Fabric BOM recalculated
@@ -563,11 +564,15 @@ export async function submitBudget(id: string): Promise<Result> {
     }),
     caught(amendmentSubmitProblem(orderIds), "Could not check the amendment's modules"),
     caught(pullCostLines(orderIds), "The BOMs could not be read to check this budget"),
+    /* NO BUDGET WITHOUT ITS ORDER'S T&A (user 2026-11-25, T&A Hub). */
+    caught(taSubmitProblem(orderIds), "Could not check the orders' T&A"),
   ]);
   if (unready) return unready;
   if (outOfScope) return outOfScope;
   if (!moduleCheck.ok) return fail(moduleCheck.error);
   if (moduleCheck.value) return fail(moduleCheck.value);
+  if (!taCheck.ok) return fail(taCheck.error);
+  if (taCheck.value) return fail(taCheck.value);
   if (!pulled.ok) return fail(pulled.error);
   {
     const drift = mergePulled(

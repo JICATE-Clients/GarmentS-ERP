@@ -494,6 +494,20 @@ type HeaderForm = {
 
 const BLANK: HeaderForm = { garment_order_id: null, amend_date: "", remarks: "" };
 
+/**
+ * THE TWO ACCESSORY TABLES (client 2026-11-25): Sewing Accessories (thread,
+ * buttons, labels, zips) and Packing Accessories (cartons, polybags, stickers)
+ * are listed under two headings in the line list. ONE "+ Add material" serves
+ * both (user 2026-11-25, screenshot 4341: "why two buttons"): the Category the
+ * operator picks files the line, so nobody chooses the table twice. The code is
+ * the Item Class code a category carries (`isAccessoryClass`).
+ */
+type AccessorySection = "SEW" | "PACK";
+const ITEM_SECTIONS: { code: AccessorySection; title: string }[] = [
+  { code: "SEW", title: "Sewing Accessories" },
+  { code: "PACK", title: "Packing Accessories" },
+];
+
 const blankItem = (key: string): ItemRow => ({
   key,
   category_id: null,
@@ -1649,6 +1663,40 @@ export function MbaMasterScreen({
     () => data.lookups.filter((l) => l.kind === "item_class" && isAccessoryClass(l.code)),
     [data.lookups],
   );
+
+  /* SEWING OR PACKING, per category and per material (client 2026-11-25: the
+     two are listed in two tables). A category answers through its Item Class;
+     a material through its category. A line that has named neither is null and
+     waits under "New line" (`rowSection`). */
+  const sectionByCategory = (() => {
+    const code = new Map(
+      data.lookups.filter((l) => l.kind === "item_class").map((l) => [l.id, l.code]),
+    );
+    const out = new Map<string, AccessorySection>();
+    for (const c of data.categories) {
+      const k = c.item_class_id ? code.get(c.item_class_id) : null;
+      if (k === "SEW" || k === "PACK") out.set(c.id, k);
+    }
+    return out;
+  })();
+  // Plain values, not memos: one pass over the masters, and a memo here made
+  // the React Compiler skip this component (eslint, 2026-11-25).
+  const categoryOfMaterial = new Map(data.items.map((m) => [m.id, m.category_id ?? null]));
+  const sectionOfCategory = (id: string | null | undefined): AccessorySection | null =>
+    (id && sectionByCategory.get(id)) || null;
+  /** Null until the line names a category or a material: a new line has not
+   *  said which table it belongs to yet (one "+ Add", user 2026-11-25). */
+  const rowSection = (r: ItemRow): AccessorySection | null =>
+    sectionOfCategory(r.category_id) ??
+    sectionOfCategory(r.item_id ? categoryOfMaterial.get(r.item_id) : null);
+  /** The lines as the two tables list them: every Sewing line, then every
+   *  Packing line, each in entry order. A stable partition, so a BOM saved
+   *  before the split (lines interleaved) shows each class together. */
+  const orderedItems = [
+    ...ITEM_SECTIONS.flatMap((sec) => items.filter((r) => rowSection(r) === sec.code)),
+    ...items.filter((r) => rowSection(r) === null),
+  ];
+  const classFor = (s: AccessorySection | null) => accessoryClasses.find((c) => c.code === s) ?? null;
   const fabricStructures = useMemo(
     () => data.lookups.filter((l) => l.kind === "fabric_structure"),
     [data.lookups],
@@ -3032,6 +3080,7 @@ export function MbaMasterScreen({
     },
     [],
   );
+
 
   const pickOrder = (id: string | null) => {
     set({ garment_order_id: id });
@@ -4692,6 +4741,9 @@ export function MbaMasterScreen({
         <CategoryPicker
           label=""
           title="Category"
+          /* BOTH CLASSES, on purpose: one "+ Add" serves both tables, and the
+             Category picked here is what files the line under Sewing or
+             Packing (user 2026-11-25). */
           categories={accessoryCategories}
           value={r.category_id ?? ""}
           onChange={(id) => pickCategory(r, id || null)}
@@ -4715,10 +4767,9 @@ export function MbaMasterScreen({
           required
           canCreate={masterPerms.canCreate}
           canEdit={masterPerms.canEdit}
-          // The sheet ASKS which class, so this is only where it opens. A BOM
-          // line spans both accessory classes and cannot answer for the row.
-          itemClassId={accessoryClasses[0]?.id}
-          selectedClassCode={accessoryClasses[0]?.code ?? null}
+          // The sheet ASKS which class. It opens on the line's own once known.
+          itemClassId={classFor(rowSection(r))?.id ?? accessoryClasses[0]?.id}
+          selectedClassCode={classFor(rowSection(r))?.code ?? accessoryClasses[0]?.code ?? null}
           itemClasses={accessoryClasses}
           levies={data.levies}
           fabricStructures={fabricStructures}
@@ -6424,7 +6475,17 @@ export function MbaMasterScreen({
                the rule is that a grid says its name once, and the exempt comment
                was the opt-out. With the reason gone, so is the opt-out. */
             columns={itemColumns}
-            rows={items}
+            rows={orderedItems}
+            /* SEWING, THEN PACKING, as headings in the rail (client 2026-11-25).
+               `orderedItems` arrives grouped, which `railGroup` requires. */
+            railGroup={(row) => {
+              const code = rowSection(row);
+              const n = orderedItems.filter((x) => rowSection(x) === code).length;
+              /* A line with no Category or Material yet waits under "New line"
+                 and files itself the moment one is picked. */
+              const title = ITEM_SECTIONS.find((x) => x.code === code)?.title ?? "New line";
+              return { key: code ?? "NEW", label: title, meta: n };
+            }}
             forceCards
             flatRows
             /* ONE LINE OPEN AT A TIME (client 2026-08-14). 21 columns is TWO
@@ -6460,7 +6521,7 @@ export function MbaMasterScreen({
                operator reads first. `?? null` is unreachable in practice — both
                openers seed at least one row — and would resolve to the last
                row, which is the prop's own fallback, not a second default. */
-            defaultOpenKey={items[0]?.key ?? null}
+            defaultOpenKey={orderedItems[0]?.key ?? null}
             /* THE RAIL NO LONGER FOLDS (client 2026-08-28: "left bar with that 3
                buttons always stays left it should not go hide"). REVERSES
                2026-08-20 / screenshot 2402, which folded it because "the rail and

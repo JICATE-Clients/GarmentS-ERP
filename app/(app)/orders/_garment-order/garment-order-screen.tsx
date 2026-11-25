@@ -5,6 +5,7 @@ import { PenTool } from "lucide-react";
 import { OrderCadTab } from "@/components/orders/cad/order-cad-tab";
 import { clearPendingCad, NEW_ORDER_CAD, pendingCadProblem, savePendingCad } from "@/components/orders/cad/cad-pending";
 import { prefetchOrderTabs } from "@/lib/orders/order-tab-reads";
+import { orderPoNos } from "@/lib/orders/po-no";
 import { LAYOUT_TYPES } from "@/lib/orders/cad-lifecycle/types";
 import { RaiseRevisionLink } from "@/components/orders/raise-revision-link";
 import { OverrideBanner, useOverrideCommit, type OverrideSaveRequest } from "@/components/orders/override-commit";
@@ -51,6 +52,7 @@ import {
 // only place in this file that draws one itself rather than getting it from a
 // picker.
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/ui/money-input";
 // PO No is `format="po_ref"` — the kind declares the rule, the message AND
 // the (absent) keystroke transform, so the screen and the server cannot
 // disagree about any of the three. See the field.
@@ -182,7 +184,7 @@ import { FileAttachments, type AttachmentRow } from "@/components/ui/file-attach
 import { SketchThumbnail } from "@/components/ui/sketch-thumbnail";
 import { StyleThumbnailCell } from "@/components/orders/style-thumbnail-cell";
 import { PageHeader } from "@/components/ui/page-header";
-import { fmtDate, fmtMoney, fmtNumber } from "@/lib/format";
+import { currencySymbol, fmtDate, fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
 import { addDays } from "@/lib/calendar";
 import { seasonChoice } from "@/lib/masters/season-options";
 import { useUnsavedGuard } from "@/lib/reload-guard";
@@ -228,6 +230,8 @@ import { TypeOrPick } from "./type-or-pick";
 import { lookupLabel } from "@/lib/masters/extras-types";
 import { loadGarmentOrderEditorOptions } from "./editor-options-actions";
 import { sharedCall } from "@/lib/shared-call";
+import type { GarmentOrderListRow } from "@/lib/orders/amendments/order-document";
+import { forgetOrderDocument, prefetchOrderDocument, readOrderDocument } from "@/lib/orders/order-document-read";
 
 /**
  * The SQ list and the approved sample costings, as ONE server action shared by
@@ -393,7 +397,10 @@ interface Props {
   /** EMBEDDED in an amendment (`/orders/order-amendments/<entry>/order`): open
    *  this order, hide the list, and return to the amendment on Save / Cancel. */
   embed?: EmbedTarget | null;
-  rows: GarmentOrderAmendment[];
+  /** The LIST: header columns + the narrow embeds its cells read — never an
+   *  order's child grids (`order-document.ts`). Opening a row reads its
+   *  document (`openById`). */
+  rows: GarmentOrderListRow[];
   data: AmendmentFormData;
   /**
    * Has each order's material been planned, and is that plan still current?
@@ -2007,7 +2014,7 @@ const COORDINATE_W = "7.5rem";
  * A DASH IS STILL AN ANSWER where neither side has been typed — 0 pieces is
  * not a quantity, and printing "0" claims the operator answered.
  */
-function orderQty(r: GarmentOrderAmendment): number | null {
+function orderQty(r: GarmentOrderListRow): number | null {
   return (
     sumDestinationQty(r.quantities ?? []) ||
     (r.styles ?? []).reduce((a, s) => a + (Number(s.po_qty) || 0), 0) ||
@@ -3146,7 +3153,9 @@ export function GarmentOrderScreen({
   if (mode === "edit") {
     autoRunRef.current = (force?: boolean) => {
       if ((mode !== "edit" && !force) || viewOnly || amending || isPending || !touched) return;
-      if (editId && !rows.find((r) => r.id === editId)?.is_draft) return;
+      // The OPEN order's own flag (`editIsDraft`), not a lookup in `rows`:
+      // the order was read on its own (`openById`), so the editor carries it.
+      if (editId && !editIsDraft) return;
       const sig = JSON.stringify([form, styles, dyeings, prints, structures, combos, priceDetails, approvalQtys, packTypes, quantities]);
       if (sig === autoSigRef.current) return;
       autoSigRef.current = sig;
@@ -3197,13 +3206,14 @@ export function GarmentOrderScreen({
   const openParams = useSearchParams();
   const [landing, setLanding] = useState(() => {
     const id = openParams.get("open");
+    // Still tested against `rows`: the list holds every order's header, so an
+    // id it does not know shows the list at once rather than a blank wait.
+    // The opening itself reads the order by id (`openById`).
     return !embed && !!id && rows.some((x) => x.id === id);
   });
   useEditorPresence(landing);
   useOpenIntent((orderId) => {
-    const r = rows.find((x) => x.id === orderId);
-    if (r) openEdit(r);
-    setLanding(false);
+    openById(orderId, { onSettled: () => setLanding(false) });
   });
   /* THE TOP-NAVIGATION TAB REMEMBERS THE OPEN ORDER (user 2026-10-09: "order
      entry no 1 la irunthu veliya poita … thirumba vandha anga tha poganum").
@@ -3217,10 +3227,7 @@ export function GarmentOrderScreen({
   useEmbeddedEditor({
     embed,
     mode,
-    open: (orderId) => {
-      const r = rows.find((x) => x.id === orderId);
-      if (r) openEdit(r);
-    },
+    open: (orderId) => openById(orderId, { onFailed: () => setEmbedMissing(true) }),
   });
 
   /**
@@ -3256,6 +3263,15 @@ export function GarmentOrderScreen({
      any change of Unit or Date, peeks afresh exactly as before: a number seen
      at page load may have been taken by another operator since. */
   const seededNoFor = useRef<string | null>(initialOrderNoFor);
+  /* OPENING AN ORDER READS IT (2026-11-25, `openById` below). Above the list
+     return like every hook here. `openingId` marks the row being read,
+     `openSeq` drops an answer a later click has overtaken, `editIsDraft` is the
+     open order's own draft flag (the autosave reads it), and `embedMissing`
+     is the one case the embedded workspace must say "not found". */
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const openSeq = useRef(0);
+  const [editIsDraft, setEditIsDraft] = useState(false);
+  const [embedMissing, setEmbedMissing] = useState(false);
   useEffect(() => {
     /* `savedOrderNo`, not `editId`: a reopened DRAFT has no RE No yet (0700),
        so it keeps showing the prediction until its first real Save. */
@@ -4561,7 +4577,37 @@ export function GarmentOrderScreen({
     setViewOnly(true);
   }
 
+  /**
+   * OPEN AN ORDER BY ITS ID — the one way every door opens one: the RE No
+   * link, the row's pencil, `?open=<id>`, the tab resume and the embedded
+   * amendment workspace. The list no longer carries an order's child grids
+   * (`order-document.ts`), so this reads the WHOLE document
+   * (`readOrderDocument`, a GET that does not queue behind server actions)
+   * and only then hands it to `openEdit` / `openView` — the editor never
+   * paints half an order.
+   */
+  function openById(
+    id: string,
+    opts: { view?: boolean; onSettled?: () => void; onFailed?: () => void } = {},
+  ) {
+    const seq = ++openSeq.current;
+    setOpeningId(id);
+    void readOrderDocument(id).then((res) => {
+      if (seq !== openSeq.current) return;
+      setOpeningId(null);
+      if (res.ok) {
+        if (opts.view) openView(res.doc);
+        else openEdit(res.doc);
+      } else {
+        toastError(res.error);
+        opts.onFailed?.();
+      }
+      opts.onSettled?.();
+    });
+  }
+
   function openEdit(r: GarmentOrderAmendment) {
+    setEditIsDraft(r.is_draft);
     // A CAD step typed on an earlier visit and never saved is not carried into
     // this one (cad-pending.ts) — the order's own fields are not either.
     clearPendingCad(r.id);
@@ -4662,7 +4708,16 @@ export function GarmentOrderScreen({
          `toRows` mapping as `taActivities`, for the same row_uid-anchor
          reason. */
       taApprovals: r.ta_approvals,
-    });
+      /* EVERY CHILD, OPTIONAL ONES INCLUDED, OR THE BUILD FAILS (2026-11-25).
+         `packTypeLines` was optional, left out, and compiled — and every saved
+         order opened with an empty pack composition (2026-10-05, above). Now
+         that this object is built from a document read on demand rather than a
+         list row, a missing key here is caught by the type checker, not by the
+         client. The two named exceptions are absent ON PURPOSE: `countrySizes`
+         feeds a tab withdrawn on 2026-08-10 (order-seed.ts says so), and
+         `fabricTypes` is a hint computed when SEEDING from a sales order, never
+         stored on a saved one — a saved order has always opened without it. */
+    } satisfies Required<Omit<SeededAmendmentChildren, "countrySizes" | "fabricTypes">>);
     /* The same rows `applyRows` just mapped into `taRows`, kept whole for
        the ACTUAL column — see `savedTaActivities`'s own note. Read-only
        here; nothing in the save payload reads this. */
@@ -4718,18 +4773,24 @@ export function GarmentOrderScreen({
        them for the same reason it refused it without the first two. Ordered as
        the fields are on screen, so the first thing the operator is told about is
        the first thing they meet. */
-    const po = form.po_no.trim();
-    if (!form.location_id || !form.customer_id || !po || !form.merchandiser_id) {
-      // AUTO-SAVE waits quietly until the four mandatory fields are in.
+    /* THE PO NO COMES FROM THE LINES since 2026-11-25 (client): the header
+       field is gone, and its column is the lines' distinct POs joined
+       (`orderPoNos`), the same answer the server recomputes on save. A DRAFT
+       may have none yet, because Order Info is filled before Quantities and the
+       auto-save parks that. The real Save is held by `quantityProblems`
+       (every started line needs its PO) and refused here if no line has one. */
+    const po = orderPoNos(quantities.map((q) => q.po_no));
+    if (!form.location_id || !form.customer_id || !form.merchandiser_id || (!asDraft && !po)) {
+      // AUTO-SAVE waits quietly until the mandatory fields are in.
       if (silent) return;
       toastError(
         !form.location_id
           ? "Pick the Unit — the SC No is numbered under it."
           : !form.customer_id
             ? "Customer is required."
-            : !po
-              ? "PO No is required."
-              : "Merchandiser is required.",
+            : !form.merchandiser_id
+              ? "Merchandiser is required."
+              : "Enter the buyer's PO No on the Quantities lines.",
       );
       return;
     }
@@ -4739,11 +4800,9 @@ export function GarmentOrderScreen({
       location_id: form.location_id,
       amend_date: form.amend_date,
       customer_id: form.customer_id,
-      /* `po`, the trimmed local from the guard above — not `form.po_no || null`.
-         The column is mandatory now, so there is no null to send; and sending
-         the untrimmed value would hand Zod a string the guard has already judged
-         by a different rule. `po_date` stays optional and unchanged: only the
-         NUMBER became mandatory. */
+      /* `po`, the lines' distinct POs from the guard above (null on a draft
+         with none yet). The server recomputes it from the same lines, so this
+         is what the operator sees, not what decides. */
       po_no: po,
       po_date: form.po_date || null,
       merchandiser_id: form.merchandiser_id,
@@ -5290,6 +5349,7 @@ export function GarmentOrderScreen({
         );
         autoDraftRef.current = null;
         autoSkipRef.current = true;
+        if (targetId) forgetOrderDocument(targetId);
         setMode("list");
         router.refresh();
       } else {
@@ -5303,11 +5363,12 @@ export function GarmentOrderScreen({
     doSave();
   }
 
-  function del(r: GarmentOrderAmendment) {
+  function del(r: GarmentOrderListRow) {
     /* No confirm() — <RowActions> asks in the row (LAYOUT.md §6a). */
     start(async () => {
       const res = await deleteAmendment(r.id);
       if (res.ok) {
+        forgetOrderDocument(r.id);
         success(amending ? "Amendment deleted" : "Garment order deleted");
         router.refresh();
       } else {
@@ -5746,8 +5807,8 @@ export function GarmentOrderScreen({
      reads sit up here with `listQuery`; the matching is `facets.matches` in
      the branch. Draft/Recorded and Material BOM keep their counted options
      exactly as the two plain selects had them. */
-  const listFacetGroups = useMemo((): FacetGroup<GarmentOrderAmendment>[] => {
-    const bomOfRow = (r: GarmentOrderAmendment): BomStatus => bomStatus[r.id]?.status ?? "pending";
+  const listFacetGroups = useMemo((): FacetGroup<GarmentOrderListRow>[] => {
+    const bomOfRow = (r: GarmentOrderListRow): BomStatus => bomStatus[r.id]?.status ?? "pending";
     return [
       {
         title: "Status & dates",
@@ -5875,7 +5936,7 @@ export function GarmentOrderScreen({
     if (embed) {
       return (
         <EmbeddedEditorWait
-          found={rows.some((x) => x.id === embed.id)}
+          found={!embedMissing && rows.some((x) => x.id === embed.id)}
           returnHref={embed.returnHref}
           what="order"
         />
@@ -5909,7 +5970,7 @@ export function GarmentOrderScreen({
       ].some((v) => (v ?? "").toLowerCase().includes(needle));
     });
 
-    const columns: Column<GarmentOrderAmendment>[] = [
+    const columns: Column<GarmentOrderListRow>[] = [
       /* THUMBNAIL FIRST (user, 2026-09-23): an order found by what it looks
          like. The row already carries its `files` (getAmendments embeds them),
          so this is no query; the cell is its own component and holds its own
@@ -5956,7 +6017,9 @@ export function GarmentOrderScreen({
           return (
             <button
               type="button"
-              onClick={() => (perms.canEdit ? openEdit(r) : openView(r))}
+              onClick={() => openById(r.id, { view: !perms.canEdit })}
+              onPointerEnter={() => prefetchOrderDocument(r.id)}
+              aria-busy={openingId === r.id || undefined}
               className="rounded-sm text-left text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label={`Open order ${r.sales_order?.order_number ?? r.code ?? ""}`}
             >
@@ -6124,7 +6187,7 @@ export function GarmentOrderScreen({
               }
             />
           }
-          onEdit={() => openEdit(r)}
+          onEdit={() => openById(r.id)}
           /* AN APPROVED ORDER KEEPS ITS PENCIL AND BIN, GREYED (client
              2026-09-29) — until then both were hidden, and an operator reading
              a row with no Edit could not tell "approved" from "no permission".
@@ -10303,6 +10366,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
           rates={rows}
           qtyOf={qtyOf}
           showQty={showPriceQty}
+          currency={form.currency_code}
           onPrice={(rowKey, value) =>
             setPriceDetails((xs) =>
               xs.map((x) => (x.key === rowKey ? { ...x, price: value } : x)),
@@ -13771,6 +13835,8 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
     const requiredCells: [unknown, string][] = [
       [q.country_id, "Country"],
       [q.style_ref_no.trim(), "Ref No"],
+      // Every line names its buyer PO since 2026-11-25 — the header has none.
+      [q.po_no.trim(), "PO No"],
       [q.consignee_id, "Consignee"],
       [q.assortment_type_id, "Assortment Type"],
       [q.po_qty.trim(), "PO Qty"],
@@ -14386,40 +14452,9 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
         required: true,
         empty: (f) => !f.rejection_rule_id,
       },
-      /**
-       * PO NO — MANDATORY, AND A DOCUMENT REFERENCE (client 2026-08-31). The
-       * `<Field required>` on the box draws the `*` and holds the cursor; this is
-       * the half that deadens Save and reads the message out.
-       *
-       * `format` + `text` rather than a hand-written check: `validateFormat`
-       * gives the sentence `lib/validation/formats.ts` declares, which is the
-       * SAME one the server's `requiredKind("doc_ref", …)` produces — a second
-       * regex here would compile, run and disagree by one character.
-       *
-       * THE KIND WAS `alphanum` FOR ABOUT AN HOUR. It was renamed WITH its regex
-       * when the client's rule widened to admit `-` and `/`, and the rename is
-       * the load-bearing half: a kind still called `alphanum` while accepting
-       * hyphens lies to its next caller, who would reach for it expecting the
-       * name to be the spec. Do not "restore" the old name.
-       *
-       * A format problem is NON-BLOCKING app-wide (`isBlocking`: only `format`
-       * is, because it fires against a half-typed value and caging an operator
-       * mid-value is the GSTIN precedent). So the required half stops Save and
-       * the malformed half is a live message plus the server's refusal. That is
-       * the standing trade, restated here rather than quietly diverged from.
-       */
-      {
-        section: "orderinfo",
-        id: "hd-pono",
-        label: "PO No",
-        required: true,
-        empty: (f) => !f.po_no.trim(),
-        /* `po_ref` since 2026-09-30 (client, budgetupdate.md §2): kept exactly
-           as typed, any case, any visible character — the server's
-           `requiredKind("po_ref", …)` is the same declaration. */
-        format: "po_ref",
-        text: (f) => f.po_no,
-      },
+      /* PO NO LEFT THE HEADER (client 2026-11-25): every Quantities line names
+         its own buyer PO, held as a required cell there (`quantityProblems`),
+         and the header's `po_no` column is written from the lines on save. */
       /* MERCHANDISER — mandatory since 2026-08-31, and now an `employees` row.
          No `id`: the picker's trigger carries none, so the reveal falls back to
          the first marker in the section, which on a blank Merchandiser is this
@@ -15097,11 +15132,11 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
    * a field the FORM stops carrying is a field the next save NULLS.
    *
    * THE WIDTHS, against the 1155px pane (`npm run check:grid-budget` sums every
-   * `width` here, the conditional PO No included):
+   * `width` here; PO No is always on since 2026-11-25):
    *
    *   Country 7 · Ref No 5.5 · PO No 7 · Consignee 9 · PO Qty 4.5
    *   · Delivery 9 · Earlier Shipment 9 · Assortment 9 · Details 5.5
-   *   = 65.5rem + 72px chrome = 1120px (1008px without PO No).
+   *   = 65.5rem + 72px chrome = 1120px.
    *
    * The dates take `code` (144px), not `range`: a native `<input type="date">`
    * clips its calendar button below ~120px with the input's own `px-3`
@@ -15210,12 +15245,13 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
             })
           }
           /* PO No AUTO-FETCH (client 2026-10-09): leaving Ref No copies it into
-             this row's PO No when that is still blank. Only on a multi-PO order,
-             where the column is on screen; the PO No stays fully editable, and
-             a value already typed is never overwritten. */
+             this row's PO No when that is still blank. On every order since
+             2026-11-25, when the column stopped hiding behind Multi Order; the
+             PO No stays fully editable, and a value already typed is never
+             overwritten. */
           onBlur={() => {
             const ref = r.style_ref_no.trim();
-            if (form.multi_order && ref && !r.po_no.trim()) {
+            if (ref && !r.po_no.trim()) {
               setQty(r.key, { po_no: ref });
             }
           }}
@@ -15226,37 +15262,33 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
      * THE BUYER PO THIS DESTINATION BELONGS TO (0427) — the "extra column in the
      * quantity tab for multiple PO numbers" the client asked for.
      *
-     * CONDITIONAL ON THE SWITCH, so a single-PO order is untouched: the column
-     * is spliced in below rather than rendered disabled, because a column that
-     * can never be filled is a column the operator has to read past on every
-     * row of every order.
+     * ALWAYS ON, AND MANDATORY ON EVERY STARTED LINE (client 2026-11-25).
+     * It used to appear only under the Multi Order switch, with the header's
+     * PO No answering for single-PO orders. The header field is gone: the
+     * LINES are the one place a PO number is typed, and the header's `po_no`
+     * column is now a cache the save writes from them (`orderPoNos`,
+     * `lib/orders/po-no.ts`) so every queue and report that reads it still
+     * gets an answer. The mandatory half is `quantityProblems`, gated on
+     * `destinationStarted` like the other required cells of this row.
      *
-     * THE VALUE SURVIVES THE SWITCH GOING OFF. Nothing here or in `submit`
-     * clears `po_no` — see the note on the payload. Hiding a column is not
-     * emptying it, and a mis-clicked checkbox must not cost three typed PO
-     * numbers.
-     *
-     * Plain text and NOT uppercased, matching the header's own PO No: a buyer's
-     * reference is theirs, and the two fields hold the same kind of value.
+     * Plain text and NOT uppercased: a buyer's reference is theirs, kept as
+     * typed (`po_ref`, client 2026-09-30).
      */
-    ...(form.multi_order
-      ? [
-          {
-            header: "PO No",
-            width: FIELD_WIDTH_CSS.range,
-            cell: (r: QuantityRow) => (
-              /* caps-input: exempt -- the buyer's PO number, kept exactly as
-                 typed (client 2026-09-30, budgetupdate.md §2); the header's
-                 PO No is `po_ref` for the same reason. */
-              <Input
-                uppercase={false}
-                value={r.po_no}
-                onChange={(e) => setQty(r.key, { po_no: e.target.value })}
-              />
-            ),
-          } as ChildGridColumn<QuantityRow>,
-        ]
-      : []),
+    {
+      header: "PO No",
+      width: FIELD_WIDTH_CSS.range,
+      required: true,
+      cell: (r) => (
+        /* caps-input: exempt -- the buyer's PO number, kept exactly as
+           typed (client 2026-09-30, budgetupdate.md §2). */
+        <Input
+          required
+          uppercase={false}
+          value={r.po_no}
+          onChange={(e) => setQty(r.key, { po_no: e.target.value })}
+        />
+      ),
+    },
     {
       header: "Consignee",
       // pick-once: exempt -- a party attribute of the line — several lines share one
@@ -21306,9 +21338,9 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
             );
             /* The rate box, rendered in the rate table's cells. */
             const rateInput = (r: PackPriceRow) => (
-              <Input
-                type="number"
-                inputMode="decimal"
+              /* The order's currency symbol in the box (client 2026-11-25). */
+              <MoneyInput
+                currency={form.currency_code}
                 /* NO `h-8` HERE — the primitive already IS 32px
                    on this pane, and saying so again breaks the
                    half that matters. `Input` is
@@ -21621,9 +21653,8 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                             key={r.key}
                             className={cn(matrixCell("min-h-[36px]"), "border-b-0 px-1.5 py-1")}
                           >
-                            <Input
-                              type="number"
-                              inputMode="decimal"
+                            <MoneyInput
+                              currency={form.currency_code}
                               required
                               aria-label={`${perBox ? "Rate per pack" : "Rate per piece"} ${r.name}`}
                               /* Every variant the primitive declares is
@@ -22107,47 +22138,12 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
       label: "Quantities",
       content: (
         <>
-          {/**
-            * MULTI ORDER LIVES HERE, NOT IN THE HEADER (client 2026-08-17: "add
-            * a separate Multi Order button. If enabled, it should open an extra
-            * column in the quantity tab for multiple PO numbers").
-            *
-            * TWO REASONS, AND THE FIRST IS THE PRINCIPLE. A switch belongs with
-            * what it gates: Multi Style captions the Style(s) grid and sits in
-            * Order Info because that is where the style lines are; Pack opens
-            * the Pack type(s) section and sits beside the fields it qualifies.
-            * Multi Order opens ONE COLUMN OF THIS GRID, so the operator ticks
-            * it and watches the column appear — rather than ticking something
-            * two sections away and coming here to find out what it did.
-            *
-            * THE SECOND IS ARITHMETIC, and it is the reason the first one was
-            * worth looking for. The header is TWELVE `xs` cells, 6 + 6, flush
-            * against the twelve-column track — a count the file has already
-            * been through twice (Pack and Mult. Ord were merged into one cell
-            * to reach twelve, then split back when `Yr` was withdrawn and the
-            * count changed). A thirteenth cell reads 6 · 6 · 1: one switch on a
-            * line of its own against ten empty columns, which is a worse
-            * version of the exact gap the client reported on 2026-08-17. There
-            * is no span that fixes it either — 13 cells at one width can only
-            * total 26 columns, and no arrangement of 26 divides by 12.
-            *
-            * `Toggle` is a real `<input type="checkbox">`, so Tab lands on it:
-            * a `<button role="switch">` is not `isFieldLike()` and the
-            * keyboard contract would step straight over it.
-            */}
-          <div className="mb-3 flex items-center gap-3">
-            <Toggle
-              id="qt-multiorder"
-              checked={form.multi_order}
-              onChange={(multi_order) => set({ multi_order })}
-              label="Multi Order"
-            />
-            <span className="text-xs text-muted-foreground">
-              {form.multi_order
-                ? "Each line names the buyer PO it belongs to."
-                : "One PO for the whole order — the header's PO No."}
-            </span>
-          </div>
+          {/* THE MULTI ORDER SWITCH IS WITHDRAWN (client 2026-11-25, Order Info &
+              Quantities spec): the PO No column below is always on and every
+              line names its own buyer PO, so a switch that only showed or hid
+              that column had nothing left to do. `multi_order` stays in the
+              row shape and payload, untouched, so no save rewrites the stored
+              flag — nothing on this screen reads it any more. */}
           {/* SPREADSHEET LOOK (user 2026-10-03, the `erp-sheet-grid` skill:
               "apply this skill in order entry in quantities field"). It was
               `forceCards` + `listRows` + a hand-built `renderMobileRow` on a
@@ -22220,7 +22216,13 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                 id="qt-avgrate"
                 readOnly
                 className="w-auto min-w-full field-sizing-content text-right"
-                value={orderVal.avgRate == null ? "" : String(orderVal.avgRate)}
+                /* With the order's symbol (client 2026-11-25), and none while
+                   the currency is blank, never a guessed ₹. */
+                value={
+                  orderVal.avgRate == null
+                    ? ""
+                    : `${currencySymbol(form.currency_code)} ${orderVal.avgRate}`.trim()
+                }
               />
             </Field>
             <Field label="Gross Value" htmlFor="qt-gross" className="max-sm:w-full">
@@ -22231,7 +22233,9 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                 value={
                   orderVal.grossValue == null
                     ? ""
-                    : fmtMoney(orderVal.grossValue, form.currency_code || "INR")
+                    : form.currency_code
+                      ? fmtMoney(orderVal.grossValue, form.currency_code)
+                      : fmtFixed(orderVal.grossValue)
                 }
               />
             </Field>
@@ -23602,83 +23606,9 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                 onChange={chooseCustomer}
               />
             </Field>
-            {/**
-              * PO NO — MANDATORY, AND A DOCUMENT REFERENCE (client 2026-08-31:
-              * "PO Number: strictly mandatory field that accepts alphanumeric
-              * values").
-              *
-              * `required` ON THE `<Field>`, once. That one prop draws the `*`,
-              * emits `data-required-empty` through `RequiredScope` → `Input`'s
-              * `useRequiredHold`, and is restated in `validity` below so Save
-              * refuses and the server's Zod refuses too — the four enforcers,
-              * from one declaration (AGENTS.md, "Mandatory fields").
-              *
-              * `ValidatedInput format="doc_ref"` RATHER THAN A REGEX HERE. The
-              * kind is declared once in `lib/validation/formats.ts` and the
-              * screen and the server read the same spec, so the sentence the
-              * operator sees under the box is byte-for-byte the one
-              * `amendmentInput`'s `requiredKind("doc_ref", …)` produces on
-              * reject. A second regex at this call site would compile, run, and
-              * disagree with the server about one character.
-              *
-              * ## THE KIND WAS `alphanum` AND BOTH HALVES CHANGED THE SAME DAY
-              *
-              * The client's words are "accepts alphanumeric values", and a strict
-              * `^[A-Z0-9]+$` refused `PO-1000` and `4471-B` — the shapes this
-              * repo's OWN vectors reach for, and what a real buyer PO is built
-              * from. Since PO No is mandatory from the same instruction, an order
-              * holding one could not be saved until it was retyped without its
-              * separator. The user widened it to `DOC_REF_RE`
-              * (`^[A-Z0-9][A-Z0-9/-]*$`) once shown that evidence.
-              *
-              * **The rename went with the regex, and that is the load-bearing
-              * half.** A kind still called `alphanum` while accepting hyphens
-              * lies to its next caller, who would reach for it expecting the name
-              * to be the spec. Do not restore the old name, and do not narrow the
-              * regex back without a new client decision.
-              *
-              * THIS CALL SITE WAS THE LAST THING HOLDING THE OLD NAME, briefly,
-              * and it is worth knowing which direction that breaks in: the server
-              * had already widened, so the screen was refusing values the
-              * database would happily have stored — a red error on a good value,
-              * with the widening the user asked for invisible. Two one-word edits
-              * closed it. Three declarations, one spec.
-              *
-              * AS TYPED SINCE 2026-09-30 (client, budgetupdate.md §2: "accept
-              * all cases without auto-converting or throwing validation
-              * errors", e.g. `po-2026/88a-ROJA`). The kind is now `po_ref`,
-              * whose `transform` is `"none"` — so no keystroke upper-casing and
-              * no CSS transform — and whose rule is only "a line of visible
-              * text". It was `doc_ref` (capitals, `A–Z 0–9 / -`) until then; the
-              * history below is why it was, and the client reversed it.
-              *
-              * THE FORMAT ERROR DOES NOT BLOCK SAVE, deliberately, and that is
-              * the app-wide rule rather than a decision taken here:
-              * `isBlocking()` treats `"format"` as non-blocking because a format
-              * check fires against a HALF-TYPED value, and caging an operator on
-              * a value they are in the middle of getting right is the failure the
-              * GSTIN precedent records. The REQUIRED half blocks, the message
-              * shows live under the field, `aria-invalid` already stops Enter
-              * COMMITTING (see `ValidatedInput`), and the Zod refinement is the
-              * guard.
-              *
-              * `required` IS NOT PASSED TO `ValidatedInput`. It would render its
-              * own "Required." line under a field that already carries the star
-              * and the hold — two statements of one fact, and the second one
-              * appears only after a blur. `<Field required>` is the declaration.
-              */}
-            {/* SIZED TO ITS VALUE (client 2026-10-01), as RE No above: 88px
-                floor for a blank PO, `name` (288px) cap for a long multi-PO
-                string, which then scrolls inside its own box. */}
-            <Field label="PO No" required htmlFor="hd-pono" className="max-sm:w-full">
-              <ValidatedInput
-                id="hd-pono"
-                format="po_ref"
-                className="w-auto min-w-[5.5rem] max-w-[18rem] field-sizing-content max-sm:w-full max-sm:max-w-none"
-                value={form.po_no}
-                onChange={(e) => set({ po_no: e.target.value })}
-              />
-            </Field>
+            {/* PO NO WAS HERE until 2026-11-25 (client): buyers issue different
+                PO numbers for different lots of one order, so it moved to a
+                required column on every Quantities line. */}
             {/**
               * MERCHANDISER — MANDATORY, AND IT IS AN HR EMPLOYEE NOW (client
               * 2026-08-31: "the Merchandiser field is a strictly required input

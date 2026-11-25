@@ -299,8 +299,9 @@ export function buildPoSeed(stored: PoImportStored, masters: PoMasters): PoSeed 
         consignee_id: null,
         assortment_type_id: null,
         pack_type: null,
-        // Blank = inherits the header PO No (lib/orders/po-no.ts) — the single-PO case.
-        po_no: null,
+        // The PO the buyer's document was issued under. Every line carries its
+        // own since the header field went (client 2026-11-25, lib/orders/po-no.ts).
+        po_no: (d.header.po_no ?? "").trim() || null,
         po_qty: lines.reduce((a, l) => a + lineQty(l), 0),
         delivery_date: date || null,
         earlier_shipment_date: null,

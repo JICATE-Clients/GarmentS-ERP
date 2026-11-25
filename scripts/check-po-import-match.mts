@@ -172,7 +172,9 @@ eq("one price → Style-wise; two → Color-wise", seed.priceDetails.map((x) => 
 ]);
 eq("quantity rows per (style, date)", seed.quantities.map((q) => [q.style_ref_no, q.delivery_date, q.po_qty]), [["AS-101", "2026-12-01", 550], ["B-7", "2026-11-20", 300], ["B-7", "2026-12-15", 100]]);
 eq("po qty keeps unmatched-size pieces; cells carry matched only", seed.quantities[0].assort_lines.map((l) => [l.combo, l.sizes.reduce((a, z) => a + z.qty, 0)]), [["NAVY", 300], ["WHITE", 200]]);
-eq("quantity row inherits header PO (po_no blank)", seed.quantities.every((q) => q.po_no === null), true);
+// Since 2026-11-25 every line carries its own PO (the header field is gone), so
+// the imported document's PO is written onto each line, as typed.
+eq("every quantity row carries the imported PO, as typed", seed.quantities.every((q) => q.po_no === "Po-123/a"), true);
 eq("country carried to quantities", seed.quantities.every((q) => q.country_id === "k-us"), true);
 eq("nothing invented for tabs the PO cannot fill", [seed.dyeings.length, seed.prints.length, seed.taActivities!.length], [0, 0, 0]);
 

@@ -98,8 +98,34 @@ export function requireRowPoNo(
   if (!poNo) {
     return {
       ok: false,
-      reason: `${label} has no PO number, and the order header has none to fall back on. Enter one on the Quantities row or in the order's PO No.`,
+      reason: `${label} has no PO number, and the order header has none to fall back on. Enter one on the Quantities row.`,
     };
   }
   return { ok: true, poNo, fromRow: row !== null };
+}
+
+/**
+ * THE ORDER'S PO NUMBER, AS THE HEADER CARRIES IT (client 2026-11-25).
+ *
+ * The header's PO No field was withdrawn: buyers issue different PO numbers
+ * for different lots of one order, so the Quantities lines are now the one
+ * place a PO number is typed, and every started line must carry one. The
+ * header's `po_no` COLUMN stays, as a cache the save writes from this function,
+ * because ~40 queues, reports and sheets read it (Budget, BOM queue, CAD,
+ * Fabric Plan, GOS, Season Report, the approval screens) and each of them
+ * needs "the order's PO" without learning about lines.
+ *
+ * Every DISTINCT line PO, in the order the lines are entered, joined by ", ".
+ * Distinct by exact text after trimming. Case is NOT folded, because a buyer's
+ * reference is kept as typed (`po_ref`) and `po-1` and `PO-1` are two values
+ * the operator typed, not one. Null when no line names a PO, which a draft is
+ * allowed to be and a finished order is not.
+ */
+export function orderPoNos(linePoNos: readonly (string | null | undefined)[]): string | null {
+  const seen: string[] = [];
+  for (const v of linePoNos) {
+    const t = clean(v);
+    if (t !== null && !seen.includes(t)) seen.push(t);
+  }
+  return seen.length ? seen.join(", ") : null;
 }

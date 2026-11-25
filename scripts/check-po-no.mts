@@ -26,6 +26,7 @@
 // dropping the `.trim()` fails the whitespace vectors — a cell holding one space
 // is empty, and a stored " " would otherwise print as a PO number.
 import {
+  orderPoNos,
   requireRowPoNo,
   resolveRowPoNo,
   rowHasOwnPoNo,
@@ -92,6 +93,15 @@ ok(
 );
 // A blank header must not rescue a blank row just by existing.
 ok("a whitespace header does not satisfy the requirement", requireRowPoNo("", "   ", "SPAIN").ok, false);
+
+console.log("orderPoNos — the header's cache of its lines (2026-11-25)");
+ok("one PO on every line is that PO, once", orderPoNos(["PO-A1", "PO-A1", "PO-A1"]), "PO-A1");
+ok("distinct POs join in entry order", orderPoNos(["PO-B2", "PO-A1", "PO-B2"]), "PO-B2, PO-A1");
+ok("blank and whitespace lines are skipped", orderPoNos(["", "  ", null, undefined, "4471-B"]), "4471-B");
+ok("surrounding space does not make a second PO", orderPoNos(["PO-1 ", " PO-1"]), "PO-1");
+ok("case is kept, so two casings are two POs", orderPoNos(["po-1", "PO-1"]), "po-1, PO-1");
+ok("no line names a PO: null, never empty string", orderPoNos(["", null]), null);
+ok("no lines at all: null", orderPoNos([]), null);
 
 console.log(`\ncheck-po-no: ${checks} vectors, ${failures} failed.`);
 if (failures) process.exit(1);

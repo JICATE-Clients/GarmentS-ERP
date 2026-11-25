@@ -16,6 +16,36 @@ export function fmtMoney(
   }
 }
 
+/**
+ * THE SYMBOL A CURRENCY CODE IS WRITTEN WITH: USD → $, EUR → €, GBP → £,
+ * INR → ₹ (client 2026-11-25: a price box must say which money it holds).
+ *
+ * The narrow symbol from `Intl`, so every ISO code in the currency master has
+ * an answer without a table to keep in step with it. A code `Intl` has no
+ * symbol for comes back as the code itself ("AED"), which is still an answer.
+ *
+ * BLANK IS "" AND NEVER ₹. `fmtMoney` defaults to INR because most money in
+ * this app is rupees. On a document whose currency has not been chosen yet,
+ * though, a ₹ would state a fact nobody entered, which is the same kind of
+ * lie as a Gross Value of 0.00 for an untouched rate.
+ */
+export function currencySymbol(code: string | null | undefined): string {
+  const c = (code ?? "").trim().toUpperCase();
+  if (!c) return "";
+  try {
+    const part = new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: c,
+      currencyDisplay: "narrowSymbol",
+    })
+      .formatToParts(0)
+      .find((p) => p.type === "currency");
+    return part?.value ?? c;
+  } catch {
+    return c;
+  }
+}
+
 export function fmtNumber(value: number | null | undefined): string {
   if (value == null) return "—";
   return value.toLocaleString("en-IN");
