@@ -345,6 +345,10 @@ export interface MessageHit {
   conversation_title: string;
   /** 0762: what kind of conversation the hit is in (the result's context line). */
   conversation_kind?: ConversationKind;
+  /** The names of the people the body @mentions, by id. A list of hits from
+   *  many chats has no member list to read them from, so without this every
+   *  mention printed "@someone" (user 2026-11-25). Read via `hitNames`. */
+  mention_names?: Record<string, string | null>;
 }
 
 /** What `sendMessage` answers. `created: false` = a retry of a send that already landed. */

@@ -950,13 +950,23 @@ async function withTitles(s: Sb, messages: CommMessage[], me: string | null): Pr
   const { data, error } = await s.from("comm_conversations").select("id, kind, name").in("id", convIds);
   if (error) fail("conversations", error);
   const convs = (data ?? []) as { id: string; kind: ConversationKind; name: string | null }[];
-  const titles = await titlesFor(s, convs, me);
+  // The people the bodies @mention, in ONE call, so a list of hits from many
+  // chats prints their names instead of "@someone" (see `hitNames`). A failed
+  // lookup degrades to "@someone" rather than losing the whole list.
+  const [titles, mentioned] = await Promise.all([
+    titlesFor(s, convs, me),
+    resolveNames(s, messages.flatMap((m) => mentionIds(m.body))).catch(() => new Map<string, string | null>()),
+  ]);
   const kinds = new Map(convs.map((c) => [c.id, c.kind]));
-  return messages.map((m) => ({
-    message: m,
-    conversation_title: titles.get(m.conversation_id) ?? "Conversation",
-    conversation_kind: kinds.get(m.conversation_id),
-  }));
+  return messages.map((m) => {
+    const ids = mentionIds(m.body);
+    return {
+      message: m,
+      conversation_title: titles.get(m.conversation_id) ?? "Conversation",
+      conversation_kind: kinds.get(m.conversation_id),
+      ...(ids.length ? { mention_names: Object.fromEntries(ids.map((id) => [id, mentioned.get(id) ?? null])) } : {}),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -277,6 +277,8 @@ export function Composer({
   // ProseMirror keeps the handlers it was created with, so it reads the
   // latest key handler through a ref (assigned in an effect further down).
   const keyRef = useRef<(e: globalThis.KeyboardEvent) => boolean>(() => false);
+  // Same for paste: it calls `addFiles`, which reads the current uploads.
+  const pasteRef = useRef<(e: ClipboardEvent) => boolean>(() => false);
   const editor = useEditor(
     {
       immediatelyRender: false,
@@ -320,6 +322,7 @@ export function Composer({
           ),
         },
         handleKeyDown: (_view, e) => keyRef.current(e),
+        handlePaste: (_view, e) => pasteRef.current(e),
       },
       onUpdate: ({ editor: ed }) => {
         setText(docToMessage(ed.getJSON()));
@@ -689,8 +692,36 @@ export function Composer({
     // data-focus-scope="off" keeps the app-wide Enter-advance out of the box.
     return false;
   }
+  /**
+   * A PASTED SCREENSHOT IS AN ATTACHMENT (user 2026-11-25: "screenshot eduthuttu
+   * paste panna paste aagala"). ProseMirror only understands text and HTML, so
+   * an image on the clipboard — Win+Shift+S, PrtScn, "Copy image" — was
+   * dropped without a word. Any FILE on the clipboard now goes the same way as
+   * the paperclip and a drop (`addFiles`: same checks, same chips). Text pastes
+   * exactly as before: when the clipboard holds no file, this declines and the
+   * editor handles it. A screenshot arrives named "image.png", so it is renamed
+   * by the time it was pasted, the way the phone names a photo.
+   */
+  function onPaste(e: ClipboardEvent): boolean {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length === 0) return false;
+    // Copying an image from a web page also puts its HTML on the clipboard;
+    // the file is what was meant, so the text half is not inserted as well.
+    e.preventDefault();
+    const stamp = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const named = files.map((file, i) => {
+      if (file.name && file.name !== "image.png" && file.name !== "image.jpeg") return file;
+      const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+      const when = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} ${pad(stamp.getHours())}.${pad(stamp.getMinutes())}.${pad(stamp.getSeconds())}`;
+      return new File([file], `Screenshot ${when}${files.length > 1 ? ` (${i + 1})` : ""}.${ext}`, { type: file.type });
+    });
+    void addFiles(named);
+    return true;
+  }
   useEffect(() => {
     keyRef.current = onKeyDown;
+    pasteRef.current = onPaste;
   });
 
   const hasText = text.trim().length > 0;

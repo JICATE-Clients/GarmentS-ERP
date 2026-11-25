@@ -14,6 +14,7 @@ import { fmtDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { MessageBody } from "./message-body";
 import { Face } from "./person-photo";
+import { hitNames } from "@/lib/comms/format";
 
 /**
  * Pulse ▸ Mentions (user 2026-11-06, option A of the "fixing the Mentions
@@ -48,7 +49,7 @@ export function MentionsView({
   const [pending, start] = useTransition();
 
   const unreadChats = Array.from(new Set(items.filter((x) => x.unread).map((x) => x.hit.message.conversation_id)));
-  const names = new Map(items.map((x) => [x.hit.message.author_id ?? "", x.hit.message.author_name] as const));
+  const names = hitNames(items.map((x) => x.hit));
 
   function show(v: "unread" | "all") {
     start(() => router.push(v === "all" ? `${pathname}?show=all` : pathname));
