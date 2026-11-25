@@ -384,7 +384,9 @@ export function PersonProfileView({
     str(row, "perm_address1"),
     str(row, "perm_address2"),
     str(row, "perm_address3"),
-    [str(row, "perm_city"), str(row, "perm_pin")].filter(Boolean).join(" - "),
+    str(row, "perm_city"),
+    str(row, "perm_district"),
+    [str(row, "perm_state"), str(row, "perm_pin")].filter(Boolean).join(" - "),
   ]
     .filter(Boolean)
     .join(", ");

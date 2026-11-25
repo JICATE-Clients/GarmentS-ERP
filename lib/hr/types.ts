@@ -166,6 +166,9 @@ export interface Staff {
   perm_address2: string | null;
   perm_address3: string | null;
   perm_city: string | null;
+  /** District and State (0937, user 2026-11-24). */
+  perm_district: string | null;
+  perm_state: string | null;
   perm_pin: string | null;
   /** One number per address — `perm_mobile` went in 0549. */
   perm_phone: string | null;
@@ -180,6 +183,8 @@ export interface Staff {
   corr_address2: string | null;
   corr_address3: string | null;
   corr_city: string | null;
+  corr_district: string | null;
+  corr_state: string | null;
   corr_pin: string | null;
   corr_phone: string | null;
 
@@ -704,6 +709,8 @@ export const personInput = z.object({
   perm_address2: optText,
   perm_address3: optText,
   perm_city: optText,
+  perm_district: optText,
+  perm_state: optText,
   perm_pin: optText,
   perm_phone: optText,
 
@@ -712,6 +719,8 @@ export const personInput = z.object({
   corr_address2: optText,
   corr_address3: optText,
   corr_city: optText,
+  corr_district: optText,
+  corr_state: optText,
   corr_pin: optText,
   corr_phone: optText,
 

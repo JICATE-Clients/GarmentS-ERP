@@ -176,8 +176,10 @@ export const Select = forwardRef<
      * the two merge into it.
      */
     inputClassName?: string;
+    /** Forwarded to `Combobox`: `false` = picked from the list, never typed into. */
+    typeable?: boolean;
   }
->(({ className, inputClassName, children, compact, ...props }, ref) => {
+>(({ className, inputClassName, children, compact, typeable, ...props }, ref) => {
   // Keep native for multi-select and uncontrolled (defaultValue) usage — the
   // listbox is single-select and controlled-only.
   const nativeOnly = Boolean(props.multiple) || props.value == null;
@@ -290,6 +292,7 @@ export const Select = forwardRef<
         className={className}
         inputClassName={cn(className, inputClassName)}
         openOnFocus={false}
+        typeable={typeable}
       />
       {props.name ? <input type="hidden" name={props.name} value={value} /> : null}
     </>
