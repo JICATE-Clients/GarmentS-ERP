@@ -120,11 +120,9 @@ export async function createWorker(
   const badCode = await personCodeProblem("workers", parsed.data.code);
   if (badCode) return badCode;
   const supabase = await createClient();
-  const { data: row, error } = await supabase
-    .from("workers")
-    .insert(withoutBlankLocation(parsed.data))
-    .select("id")
-    .single();
+  const { data: row, error } = await tolerant0937(withoutBlankLocation(parsed.data), (p) =>
+    supabase.from("workers").insert(p).select("id").single(),
+  );
   if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "worker", row.id, children);
@@ -149,10 +147,9 @@ export async function updateWorker(
   const badCode = await personCodeProblem("workers", parsed.data.code, id);
   if (badCode) return badCode;
   const supabase = await createClient();
-  const { error } = await supabase
-    .from("workers")
-    .update(withoutBlankLocation(parsed.data))
-    .eq("id", id);
+  const { error } = await tolerant0937(withoutBlankLocation(parsed.data), (p) =>
+    supabase.from("workers").update(p).eq("id", id),
+  );
   if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "worker", id, children);
@@ -182,6 +179,25 @@ export async function updateWorker(
  * The same treatment on UPDATE: the column cannot hold null, so a blank there
  * means "leave it as it is" rather than "clear it".
  */
+/**
+ * DISTRICT / STATE BEFORE 0937 IS APPLIED. The four columns are new; until the migration
+ * runs, PostgREST refuses any save that names one (PGRST204) and the WHOLE record would
+ * fail to save. A save refused for exactly that is retried without the four, so everything
+ * else still lands. Once 0937 is applied the first attempt succeeds and this never fires.
+ */
+const ADDRESS_0937 = ["perm_district", "perm_state", "corr_district", "corr_state"];
+async function tolerant0937<T extends { error: { code?: string; message: string } | null }>(
+  payload: Record<string, unknown>,
+  run: (p: Record<string, unknown>) => PromiseLike<T>,
+): Promise<T> {
+  const first = await run(payload);
+  const e = first.error;
+  if (!e || e.code !== "PGRST204" || !ADDRESS_0937.some((c) => e.message.includes(c))) return first;
+  const rest = { ...payload };
+  for (const c of ADDRESS_0937) delete rest[c];
+  return run(rest);
+}
+
 function withoutBlankLocation(data: PersonInput | StaffInput): Record<string, unknown> {
   const out: Record<string, unknown> = { ...data };
   if (out.location_id == null) delete out.location_id;
@@ -284,11 +300,9 @@ export async function createStaff(
   const badCode = await personCodeProblem("staff", parsed.data.code);
   if (badCode) return badCode;
   const supabase = await createClient();
-  const { data: row, error } = await supabase
-    .from("staff")
-    .insert(withoutBlankLocation(parsed.data))
-    .select("id")
-    .single();
+  const { data: row, error } = await tolerant0937(withoutBlankLocation(parsed.data), (p) =>
+    supabase.from("staff").insert(p).select("id").single(),
+  );
   if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "staff", row.id, children);
@@ -315,10 +329,9 @@ export async function updateStaff(
   const badCode = await personCodeProblem("staff", parsed.data.code, id);
   if (badCode) return badCode;
   const supabase = await createClient();
-  const { error } = await supabase
-    .from("staff")
-    .update(withoutBlankLocation(parsed.data))
-    .eq("id", id);
+  const { error } = await tolerant0937(withoutBlankLocation(parsed.data), (p) =>
+    supabase.from("staff").update(p).eq("id", id),
+  );
   if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "staff", id, children);
@@ -396,7 +409,7 @@ export async function updateMyProfile(
     if (SELF_COLUMNS.has(c)) patch[c] = v;
 
   const admin = createAdminClient();
-  const { error } = await admin.from("staff").update(patch).eq("id", id);
+  const { error } = await tolerant0937(patch, (p) => admin.from("staff").update(p).eq("id", id));
   if (error) return { ok: false, error: error.message };
 
   // REPLACE, as `replacePersonChildren` does — but only these lists, and a row

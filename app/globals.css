@@ -4051,3 +4051,91 @@ table td.text-muted-foreground {
 [data-plain-editor]:has([data-person-page]) [aria-orientation="vertical"] [role="tab"][data-section-key][aria-selected="true"] {
   font-weight: 500 !important;
 }
+/* A language's box is ONE field on its line, whatever the page's column count — on a wide
+   screen the three-across track gave it a third of its 28rem and it shrank to a stub
+   (2026-11-24, Languages Known moved into Identity). */
+[data-field-style="lines"] [data-person-page] [data-one-col] [data-field-grid] {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* GUARDIAN'S RELATION IS A WORD BEFORE THE LINE, NOT A SECOND LINE (user 2026-11-25,
+   screenshot 092702). The app's dropdown (its own list), drawn flat: no box, no
+   underline, the name's own line starting right after its ▼. */
+[data-guardian-relation] input,
+[data-field-style="lines"] [data-field-pair] [data-guardian-relation] input {
+  border: 0 !important;
+  border-bottom: 0 !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+  font-weight: 600;
+  color: var(--foreground);
+}
+[data-field-style="lines"] [data-field-pair] [data-guardian-relation] *:has(> [data-field-affordance]) {
+  max-width: 100%;
+}
+/* …AND THE ▼ SITS RIGHT AFTER THE WORD (user 2026-11-25: "so much space near the S/O
+   arrow, bring it closer, so the guardian name line gets longer"). The box is 3.25rem:
+   the word from its left edge, the ▼ in a 1rem slot at its right. */
+[data-guardian-relation] input {
+  padding-left: 0 !important;
+  padding-right: 1rem !important;
+}
+[data-guardian-relation] [data-field-affordance] {
+  width: 1rem !important;
+  right: 0 !important;
+}
+/* ONE COURSE, TWO LINES (user 2026-11-25): Course / Degree · Month & Year of Passing ·
+   Marks % across, then the Name of Institution on a line of its own at three-quarters
+   width. Training is the same shape with Duration where the month is. The month column is
+   sized for its long label AND the browser's month box (screenshot 105224: it clipped). */
+[data-field-style="lines"] [data-person-page] [data-edu-row] [data-field-grid] {
+  column-gap: 1.25rem;
+}
+@container personpage (min-width: 40rem) {
+  [data-field-style="lines"] [data-person-page] [data-edu-row="education"] [data-field-grid] {
+    grid-template-columns: minmax(0, 20rem) 18rem 8.5rem; /* course capped (user 2026-11-25: "shrink the degree line") */
+  }
+  [data-field-style="lines"] [data-person-page] [data-edu-row="training"] [data-field-grid] {
+    grid-template-columns: minmax(0, 20rem) 16rem 8.5rem;
+  }
+  [data-field-style="lines"] [data-person-page] [data-edu-row] [data-field-grid] > [data-span-all] {
+    width: 75%;
+  }
+}
+[data-field-style="lines"] [data-person-page] [data-edu-row] [data-field-grid] > [data-span-all] {
+  grid-column: 1 / -1;
+}
+/* Education's institution line ENDS WHERE MONTH & YEAR ENDS (user 2026-11-25, screenshot
+   112458): it spans the course and month columns exactly, rather than three-quarters. */
+[data-field-style="lines"] [data-person-page] [data-edu-row="education"] [data-field-grid] > [data-span-all] {
+  grid-column: 1 / 3;
+  width: 100%;
+}
+/* How Joined on ONE line: Advertisement · Voluntarily · Interview Dt (user 2026-11-25). */
+@container personpage (min-width: 40rem) {
+  [data-field-style="lines"] [data-person-page] [data-three-col] [data-field-grid] {
+    grid-template-columns: auto auto 16rem;
+    justify-content: start; /* the three sit together, not spread across the pane */
+    column-gap: 1.5rem;
+  }
+}
+/* FAMILY MEMBERS, THREE ACROSS (user 2026-11-25): Name · DOB · Alive, then Relation · Age ·
+   Residing With Employee, Other Information on a line of its own. The middle column is
+   only as wide as a DD/MM/YYYY date. */
+@container personpage (min-width: 40rem) {
+  [data-field-style="lines"] [data-person-page] [data-fam-row] [data-field-grid] {
+    grid-template-columns: minmax(0, 20rem) 12rem 7rem auto; /* Name · DOB · Age · Alive */
+    justify-content: start;
+    column-gap: 2rem;
+  }
+}
+[data-field-style="lines"] [data-person-page] [data-fam-row] [data-field-grid] > [data-span-all] {
+  grid-column: 1 / -1;
+}
+/* EMERGENCY CONTACT ON ONE LINE (user 2026-11-25): Name · Relation · Phone No. */
+@container personpage (min-width: 40rem) {
+  [data-field-style="lines"] [data-person-page] [data-contact-row] [data-field-grid] {
+    grid-template-columns: minmax(0, 20rem) 14rem 13rem;
+    justify-content: start;
+    column-gap: 2rem;
+  }
+}

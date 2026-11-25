@@ -44,9 +44,9 @@ export const SELF_SECTION_KEYS: ReadonlySet<PersonSectionKey> = new Set<PersonSe
 /** `staff` columns a self-save may change — exactly what those sections hold. */
 export const SELF_COLUMNS: ReadonlySet<string> = new Set([
   // Address
-  "perm_address1", "perm_address2", "perm_address3", "perm_city", "perm_pin", "perm_phone",
+  "perm_address1", "perm_address2", "perm_address3", "perm_city", "perm_district", "perm_state", "perm_pin", "perm_phone",
   "corr_same_as_permanent",
-  "corr_address1", "corr_address2", "corr_address3", "corr_city", "corr_pin", "corr_phone",
+  "corr_address1", "corr_address2", "corr_address3", "corr_city", "corr_district", "corr_state", "corr_pin", "corr_phone",
   // About the person — basics (no email: see above)
   "date_of_birth", "stated_age", "gender", "marital_status", "mother_tongue",
   "nationality", "place_of_birth", "religion",

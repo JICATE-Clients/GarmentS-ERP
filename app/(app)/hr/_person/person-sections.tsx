@@ -198,9 +198,9 @@ const ALL_SECTIONS: {
   { key: "education-technical-training", label: "Technical Training", icon: GraduationCap, sub: true },
   { key: "languages", label: "Languages Known", icon: Languages },
   { key: "background", label: "Background", icon: ClipboardList, groupOnly: true },
-  { key: "background-how-they-joined", label: "How They Joined", icon: ClipboardList, sub: true },
+  { key: "background-how-they-joined", label: "How Joined" /* user 2026-11-25: "remove they" */, icon: ClipboardList, sub: true },
   { key: "background-home-and-family", label: "Home & Family", icon: ClipboardList, sub: true },
-  { key: "background-conduct-and-achievements", label: "Conduct & Awards", icon: ClipboardList, sub: true },
+  { key: "background-conduct-and-achievements", label: "Achievements" /* user 2026-11-25: conduct removed */, icon: ClipboardList, sub: true },
   { key: "family", label: "Family Members", icon: Users },
   { key: "experience", label: "Previous Employment", icon: Briefcase },
   { key: "reference", label: "References", icon: Contact, groupOnly: true },
@@ -283,7 +283,11 @@ export const FULL_PAGES: { key: PersonSectionKey; label: string; icon: LucideIco
     key: "documents",
     label: "ID Documents", // user 2026-11-24: "instead of Identity & Documents make it ID Documents"
     icon: Fingerprint,
-    parts: ["documents-document-numbers", "documents-copies-collected", "documents-licences-held", "documents-verification"],
+    // ONE PAGE OF COPIES (user 2026-11-25, screenshot 102728: "these 3 tabs not needed
+    // anymore"). Copies Collected, Licences Held and Verification were ticks about the copies
+    // the cards now hold themselves; HR verifies a copy on People Documents. The parts stay
+    // declared (My Profile and the legacy rail still name them) — only this page drops them.
+    parts: ["documents-document-numbers"],
   },
   {
     key: "education",
@@ -295,7 +299,9 @@ export const FULL_PAGES: { key: PersonSectionKey; label: string; icon: LucideIco
     key: "background",
     label: "Family Background", // user 2026-11-24
     icon: Users,
-    parts: ["background-how-they-joined", "background-home-and-family", "family"],
+    // Family Members first, How Joined second; Home & Family is no longer asked
+    // (user 2026-11-25). Its columns keep whatever they held.
+    parts: ["family", "background-how-they-joined"],
   },
   // Two items, not one (user 2026-11-24: "make Employment History and References separate tabs").
   // Conduct & Awards moved here from Family Background (user 2026-11-24: "it is in an odd

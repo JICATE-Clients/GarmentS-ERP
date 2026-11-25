@@ -2,8 +2,8 @@
 
 import { PersonCell } from "@/components/ui/person-avatar";
 
-import { useMemo, useRef, useState, useTransition } from "react";
-import { UserRound as UserRoundIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { CalendarDays, Paperclip, UserRound as UserRoundIcon } from "lucide-react";
 import { Sheet } from "@/components/ui/sheet";
 import { Tabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -87,7 +87,8 @@ import { useToast } from "@/components/ui/toast";
 import { DataIoToolbar } from "@/components/data-io/data-io-toolbar";
 import { BulkDeleteBar } from "@/components/data-io/bulk-delete-bar";
 import { TransferHistory, TransferSheet } from "./transfer-sheet";
-import { IdProofUploads, NO_PENDING_PROOFS, uploadPendingIdProofs, type PendingIdProofs } from "./id-proof-uploads";
+import { IdProofUploads, NO_PENDING_PROOFS, uploadOtherDocument, uploadPendingIdProofs, type PendingIdProofs } from "./id-proof-uploads";
+import { loadIdProofs, type IdProofState } from "@/lib/hr/lifecycle-actions";
 import { useRowSelection } from "@/lib/data-io/use-row-selection";
 import { useMasterFilter } from "@/lib/masters/use-master-filter";
 // spell-suggest: exempt -- the ID No is an identifier, not a name
@@ -129,6 +130,286 @@ type FamilyRow = {
   residing_with_employee: boolean;
 };
 /* ---- the three grids behind General's popups (0556) --------------------- */
+
+/**
+ * WHAT A BOX ACCEPTS, AS IT IS TYPED (user 2026-11-25: "I can type numbers in name fields
+ * … letters fields need only letters, number fields only numbers"). A name keeps the
+ * marks real names carry — space, "." (R. K. SHARMA), "'" (D'SOUZA) and "-" — and every
+ * script's letters (\p{L}). A pasted value is cleaned the same way as a typed one.
+ */
+const onlyLetters = (v: string) => v.replace(/[^\p{L} .'-]/gu, "");
+const onlyDigits = (v: string) => v.replace(/\D/g, "");
+/** Digits and ONE decimal point (Class %: 78.5). */
+const onlyDecimal = (v: string) => {
+  const d = v.replace(/[^\d.]/g, "");
+  const i = d.indexOf(".");
+  return i < 0 ? d : d.slice(0, i + 1) + d.slice(i + 1).replace(/\./g, "");
+};
+
+/**
+ * MM/YYYY, TYPED OR PICKED (user 2026-11-25: the browser's month box drew "---------, ----"
+ * and its format cannot be changed from the page). Digits only, the slash puts itself in;
+ * the calendar button opens the browser's month list behind it. A value saved by the
+ * earlier month box ("2010-03") is shown as 03/2010 and saved that way on the next edit.
+ */
+function MonthYearInput({
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  ariaLabel: string;
+}) {
+  const pickRef = useRef<HTMLInputElement>(null);
+  const shown = /^\d{4}-\d{2}$/.test(value) ? `${value.slice(5)}/${value.slice(0, 4)}` : value;
+  const mmyyyy = /^(\d{2})\/(\d{4})$/.exec(shown);
+  return (
+    <span className="relative flex w-full items-center">
+      <Input
+        // "tel": a digit keypad on a phone, without Input's numeric refusal of the "/".
+        inputMode="tel"
+        maxLength={7}
+        className="pr-7"
+        value={shown}
+        onChange={(e) => {
+          const d = e.target.value.replace(/\D/g, "").slice(0, 6);
+          onChange(d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d);
+        }}
+        aria-label={ariaLabel}
+      />
+      {/* The format, drawn faint while the box is empty: the app hides placeholders
+          (lib/ui/placeholders.ts), and "MM/YYYY" is the one hint this box needs. */}
+      {!shown && (
+        <span aria-hidden className="pointer-events-none absolute left-0 text-sm text-muted-foreground/70">
+          MM/YYYY
+        </span>
+      )}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Pick month and year"
+        title="Pick month and year"
+        className="absolute right-0 grid size-7 place-items-center text-muted-foreground hover:text-foreground"
+        onClick={() => {
+          try {
+            pickRef.current?.showPicker();
+          } catch {
+            /* a browser without showPicker still has the typed box */
+          }
+        }}
+      >
+        <CalendarDays className="size-4" aria-hidden />
+      </button>
+      <input
+        ref={pickRef}
+        type="month"
+        tabIndex={-1}
+        aria-hidden
+        autoComplete="off"
+        className="pointer-events-none absolute right-0 bottom-0 size-0 opacity-0"
+        value={mmyyyy ? `${mmyyyy[2]}-${mmyyyy[1]}` : ""}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v) onChange(`${v.slice(5)}/${v.slice(0, 4)}`);
+        }}
+      />
+    </span>
+  );
+}
+
+/** The name a training row's certificate is filed under: "TRAINING - <type>". */
+const trainingDocName = (r: { qualification: string }, i: number) =>
+  `TRAINING - ${r.qualification.trim().toUpperCase() || `CERTIFICATE ${i + 1}`}`;
+
+/**
+ * DD/MM/YYYY, TYPED OR PICKED (user 2026-11-25, Family Members ▸ DOB): the browser's date
+ * box draws its own locale's order and cannot be changed from the page. Digits only, the
+ * slashes put themselves in; the calendar button opens the browser's picker. The value
+ * handed back is still ISO (YYYY-MM-DD) — or "" until a whole, real date is typed — so
+ * what is saved is unchanged.
+ */
+const isoToDmy = (iso: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "";
+function dmyToIso(text: string): string {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text);
+  if (!m) return "";
+  const iso = `${m[3]}-${m[2]}-${m[1]}`;
+  const d = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : "";
+}
+function DmyDateInput({
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (iso: string) => void;
+  ariaLabel: string;
+}) {
+  const pickRef = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(() => isoToDmy(value));
+  // The value this box last handed up: a new value from OUTSIDE (another record opened)
+  // replaces the text; the one it just sent (often "" mid-typing) does not.
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    setText(isoToDmy(value));
+  }
+  const emit = (t: string) => {
+    setText(t);
+    const iso = dmyToIso(t);
+    setSeen(iso);
+    onChange(iso);
+  };
+  return (
+    <span className="relative flex w-full items-center">
+      <Input
+        // "tel": a digit keypad on a phone, without Input's numeric refusal of the "/".
+        inputMode="tel"
+        maxLength={10}
+        className="pr-7"
+        value={text}
+        onChange={(e) => {
+          const d = e.target.value.replace(/\D/g, "").slice(0, 8);
+          emit(d.length > 4 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d);
+        }}
+        aria-label={ariaLabel}
+      />
+      {!text && (
+        <span aria-hidden className="pointer-events-none absolute left-0 text-sm text-muted-foreground/70">
+          DD/MM/YYYY
+        </span>
+      )}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Pick a date"
+        title="Pick a date"
+        className="absolute right-0 grid size-7 place-items-center text-muted-foreground hover:text-foreground"
+        onClick={() => {
+          try {
+            pickRef.current?.showPicker();
+          } catch {
+            /* a browser without showPicker still has the typed box */
+          }
+        }}
+      >
+        <CalendarDays className="size-4" aria-hidden />
+      </button>
+      <input
+        ref={pickRef}
+        type="date"
+        tabIndex={-1}
+        aria-hidden
+        autoComplete="off"
+        className="pointer-events-none absolute right-0 bottom-0 size-0 opacity-0"
+        value={dmyToIso(text)}
+        onChange={(e) => {
+          if (e.target.value) emit(isoToDmy(e.target.value));
+        }}
+      />
+    </span>
+  );
+}
+
+/** Family Members ▸ Relation, picked from a list (user 2026-11-25). */
+const FAMILY_RELATIONS = [
+  "FATHER",
+  "MOTHER",
+  "HUSBAND",
+  "WIFE",
+  "SON",
+  "DAUGHTER",
+  "BROTHER",
+  "SISTER",
+  "GRANDFATHER",
+  "GRANDMOTHER",
+  "FATHER-IN-LAW",
+  "MOTHER-IN-LAW",
+  "OTHER",
+] as const;
+
+/**
+ * A NUMBERED LIST IN ONE TEXT COLUMN (user 2026-11-25: "achievements 1 2 3 … I can add
+ * more", and the same for Extra Curricular Activities). Each item is one line of the
+ * stored text, so no column changed and a value saved before this is simply item 1.
+ * Blank items are dropped on Save (`cleanLines`).
+ */
+type LineRow = { key: string; text: string };
+const cleanLines = (v: string | null | undefined) =>
+  (v ?? "")
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .join("\n") || null;
+function NumberedLines({
+  label,
+  addLabel,
+  value,
+  onChange,
+  idPrefix,
+}: {
+  label: string;
+  addLabel: string;
+  value: string | null;
+  onChange: (next: string | null) => void;
+  idPrefix: string;
+}) {
+  const items = (value ?? "").split("\n");
+  const rows: LineRow[] = items.map((text, i) => ({ key: `${idPrefix}-${i}`, text }));
+  const put = (next: string[]) => onChange(next.join("\n") || null);
+  const columns: ChildGridColumn<LineRow>[] = [
+    {
+      header: label,
+      cell: (r, i) => (
+        <Input
+          uppercase
+          value={r.text}
+          onChange={(e) => {
+            const next = [...items];
+            next[i] = e.target.value.replace(/\n/g, " ");
+            put(next);
+          }}
+          aria-label={`${label} ${i + 1}`}
+        />
+      ),
+    },
+  ];
+  return (
+    <div className="space-y-1.5">
+      <h4 className="text-sm font-semibold">{label}</h4>
+      <ChildGrid<LineRow>
+        columns={columns}
+        rows={rows}
+        forceCards
+        flatRows
+        renderMobileRow={(row, i) => (
+          <div className="flex items-center gap-3">
+            <span
+              aria-hidden
+              className="flex h-9 w-4 shrink-0 items-center text-xs font-semibold tabular-nums text-muted-foreground"
+            >
+              {i + 1}
+            </span>
+            <div className="min-w-0 flex-1">{columns[0].cell(row, i)}</div>
+          </div>
+        )}
+        onAdd={() => put([...items, ""])}
+        onRemove={(r) => put(items.filter((_, j) => `${idPrefix}-${j}` !== r.key))}
+        addLabel={addLabel}
+      />
+    </div>
+  );
+}
+
+/** Emergency Contact ▸ Relation: the family list, plus the two who are not family. */
+const EMERGENCY_RELATIONS = [
+  ...FAMILY_RELATIONS.filter((r) => r !== "OTHER"),
+  "FRIEND",
+  "NEIGHBOUR",
+  "OTHER",
+] as const;
 
 type EducationRow = {
   key: string;
@@ -370,6 +651,32 @@ function monthsBetween(from: string, to: string): string | null {
   return y ? `${y}y ${m}m` : `${m}m`;
 }
 
+/**
+ * TOTAL EXPERIENCE, ADDED UP FROM THE COMPANIES (user 2026-11-25). The sum of every row's
+ * From–To, as "6 YEARS 4 MONTHS". Null — so the box stays typeable — when there are no
+ * rows, or when any row is missing its dates (an "about 3 years" job cannot be added up
+ * exactly, and a total that silently skipped it would be wrong).
+ */
+function totalExperience(rows: ExperienceRow[]): string | null {
+  const used = rows.filter(
+    (r) => r.company_name.trim() || r.exp_from || r.exp_to || r.duration.trim(),
+  );
+  if (used.length === 0) return null;
+  let months = 0;
+  for (const r of used) {
+    const a = new Date(r.exp_from);
+    const b = new Date(r.exp_to);
+    if (!r.exp_from || !r.exp_to || Number.isNaN(+a) || Number.isNaN(+b) || b < a) return null;
+    let m = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
+    if (b.getDate() < a.getDate()) m -= 1;
+    months += Math.max(0, m);
+  }
+  const y = Math.floor(months / 12);
+  const m = months % 12;
+  const parts = [y ? `${y} YEAR${y === 1 ? "" : "S"}` : "", m || !y ? `${m} MONTH${m === 1 ? "" : "S"}` : ""];
+  return parts.filter(Boolean).join(" ");
+}
+
 /** The display name of a picked master option, or null when nothing is picked. */
 function nameOfOption(
   options: { id: string; name: string }[],
@@ -442,6 +749,8 @@ const PERSON_DEFAULTS: PersonInput = {
   perm_address2: null,
   perm_address3: null,
   perm_city: null,
+  perm_district: null,
+  perm_state: null,
   perm_pin: null,
   perm_phone: null,
 
@@ -450,6 +759,8 @@ const PERSON_DEFAULTS: PersonInput = {
   corr_address2: null,
   corr_address3: null,
   corr_city: null,
+  corr_district: null,
+  corr_state: null,
   corr_pin: null,
   corr_phone: null,
 
@@ -754,6 +1065,49 @@ export default function PersonClient({
   const [editId, setEditId] = useState<string | null>(null);
   // ID-proof copies chosen on a NEW record — uploaded once Save has created the person.
   const [pendingProofs, setPendingProofs] = useState<PendingIdProofs>(NO_PENDING_PROOFS);
+  /**
+   * IS AN AADHAAR COPY ON FILE (user 2026-11-25: "Aadhaar is mandatory")? Read for the
+   * open record as soon as it opens — Save must know without the ID Documents page ever
+   * having been visited — and again after every attach (`onLoaded`). Keyed by the record
+   * it was read for, so a stale answer for the previous record is never used; until the
+   * answer arrives, Save is not held on it.
+   */
+  const [aadhaarOnFile, setAadhaarOnFile] = useState<{ id: string; has: boolean } | null>(null);
+  /** The named documents already on this person's file (Additional Documents and
+   *  training certificates), so a training row can say its certificate is attached. */
+  const [namedOnFile, setNamedOnFile] = useState<{ id: string; names: Set<string> } | null>(null);
+  /**
+   * A TRAINING ROW'S CERTIFICATE (user 2026-11-25: "for training we can add the
+   * attachment"). Held here and uploaded once Save has stored the person, as a named
+   * document "TRAINING - <type>". Keyed to the record it was picked on, so a file picked
+   * on one person can never be saved against the next one opened.
+   */
+  const [trainingFiles, setTrainingFiles] = useState<{ owner: string; files: Record<string, File> }>({
+    owner: "",
+    files: {},
+  });
+  const trainingOwner = editId ?? "new";
+  const heldTraining = useMemo(
+    () => (trainingFiles.owner === trainingOwner ? trainingFiles.files : {}),
+    [trainingFiles, trainingOwner],
+  );
+  useEffect(() => {
+    if (!editId) return;
+    let live = true;
+    void loadIdProofs(`${kind}:${editId}`).then((st) => {
+      if (live) setAadhaarOnFile({ id: editId, has: !!st.docs.AADHAAR });
+    });
+    return () => {
+      live = false;
+    };
+  }, [editId, kind]);
+  const onProofsLoaded = useCallback(
+    (st: IdProofState) => {
+      if (editId) setAadhaarOnFile({ id: editId, has: !!st.docs.AADHAAR });
+      if (editId) setNamedOnFile({ id: editId, names: new Set(st.others.map((o) => o.doc_name)) });
+    },
+    [editId],
+  );
   /** Unit transfer (user 2026-11-23): who is being moved, or null; bumped after a move. */
   const [transfer, setTransfer] = useState<{ id: string; name: string; locationId: string | null }[] | null>(null);
   const [transferKey, setTransferKey] = useState(0);
@@ -823,8 +1177,9 @@ export default function PersonClient({
    */
   const dirty = useMemo(
     () =>
-      JSON.stringify(form) !== JSON.stringify(saved) || editCode !== savedCode,
-    [form, saved, editCode, savedCode],
+      JSON.stringify(form) !== JSON.stringify(saved) || editCode !== savedCode ||
+      Object.keys(heldTraining).length > 0, // a picked certificate is unsaved work
+    [form, saved, editCode, savedCode, heldTraining],
   );
 
   /**
@@ -1055,9 +1410,26 @@ export default function PersonClient({
       return;
     }
     const children = childPayload;
-    const workerPayload = { ...(form as WorkerInput), code: editCode };
+    /**
+     * THE QUALIFICATION IS THE LAST COURSE IN THE GRID (user 2026-11-25: the "Qualification"
+     * box and the grid's Course / Degree asked the same thing; the box went). Courses are
+     * entered in order, so the last filled one is the highest. No course rows → the value
+     * already stored is kept, never blanked.
+     */
+    const lastCourse = [...education].reverse().find((r) => r.type_of_training.trim());
+    const totalExp = totalExperience(experience);
+    const saveForm = {
+      ...form,
+      ...(lastCourse ? { qualification: lastCourse.type_of_training.trim().toUpperCase() } : {}),
+      // Total Experience is the sum of the companies' dates whenever every row has them.
+      ...(totalExp ? { prior_experience: totalExp } : {}),
+      // Numbered lists: blank items dropped, one item per line.
+      achievement_details: cleanLines(form.achievement_details),
+      extra_curricular: cleanLines(form.extra_curricular),
+    };
+    const workerPayload = { ...(saveForm as WorkerInput), code: editCode };
     // Management has no Manager (2026-11-21) — drop one a Department pick filled in unseen.
-    const staffPayload = { ...form, code: editCode, ...(isManagement(form) ? { manager_id: null } : {}) };
+    const staffPayload = { ...saveForm, code: editCode, ...(isManagement(form) ? { manager_id: null } : {}) };
     startTransition(async () => {
       /**
        * THE ONE PLACE THE TWO TABLES PART. `personInput` is the shared shape;
@@ -1065,7 +1437,7 @@ export default function PersonClient({
        * of actions, each with its own Zod schema and its own permission check.
        */
       const result = selfRow
-        ? await updateMyProfile(form, children)
+        ? await updateMyProfile(saveForm, children)
         : isWorker
         ? editId
           ? await updateWorker(editId, workerPayload, children)
@@ -1075,9 +1447,29 @@ export default function PersonClient({
           : await createStaff(staffPayload, children);
       if (result.ok) {
         // A new person's held ID-proof copies go up now that their folder exists.
-        if (!editId && !selfRow && "id" in result && result.id && Object.keys(pendingProofs.files).length > 0) {
+        // Additional Documents alone count too (they were skipped when no ID card was held).
+        if (
+          !editId &&
+          !selfRow &&
+          "id" in result &&
+          result.id &&
+          (Object.keys(pendingProofs.files).length > 0 || pendingProofs.others.length > 0)
+        ) {
           const errs = await uploadPendingIdProofs(`${kind}:${result.id}`, pendingProofs);
           if (errs.length > 0) toastError(`Saved, but some copies were not attached - ${errs.join("; ")}`);
+        }
+        // Training certificates go up once the person exists (new) or straight away (edit).
+        const savedId = editId ?? ("id" in result ? result.id : null);
+        if (!selfRow && savedId) {
+          const errs: string[] = [];
+          for (const [i, r] of technical.entries()) {
+            const file = heldTraining[r.key];
+            if (!file) continue;
+            const err = await uploadOtherDocument(`${kind}:${savedId}`, trainingDocName(r, i), file);
+            if (err) errs.push(`${trainingDocName(r, i)}: ${err}`);
+          }
+          if (errs.length > 0) toastError(`Saved, but some certificates were not attached - ${errs.join("; ")}`);
+          setTrainingFiles({ owner: "", files: {} });
         }
         success(selfRow ? "Profile updated." : `${copy.entity} ${editId ? "updated" : "created"}.`);
         cancel();
@@ -1331,6 +1723,13 @@ export default function PersonClient({
   // training fields swapped inside"): the schooling grid said "Type of Training" and the
   // training grid said "Qualification". Names only — the columns they write are unchanged
   // (education.type_of_training, technical.qualification).
+  /**
+   * ONE COURSE, TWO LINES (user 2026-11-25): Course / Degree · Month & Year of Passing ·
+   * Class / Marks, then the Name of Institution on a whole line of its own — it is the long
+   * one. Special Subjects is no longer asked (its column keeps whatever it held).
+   * Month & Year is a month picker; a value typed before it was ("MAR 2010") is not a
+   * month the picker can show, so it stays a text box until it is cleared — never hidden.
+   */
   const educationColumns: ChildGridColumn<EducationRow>[] = [
     {
       header: "Course / Degree",
@@ -1342,6 +1741,42 @@ export default function PersonClient({
             setEducationAt(r.key, { type_of_training: e.target.value })
           }
           aria-label="Course or degree"
+        />
+      ),
+    },
+    {
+      header: "Month & Year of Passing",
+      width: "11rem",
+      cell: (r) =>
+        !r.month_year_passed || /^[\d/-]*$/.test(r.month_year_passed) ? (
+          <MonthYearInput
+            value={r.month_year_passed}
+            onChange={(v) => setEducationAt(r.key, { month_year_passed: v })}
+            ariaLabel="Month and year of passing"
+          />
+        ) : (
+          <Input
+            uppercase
+            value={r.month_year_passed}
+            onChange={(e) =>
+              setEducationAt(r.key, { month_year_passed: e.target.value })
+            }
+            aria-label="Month and year of passing"
+          />
+        ),
+    },
+    {
+      // MARKS %, NOT A CLASS (user 2026-11-25): a figure, so digits and one point only.
+      header: "Marks %",
+      width: "9rem",
+      cell: (r) => (
+        <Input
+          inputMode="decimal"
+          value={r.class_marks}
+          onChange={(e) =>
+            setEducationAt(r.key, { class_marks: onlyDecimal(e.target.value) })
+          }
+          aria-label="Marks percentage"
         />
       ),
     },
@@ -1358,49 +1793,13 @@ export default function PersonClient({
         />
       ),
     },
-    {
-      header: "Month & Year of Passing",
-      width: "11rem",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.month_year_passed}
-          onChange={(e) =>
-            setEducationAt(r.key, { month_year_passed: e.target.value })
-          }
-          aria-label="Month and year of passing"
-        />
-      ),
-    },
-    {
-      header: "Class / Marks",
-      width: "9rem",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.class_marks}
-          onChange={(e) =>
-            setEducationAt(r.key, { class_marks: e.target.value })
-          }
-          aria-label="Class or marks"
-        />
-      ),
-    },
-    {
-      header: "Special Subjects",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.special_subjects}
-          onChange={(e) =>
-            setEducationAt(r.key, { special_subjects: e.target.value })
-          }
-          aria-label="Special subjects"
-        />
-      ),
-    },
   ];
 
+  /**
+   * TRAINING IS LAID OUT LIKE EDUCATION (user 2026-11-25): Type of Training · Duration ·
+   * Marks % on the first line, the Institution on the second. Major Subject is no longer
+   * asked (its column keeps whatever it held).
+   */
   const technicalColumns: ChildGridColumn<TechnicalRow>[] = [
     {
       header: "Type of Training",
@@ -1416,44 +1815,6 @@ export default function PersonClient({
       ),
     },
     {
-      header: "Institution",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.institution}
-          onChange={(e) =>
-            setTechnicalAt(r.key, { institution: e.target.value })
-          }
-          aria-label="Institution"
-        />
-      ),
-    },
-    {
-      header: "Major Subject",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.major_subject}
-          onChange={(e) =>
-            setTechnicalAt(r.key, { major_subject: e.target.value })
-          }
-          aria-label="Major subject"
-        />
-      ),
-    },
-    {
-      header: "Class %",
-      width: "7rem",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.class_pct}
-          onChange={(e) => setTechnicalAt(r.key, { class_pct: e.target.value })}
-          aria-label="Class percentage"
-        />
-      ),
-    },
-    {
       header: "Duration",
       width: "9rem",
       cell: (r) => (
@@ -1464,6 +1825,72 @@ export default function PersonClient({
           aria-label="Duration"
         />
       ),
+    },
+    {
+      header: "Marks %",
+      width: "7rem",
+      cell: (r) => (
+        <Input
+          inputMode="decimal"
+          value={r.class_pct}
+          onChange={(e) => setTechnicalAt(r.key, { class_pct: onlyDecimal(e.target.value) })}
+          aria-label="Marks percentage"
+        />
+      ),
+    },
+    {
+      header: "Name of Institution",
+      cell: (r) => (
+        <Input
+          uppercase
+          value={r.institution}
+          onChange={(e) =>
+            setTechnicalAt(r.key, { institution: e.target.value })
+          }
+          aria-label="Name of institution"
+        />
+      ),
+    },
+    {
+      // pick-once: exempt -- a file per row, not a master value
+      header: "Certificate",
+      cell: (r, i) => {
+        const held = heldTraining[r.key];
+        const onFile = !!editId && namedOnFile?.id === editId && namedOnFile.names.has(trainingDocName(r, i));
+        return (
+          // "Attach file" WITH THE CLIP RIGHT AFTER IT, no underline (user 2026-11-25); the
+          // words and the clip together open the file picker.
+          <label
+            title={held || onFile ? "Replace certificate" : "Attach certificate"}
+            className="flex h-9 max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-sm hover:text-primary"
+          >
+            <span
+              className={cn(
+                "min-w-0 truncate",
+                held ? "text-foreground" : onFile ? "text-success" : "text-muted-foreground",
+              )}
+            >
+              {held ? held.name : onFile ? "Attached" : "Attach file"}
+            </span>
+            <Paperclip className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <input
+                type="file"
+                accept="application/pdf,image/*"
+                className="sr-only"
+                tabIndex={-1}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setTrainingFiles((t) => ({
+                    owner: trainingOwner,
+                    files: { ...(t.owner === trainingOwner ? t.files : {}), [r.key]: file },
+                  }));
+                }}
+              />
+          </label>
+        );
+      },
     },
   ];
 
@@ -1480,7 +1907,7 @@ export default function PersonClient({
         <Input
           uppercase
           value={r.language}
-          onChange={(e) => setLanguageAt(r.key, { language: e.target.value })}
+          onChange={(e) => setLanguageAt(r.key, { language: onlyLetters(e.target.value) })}
           aria-label="Language"
         />
       ),
@@ -1530,7 +1957,7 @@ export default function PersonClient({
         <Input
           uppercase
           value={r.name}
-          onChange={(e) => setFamilyAt(r.key, { name: e.target.value })}
+          onChange={(e) => setFamilyAt(r.key, { name: onlyLetters(e.target.value) })}
           aria-label="Family member name"
         />
       ),
@@ -1539,13 +1966,10 @@ export default function PersonClient({
       header: "DOB",
       width: "10rem",
       cell: (r) => (
-        <Input
-          type="date"
+        <DmyDateInput
           value={r.date_of_birth}
-          onChange={(e) =>
-            setFamilyAt(r.key, { date_of_birth: e.target.value })
-          }
-          aria-label="Date of birth"
+          onChange={(iso) => setFamilyAt(r.key, { date_of_birth: iso })}
+          ariaLabel="Date of birth"
         />
       ),
     },
@@ -1567,9 +1991,14 @@ export default function PersonClient({
             value={r.stated_age}
             onChange={(e) => setFamilyAt(r.key, { stated_age: e.target.value })}
             aria-label="Age"
+            className="text-center"
           />
         ) : (
-          <span className="tabular-nums text-sm">{age}</span>
+          // On the same line as the boxes beside it (user 2026-11-25, screenshot 121252):
+          // the bare number floated above the DOB line with nothing under it.
+          <span className="flex h-9 w-full items-center justify-center border-b border-border text-sm tabular-nums">
+            {age}
+          </span>
         );
       },
     },
@@ -1593,26 +2022,26 @@ export default function PersonClient({
     {
       header: "Relation",
       width: "10rem",
+      // pick-once: exempt -- two sons or two daughters are normal; relation repeats across rows
       cell: (r) => (
-        <Input
-          uppercase
+        // A LIST, NOT TYPING (user 2026-11-25: "keep the relations drop down, they can
+        // select"). A relation typed before the list existed stays offered on its row.
+        <Select
+          aria-label="Relation"
+          typeable={false}
           value={r.relation}
           onChange={(e) => setFamilyAt(r.key, { relation: e.target.value })}
-          aria-label="Relation"
-        />
-      ),
-    },
-    {
-      header: "Other Information",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.other_information}
-          onChange={(e) =>
-            setFamilyAt(r.key, { other_information: e.target.value })
-          }
-          aria-label="Other information"
-        />
+        >
+          <option value="" />
+          {r.relation && !(FAMILY_RELATIONS as readonly string[]).includes(r.relation) && (
+            <option value={r.relation}>{r.relation}</option>
+          )}
+          {FAMILY_RELATIONS.map((x) => (
+            <option key={x} value={x}>
+              {x}
+            </option>
+          ))}
+        </Select>
       ),
     },
     {
@@ -1629,6 +2058,19 @@ export default function PersonClient({
           checked={r.residing_with_employee}
           onChange={(v) => setFamilyAt(r.key, { residing_with_employee: v })}
           ariaLabel="Resides with the employee"
+        />
+      ),
+    },
+    {
+      header: "Other Information",
+      cell: (r) => (
+        <Input
+          uppercase
+          value={r.other_information}
+          onChange={(e) =>
+            setFamilyAt(r.key, { other_information: e.target.value })
+          }
+          aria-label="Other information"
         />
       ),
     },
@@ -1667,7 +2109,7 @@ export default function PersonClient({
           uppercase
           value={r.designation}
           onChange={(e) =>
-            setExperienceAt(r.key, { designation: e.target.value })
+            setExperienceAt(r.key, { designation: onlyLetters(e.target.value) })
           }
           aria-label="Designation held"
         />
@@ -1813,13 +2255,16 @@ export default function PersonClient({
     setAt: (key: string, patch: Record<string, string>) => void,
     get: (r: T, k: string) => string,
   ): ChildGridColumn<T>[] {
+    const only = (k: string) =>
+      k === "name" ? onlyLetters : k === "phone" || k === "mobile" ? onlyDigits : (v: string) => v;
     const text = (k: string, label: string, caps = true) => ({
       header: label,
       cell: (r: T) => (
         <Input
           uppercase={caps}
+          inputMode={k === "phone" || k === "mobile" ? "numeric" : undefined}
           value={get(r, k)}
-          onChange={(e) => setAt(r.key, { [k]: e.target.value })}
+          onChange={(e) => setAt(r.key, { [k]: only(k)(e.target.value) })}
           aria-label={label}
         />
       ),
@@ -1836,35 +2281,112 @@ export default function PersonClient({
     ];
   }
 
-  const externalRefColumns = contactColumns<ExternalRefRow>(
-    "Designation",
-    (r) => (
-      <Input
-        uppercase
-        value={r.designation}
-        onChange={(e) =>
-          setExternalRefAt(r.key, { designation: e.target.value })
-        }
-        aria-label="Designation"
-      />
-    ),
-    (key, patch) => setExternalRefAt(key, patch as Partial<ExternalRefRow>),
-    (r, k) => (r as unknown as Record<string, string>)[k] ?? "",
-  );
+  /**
+   * OUTSIDE REFERENCE: NAME, RELATION, PHONE (user 2026-11-25, "same like the emergency
+   * contact"). One Phone No. box, writing the mobile column and showing a number kept in
+   * the old Phone column; Address, Address 2 and the second number are no longer asked
+   * and keep whatever they held.
+   */
+  const externalRefColumns: ChildGridColumn<ExternalRefRow>[] = [
+    contactColumns<ExternalRefRow>(
+      "Relation",
+      () => null,
+      (key, patch) => setExternalRefAt(key, patch as Partial<ExternalRefRow>),
+      (r, k) => (r as unknown as Record<string, string>)[k] ?? "",
+    )[0],
+    {
+      // RELATION, NOT DESIGNATION (user 2026-11-25), picked from the emergency list. The
+      // table has no relation column, so the pick is stored in `designation`; a
+      // designation typed before this stays offered on its row.
+      header: "Relation",
+      // pick-once: exempt -- two references may share a relation
+      cell: (r) => (
+        <Select
+          aria-label="Relation"
+          typeable={false}
+          value={r.designation}
+          onChange={(e) => setExternalRefAt(r.key, { designation: e.target.value })}
+        >
+          <option value="" />
+          {r.designation && !(EMERGENCY_RELATIONS as readonly string[]).includes(r.designation) && (
+            <option value={r.designation}>{r.designation}</option>
+          )}
+          {EMERGENCY_RELATIONS.map((x) => (
+            <option key={x} value={x}>
+              {x}
+            </option>
+          ))}
+        </Select>
+      ),
+    },
+    {
+      header: "Phone No.",
+      width: "10rem",
+      cell: (r) => (
+        // caps-input: exempt -- a phone number is digits
+        <Input
+          uppercase={false}
+          inputMode="numeric"
+          maxLength={15}
+          value={r.mobile || r.phone}
+          onChange={(e) => setExternalRefAt(r.key, { mobile: onlyDigits(e.target.value), phone: "" })}
+          aria-label="Phone number"
+        />
+      ),
+    },
+  ];
 
-  const emergencyColumns = contactColumns<EmergencyRow>(
-    "Relation",
-    (r) => (
-      <Input
-        uppercase
-        value={r.relation}
-        onChange={(e) => setEmergencyAt(r.key, { relation: e.target.value })}
-        aria-label="Relation"
-      />
-    ),
-    (key, patch) => setEmergencyAt(key, patch as Partial<EmergencyRow>),
-    (r, k) => (r as unknown as Record<string, string>)[k] ?? "",
-  );
+  /**
+   * EMERGENCY CONTACT: NAME, RELATION, PHONE — NOTHING ELSE (user 2026-11-25). Relation is
+   * picked from a list; the one Phone No. box writes the mobile column and shows a number
+   * kept in the old Phone column until it is re-typed. Address, Address 2 and the second
+   * number are no longer asked; their columns keep whatever they held.
+   */
+  const emergencyColumns: ChildGridColumn<EmergencyRow>[] = [
+    contactColumns<EmergencyRow>(
+      "Relation",
+      () => null,
+      (key, patch) => setEmergencyAt(key, patch as Partial<EmergencyRow>),
+      (r, k) => (r as unknown as Record<string, string>)[k] ?? "",
+    )[0],
+    {
+      header: "Relation",
+      // pick-once: exempt -- two contacts may share a relation (two brothers)
+      cell: (r) => (
+        <Select
+          aria-label="Relation"
+          typeable={false}
+          value={r.relation}
+          onChange={(e) => setEmergencyAt(r.key, { relation: e.target.value })}
+        >
+          <option value="" />
+          {r.relation && !(EMERGENCY_RELATIONS as readonly string[]).includes(r.relation) && (
+            <option value={r.relation}>{r.relation}</option>
+          )}
+          {EMERGENCY_RELATIONS.map((x) => (
+            <option key={x} value={x}>
+              {x}
+            </option>
+          ))}
+        </Select>
+      ),
+    },
+    {
+      header: "Phone No.",
+      width: "10rem",
+      cell: (r) => (
+        // caps-input: exempt -- a phone number is digits
+        <Input
+          uppercase={false}
+          inputMode="numeric"
+          maxLength={15}
+          value={r.mobile || r.phone}
+          onChange={(e) => setEmergencyAt(r.key, { mobile: onlyDigits(e.target.value), phone: "" })}
+          aria-label="Phone number"
+        />
+      ),
+    },
+  ];
 
   const shiftColumns: ChildGridColumn<ShiftRow>[] = [
     {
@@ -2014,6 +2536,20 @@ export default function PersonClient({
         required: !selfRow && !mgmt,
         empty: (f) => !String(f.photo_url ?? "").trim(),
       },
+      /**
+       * THE AADHAAR COPY (user 2026-11-25: "Aadhaar is mandatory"). Not a box either — a
+       * file on ID Documents ▸ Document Numbers. A new record holds it until Save; an
+       * existing one asks the register (`aadhaarOnFile`).
+       */
+      {
+        section: "documents",
+        label: "Aadhaar Card copy",
+        required: mergePersonal,
+        empty: () =>
+          editId
+            ? aadhaarOnFile?.id === editId && !aadhaarOnFile.has
+            : !pendingProofs.files.AADHAAR,
+      },
     ],
   });
 
@@ -2025,7 +2561,11 @@ export default function PersonClient({
    */
   const revealFirstProblem = () => {
     // Every required field sits on Personal Information's first tab (Identity).
-    setPartTab((t) => ({ ...t, [`${editId ?? "new"}:detail-person`]: "detail-person" }));
+    setPartTab((t) => ({
+      ...t,
+      [`${editId ?? "new"}:detail-person`]: "detail-person",
+      [`${editId ?? "new"}:documents`]: "documents-document-numbers",
+    }));
     if (codeDup) {
       toastError(codeDup);
       shellRef.current?.goToSection("detail-person", { fieldId: "st-code" });
@@ -2193,7 +2733,7 @@ export default function PersonClient({
                     id="st-name"
                     uppercase
                     value={form.name}
-                    onChange={(e) => set({ name: e.target.value })}
+                    onChange={(e) => set({ name: onlyLetters(e.target.value) })}
                     required
                   />
                 </Field>
@@ -2213,32 +2753,35 @@ export default function PersonClient({
                       every other line in the column (client 2026-09-16: "the
                       guardian line is too big"). */}
                   <div data-field-pair className="flex items-center gap-2">
-                    <Select
-                      aria-label="Guardian relation"
-                      // 4.5rem (72px), down from `w-24` (96px) — the smallest
-                      // this can be without clipping: the arrow slot is `w-7`
-                      // (28px) and the input carries `pr-8` (32px) for it, so
-                      // "S/O" needs ~28px of the remaining 40px. Every pixel
-                      // taken off here goes to the name beside it (client
-                      // 2026-09-16: "still S/O line is big, i want it small so
-                      // that guardian can be a lil bit bigger").
-                      className="w-[4.5rem] shrink-0"
-                      value={form.guardian_relation ?? ""}
-                      onChange={(e) =>
-                        set({
-                          guardian_relation:
-                            (e.target
-                              .value as PersonInput["guardian_relation"]) ||
-                            null,
-                        })
-                      }
-                    >
-                      {GUARDIAN_RELATIONS.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </Select>
+                    {/* PICKED, NOT TYPED, AND NO LINE OF ITS OWN (user 2026-11-25,
+                        screenshot 092702: "there is no line needed for the S/O"; then
+                        "guardian dropdown should drop down like other dropdowns"). The
+                        app's own dropdown, so its list looks like every other one, with
+                        `typeable={false}` so a keystroke cannot land in it ("S/Ojhhjkj"
+                        → "No matches"), and drawn flat before the name's line
+                        (`[data-guardian-relation]`, globals.css). */}
+                    <span data-guardian-relation className="w-[3.25rem] shrink-0">
+                      <Select
+                        aria-label="Guardian relation"
+                        typeable={false}
+                        className="w-full"
+                        value={form.guardian_relation ?? ""}
+                        onChange={(e) =>
+                          set({
+                            guardian_relation:
+                              (e.target
+                                .value as PersonInput["guardian_relation"]) ||
+                              null,
+                          })
+                        }
+                      >
+                        {GUARDIAN_RELATIONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </Select>
+                    </span>
                     <Input
                       id="st-guardian-name"
                       // The relation is fixed at `w-24` above and the NAME
@@ -2251,7 +2794,7 @@ export default function PersonClient({
                       uppercase
                       value={form.guardian_name ?? ""}
                       onChange={(e) =>
-                        set({ guardian_name: e.target.value || null })
+                        set({ guardian_name: onlyLetters(e.target.value) || null })
                       }
                     />
                   </div>
@@ -2264,7 +2807,7 @@ export default function PersonClient({
                     uppercase
                     value={form.mother_name ?? ""}
                     onChange={(e) =>
-                      set({ mother_name: e.target.value || null })
+                      set({ mother_name: onlyLetters(e.target.value) || null })
                     }
                   />
                 </Field>
@@ -2292,23 +2835,7 @@ export default function PersonClient({
           content: (
             <div className="space-y-6">
               <FieldGrid>
-                {/*
-                  FROM THE MASTER (0548). It was a free-text box until then —
-                  the note here used to say so and defer the change, because
-                  turning a text column into a foreign key has to migrate what
-                  is already stored. That repair is now in the migration, and it
-                  was free to do: `staff` held no rows.
-                */}
-                <Field label="Designation" size="sm" htmlFor="st-designation">
-                  <MasterSelect
-                    id="st-designation"
-                    options={designations}
-                    value={form.designation_id}
-                    onChange={(v) => set({ designation_id: v })}
-                  />
-                </Field>
-
-                {/* Row 3 — where they are posted */}
+                {/* DEPARTMENT FIRST, DESIGNATION SECOND (user 2026-11-25). */}
                 <Field label="Department" size="sm" htmlFor="st-department">
                   <MasterSelect
                     id="st-department"
@@ -2329,6 +2856,22 @@ export default function PersonClient({
                         ...(head ? { manager_id: head } : wasAuto ? { manager_id: null } : {}),
                       });
                     }}
+                  />
+                </Field>
+
+                {/*
+                  FROM THE MASTER (0548). It was a free-text box until then —
+                  the note here used to say so and defer the change, because
+                  turning a text column into a foreign key has to migrate what
+                  is already stored. That repair is now in the migration, and it
+                  was free to do: `staff` held no rows.
+                */}
+                <Field label="Designation" size="sm" htmlFor="st-designation">
+                  <MasterSelect
+                    id="st-designation"
+                    options={designations}
+                    value={form.designation_id}
+                    onChange={(v) => set({ designation_id: v })}
                   />
                 </Field>
 
@@ -2992,7 +3535,14 @@ export default function PersonClient({
         };
         const text = (label: string, key: "branch" | "bank_type" | "ac_no" | "ifsc_code", id: string) => (
           <Field label={label} size="sm" htmlFor={id}>
-            <Input id={id} value={acct[key]} onChange={(e) => setA({ [key]: e.target.value })} />
+            <Input
+              id={id}
+              inputMode={key === "ac_no" ? "numeric" : undefined}
+              value={acct[key]}
+              onChange={(e) =>
+                setA({ [key]: key === "ac_no" ? onlyDigits(e.target.value) : e.target.value })
+              }
+            />
           </Field>
         );
         return {
@@ -3119,25 +3669,43 @@ export default function PersonClient({
                       uppercase
                       value={form.perm_city ?? ""}
                       onChange={(e) =>
-                        set({ perm_city: e.target.value || null })
+                        set({ perm_city: onlyLetters(e.target.value) || null })
                       }
+                    />
+                  </Field>
+                  <Field label="District" size="full" htmlFor="st-perm-district">
+                    <Input
+                      id="st-perm-district"
+                      uppercase
+                      value={form.perm_district ?? ""}
+                      onChange={(e) => set({ perm_district: onlyLetters(e.target.value) || null })}
+                    />
+                  </Field>
+                  <Field label="State" size="full" htmlFor="st-perm-state">
+                    <Input
+                      id="st-perm-state"
+                      uppercase
+                      value={form.perm_state ?? ""}
+                      onChange={(e) => set({ perm_state: onlyLetters(e.target.value) || null })}
                     />
                   </Field>
                   <Field label="Pin" size="full" htmlFor="st-perm-pin">
                     <Input
+                      inputMode="numeric"
                       id="st-perm-pin"
                       value={form.perm_pin ?? ""}
                       onChange={(e) =>
-                        set({ perm_pin: e.target.value || null })
+                        set({ perm_pin: onlyDigits(e.target.value) || null })
                       }
                     />
                   </Field>
                   <Field label="Phone" size="full" htmlFor="st-perm-ph">
                     <Input
+                      inputMode="numeric"
                       id="st-perm-ph"
                       value={form.perm_phone ?? ""}
                       onChange={(e) =>
-                        set({ perm_phone: e.target.value || null })
+                        set({ perm_phone: onlyDigits(e.target.value) || null })
                       }
                     />
                   </Field>
@@ -3172,6 +3740,8 @@ export default function PersonClient({
                                   corr_address2: form.perm_address2,
                                   corr_address3: form.perm_address3,
                                   corr_city: form.perm_city,
+                                  corr_district: form.perm_district,
+                                  corr_state: form.perm_state,
                                   corr_pin: form.perm_pin,
                                   corr_phone: form.perm_phone,
                                 }
@@ -3222,27 +3792,47 @@ export default function PersonClient({
                       readOnly={form.corr_same_as_permanent}
                       value={form.corr_city ?? ""}
                       onChange={(e) =>
-                        set({ corr_city: e.target.value || null })
+                        set({ corr_city: onlyLetters(e.target.value) || null })
                       }
+                    />
+                  </Field>
+                  <Field label="District" size="full" htmlFor="st-corr-district">
+                    <Input
+                      id="st-corr-district"
+                      uppercase
+                      readOnly={form.corr_same_as_permanent}
+                      value={form.corr_district ?? ""}
+                      onChange={(e) => set({ corr_district: onlyLetters(e.target.value) || null })}
+                    />
+                  </Field>
+                  <Field label="State" size="full" htmlFor="st-corr-state">
+                    <Input
+                      id="st-corr-state"
+                      uppercase
+                      readOnly={form.corr_same_as_permanent}
+                      value={form.corr_state ?? ""}
+                      onChange={(e) => set({ corr_state: onlyLetters(e.target.value) || null })}
                     />
                   </Field>
                   <Field label="Pin" size="full" htmlFor="st-corr-pin">
                     <Input
+                      inputMode="numeric"
                       id="st-corr-pin"
                       readOnly={form.corr_same_as_permanent}
                       value={form.corr_pin ?? ""}
                       onChange={(e) =>
-                        set({ corr_pin: e.target.value || null })
+                        set({ corr_pin: onlyDigits(e.target.value) || null })
                       }
                     />
                   </Field>
                   <Field label="Phone" size="full" htmlFor="st-corr-ph">
                     <Input
+                      inputMode="numeric"
                       id="st-corr-ph"
                       readOnly={form.corr_same_as_permanent}
                       value={form.corr_phone ?? ""}
                       onChange={(e) =>
-                        set({ corr_phone: e.target.value || null })
+                        set({ corr_phone: onlyDigits(e.target.value) || null })
                       }
                     />
                   </Field>
@@ -3328,7 +3918,7 @@ export default function PersonClient({
                     uppercase
                     value={form.place_of_birth ?? ""}
                     onChange={(e) =>
-                      set({ place_of_birth: e.target.value || null })
+                      set({ place_of_birth: onlyLetters(e.target.value) || null })
                     }
                   />
                 </Field>
@@ -3386,7 +3976,7 @@ export default function PersonClient({
                     uppercase
                     value={form.nationality ?? ""}
                     onChange={(e) =>
-                      set({ nationality: e.target.value || null })
+                      set({ nationality: onlyLetters(e.target.value) || null })
                     }
                   />
                 </Field>
@@ -3396,12 +3986,13 @@ export default function PersonClient({
                     id="st-religion"
                     uppercase
                     value={form.religion ?? ""}
-                    onChange={(e) => set({ religion: e.target.value || null })}
+                    onChange={(e) => set({ religion: onlyLetters(e.target.value) || null })}
                   />
                 </Field>
 
                 <TextField
                   label="Mother Tongue"
+                  allow="letters"
                   value={form.mother_tongue}
                   onChange={(v) => set({ mother_tongue: v })}
                   id="od-tongue"
@@ -3638,6 +4229,16 @@ export default function PersonClient({
         };
 
       case "documents-document-numbers":
+        // ATTACHED, NOT TYPED (user 2026-11-25: "remove all the lines asking, just attaching
+        // a file; Aadhaar is mandatory, everything else additional"). The full editor shows
+        // only the ID-proof cards and Additional Documents (`IdProofUploads`, drawn under
+        // this part by `body`); My Profile keeps its typed numbers below.
+        if (mergePersonal)
+          return {
+            ...base,
+            done: editId ? aadhaarOnFile?.id === editId && aadhaarOnFile.has : !!pendingProofs.files.AADHAAR,
+            content: null,
+          };
         return {
           ...base,
           done: touched([
@@ -3685,7 +4286,7 @@ export default function PersonClient({
                     maxLength={12}
                     value={form.aadhaar_no ?? ""}
                     onChange={(e) =>
-                      set({ aadhaar_no: e.target.value || null })
+                      set({ aadhaar_no: onlyDigits(e.target.value) || null })
                     }
                   />
                 </Field>
@@ -3750,6 +4351,7 @@ export default function PersonClient({
                     about THIS job. */}
                 <TextField
                   label="UAN No."
+                  allow="digits"
                   value={form.uan_no}
                   onChange={(v) => set({ uan_no: v })}
                   id="en-uan"
@@ -3949,7 +4551,7 @@ export default function PersonClient({
                     uppercase
                     value={form.police_station ?? ""}
                     onChange={(e) =>
-                      set({ police_station: e.target.value || null })
+                      set({ police_station: onlyLetters(e.target.value) || null })
                     }
                   />
                 </Field>
@@ -3977,22 +4579,12 @@ export default function PersonClient({
       case "education-schooling":
         return {
           ...base,
-          done: touched(["qualification"]),
+          done: education.some((r) => r.type_of_training.trim()),
           content: (
             <div className="space-y-6">
-              {/* The one qualification field stands above the two grids: it is the summary of what they hold, and the grids are how they got it. It was on Personal, three rail rows from the rest of the schooling. */}
-              <FieldGrid>
-                <Field label="Qualification" size="sm" htmlFor="st-qual">
-                  <Input
-                    id="st-qual"
-                    uppercase
-                    value={form.qualification ?? ""}
-                    onChange={(e) =>
-                      set({ qualification: e.target.value || null })
-                    }
-                  />
-                </Field>
-              </FieldGrid>
+              {/* NO "Qualification" BOX (user 2026-11-25): it asked what the grid's Course /
+                  Degree column already holds. `submit` saves the last course as the
+                  person's qualification. */}
               {/* TWO GRIDS ON ONE PANE, as legacy draws them: schooling above,
                   trade training below. Each names itself because the rail row
                   names the PAIR — the one place a group heading still earns
@@ -4018,18 +4610,18 @@ export default function PersonClient({
                     >
                       {i + 1}
                     </span>
-                    <FieldGrid className="min-w-0 flex-1">
-                      {educationColumns.map((c, ci) => (
-                        <Field
-                          key={ci}
-                          label={c.header}
-                          required={c.required}
-                          size="sm"
-                        >
-                          {c.cell(row, i)}
-                        </Field>
-                      ))}
-                    </FieldGrid>
+                    <div data-edu-row="education" className="min-w-0 flex-1">
+                      <FieldGrid>
+                        {educationColumns.map((c, ci) => (
+                          // The institution (last) takes a whole line of its own.
+                          <div key={ci} data-span-all={ci === educationColumns.length - 1 || undefined}>
+                            <Field label={c.header} required={c.required} size="sm">
+                              {c.cell(row, i)}
+                            </Field>
+                          </div>
+                        ))}
+                      </FieldGrid>
+                    </div>
                   </div>
                 )}
                 rows={education}
@@ -4073,18 +4665,27 @@ export default function PersonClient({
                     >
                       {i + 1}
                     </span>
-                    <FieldGrid className="min-w-0 flex-1">
-                      {technicalColumns.map((c, ci) => (
-                        <Field
-                          key={ci}
-                          label={c.header}
-                          required={c.required}
-                          size="sm"
-                        >
-                          {c.cell(row, i)}
-                        </Field>
-                      ))}
-                    </FieldGrid>
+                    <div data-edu-row="training" className="min-w-0 flex-1">
+                      <FieldGrid>
+                        {technicalColumns.slice(0, 3).map((c, ci) => (
+                          <div key={ci}>
+                            <Field label={c.header} required={c.required} size="sm">
+                              {c.cell(row, i)}
+                            </Field>
+                          </div>
+                        ))}
+                        {/* Line 2: the institution, then its certificate (user 2026-11-25). */}
+                        <div data-span-all className="flex items-center gap-5" style={{ width: "100%" }}>
+                          {technicalColumns.slice(3).map((c, ci) => (
+                            <div key={ci} className={ci === 0 ? "min-w-0 flex-1" : "w-60 shrink-0"}>
+                              <Field label={c.header} required={c.required} size="sm">
+                                {c.cell(row, i)}
+                              </Field>
+                            </div>
+                          ))}
+                        </div>
+                      </FieldGrid>
+                    </div>
                   </div>
                 )}
                 rows={technical}
@@ -4128,10 +4729,20 @@ export default function PersonClient({
                     >
                       {i + 1}
                     </span>
-                    <div className="min-w-0 flex-1 space-y-3">
+                    {/* ON ONE LINE IN NEW STAFF (user 2026-11-24: Languages Known moved into
+                        Identity, and the two-line card pushed "+ Add language" off a laptop
+                        screen) — the box, then its three switches beside it. */}
+                    <div
+                      className={
+                        mergePersonal
+                          ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2"
+                          : "min-w-0 flex-1 space-y-3"
+                      }
+                    >
                       {/* Only the Language cell rides the field track; the
                           three switches are the one row beneath it. */}
-                      <FieldGrid>
+                      <div data-one-col className={mergePersonal ? "w-full max-w-md" : undefined}>
+                      <FieldGrid >
                         <Field
                           label={languageColumns[0].header}
                           required={languageColumns[0].required}
@@ -4140,6 +4751,7 @@ export default function PersonClient({
                           {languageColumns[0].cell(row, i)}
                         </Field>
                       </FieldGrid>
+                      </div>
                       {/* SPEAK · READ · WRITE ON ONE ROW, AT EVERY WIDTH
                           (client 2026-09-30: "read speak write in one row").
                           Stacked they spent three lines on three yes/no
@@ -4193,7 +4805,6 @@ export default function PersonClient({
           done: touched([
             "interview_date",
             "through_advertisement",
-            "through_knowledge",
             "through_voluntarily",
           ]),
           content: (
@@ -4223,7 +4834,6 @@ export default function PersonClient({
                         "Voluntarily",
                         "Through Voluntarily",
                       ],
-                      ["through_knowledge", "Knowledge", "Through Knowledge"],
                     ] as const
                   ).map(([key, short, full]) => {
                     const on = !!form[key];
@@ -4244,6 +4854,8 @@ export default function PersonClient({
                   })}
                 </div>
               </div>
+              {/* ONE LINE: Advertisement · Voluntarily · Interview Dt (user 2026-11-25). */}
+              <div data-three-col>
               <FieldGrid>
                 {/* The hides sit on WRAPPERS: the lines style gives
                     `[data-field]` an unlayered `display: grid`, which would
@@ -4266,15 +4878,8 @@ export default function PersonClient({
                     />
                   </Field>
                 </div>
-                <div className="max-md:hidden">
-                  <Field label="Through Knowledge" size="sm">
-                    <Toggle
-                      checked={form.through_knowledge}
-                      onChange={(v) => set({ through_knowledge: v })}
-                      ariaLabel="Through Knowledge"
-                    />
-                  </Field>
-                </div>
+                {/* INTERVIEW THIRD, NO "THROUGH KNOWLEDGE" (user 2026-11-25). The
+                    knowledge column keeps whatever it held. */}
                 <DateField
                   label="Interview Dt"
                   value={form.interview_date}
@@ -4282,6 +4887,7 @@ export default function PersonClient({
                   id="en-interview"
                 />
               </FieldGrid>
+              </div>
             </div>
           ),
         };
@@ -4303,6 +4909,7 @@ export default function PersonClient({
               <FieldGrid>
                 <TextField
                   label="Occupation"
+                  allow="letters"
                   value={form.occupation}
                   onChange={(v) => set({ occupation: v })}
                   id="bg-occupation"
@@ -4355,43 +4962,29 @@ export default function PersonClient({
           ...base,
           done: touched([
             "achievement_details",
-            "disciplinary_actions",
             "extra_curricular",
-            "professional_membership",
           ]),
           content: (
             <div className="space-y-6">
-              {/* Conduct and standing — what the company knows about them, not what their home looks like. These four sat under Household, where a disciplinary action read as a family detail. */}
-              <FieldGrid>
-                <TextField
-                  label="Professional Membership"
-                  value={form.professional_membership}
-                  onChange={(v) => set({ professional_membership: v })}
-                  id="bg-membership"
-                  size="md"
-                />
-                <TextField
-                  label="Extra Curricular Activities"
-                  value={form.extra_curricular}
-                  onChange={(v) => set({ extra_curricular: v })}
-                  id="bg-extra"
-                  size="md"
-                />
-                <TextField
-                  label="Achievement Details"
+              {/* ACHIEVEMENTS ONLY (user 2026-11-25: "remove the conducts"): Disciplinary
+                  Actions and Professional Membership (same day) are no longer asked here;
+                  their columns keep whatever they held. */}
+              <div className="grid gap-6 md:grid-cols-2">
+                <NumberedLines
+                  label="Achievements"
+                  addLabel="+ Add achievement"
                   value={form.achievement_details}
                   onChange={(v) => set({ achievement_details: v })}
-                  id="bg-achievement"
-                  size="md"
+                  idPrefix="ach"
                 />
-                <TextField
-                  label="Disciplinary Actions"
-                  value={form.disciplinary_actions}
-                  onChange={(v) => set({ disciplinary_actions: v })}
-                  id="bg-disciplinary"
-                  size="md"
+                <NumberedLines
+                  label="Extra Curricular Activities"
+                  addLabel="+ Add activity"
+                  value={form.extra_curricular}
+                  onChange={(v) => set({ extra_curricular: v })}
+                  idPrefix="xc"
                 />
-              </FieldGrid>
+              </div>
             </div>
           ),
         };
@@ -4445,18 +5038,20 @@ export default function PersonClient({
                   >
                     {i + 1}
                   </span>
-                  <FieldGrid className="min-w-0 flex-1">
-                    {familyColumns.map((c, ci) => (
-                      <Field
-                        key={ci}
-                        label={c.header}
-                        required={c.required}
-                        size="sm"
-                      >
-                        {c.cell(row, i)}
-                      </Field>
-                    ))}
-                  </FieldGrid>
+                  {/* Name · DOB · Age · Alive, then Relation · Residing With Employee, then
+                      Other Information on its own line (user 2026-11-25). DOB is only as
+                      wide as DD/MM/YYYY, Age sits right beside it. */}
+                  <div data-fam-row className="min-w-0 flex-1">
+                    <FieldGrid>
+                      {familyColumns.map((c, ci) => (
+                        <div key={ci} data-span-all={c.header === "Other Information" || undefined}>
+                          <Field label={c.header} required={c.required} size="sm">
+                            {c.cell(row, i)}
+                          </Field>
+                        </div>
+                      ))}
+                    </FieldGrid>
+                  </div>
                 </div>
               )}
               onAdd={() => setFamily((xs) => [...xs, blankFamily(newKey())])}
@@ -4477,17 +5072,26 @@ export default function PersonClient({
             <LoadingRows />
           ) : (
             <div className="space-y-6">
-              {/* YEARS SERVED BEFORE JOINING, above the companies that
-                  account for them. It was on Other Details, two rail rows
-                  from the grid it summarises. */}
+              {/* TOTAL EXPERIENCE (user 2026-11-25): years served before joining,
+                  ADDED UP from the companies below whenever every row has its From
+                  and To — shown, not typed. Any row without dates and it is typed,
+                  as before; `submit` saves the sum in place of the typed value. */}
               <FieldGrid>
-                <TextField
-                  label="Experience"
-                  value={form.prior_experience}
-                  onChange={(v) => set({ prior_experience: v })}
-                  id="od-experience"
-                  size="md"
-                />
+                {totalExperience(experience) ? (
+                  <Field label="Total Experience" size="md">
+                    <span className="flex h-9 w-full items-center border-b border-border text-sm font-medium tabular-nums">
+                      {totalExperience(experience)}
+                    </span>
+                  </Field>
+                ) : (
+                  <TextField
+                    label="Total Experience"
+                    value={form.prior_experience}
+                    onChange={(v) => set({ prior_experience: v })}
+                    id="od-experience"
+                    size="md"
+                  />
+                )}
               </FieldGrid>
               {/*
                   A ROW OF LABELLED FIELDS, NOT A TABLE LINE (client 2026-09-12:
@@ -4594,18 +5198,16 @@ export default function PersonClient({
                       >
                         {i + 1}
                       </span>
-                      <FieldGrid className="min-w-0 flex-1">
-                        {externalRefColumns.map((c, ci) => (
-                          <Field
-                            key={ci}
-                            label={c.header}
-                            required={c.required}
-                            size="sm"
-                          >
-                            {c.cell(row, i)}
-                          </Field>
-                        ))}
-                      </FieldGrid>
+                      {/* Name · Relation · Phone No. on one line (user 2026-11-25). */}
+                      <div data-contact-row className="min-w-0 flex-1">
+                        <FieldGrid>
+                          {externalRefColumns.map((c, ci) => (
+                            <Field key={ci} label={c.header} required={c.required} size="sm">
+                              {c.cell(row, i)}
+                            </Field>
+                          ))}
+                        </FieldGrid>
+                      </div>
                     </div>
                   )}
                   rows={externalRefs}
@@ -4653,18 +5255,16 @@ export default function PersonClient({
                       >
                         {i + 1}
                       </span>
-                      <FieldGrid className="min-w-0 flex-1">
-                        {emergencyColumns.map((c, ci) => (
-                          <Field
-                            key={ci}
-                            label={c.header}
-                            required={c.required}
-                            size="sm"
-                          >
-                            {c.cell(row, i)}
-                          </Field>
-                        ))}
-                      </FieldGrid>
+                      {/* Name · Relation · Phone No. on one line (user 2026-11-25). */}
+                      <div data-contact-row className="min-w-0 flex-1">
+                        <FieldGrid>
+                          {emergencyColumns.map((c, ci) => (
+                            <Field key={ci} label={c.header} required={c.required} size="sm">
+                              {c.cell(row, i)}
+                            </Field>
+                          ))}
+                        </FieldGrid>
+                      </div>
                     </div>
                   )}
                   rows={emergencyContacts}
@@ -4851,8 +5451,10 @@ export default function PersonClient({
       s.key === "detail-person" && i === 0 ? "Identity" : x.row.key === "education-schooling"
         ? "Education"
         : x.row.key === "background-conduct-and-achievements"
-          ? "Achievements & Conduct"
-          : x.row.label;
+          ? "Achievements"
+          : x.row.key === "personal-physical"
+            ? "Physical & Medical"
+            : x.row.label;
     const body = (x: (typeof parts)[number]) => (
       <>
         {x.sec.content}
@@ -4864,6 +5466,34 @@ export default function PersonClient({
               dlValidUpto={form.driving_licence_valid_upto ?? null}
               pending={pendingProofs}
               onPending={setPendingProofs}
+              aadhaarRequired={mergePersonal}
+              onLoaded={onProofsLoaded}
+              numbers={
+                mergePersonal
+                  ? {
+                      AADHAAR: form.aadhaar_no,
+                      PAN: form.pan_no,
+                      RATION: form.ration_card_no,
+                      DL: form.driving_licence_no,
+                      VOTER: form.election_card_no,
+                      PASSBOOK: form.passbook_no,
+                      PASSPORT: form.passport_no,
+                    }
+                  : undefined
+              }
+              onNumber={(slot, v) =>
+                set(
+                  {
+                    AADHAAR: { aadhaar_no: v },
+                    PAN: { pan_no: v },
+                    RATION: { ration_card_no: v },
+                    DL: { driving_licence_no: v },
+                    VOTER: { election_card_no: v },
+                    PASSBOOK: { passbook_no: v },
+                    PASSPORT: { passport_no: v },
+                  }[slot],
+                )
+              }
             />
           </div>
         )}
@@ -4877,6 +5507,17 @@ export default function PersonClient({
     // References — "same item, but separate inside like the others").
     if (parts.length >= 2) {
       const tabKey = `${editId ?? "new"}:${s.key}`;
+      // BASICS SITS IN IDENTITY (user 2026-11-24: "put the basics into the identity itself"):
+      // a part listed here joins the tab before it, its fields running on after that tab's.
+      // Medical joins Physical the same way (user 2026-11-24: "merge physical into medical"),
+      // and Languages Known joins Identity ("languages known into identity").
+      const JOIN_PREVIOUS = new Set<string>(["personal-basics", "languages", "personal-medical"]);
+      const FLOW_PARTS = new Set<string>(["detail-person", "personal-basics", "personal-physical", "personal-medical"]);
+      const tabGroups: { x: (typeof parts)[number]; i: number }[][] = [];
+      parts.forEach((x, i) => {
+        if (JOIN_PREVIOUS.has(x.row.key) && tabGroups.length) tabGroups[tabGroups.length - 1].push({ x, i });
+        else tabGroups.push([{ x, i }]);
+      });
       return {
         ...sec,
         done,
@@ -4885,11 +5526,36 @@ export default function PersonClient({
             <Tabs
               value={partTab[tabKey] ?? parts[0].row.key}
               onChange={(k) => setPartTab((t) => ({ ...t, [tabKey]: k }))}
-              items={parts.map((x, i) => ({
-                key: x.row.key,
-                label: titleOf(x, i),
-                done: x.sec.done === true,
-                content: body(x),
+              items={tabGroups.map((g) => ({
+                key: g[0].x.row.key,
+                label: titleOf(g[0].x, g[0].i),
+                done: g.every((m) => m.x.sec.done === true),
+                content: (
+                  <div className="space-y-1">
+                    {/* ONE RUN OF FIELDS, NOT ONE GRID PER PART (user 2026-11-24: "after
+                        mother name it is empty, bring next line things up"). Identity's four
+                        fields left two empty cells beside Mother Name before Basics began a
+                        grid of its own; the field-only parts now flow on as one grid (the
+                        merged grid Employment Details already uses). A list (Languages) stays
+                        below it, whole. */}
+                    {g.some((m) => FLOW_PARTS.has(m.x.row.key)) && (
+                      <div data-merged-pane>
+                        <div data-merged-grid>
+                          {g
+                            .filter((m) => FLOW_PARTS.has(m.x.row.key))
+                            .map((m) => (
+                              <div key={m.x.row.key}>{body(m.x)}</div>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                    {g
+                      .filter((m) => !FLOW_PARTS.has(m.x.row.key))
+                      .map((m) => (
+                        <div key={m.x.row.key}>{body(m.x)}</div>
+                      ))}
+                  </div>
+                ),
               }))}
             />
           </div>
@@ -5067,7 +5733,9 @@ export default function PersonClient({
       form.perm_address1,
       form.perm_address2,
       form.perm_address3,
-      [form.perm_city, form.perm_pin].filter(Boolean).join(" - "),
+      form.perm_city,
+      form.perm_district,
+      [form.perm_state, form.perm_pin].filter(Boolean).join(" - "),
     ]
       .filter(Boolean)
       .join(", ");
@@ -5555,6 +6223,7 @@ function TextField({
   onChange,
   size = "sm",
   caps = true,
+  allow,
 }: {
   id: string;
   label: string;
@@ -5562,14 +6231,18 @@ function TextField({
   onChange: (next: string | null) => void;
   size?: FieldSize;
   caps?: boolean;
+  /** Letters-only or digits-only as it is typed (2026-11-25); omitted = anything. */
+  allow?: "letters" | "digits";
 }) {
+  const clean = allow === "letters" ? onlyLetters : allow === "digits" ? onlyDigits : null;
   return (
     <Field label={label} size={size} htmlFor={id}>
       <Input
         id={id}
         uppercase={caps}
+        inputMode={allow === "digits" ? "numeric" : undefined}
         value={value ?? ""}
-        onChange={(e) => onChange(e.target.value || null)}
+        onChange={(e) => onChange((clean ? clean(e.target.value) : e.target.value) || null)}
       />
     </Field>
   );

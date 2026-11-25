@@ -84,6 +84,7 @@ export function Combobox({
   openOnFocus = false,
   required = false,
   compact = false,
+  typeable = true,
 }: {
   options: ComboboxOption[];
   value: string;
@@ -121,6 +122,14 @@ export function Combobox({
   openOnFocus?: boolean;
   /** Mandatory: hold the cursor while nothing is picked. See useRequiredHold. */
   required?: boolean;
+  /**
+   * `false`: a short fixed list (S/O · D/O · W/O · C/O) that is PICKED, never typed
+   * into — keystrokes are ignored, so a stray word cannot land in the box and answer
+   * "No matches" (user 2026-11-25, Guardian). Click / ↓ / Enter work as always.
+   * Deliberately NOT `readOnly`: `isFieldLike` (lib/focus.ts) skips a readOnly box,
+   * so Tab would stop reaching it.
+   */
+  typeable?: boolean;
 }) {
   // A locked record cannot be changed (`LockScope`, field.tsx) — disabled with it.
   const locked = useLocked();
@@ -398,7 +407,7 @@ export function Combobox({
           }
         }}
         onChange={(e) => {
-          if (locked) return;
+          if (locked || !typeable) return;
           const q = e.target.value;
           setQuery(q);
           // The first CHOOSABLE match of the NEW query — not index 0, which may
@@ -429,6 +438,7 @@ export function Combobox({
           // Typing still filters the list; the cursor says "this opens a list",
           // which is what the control is for. `disabled:` still wins, below.
           "cursor-pointer",
+          !typeable && "caret-transparent",
           "disabled:cursor-not-allowed disabled:opacity-50",
           locked && "cursor-not-allowed opacity-50",
           // Makes a clipped label end in "…" instead of stopping mid-word.

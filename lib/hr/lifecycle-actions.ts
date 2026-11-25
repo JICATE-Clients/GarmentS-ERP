@@ -477,15 +477,32 @@ export async function loadSettlementPanel(id: string) {
  * Licence are checklist types (0771); a ration card has none, so it files as a named
  * "other" document. Read with the caller's own client, so RLS decides who sees what.
  */
-export type IdProofSlot = "AADHAAR" | "PAN" | "RATION" | "DL";
+export type IdProofSlot = "AADHAAR" | "PAN" | "RATION" | "DL" | "VOTER" | "PASSBOOK" | "PASSPORT";
 export type IdProofState = {
   types: Partial<Record<IdProofSlot, string>>;
   docs: Partial<Record<IdProofSlot, { file_name: string; storage_path: string; status: string; expires_on: string | null }>>;
+  /** ADDITIONAL DOCUMENTS (user 2026-11-25): any other copy, filed under the name the
+   *  operator gave it — the current copy of each name, newest first. */
+  others: { doc_name: string; file_name: string; storage_path: string; status: string }[];
 };
 const RATION_DOC_NAME = "RATION CARD";
+/**
+ * Slots with no checklist type file as a NAMED "other" document, the way the ration card
+ * always has. Voter ID, Bank Passbook and Passport joined 2026-11-25 (user: "add voter id,
+ * passbook, passport"). The name IS the slot, so it is reserved: an Additional Document
+ * cannot take it.
+ */
+const NAMED_SLOTS: Partial<Record<IdProofSlot, string>> = {
+  RATION: RATION_DOC_NAME,
+  VOTER: "VOTER ID",
+  PASSBOOK: "BANK PASSBOOK",
+  PASSPORT: "PASSPORT",
+};
+const slotOfName = (name: string): IdProofSlot | null =>
+  (Object.entries(NAMED_SLOTS).find(([, n]) => n === name)?.[0] as IdProofSlot | undefined) ?? null;
 
 export async function loadIdProofs(person: string): Promise<IdProofState> {
-  const empty: IdProofState = { types: {}, docs: {} };
+  const empty: IdProofState = { types: {}, docs: {}, others: [] };
   if (!person) return empty;
   const who = splitPersonKey(person);
   const s = await createClient();
@@ -499,7 +516,7 @@ export async function loadIdProofs(person: string): Promise<IdProofState> {
       .order("created_at", { ascending: false }),
   ]);
   if (types.error || docs.error) return empty;
-  const out: IdProofState = { types: {}, docs: {} };
+  const out: IdProofState = { types: {}, docs: {}, others: [] };
   for (const t of (types.data ?? []) as { id: string; code: string }[]) out.types[t.code as IdProofSlot] = t.id;
   type Row = { required_doc_id: string | null; doc_name: string; file_name: string; storage_path: string; status: string; expires_on: string | null };
   for (const d of (docs.data ?? []) as Row[]) {
@@ -510,13 +527,40 @@ export async function loadIdProofs(person: string): Promise<IdProofState> {
           ? "PAN"
         : d.required_doc_id && d.required_doc_id === out.types.DL
           ? "DL"
-          : !d.required_doc_id && d.doc_name === RATION_DOC_NAME
-            ? "RATION"
+          : !d.required_doc_id
+            ? slotOfName(d.doc_name)
             : null;
     // Newest first, so the first one seen for a slot is the current copy.
     if (slot && !out.docs[slot]) out.docs[slot] = { file_name: d.file_name, storage_path: d.storage_path, status: d.status, expires_on: d.expires_on };
+    else if (!slot && !d.required_doc_id && d.doc_name && !out.others.some((o) => o.doc_name === d.doc_name))
+      out.others.push({ doc_name: d.doc_name, file_name: d.file_name, storage_path: d.storage_path, status: d.status });
   }
   return out;
+}
+
+/** Registers an ADDITIONAL document — any copy outside the four ID-proof slots (passport,
+ *  election card, a certificate …), filed as a named "other" document exactly as the ration
+ *  card is (user 2026-11-25). The name is the operator's, in capitals; "RATION CARD" is
+ *  refused here because that name belongs to its own slot. */
+export async function registerOtherDocument(payload: {
+  person: string;
+  doc_name: string;
+  storage_path: string;
+  file_name: string;
+}): Promise<R> {
+  const name = payload.doc_name.trim().replace(/\s+/g, " ").toUpperCase();
+  if (!name) return bad("Name the document first");
+  if (slotOfName(name)) return bad(`Attach the ${name.toLowerCase()} on its own card above`);
+  return registerDocument({
+    person: payload.person,
+    required_doc_id: null,
+    doc_name: name,
+    storage_path: payload.storage_path,
+    file_name: payload.file_name,
+    document_no: "",
+    issued_on: "",
+    expires_on: "",
+  });
 }
 
 /** Registers an uploaded ID-proof copy against its slot — the slot, not the caller,
@@ -530,7 +574,8 @@ export async function registerIdProof(payload: {
 }): Promise<R> {
   const s = await createClient();
   let required: string | null = null;
-  if (payload.slot !== "RATION") {
+  const named = NAMED_SLOTS[payload.slot];
+  if (!named) {
     const { data } = await s.from("lc_required_documents").select("id").eq("code", payload.slot).maybeSingle();
     required = (data as { id: string } | null)?.id ?? null;
     if (!required) return bad("That document type is not set up - ask HR to add it under People Documents");
@@ -538,7 +583,7 @@ export async function registerIdProof(payload: {
   return registerDocument({
     person: payload.person,
     required_doc_id: required,
-    doc_name: payload.slot === "RATION" ? RATION_DOC_NAME : "",
+    doc_name: named ?? "",
     storage_path: payload.storage_path,
     file_name: payload.file_name,
     document_no: "",
