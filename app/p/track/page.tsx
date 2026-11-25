@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import { TrackLookupForm } from "./track-lookup-form";
+import { TrackBack } from "./track-back";
 
 /**
  * /p/track — follow an anonymous complaint. PUBLIC (`proxy.ts` stands down for
@@ -16,7 +17,8 @@ export const metadata: Metadata = {
 
 export default function TrackPage() {
   return (
-    <main className="min-h-dvh bg-background px-4 py-8 text-foreground">
+    <main className="relative min-h-dvh bg-background px-4 py-8 text-foreground">
+      <TrackBack />
       <div className="mx-auto w-full max-w-lg space-y-5">
         <header className="text-center">
           <Image
