@@ -438,9 +438,9 @@ export function PersonProfileView({
         </p>
       )}
 
-      <div className="grid items-start gap-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
         {/* ═══ LEFT — profile + personal info ═══════════════════════════ */}
-        <div className="space-y-4 xl:col-span-3">
+        <div className="min-w-0 space-y-4 xl:col-span-3">
           <Card>
             <CardBody className="space-y-4">
               {/* Below `xl` this card is full width, so the identity reads as
@@ -580,7 +580,7 @@ export function PersonProfileView({
         </div>
 
         {/* ═══ MIDDLE — rings, pay, experience, documents, people ════════ */}
-        <div className="space-y-4 xl:col-span-6">
+        <div className="min-w-0 space-y-4 xl:col-span-6">
           {!hideRings && (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {rings.map((r) => (
@@ -840,7 +840,7 @@ export function PersonProfileView({
         </div>
 
         {/* ═══ RIGHT — key dates calendar + salary summary ═══════════════ */}
-        <div className="space-y-4 xl:col-span-3">
+        <div className="min-w-0 space-y-4 xl:col-span-3">
           <Card>
             <CardBody>
               <KeyDatesCalendar dates={keyDates} />
