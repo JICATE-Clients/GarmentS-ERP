@@ -4716,9 +4716,9 @@ export default function PersonClient({
                           </div>
                         ))}
                         {/* Line 2: the institution, then its certificate (user 2026-11-25). */}
-                        <div data-span-all className="flex items-center gap-5" style={{ width: "100%" }}>
+                        <div data-span-all className="flex flex-wrap items-center gap-x-5 gap-y-2" style={{ width: "100%" }}>
                           {technicalColumns.slice(3).map((c, ci) => (
-                            <div key={ci} className={ci === 0 ? "min-w-0 flex-1" : "w-60 shrink-0"}>
+                            <div key={ci} className={ci === 0 ? "min-w-0 flex-1 basis-full sm:basis-0" : "w-60 shrink-0"}>
                               <Field label={c.header} required={c.required} size="sm">
                                 {c.cell(row, i)}
                               </Field>
