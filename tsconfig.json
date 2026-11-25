@@ -50,6 +50,7 @@
   "exclude": [
     "node_modules",
     "scripts/check-amendment-diff.mts",
+    "scripts/check-order-document.mts",
     "scripts/check-sample-costing.mts",
     "scripts/check-sample-grouping.mts",
     "scripts/check-iwo-material-bom-fill.mts",
