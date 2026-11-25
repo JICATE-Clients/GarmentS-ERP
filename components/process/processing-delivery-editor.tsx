@@ -77,7 +77,7 @@ const r3 = (x: number) => Math.round(x * 1000) / 1000;
 const TH = "border border-[var(--table-head-border)] bg-[var(--table-head-bg)] px-2 py-1.5 text-left align-bottom text-xs font-semibold text-[var(--table-head-fg)] !whitespace-normal break-words ![text-overflow:clip] !overflow-visible";
 const THR = `${TH} !text-right`;
 const TD = "border border-border p-0 align-middle";
-const CELL = "block px-2 py-1.5 text-sm";
+const CELL = "block px-2 py-1 text-sm";
 const CELLR = `${CELL} text-right tabular-nums`;
 
 
@@ -860,9 +860,11 @@ export function ProcessingDeliveryEditor({
           const reKg = r3(live.filter((c) => c.re_id === re).reduce((t, c) => t + (n(lines[c.key]?.dispatch ?? "") ?? 0), 0));
           const knitLeft = knitOnly[re] ?? 0;
           // Each set sums to 100 %. Process + Rate are two columns; the step rows inside split by the same ratio.
+          /* Net is wide enough for "More than budget" on ONE line, GSM for its header (screenshot 4334: a
+             7 % Net wrapped "No / budget" under a "—" and made every row three lines tall). */
           const W = anyDye
-            ? { fab: 16, proc: 19, rate: 6, col: 8, shade: 7, prog: 6, avail: 7, disp: 7, rolls: 5, basic: 5, net: 7, gsm: 3.5, dia: 3.5 }
-            : { fab: 18, proc: 19, rate: 7, col: 0, shade: 0, prog: 8, avail: 9, disp: 9, rolls: 6, basic: 6, net: 9, gsm: 4.5, dia: 4.5 };
+            ? { fab: 16, proc: 17, rate: 6, col: 8, shade: 7, prog: 6, avail: 7, disp: 6, rolls: 5, basic: 5, net: 9, gsm: 4, dia: 4 }
+            : { fab: 18, proc: 18, rate: 7, col: 0, shade: 0, prog: 8, avail: 9, disp: 8, rolls: 6, basic: 6, net: 11, gsm: 4.5, dia: 4.5 };
           const split = `${(W.proc / (W.proc + W.rate)) * 100}% ${(W.rate / (W.proc + W.rate)) * 100}%`;
           const stepId = (s: { process_id: string; sub: string }) => `${s.process_id}|${s.sub}`;
           return (
@@ -986,11 +988,11 @@ export function ProcessingDeliveryEditor({
                             <tr data-grid-row data-no-stock={noStock || undefined} className={noStock ? "opacity-70" : undefined}>
                               <td className={TD}>
                                 {/* FABRIC · CATEGORY — two lines, the whole name on hover (Truncated). */}
-                                <Truncated className="block px-2 pt-1.5 text-sm font-medium" text={c.fabric_name} />
+                                <Truncated className="block px-2 pt-1 text-sm font-medium leading-tight" text={c.fabric_name} />
                                 <Truncated
-                                  className="block px-2 pb-1.5 text-xs text-muted-foreground"
+                                  className="block px-2 pb-1 text-xs leading-tight text-muted-foreground"
                                   text={
-                                    [c.category_name, noStock ? "no stock yet" : null, c.placed_kg > 0 ? `${fmtNumber(c.placed_kg)} kg on other deliveries` : null]
+                                    [c.category_name, c.placed_kg > 0 ? `${fmtNumber(c.placed_kg)} kg on other deliveries` : null]
                                       .filter(Boolean)
                                       .join(" · ") || "—"
                                   }
@@ -1147,7 +1149,7 @@ export function ProcessingDeliveryEditor({
                               <td className={TD} data-cell="calc" title={[availText(c), stagesOf(c)].filter(Boolean).join("\n")}>
                                 <span className={CELLR}>
                                   <span className={avail <= 0 || short ? "font-semibold text-danger" : undefined}>{fmtNumber(avail)}</span>
-                                  <span className={`block truncate text-xs ${avail <= 0 ? "!text-danger" : "text-muted-foreground"}`}>{avail <= 0 ? `none at ${at}` : at}</span>
+                                  <span className={`block truncate text-xs ${avail <= 0 ? "!text-danger" : "text-muted-foreground"}`}>{at}</span>
                                 </span>
                               </td>
                               {flatRows.length ? (
@@ -1202,8 +1204,9 @@ export function ProcessingDeliveryEditor({
                                   className={`${CELLR} font-semibold ${over ? "text-danger" : ""}`}
                                   title={rate > 0 ? `Net = Basic ₹${fmtFixed(rate, 2)} + ${gstPct || 0}% GST` : "Net = Basic + GST — enter the rate first"}
                                 >
-                                  {rate > 0 ? fmtMoney(net) : <span className="font-normal text-muted-foreground">—</span>}
-                                  <span className="block font-normal">{budgetChip}</span>
+                                  {/* No rate yet: the chip alone — a "—" above it only added a line (screenshot 4334). */}
+                                  {rate > 0 ? fmtMoney(net) : null}
+                                  <span className="block whitespace-nowrap font-normal">{budgetChip}</span>
                                 </span>
                               </td>
                               <td className={TD}>
