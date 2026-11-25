@@ -41,7 +41,7 @@ import {
   type PatternMakerRow,
 } from "@/lib/orders/cad-lifecycle/types";
 import { useCadActions } from "./use-cad-actions";
-import { getCadPatternLock, getCadPatternMakers, setCadPatternLock } from "@/lib/orders/cad-lifecycle/actions";
+import { getCadPatternMakers, setCadPatternLock } from "@/lib/orders/cad-lifecycle/actions";
 import { Toggle } from "@/components/ui/toggle";
 import { useToast } from "@/components/ui/toast";
 import { NEW_ORDER_CAD } from "./cad-pending";
@@ -160,13 +160,17 @@ export function OrderCadTab({
   useEffect(() => {
     if (!orderId) return;
     let cancelled = false;
-    void getCadPatternLock(orderId).then((r) => {
+    // The lock rides in the CAD read (`patternLock`, 2026-11-25). The effect
+    // above asks for the same order in this same commit, so `readOrderCad`'s
+    // in-flight sharing makes the two one GET, not a GET plus a queued action.
+    // Always a FRESH answer — the remembered copy never decides the switch.
+    void readOrderCad(orderId).then((r) => {
       if (cancelled) return;
-      if (!r.ok) {
+      if (!r.ok || !r.patternLock) {
         setLockFailedFor(orderId);
         return;
       }
-      setLock({ forOrder: orderId, locked: r.locked, canEdit: r.canEdit });
+      setLock({ forOrder: orderId, locked: r.patternLock.locked, canEdit: r.canEdit });
     });
     return () => {
       cancelled = true;

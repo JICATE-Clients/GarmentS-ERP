@@ -93,7 +93,8 @@ import { SubSheetFooter } from "@/components/orders/sub-sheet-footer";
 import { Truncated } from "@/components/ui/truncated";
 import { Toggle } from "@/components/ui/toggle";
 import { useToast } from "@/components/ui/toast";
-import { loadPatternForFabricBom } from "@/lib/orders/cad-lifecycle/actions";
+import { loadFabricBomOrderContext } from "@/lib/orders/fabric-bom/order-context-actions";
+import { sharedCall } from "@/lib/shared-call";
 import { PATTERN_STATUSES } from "@/lib/orders/cad-lifecycle/types";
 import { planPatternFill, type PatternFillEntry, type PatternFillLine } from "@/lib/orders/fabric-bom/pattern-fill";
 import {
@@ -263,10 +264,6 @@ import {
   createFabricBom,
   deleteFabricBom,
   loadBomYarnComposition,
-  loadOrderFabricSeed,
-  loadOrderPalette,
-  loadOrderProduction,
-  loadOrderStyleComponents,
   updateFabricBom,
 } from "@/lib/orders/fabric-bom/actions";
 /* `ClothText` — the read-only cell the Components tree already draws, borrowed
@@ -332,6 +329,17 @@ import { nextYdPartName, ydPartProblems, ydPartsOf } from "@/lib/orders/fabric-b
  */
 let keySeq = 0;
 const nextKey = () => `k${keySeq++}`;
+
+/**
+ * The five reads an order pick needs — production, palette, component
+ * declarations, fabric seed, pattern — as ONE server action shared by the five
+ * effects below (`sharedCall`). They stay five effects, each keyed and guarded
+ * as before and each reading only its own part, so a part that fails to read
+ * still blocks nothing else; they just stop queueing behind one another
+ * (server actions run one at a time). See `loadFabricBomOrderContext`.
+ */
+const orderContext = (garmentOrderId: string) =>
+  sharedCall(`fabric-bom-order:${garmentOrderId}`, () => loadFabricBomOrderContext(garmentOrderId));
 
 /**
  * IS THE `Source` CONTROL OFFERED? (client, 2026-09-16 — "just hide it, if may
@@ -1672,7 +1680,7 @@ export function FabricBomScreen({
     const id = form.garment_order_id;
     if (!id) return;
     let cancelled = false;
-    loadOrderProduction(id).then((res) => {
+    orderContext(id).then(({ production: res }) => {
       if (cancelled) return;
       setLoaded(
         res.ok
@@ -1695,10 +1703,12 @@ export function FabricBomScreen({
    * worse here than on the production strip, because a colour list carries no
    * figure to look wrong.
    *
-   * A SECOND ROUND TRIP, DELIBERATELY. `loadOrderProduction` beside it feeds the
+   * A SEPARATE READ, DELIBERATELY. `loadOrderProduction` beside it feeds the
    * requirement arithmetic; this feeds three lists nothing computes from. Folded
    * together, a dyeing table that failed to read would block a BOM that never
-   * needed it — see `loadOrderPalette`.
+   * needed it — see `loadOrderPalette`. Since 2026-11-25 it travels in the same
+   * request as the others (`orderContext`), but settles on its own, so that
+   * isolation is unchanged; only the queueing behind each other is gone.
    */
   /**
    * THE PALETTE, EDITABLE (client 2026-09-02: the three read-only panels
@@ -1796,7 +1806,7 @@ export function FabricBomScreen({
     const id = form.garment_order_id;
     if (!id) return;
     let cancelled = false;
-    loadOrderPalette(id).then((res) => {
+    orderContext(id).then(({ palette: res }) => {
       if (cancelled || !res.ok) return;
       setPaletteState({ forOrder: id, palette: res.palette });
       /* THE EDITABLE DRAFT IS SEEDED HERE AND NOWHERE ELSE (2026-09-02), so it
@@ -1833,7 +1843,8 @@ export function FabricBomScreen({
    * Component picker offers, so a stale one would let an operator map a panel
    * belonging to another order and the mapping would save.
    *
-   * A THIRD ROUND TRIP, deliberately, for the reason `loadOrderPalette` beside
+   * A SEPARATE READ, deliberately (same request since 2026-11-25, settling on
+   * its own — see `orderContext`), for the reason `loadOrderPalette` beside
    * it already records: folded together, a declaration table that failed to read
    * would block a palette that never needed it.
    */
@@ -1846,7 +1857,7 @@ export function FabricBomScreen({
     const id = form.garment_order_id;
     if (!id) return;
     let cancelled = false;
-    loadOrderStyleComponents(id).then((res) => {
+    orderContext(id).then(({ decls: res }) => {
       if (cancelled || !res.ok) return;
       setDeclState({ forOrder: id, decls: res.decls });
     });
@@ -2418,7 +2429,7 @@ export function FabricBomScreen({
     const id = form.garment_order_id;
     if (!id) return;
     let cancelled = false;
-    loadOrderFabricSeed(id).then((res) => {
+    orderContext(id).then(({ seed: res }) => {
       if (cancelled || !res.ok) return;
       setSeedState({ forOrder: id, rows: res.rows });
     });
@@ -5101,7 +5112,7 @@ export function FabricBomScreen({
     const id = form.garment_order_id;
     if (!id) return;
     let cancelled = false;
-    loadPatternForFabricBom(id).then((res) => {
+    orderContext(id).then(({ pattern: res }) => {
       if (cancelled || !res.ok) return;
       /* UNLOCKED ON ORDER ENTRY ▸ CAD (0733, user 2026-10-16): the sheet's lines
          are dropped here, so nothing below locks, fills or adds from them. */

@@ -8,6 +8,7 @@ import {
 import type { OrderQuickWord } from "@/lib/orders/amendments/types";
 import { listMaterialBomStatus } from "@/lib/orders/material-bom-amendment/service";
 import { previewOrderNumber } from "@/lib/orders/actions";
+import { today } from "@/lib/calendar";
 import { orderAmendmentStates, orderLocks } from "@/lib/orders/order-locks";
 import { overrideEditState } from "@/lib/orders/overrides/editor-state";
 
@@ -37,6 +38,8 @@ export async function loadGarmentOrderProps(
   status: OrderQuickWord | null = null,
 ) {
   const user = await requirePermission("orders", "view");
+  /* The factory date the RE No preview is asked for — see `initialOrderNoFor`. */
+  const previewDate = today();
 
   const [rows, data, bomStatus, canCreate, canEdit, canDelete, mCreate, mEdit, initialOrderNo, locks, orderAmendments, quickCounts, overrideState] =
     await Promise.all([
@@ -80,7 +83,7 @@ export async function loadGarmentOrderProps(
        * way. A preview that is right 364 days a year and re-confirmed on mount
        * beats an empty box every day of the year.
        */
-      previewOrderNumber(user.defaultLocationId, null),
+      previewOrderNumber(user.defaultLocationId, previewDate),
       /* Orders locked by an approved budget (Phase 5): the list's RE Status and
          the editor's banner. Its own call, for the reason `listMaterialBomStatus`
          gives above — never a new column on `getAmendments()`'s select. */
@@ -106,6 +109,14 @@ export async function loadGarmentOrderProps(
     perms: { canCreate, canEdit, canDelete },
     defaultLocationId: user.defaultLocationId,
     initialOrderNo,
+    /* WHICH UNIT AND DATE `initialOrderNo` ANSWERS FOR (2026-11-25). The
+       editor's New fills Unit and Date with the same two values, so it uses
+       this number instead of asking the server the identical question again
+       one round trip later. Asked for `today()` — the FACTORY date, the very
+       value New stamps into Date — rather than the database's own
+       `current_date`, which is UTC and so a different day for 5½ hours of
+       every Indian night; that was the one reason the client had to re-ask. */
+    initialOrderNoFor: user.defaultLocationId ? `${user.defaultLocationId}|${previewDate}` : null,
     masterPerms: { canCreate: mCreate, canEdit: mEdit },
     orderLocks: locks.messages,
     raiseFor: locks.raiseFor,
