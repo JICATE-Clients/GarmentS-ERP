@@ -368,6 +368,10 @@ const SELF_CHILD_TABLE: Record<(typeof SELF_CHILDREN)[number], string> = {
   education: "hr_education",
   technical: "hr_technical_details",
   languages: "hr_languages",
+  experience: "hr_work_experience",
+  externalRefs: "hr_external_references",
+  internalRefs: "hr_internal_references",
+  nominations: "hr_nominations",
 };
 
 /**

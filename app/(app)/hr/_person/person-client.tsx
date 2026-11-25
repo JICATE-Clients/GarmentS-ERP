@@ -44,7 +44,6 @@ import {
   updateWorker,
   updateMyProfile,
 } from "@/lib/hr/masters-actions";
-import { SELF_SECTION_KEYS } from "@/lib/hr/self-profile";
 import { pageParts, type PersonSectionKey } from "./person-sections";
 
 /** The short form a Management (owner) record gets — see `isManagement`. */
@@ -1072,6 +1071,10 @@ export default function PersonClient({
    * it was read for, so a stale answer for the previous record is never used; until the
    * answer arrives, Save is not held on it.
    */
+  /** District / State exist in the database (migration 0937) — the list reads `*`, so a
+   *  row carries the key exactly when the column is there. No rows yet: assume they do. */
+  const districtProbe = (selfRow ?? rows[0]) as object | undefined;
+  const districtLive = !districtProbe || "perm_district" in districtProbe;
   const [aadhaarOnFile, setAadhaarOnFile] = useState<{ id: string; has: boolean } | null>(null);
   /** The named documents already on this person's file (Additional Documents and
    *  training certificates), so a training row can say its certificate is attached. */
@@ -1460,7 +1463,7 @@ export default function PersonClient({
         }
         // Training certificates go up once the person exists (new) or straight away (edit).
         const savedId = editId ?? ("id" in result ? result.id : null);
-        if (!selfRow && savedId) {
+        if (savedId) {
           const errs: string[] = [];
           for (const [i, r] of technical.entries()) {
             const file = heldTraining[r.key];
@@ -2282,41 +2285,27 @@ export default function PersonClient({
   }
 
   /**
-   * OUTSIDE REFERENCE: NAME, RELATION, PHONE (user 2026-11-25, "same like the emergency
-   * contact"). One Phone No. box, writing the mobile column and showing a number kept in
-   * the old Phone column; Address, Address 2 and the second number are no longer asked
-   * and keep whatever they held.
+   * OUTSIDE REFERENCE: NAME, DISTRICT, PHONE, then COMPANY NAME (user 2026-11-25). The table
+   * has no company or district column, so they live in its two address lines —
+   * `address1` is the company, `address2` the district. The relation picked earlier the
+   * same day stays in `designation` and is no longer shown; the second number likewise.
    */
   const externalRefColumns: ChildGridColumn<ExternalRefRow>[] = [
     contactColumns<ExternalRefRow>(
-      "Relation",
+      "Company Name",
       () => null,
       (key, patch) => setExternalRefAt(key, patch as Partial<ExternalRefRow>),
       (r, k) => (r as unknown as Record<string, string>)[k] ?? "",
     )[0],
     {
-      // RELATION, NOT DESIGNATION (user 2026-11-25), picked from the emergency list. The
-      // table has no relation column, so the pick is stored in `designation`; a
-      // designation typed before this stays offered on its row.
-      header: "Relation",
-      // pick-once: exempt -- two references may share a relation
+      header: "District",
       cell: (r) => (
-        <Select
-          aria-label="Relation"
-          typeable={false}
-          value={r.designation}
-          onChange={(e) => setExternalRefAt(r.key, { designation: e.target.value })}
-        >
-          <option value="" />
-          {r.designation && !(EMERGENCY_RELATIONS as readonly string[]).includes(r.designation) && (
-            <option value={r.designation}>{r.designation}</option>
-          )}
-          {EMERGENCY_RELATIONS.map((x) => (
-            <option key={x} value={x}>
-              {x}
-            </option>
-          ))}
-        </Select>
+        <Input
+          uppercase
+          value={r.address2}
+          onChange={(e) => setExternalRefAt(r.key, { address2: onlyLetters(e.target.value) })}
+          aria-label="District"
+        />
       ),
     },
     {
@@ -2331,6 +2320,17 @@ export default function PersonClient({
           value={r.mobile || r.phone}
           onChange={(e) => setExternalRefAt(r.key, { mobile: onlyDigits(e.target.value), phone: "" })}
           aria-label="Phone number"
+        />
+      ),
+    },
+    {
+      header: "Company Name",
+      cell: (r) => (
+        <Input
+          uppercase
+          value={r.address1}
+          onChange={(e) => setExternalRefAt(r.key, { address1: e.target.value })}
+          aria-label="Company name"
         />
       ),
     },
@@ -2490,13 +2490,15 @@ export default function PersonClient({
   // MANAGEMENT (owners, user 2026-11-21: "just basic details for them"): the editor offers
   // Identity, Engagement (where the Type is, so it can be switched back) and Address only.
   const mgmt = !isWorker && isManagement(form);
+  // MY PROFILE IS THE NEW STAFF SCREEN LESS EMPLOYMENT DETAILS (user 2026-11-25); the ID No,
+  // photo and e-mail show locked. What a self-save may write is lib/hr/self-profile.ts.
   const railSections = selfRow
-    ? personSections(kind, { legacy: true }).filter((s) => SELF_SECTION_KEYS.has(s.key))
+    ? personSections(kind).filter((s) => s.key !== "detail-posting" && s.key !== "shifts")
     : mgmt
       ? personSections(kind, { management: true, legacy: true }).filter((s) => MANAGEMENT_SECTION_KEYS.has(s.key))
       : personSections(kind);
   /** The full editor: Personal Info also draws Basics, Physical and Medical. */
-  const mergePersonal = !selfRow && !mgmt;
+  const mergePersonal = !mgmt;
 
   const validity = sectionValidity({
     sections: railSections.map((s) => ({ key: s.key })),
@@ -2541,6 +2543,39 @@ export default function PersonClient({
        * file on ID Documents ▸ Document Numbers. A new record holds it until Save; an
        * existing one asks the register (`aadhaarOnFile`).
        */
+      /*
+       * THE FULL ADDRESS IS MANDATORY, BOTH OF THEM (user 2026-11-25): No., Address Lines
+       * 1 and 2, City, District, State and Pin. "Same as Permanent" answers the second from
+       * the first. District and State are required only once the columns exist
+       * (`districtLive`, migration 0937): before that they cannot be saved, and requiring
+       * them would refuse every record the moment it was reopened.
+       */
+      ...(
+        [
+          ["Permanent No.", "perm_address1", false],
+          ["Permanent Address Line 1", "perm_address2", false],
+          ["Permanent Address Line 2", "perm_address3", false],
+          ["Permanent City", "perm_city", false],
+          ["Permanent District", "perm_district", false],
+          ["Permanent State", "perm_state", false],
+          ["Permanent Pin", "perm_pin", false],
+          ["Correspondence No.", "perm_address1", true],
+          ["Correspondence Address Line 1", "perm_address2", true],
+          ["Correspondence Address Line 2", "perm_address3", true],
+          ["Correspondence City", "perm_city", true],
+          ["Correspondence District", "perm_district", true],
+          ["Correspondence State", "perm_state", true],
+          ["Correspondence Pin", "perm_pin", true],
+        ] as const
+      ).map(([label, permKey, corr]) => ({
+        section: "addresses",
+        label,
+        required: mergePersonal && (districtLive || !/_(district|state)$/.test(permKey)),
+        empty: () => {
+          const key = (corr && !form.corr_same_as_permanent ? permKey.replace("perm_", "corr_") : permKey) as keyof PersonInput;
+          return !String(form[key] ?? "").trim();
+        },
+      })),
       {
         section: "documents",
         label: "Aadhaar Card copy",
@@ -3632,7 +3667,13 @@ export default function PersonClient({
                   addresses, i don't want that"). The label and its inset stay
                   so the two columns still read as two. */}
               <SectionColumn>
-                <DetailSection label="Permanent Address" cols={12} frameless>
+                {/* ONE * ON THE HEADING, NOT ON EVERY LINE (user 2026-11-25, screenshot 191328):
+                    the whole address is mandatory; Save checks each field. */}
+                <DetailSection
+                  label={<>Permanent Address{mergePersonal && <span className="ml-0.5 text-danger" aria-label="required">*</span>}</>}
+                  cols={12}
+                  frameless
+                >
                   <Field label="No." size="full" htmlFor="st-perm-1">
                     <Input
                       id="st-perm-1"
@@ -3714,7 +3755,7 @@ export default function PersonClient({
 
               <SectionColumn>
                 <DetailSection
-                  label="Correspondence Address"
+                  label={<>Correspondence Address{mergePersonal && <span className="ml-0.5 text-danger" aria-label="required">*</span>}</>}
                   cols={12}
                   frameless
                 >
@@ -5198,13 +5239,16 @@ export default function PersonClient({
                       >
                         {i + 1}
                       </span>
-                      {/* Name · Relation · Phone No. on one line (user 2026-11-25). */}
-                      <div data-contact-row className="min-w-0 flex-1">
+                      {/* Name · District · Phone No., then Company Name on a second line at
+                          half the width (user 2026-11-25). */}
+                      <div data-contact-row="4" className="min-w-0 flex-1">
                         <FieldGrid>
                           {externalRefColumns.map((c, ci) => (
-                            <Field key={ci} label={c.header} required={c.required} size="sm">
-                              {c.cell(row, i)}
-                            </Field>
+                            <div key={ci} data-span-half={c.header === "Company Name" || undefined}>
+                              <Field label={c.header} required={c.required} size="sm">
+                                {c.cell(row, i)}
+                              </Field>
+                            </div>
                           ))}
                         </FieldGrid>
                       </div>
