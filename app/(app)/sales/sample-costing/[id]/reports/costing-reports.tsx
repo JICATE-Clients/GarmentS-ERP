@@ -74,8 +74,11 @@ export function CostingReports({
   initial,
   revise,
   source,
+  currencyCodes,
   openRevising = false,
 }: {
+  /** The Currency master's codes, from the page — see `CostSheetDocument`. */
+  currencyCodes: string[];
   /** Open already revising (`?revise=1`) — only when Revise is allowed here. */
   openRevising?: boolean;
   cost: CostSheetModel;
@@ -219,6 +222,7 @@ export function CostingReports({
   const bar = {
     lead,
     trail,
+    currencyCodes,
     // Submit is the next step when it shows, so it is the one filled button.
     quietDownload: source.canSubmit && !revising,
   };

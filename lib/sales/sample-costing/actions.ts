@@ -26,6 +26,7 @@ import {
   type RevisionRow,
 } from "./types";
 import { getCostingRevisionSources, getQuoteExchangeRate, getSampleCostingRecord } from "./service";
+import { quoteCurrencyCodes } from "./currency-codes";
 import { revisionForCosting } from "@/lib/sales/sample-revisions/service";
 
 type SaveResult = { ok: true; id: string; code: string | null; version: number } | { ok: false; error: string };
@@ -331,8 +332,7 @@ export async function listQuoteCurrencies(): Promise<{ ok: true; codes: string[]
   const s = await createClient();
   const { data, error } = await s.from("currencies").select("code").order("code");
   if (error) return { ok: false, error: `Could not load currencies: ${error.message}` };
-  const codes = ((data ?? []) as { code: string | null }[]).map((r) => (r.code ?? "").trim().toUpperCase()).filter((c) => /^[A-Z]{3}$/.test(c));
-  return { ok: true, codes: [...new Set(codes)] };
+  return { ok: true, codes: quoteCurrencyCodes((data ?? []) as { code: string | null }[]) };
 }
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;

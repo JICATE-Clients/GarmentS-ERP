@@ -362,21 +362,41 @@ export async function discardCadUploads(paths: string[]): Promise<Result> {
 // component and asks through this).
 // ---------------------------------------------------------------------------
 export type OrderCadData =
-  | { ok: true; rows: CadStyleRow[]; employees: PatternMakerRow[]; canEdit: boolean }
+  | {
+      ok: true;
+      rows: CadStyleRow[];
+      employees: PatternMakerRow[];
+      canEdit: boolean;
+      /**
+       * The order's Pattern Lock (0733), riding in the same read since
+       * 2026-11-25 so the tab's lock row needs no server action of its own —
+       * that one queued behind every other action in flight. `null` = it
+       * could not be read; the lock row then stands down and the CAD rows are
+       * unaffected, exactly as when it was a separate call.
+       */
+      patternLock: { locked: boolean } | null;
+    }
   | { ok: false; error: string };
 
 export async function getOrderCad(garmentOrderId: string): Promise<OrderCadData> {
   try {
     // One round, not two: the view check rides beside the (RLS-scoped) reads
     // and a refusal discards them (2026-09-25, "CAD tab shows Loading").
-    const [canView, rows, form, canEdit] = await Promise.all([
+    const [canView, rows, form, canEdit, locked] = await Promise.all([
       can("orders", "view"),
       listCadStyles([garmentOrderId]),
       getCadLifecycleFormData(),
       can("orders", "edit"),
+      readPatternLock(garmentOrderId).catch(() => null),
     ]);
     if (!canView) return { ok: false, error: "Forbidden" };
-    return { ok: true, rows, employees: form.employees, canEdit };
+    return {
+      ok: true,
+      rows,
+      employees: form.employees,
+      canEdit,
+      patternLock: locked === null ? null : { locked },
+    };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not read the CAD for this order." };
   }

@@ -162,6 +162,7 @@ import { newWeightRows, releaseCalculatedQuotes, weightsForFabrics } from "@/lib
 import { buildCostSheetModel } from "@/lib/sales/sample-costing/cost-sheet";
 import { buildRevisionHistory } from "@/lib/sales/sample-costing/revision-history";
 import { CostSheetDocument } from "@/components/sales/cost-sheet-document";
+import { quoteCurrencyCodes } from "@/lib/sales/sample-costing/currency-codes";
 import type { EditOptions } from "@/components/sales/cost-sheet-editors";
 
 type Perms = { canCreate: boolean; canEdit: boolean; canDelete: boolean };
@@ -1453,6 +1454,7 @@ export function SampleCostingScreen({
       ) : null}
       <CostSheetDocument
         model={sheetModel}
+        currencyCodes={quoteCurrencyCodes(data.currencies)}
         // COSTING 3: Operations, Overheads and Quotation as one split-screen tab (2026-10-21).
         merged
         // COSTING 4: the Price build side is a quarter of the width, set tight (2026-10-21).

@@ -72,20 +72,24 @@ export async function loadProcessingCandidates(
 export async function loadAllProcessingCandidates(
   reIds: string[],
   exceptOrderId: string | null = null,
-): Promise<{ ok: true; candidates: ProcessingCandidate[]; stock: ProcessingStock[]; notes: string[] } | Fail> {
+): Promise<{ ok: true; candidates: ProcessingCandidate[]; stock: ProcessingStock[]; notes: string[]; knitOnly: Record<string, number> } | Fail> {
   if (!(await can("stores", "view"))) return { ok: false, error: "Forbidden" };
   const procs = await listProcessingProcesses();
   const candidates: ProcessingCandidate[] = [];
   const notes: string[] = [];
+  /** Per RE: fabrics whose route here is knitting only — they go on a Knitting Order (2026-11-25). */
+  const knitOnly: Record<string, number> = {};
   for (const re of reIds.filter((x) => UUID.test(x))) {
     const res = await getProcessingCandidates(re, null, exceptOrderId && UUID.test(exceptOrderId) ? exceptOrderId : null, null);
-    if (res.ok) candidates.push(...res.candidates.filter((c) => (c.bom_route ?? []).some((s) => procs.some((p) => p.id === s.process_id))));
-    else notes.push(res.error);
+    if (res.ok) {
+      candidates.push(...res.candidates.filter((c) => (c.bom_route ?? []).some((s) => procs.some((p) => p.id === s.process_id))));
+      if (res.knit_only) knitOnly[re] = res.knit_only;
+    } else notes.push(res.error);
   }
   const routed = new Set(candidates.flatMap((c) => (c.bom_route ?? []).map((s) => s.process_id)));
   const stages = [...new Set(procs.filter((p) => routed.has(p.id)).flatMap((p) => p.input_stage_ids))];
   const stock = await getProcessingStock(reIds, [...new Set(candidates.map((c) => c.item_id))], stages);
-  return { ok: true, candidates, stock, notes };
+  return { ok: true, candidates, stock, notes, knitOnly };
 }
 
 
@@ -188,8 +192,11 @@ export async function saveProcessingDelivery(
   const dyesLine = (l: (typeof lines)[number]) =>
     (l.step_rates?.length ? l.step_rates.map((x) => x.process_id) : [proc.id]).some((pid) => procs.find((p) => p.id === pid)?.kind === "dyeing");
   {
-    const bad = lines.find((l) => dyesLine(l) && (!l.color_name?.trim() || !l.shade_group || !l.shade_no?.trim()));
-    if (bad) return { ok: false, error: `${bad.description}: a dyeing line needs its Target Colour, Shade No and Shade Group` };
+    /* NO SHADE GROUP ASKED (user 2026-11-25: "no need, remove it"). The group is no longer a column: a
+       colour dyed before keeps its last group (it prices the dyeing step from the card), a new colour's
+       dyeing rate is typed. So the group is stored when known and never required. */
+    const bad = lines.find((l) => dyesLine(l) && (!l.color_name?.trim() || !l.shade_no?.trim()));
+    if (bad) return { ok: false, error: `${bad.description}: a dyeing line needs its Target Colour and Shade No` };
   }
   /* FLAT KNIT (redesign phase 3, 0926) — a collar or cuff goes out in PIECES and kg, size by size. The
      line's kg IS the sum of its sizes and its pieces the sum of theirs; a flat-knit line without pieces is

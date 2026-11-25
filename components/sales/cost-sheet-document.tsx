@@ -168,6 +168,7 @@ function NumInput(props: React.ComponentProps<typeof Input>) {
 
 export function CostSheetDocument({
   model,
+  currencyCodes,
   locked = false,
   edit,
   lead,
@@ -192,6 +193,10 @@ export function CostSheetDocument({
   model: CostSheetModel;
   /** An UNSAVED revision is on screen: nothing may be downloaded or printed from it. */
   locked?: boolean;
+  /** The Currency master's codes (`quoteCurrencyCodes`), when the page already
+   *  loaded them — the sheet then skips its own `listQuoteCurrencies` round
+   *  trip. Omitted, it fetches them on mount as before. */
+  currencyCodes?: string[];
   /** THE PAGE'S CONTROLS SHARE THIS ROW (client 2026-10-09, screenshot 3427: "make in
    *  single with better ui"). The report tabs go before the size switch; the
    *  revision picker / Revise / Submit after the downloads — one toolbar, not two. */
@@ -299,11 +304,16 @@ export function CostSheetDocument({
      the Currency master is offered, and picking one fetches TODAY's market rate
      (`fetchTodayRate`). The quoted currency keeps the costing's own rate — that is the
      rate the price was built at. */
-  const [masterCodes, setMasterCodes] = useState<string[]>([]);
+  const [fetchedCodes, setMasterCodes] = useState<string[]>([]);
+  const masterCodes = currencyCodes ?? fetchedCodes;
   const [todayRates, setTodayRates] = useState<Record<string, TodayRate>>({});
   const [rateWait, setRateWait] = useState<string | null>(null);
   const [rateFail, setRateFail] = useState<string | null>(null);
+  // Handed down by the page (`currencyCodes`) on both screens that render
+  // this sheet today, so this only runs for a caller that does not.
+  const haveCodes = currencyCodes !== undefined;
   useEffect(() => {
+    if (haveCodes) return;
     let live = true;
     void listQuoteCurrencies().then((r) => {
       if (live && r.ok) setMasterCodes(r.codes);
@@ -311,7 +321,7 @@ export function CostSheetDocument({
     return () => {
       live = false;
     };
-  }, []);
+  }, [haveCodes]);
   const rateOf = (c: string): number | null =>
     c === "INR" ? 1 : c === quotedCcy ? (model.exchangeRate ?? null) : (todayRates[c]?.rate ?? model.quoteRates[c] ?? null);
   const [shownPick, setShownPick] = useState<string | null>(null);

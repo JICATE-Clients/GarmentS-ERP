@@ -226,15 +226,22 @@ import { LookupDialogPicker } from "@/components/masters/lookup-dialog-picker";
 import { createLookupValue } from "@/lib/masters/lookup-quick";
 import { TypeOrPick } from "./type-or-pick";
 import { lookupLabel } from "@/lib/masters/extras-types";
+import { loadGarmentOrderEditorOptions } from "./editor-options-actions";
+import { sharedCall } from "@/lib/shared-call";
+
+/**
+ * The SQ list and the approved sample costings, as ONE server action shared by
+ * the two once-only effects that want them (`sharedCall`): they fire on the
+ * same first open, and two actions would queue one behind the other.
+ */
+const editorOptions = () => sharedCall("garment-order-editor-options", loadGarmentOrderEditorOptions);
 import {
-  loadSqOptions,
   loadSqFabricEstimation,
   type SqOption,
   type SqFabricRow,
 } from "@/lib/orders/amendments/sq-copy";
 import {
   copySampleFilesToOrder,
-  listApprovedSampleCostings,
   loadSampleOrderSeed,
 } from "@/lib/orders/sample-link/service";
 import type { ApprovedSampleOption, SampleOrderSeed } from "@/lib/orders/sample-link/types";
@@ -447,6 +454,9 @@ interface Props {
   /** The RE No this order WOULD get, resolved on the server so the box is
    *  filled on first paint rather than a round trip later. See the loader. */
   initialOrderNo?: string | null;
+  /** `"<location id>|<YYYY-MM-DD>"` — the Unit and factory date
+   *  `initialOrderNo` was resolved for. See the loader. */
+  initialOrderNoFor?: string | null;
   /**
    * WHICH DOOR THE OPERATOR CAME THROUGH.
    *
@@ -2022,6 +2032,7 @@ export function GarmentOrderScreen({
   masterPerms,
   defaultLocationId,
   initialOrderNo = null,
+  initialOrderNoFor = null,
   purpose = "entry",
   orderLocks,
   raiseFor = {},
@@ -2170,7 +2181,7 @@ export function GarmentOrderScreen({
     // No cancel flag: with the once-only ref, Strict Mode's second effect run
     // returns early, so a flag set by the first run's cleanup would drop the
     // only response. A set after unmount is a no-op.
-    void loadSqOptions().then((res) => {
+    void editorOptions().then(({ sq: res }) => {
       if (res.ok) setSqOptions(res.rows);
     });
   }, [mode]);
@@ -2188,7 +2199,7 @@ export function GarmentOrderScreen({
   useEffect(() => {
     if (mode === "list" || sampleCostLoaded.current) return;
     sampleCostLoaded.current = true;
-    void listApprovedSampleCostings().then((res) => {
+    void editorOptions().then(({ sampleCostings: res }) => {
       if (res.ok) {
         setSampleCostOptions(res.rows);
         setSampleCostError(null);
@@ -3237,10 +3248,22 @@ export function GarmentOrderScreen({
      Unit or the Date changes; what it no longer does is decide whether the
      operator sees a number AT ALL on the first paint. */
   const [previewNo, setPreviewNo] = useState<string | null>(initialOrderNo);
+  /* THE SERVER'S ANSWER IS USED ONCE (2026-11-25). While this holds the
+     Unit|Date `initialOrderNo` was resolved for, the first New (or a page that
+     opens straight into a new order) shows that number and the effect below
+     skips the identical ask — one round trip fewer, and the box never blanks.
+     It is cleared on the effect's first run either way, so every LATER New, or
+     any change of Unit or Date, peeks afresh exactly as before: a number seen
+     at page load may have been taken by another operator since. */
+  const seededNoFor = useRef<string | null>(initialOrderNoFor);
   useEffect(() => {
     /* `savedOrderNo`, not `editId`: a reopened DRAFT has no RE No yet (0700),
        so it keeps showing the prediction until its first real Save. */
     if (mode !== "edit" || savedOrderNo) return;
+    const askingFor = `${form.location_id}|${form.amend_date}`;
+    const seeded = seededNoFor.current;
+    seededNoFor.current = null;
+    if (seeded !== null && seeded === askingFor) return;
     let cancelled = false;
     // No `if (!location_id) setPreviewNo(null)` guard: `previewOrderNumber`
     // already answers null for a blank Unit, so clearing the Unit clears the
@@ -4367,7 +4390,11 @@ export function GarmentOrderScreen({
     clearPendingCad(NEW_ORDER_CAD);
     setEditId(null);
     setSavedOrderNo(null);
-    setPreviewNo(null);
+    // The server's number stands while it is for this very Unit and date; the
+    // preview effect then skips re-asking (see `seededNoFor`).
+    setPreviewNo(
+      seededNoFor.current === `${startingLocationId}|${today()}` ? initialOrderNo : null,
+    );
     // The Yr prefill lived here (current year, editable — client 2026-08-11)
     // until the field was withdrawn on 2026-08-14; see the header comment on the
     // row it left. Nothing replaces it: the year comes from the linked style.

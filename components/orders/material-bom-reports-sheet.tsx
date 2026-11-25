@@ -8,8 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DownloadMenu, asExcel, asPdf } from "@/components/ui/download-menu";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { fmtQty } from "@/lib/uom/convert";
-import { loadMaterialBomRequirementReport } from "@/lib/orders/material-bom-amendment/report-actions";
-import { loadVFinalForBom } from "@/lib/orders/amendments/v-final-actions";
+import { loadMaterialBomRequirementSheetReport } from "@/lib/orders/material-bom-amendment/report-actions";
 import { VFinalSheetNote, type SheetVFinal } from "@/components/orders/v-final-sheet-note";
 import type { MbaRequirementReport } from "@/lib/orders/material-bom-amendment/requirement-report-types";
 import {
@@ -76,7 +75,8 @@ export function MaterialBomReportsSheet({
   useEffect(() => {
     if (!open || !bomId) return;
     let cancelled = false;
-    Promise.all([loadMaterialBomRequirementReport(bomId), loadVFinalForBom("material", bomId)]).then(([data, v]) => {
+    // One action, not two queued ones (`loadMaterialBomRequirementSheetReport`).
+    loadMaterialBomRequirementSheetReport(bomId).then(({ requirement: data, vFinal: v }) => {
       if (cancelled) return;
       setLoaded({ forBom: bomId, data });
       setVf({ forBom: bomId, data: v as SheetVFinal });
