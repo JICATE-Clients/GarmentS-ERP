@@ -347,7 +347,7 @@ export function IdProofUploads({
           below the cards (user 2026-11-25: "bring it down like before"). */}
       <h4 className="pt-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Additional Documents</h4>
         {(state?.others ?? []).map((o) => (
-          <div key={o.storage_path} className="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+          <div key={o.storage_path} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-3 py-2">
             <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
               <FileText className="size-4" aria-hidden />
             </span>
@@ -365,7 +365,7 @@ export function IdProofUploads({
         ))}
         {!person &&
           pending.others.map((o, i) => (
-            <div key={`${o.name}-${i}`} className="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+            <div key={`${o.name}-${i}`} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-3 py-2">
               <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
                 <FileText className="size-4" aria-hidden />
               </span>
@@ -381,11 +381,14 @@ export function IdProofUploads({
               </button>
             </div>
           ))}
-        <div className="flex items-center gap-3">
-          <label htmlFor="id-other-name" className="shrink-0 whitespace-nowrap text-sm font-semibold">
+        {/* ON A PHONE the label sits on its own line and the box shares the next with Attach
+            (user 2026-11-25, screenshot 201753: the fixed 16rem box ran off the screen and hid
+            Attach). From sm up it is one line, as before. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <label htmlFor="id-other-name" className="basis-full whitespace-nowrap text-sm font-semibold sm:basis-auto sm:shrink-0">
             Document Name :
           </label>
-          <div className="w-64 shrink-0">
+          <div className="min-w-0 flex-1 sm:w-64 sm:flex-none">
             <Input
               id="id-other-name"
               className="h-8 w-full"
