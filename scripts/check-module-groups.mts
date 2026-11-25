@@ -499,8 +499,17 @@ const OLD_NAV_LEAVES: Record<string, string[]> = {
 // through MODULE_GROUPS and never consults this table — an entry for it now
 // would be dead weight that reads as a live rule.
 const REDIRECTED: Record<string, string> = {
+  // Resolve ▸ Settings cut from 9 rows to 6 (user 2026-11-25): each old screen is a tab now.
+  "/resolve/setup/trades": "/resolve/setup/repair?tab=types",
+  "/resolve/setup/teams": "/resolve/setup/repair?tab=teams",
+  "/resolve/setup/routing": "/resolve/setup/repair?tab=rules",
+  "/resolve/setup/service-categories": "/resolve/setup/it-desk?tab=types",
+  "/resolve/setup/service-sla": "/resolve/setup/it-desk?tab=reply-time",
   // Give Out IT Jobs merged into Give Out Jobs (user 2026-11-25), opening on its IT view.
   "/resolve/desk": "/resolve/triage?type=it",
+  // See Progress cut from 5 rows to 3 (user 2026-11-25): the IT screens are the IT side of Summary / People.
+  "/resolve/desk/dashboard": "/resolve/analytics?type=it",
+  "/resolve/desk/performance": "/resolve/workload?type=it",
   // Approval Flows MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
   "/approvals/flows": "/admin/approval-settings",
   // Stores ▸ Processing MOVED to Process ▸ Processing (user 2026-11-17, decision S2): a dyeing / finishing

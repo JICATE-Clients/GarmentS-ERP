@@ -127,5 +127,10 @@ export async function getSetupSummary(): Promise<SetupSummary> {
     );
   }
 
+  // Merged screens (user 2026-11-25): one line from the tabs' own lines.
+  out["/resolve/setup/repair"] =
+    join(out["/resolve/setup/trades"], out["/resolve/setup/teams"], rules && rules.length > 0 && plural(rules.length, "special rule")) || null;
+  out["/resolve/setup/it-desk"] = join(out["/resolve/setup/service-categories"], out["/resolve/setup/service-sla"]) || null;
+
   return out;
 }

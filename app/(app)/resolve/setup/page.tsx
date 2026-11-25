@@ -23,24 +23,21 @@ const SECTIONS: { title: string; items: { href: string; label: string }[] }[] = 
   {
     title: "Who does the work",
     items: [
-      { href: "/resolve/setup/trades", label: "Trades" },
-      { href: "/resolve/setup/teams", label: "Teams" },
+      { href: "/resolve/setup/repair", label: "Repair setup" },
       { href: "/resolve/setup/places", label: "Places & QR" },
-      { href: "/resolve/setup/routing", label: "Routing" },
     ],
   },
   {
     title: "What people can pick",
     items: [
       { href: "/resolve/setup/problem-catalog", label: "Problem catalog" },
-      { href: "/resolve/setup/service-categories", label: "IT categories" },
+      { href: "/resolve/setup/it-desk", label: "IT desk setup" },
       { href: "/resolve/setup/complaint-categories", label: "Concern categories" },
     ],
   },
   {
     title: "Rules & timings",
     items: [
-      { href: "/resolve/setup/service-sla", label: "IT response times" },
       { href: "/resolve/setup/unit-settings", label: "Unit settings" },
     ],
   },

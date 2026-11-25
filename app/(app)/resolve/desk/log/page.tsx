@@ -61,7 +61,7 @@ export default async function LogCallPage() {
       {categories.length === 0 ? (
         <p className="max-w-[40rem] rounded-lg border border-border p-4 text-sm text-muted-foreground">
           No IT help type is switched on in this unit.{" "}
-          {"Add one under Help & Repairs ▸ Settings ▸ IT Help Types first."}
+          {"Add one under Help & Repairs ▸ Settings ▸ IT Desk Setup first."}
         </p>
       ) : (
         <LogCallScreen categories={categories} people={people} areas={areas} />

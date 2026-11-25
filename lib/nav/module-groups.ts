@@ -1837,10 +1837,12 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         icon: Activity,
         description: "How the work is going — counts, who has what, and every job",
         children: [
-          { href: "/resolve/analytics", label: "Problem Summary", description: "What breaks most, and how fast it gets fixed" },
-          { href: "/resolve/desk/dashboard", label: "IT Summary", description: "Live IT counts, who has which job, and late jobs" },
-          { href: "/resolve/workload", label: "Work per Person", description: "Open, stuck and late jobs for each team and person" },
-          { href: "/resolve/desk/performance", label: "IT Staff Scores", description: "How fast each IT person replies and fixes, and their stars" },
+          // 5 rows → 3 (user 2026-11-25): Problem Summary + IT Summary are one
+          // Summary row, Work per Person + IT Staff Scores one People row, each
+          // with a Repair / IT switch. `/resolve/desk/dashboard` and
+          // `/resolve/desk/performance` redirect to the IT side.
+          { href: "/resolve/analytics", label: "Summary", description: "Repair or IT — what breaks most, live counts, and how fast it gets fixed" },
+          { href: "/resolve/workload", label: "People", description: "Repair or IT — jobs each team and person holds, and IT staff scores" },
           { href: "/resolve/jobs", label: "All Jobs", description: "Every job in this unit — filter it and download it" },
         ],
       },
@@ -1849,15 +1851,14 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "setup",
         label: "Settings",
         icon: Settings,
-        description: "Repair types, places and QR stickers, teams, and who gets which job",
+        description: "Places and QR stickers, repair and IT desk setup, complaint types and unit rules",
+        // 9 rows → 6 (user 2026-11-25): Repair Types + Repair Teams + Who Gets Which Job are
+        // tabs of Repair Setup; IT Help Types + IT Reply Time are tabs of IT Desk Setup.
         children: [
-          { href: "/resolve/setup/trades", label: "Repair Types", description: "Electrical, plumbing, carpentry … the kinds of repair" },
           { href: "/resolve/setup/places", label: "Places & QR Stickers", description: "Rooms, machines and things, and their QR stickers" },
-          { href: "/resolve/setup/teams", label: "Repair Teams", description: "Each repair team, its leader and its people" },
-          { href: "/resolve/setup/routing", label: "Who Gets Which Job", description: "Send a repair type or a place to one person" },
+          { href: "/resolve/setup/repair", label: "Repair Setup", description: "Repair types, each repair team, and special rules that send a job to one person" },
           { href: "/resolve/setup/complaint-categories", label: "Complaint Types", description: "Kinds of complaint, who looks into each, and who may see the private ones" },
-          { href: "/resolve/setup/service-categories", label: "IT Help Types", description: "Kinds of IT request, the team for each, and how urgent it starts" },
-          { href: "/resolve/setup/service-sla", label: "IT Reply Time", description: "How many minutes IT has to reply and to fix, for each urgency" },
+          { href: "/resolve/setup/it-desk", label: "IT Desk Setup", description: "Kinds of IT request, the team for each, and how many minutes IT has to reply and fix" },
           { href: "/resolve/setup/problem-catalog", label: "Problem List", description: "The problems Raagam Assist shows people, and where each one goes" },
           { href: "/resolve/setup/unit-settings", label: "Unit Rules", description: "Who hears about late jobs, days allowed per job, and how new jobs are sorted" },
         ],
