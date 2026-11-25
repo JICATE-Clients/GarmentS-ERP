@@ -499,6 +499,8 @@ const OLD_NAV_LEAVES: Record<string, string[]> = {
 // through MODULE_GROUPS and never consults this table — an entry for it now
 // would be dead weight that reads as a live rule.
 const REDIRECTED: Record<string, string> = {
+  // Give Out IT Jobs merged into Give Out Jobs (user 2026-11-25), opening on its IT view.
+  "/resolve/desk": "/resolve/triage?type=it",
   // Approval Flows MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
   "/approvals/flows": "/admin/approval-settings",
   // Stores ▸ Processing MOVED to Process ▸ Processing (user 2026-11-17, decision S2): a dyeing / finishing
