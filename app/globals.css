@@ -4139,3 +4139,17 @@ table td.text-muted-foreground {
     column-gap: 2rem;
   }
 }
+/* OUTSIDE REFERENCES (user 2026-11-25): Name · District · Phone, Company Name below. */
+@container personpage (min-width: 40rem) {
+  [data-field-style="lines"] [data-person-page] [data-contact-row="4"] [data-field-grid] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) 12rem;
+    column-gap: 1.5rem;
+  }
+  [data-field-style="lines"] [data-person-page] [data-contact-row="4"] [data-field-grid] > [data-span-half] {
+    width: 50%;
+  }
+}
+/* Company Name on a line of its own, half the width (user 2026-11-25). */
+[data-field-style="lines"] [data-person-page] [data-contact-row="4"] [data-field-grid] > [data-span-half] {
+  grid-column: 1 / -1;
+}

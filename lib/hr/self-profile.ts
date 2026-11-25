@@ -41,8 +41,25 @@ export const SELF_SECTION_KEYS: ReadonlySet<PersonSectionKey> = new Set<PersonSe
   "emergency",
 ]);
 
-/** `staff` columns a self-save may change — exactly what those sections hold. */
+/**
+ * MY PROFILE IS THE NEW STAFF SCREEN, LESS EMPLOYMENT DETAILS (user 2026-11-25: "edit
+ * profile should be the same, except the employment details and photo, email, ID num should
+ * not be editable"). This widens 2026-11-20 for the pages the person now sees: Identity
+ * (name, guardian, mother), ID Documents numbers, How Joined, Achievements, Employment
+ * History, References and Nominee. Still NOT here, and so never written by a self-save:
+ * the ID No (`code`), the photo, the e-mail, and every Employment Details column (posting,
+ * engagement, service dates, tax, worker category, wages, shifts, bank).
+ */
 export const SELF_COLUMNS: ReadonlySet<string> = new Set([
+  // Identity (no code / photo / email)
+  "name", "guardian_name", "guardian_relation", "mother_name",
+  // ID Documents — the numbers on the cards
+  "aadhaar_no", "pan_no", "ration_card_no", "election_card_no", "passbook_no",
+  "passport_no", "passport_valid_upto", "driving_licence_no", "driving_licence_valid_upto",
+  "insurance_policy_no", "uan_no",
+  // How Joined, Achievements, Employment History header
+  "interview_date", "through_advertisement", "through_voluntarily",
+  "achievement_details", "extra_curricular", "prior_experience",
   // Address
   "perm_address1", "perm_address2", "perm_address3", "perm_city", "perm_district", "perm_state", "perm_pin", "perm_phone",
   "corr_same_as_permanent",
@@ -62,4 +79,8 @@ export const SELF_COLUMNS: ReadonlySet<string> = new Set([
 ]);
 
 /** Child lists a self-save may rewrite (keys of `StaffChildren`). */
-export const SELF_CHILDREN = ["family", "emergencyContacts", "education", "technical", "languages"] as const;
+export const SELF_CHILDREN = [
+  "family", "emergencyContacts", "education", "technical", "languages",
+  // 2026-11-25: Employment History, References, Nominee
+  "experience", "externalRefs", "internalRefs", "nominations",
+] as const;
