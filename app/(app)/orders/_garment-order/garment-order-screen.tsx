@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { RowHoverRemove, ROW_HOVER_REVEAL } from "@/components/ui/row-hover-remove";
 import { PenTool } from "lucide-react";
 import { OrderCadTab } from "@/components/orders/cad/order-cad-tab";
@@ -296,6 +297,7 @@ import {
 import {
   createAmendment,
   updateAmendment,
+  saveOrderTa,
   deleteAmendment,
   loadOrderSeed,
   fetchDefaultTaskOwners,
@@ -397,6 +399,12 @@ interface Props {
   /** EMBEDDED in an amendment (`/orders/order-amendments/<entry>/order`): open
    *  this order, hide the list, and return to the amendment on Save / Cancel. */
   embed?: EmbedTarget | null;
+  /** THE T&A HUB HOSTS THIS SCREEN FOR ONE SECTION (user 2026-11-26: "we need
+   *  to enter all the T&A in the separate T&A hub"). With `embed`, shows only
+   *  the T&A section, saves through `saveOrderTa` (the two T&A tables, open on
+   *  an approved order too), and never auto-saves the rest of the order.
+   *  Without it, Order Entry's own T&A section is a link to the hub. */
+  taOnly?: boolean;
   /** The LIST: header columns + the narrow embeds its cells read — never an
    *  order's child grids (`order-document.ts`). Opening a row reads its
    *  document (`openById`). */
@@ -2048,6 +2056,7 @@ export function GarmentOrderScreen({
   status,
   quickCounts,
   embed = null,
+  taOnly = false,
 }: Props) {
   /** Read this, never `purpose` directly, so every site asks the same question. */
   const amending = purpose === "amend";
@@ -3152,7 +3161,8 @@ export function GarmentOrderScreen({
      render has every const initialised and the latest typed state. */
   if (mode === "edit") {
     autoRunRef.current = (force?: boolean) => {
-      if ((mode !== "edit" && !force) || viewOnly || amending || isPending || !touched) return;
+      // Never on the T&A Hub: it saves the two T&A tables only, by its own button.
+      if ((mode !== "edit" && !force) || taOnly || viewOnly || amending || isPending || !touched) return;
       // The OPEN order's own flag (`editIsDraft`), not a lookup in `rows`:
       // the order was read on its own (`openById`), so the editor carries it.
       if (editId && !editIsDraft) return;
@@ -5285,15 +5295,28 @@ export function GarmentOrderScreen({
        and the SAME save runs with it — the action opens the override commit
        around the unchanged body. A refusal toasts and keeps every typed value;
        nothing below resets the editor unless the save succeeded. */
-    const override = !silent && editId ? areaOverride(overrideState, "order", raiseFor[editId]) : null;
+    const override = !silent && editId && !taOnly ? areaOverride(overrideState, "order", raiseFor[editId]) : null;
     /* A NEW order that the auto-save has already parked as a draft is UPDATED by
        every later save, never created a second time. `editId` itself stays null
        so the CAD tab's parked steps (NEW_ORDER_CAD) keep their key. */
     const targetId = editId ?? autoDraftRef.current;
     const doSave = (o?: OverrideSaveRequest) => start(async () => {
-      const res = targetId
-        ? await updateAmendment(targetId, payload, o)
-        : await createAmendment(payload);
+      const res = taOnly && targetId
+        ? await saveOrderTa(targetId, payload)
+        : targetId
+          ? await updateAmendment(targetId, payload, o)
+          : await createAmendment(payload);
+      /* THE T&A HUB'S SAVE: only the T&A was written, so there is no CAD step
+         to write and no order wording to choose. Stay in the editor — the hub
+         is a place to keep working, not a form to leave. */
+      if (taOnly) {
+        if (res.ok) {
+          success("T&A saved");
+          setTouched(false);
+          router.refresh();
+        } else toastError(res.error);
+        return;
+      }
       if (silent) {
         /* AUTO-SAVE (user 2026-10-08: "order entry potta athu auto save aaganum,
            mail la draft nu kattumla"). Quiet on purpose — no toast, no CAD write,
@@ -22456,7 +22479,28 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
     {
       key: "ta",
       label: "T&A",
-      content: (
+      /* THE T&A IS ENTERED ON THE T&A HUB (user 2026-11-26, screenshot 4343:
+         "we need to enter all the T&A in the separate T&A hub, not inside the
+         entries"). Order Entry keeps the rail row so the operator who looks
+         for T&A here is told where it went; the section itself is rendered by
+         the hub, which hosts this screen with `taOnly`. A NEW order's ladder is
+         still seeded from the buyer's template and stored by its first Save
+         (`writeChildren`, "if-empty"). */
+      content: !taOnly ? (
+        <p className="text-sm">
+          {editId ? (
+            <>
+              This order&apos;s T&A — work flow, activities and approvals — is entered on the{" "}
+              <Link href={`/orders/ta-hub?open=${editId}`} className="font-medium text-primary hover:underline">
+                T&A Hub
+              </Link>
+              .
+            </>
+          ) : (
+            <>Save the order first — the buyer&apos;s T&A template is applied on save, and the T&A is then entered on the T&A Hub.</>
+          )}
+        </p>
+      ) : (
         <div className="space-y-4">
           {taSegNav()}
 
@@ -22758,6 +22802,9 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                 {form.production_based_pp_approval && (
                   <Segmented
                     name="ta-pp-trigger-mode"
+                    /* A HEADER column, so it keeps the order's lock even on the
+                       T&A Hub, where the ladder itself is open (`saveOrderTa`). */
+                    disabled={!!editId && (!!orderLocks[editId] || !!orderAmendments[editId])}
                     value={form.pp_approval_trigger_mode}
                     onChange={(pp_approval_trigger_mode) => set({ pp_approval_trigger_mode })}
                     /* COMPACTED AT THE CALL SITE, NEVER IN THE PRIMITIVE
@@ -24224,7 +24271,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
    * contents. Rewriting both at once would make a layout change and a behaviour
    * change indistinguishable in review.
    */
-  const sections: FullScreenSection[] = [
+  const allSections: FullScreenSection[] = [
     orderInfoSection,
     /**
      * REASON IS AN AMENDMENT'S SECTION, NOT AN ORDER'S (client 2026-08-17:
@@ -24318,6 +24365,8 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
       ),
     },
   ];
+  /* ON THE T&A HUB, THE T&A SECTION AND NOTHING ELSE (user 2026-11-26). */
+  const sections = taOnly ? allSections.filter((x) => x.key === "ta") : allSections;
 
   /* PERMISSION OVERRIDE (0653) — a plain const, no hook: this is below the
      `if (mode === "list")` return. Non-null only on an APPROVED order
@@ -24386,10 +24435,12 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
         {/* THE WAY OUT IS SAID ON A DESKTOP TOO (user 2026-10-17, copied from
             Sample Entry): the app's own BackLink, same words and same
             discard question as every other Back. */}
-        <BackLink onBack={() => setMode("list")} label="Garment Orders" className="max-md:hidden" />
+        <BackLink onBack={() => setMode("list")} label={taOnly ? "T&A Hub" : "Garment Orders"} className="max-md:hidden" />
         <div className="flex min-w-0 shrink-0 items-baseline gap-2 max-md:shrink max-md:flex-col max-md:items-start max-md:gap-0">
           <dt className="text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground">
-            {viewOnly
+            {taOnly
+              ? "Order T&A"
+              : viewOnly
               ? "View Garment Order"
               : amending
                 ? "Amend Garment Order"
@@ -24508,7 +24559,13 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
            triggers are the lock; this is the banner, the read-only fields and
            a Save that explains. Order Amendment (purpose="amend") locks too. */
         locked={
-          editOverride
+          /* ON THE T&A HUB NOTHING IS LOCKED: T&A is outside the approval lock
+             (0576), and `saveOrderTa` writes only the T&A tables. The one header
+             field on the tab — the PP mode — is disabled on a locked order by
+             its own control instead. */
+          taOnly
+            ? false
+            : editOverride
             ? /* OVERRIDE EDIT MODE (0653): locked, with exactly the sections the
                  caller's keys open lifted — the same `openAreasOf` a revision
                  uses, over the keys' seed scope (never the whole-order overlay,
@@ -24595,8 +24652,10 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
             setMode("list");
           },
           onSave: () => submit(false),
-          saveLabel: editOverride ? "Commit Changes (Override)" : amending ? "Save amendment" : "Save garment order",
-          canSave,
+          saveLabel: taOnly ? "Save T&A" : editOverride ? "Commit Changes (Override)" : amending ? "Save amendment" : "Save garment order",
+          /* On the T&A Hub only the T&A is saved, so a problem on another tab
+             (which the operator cannot even see there) must not hold it. */
+          canSave: taOnly ? true : canSave,
           /* THE LINE THAT WAS MISSING. Without it the primitive disables Save,
              which is a dead button and — via `submitTargetOf` — Ctrl+S and Enter
              landing on Cancel. See `revealFirstProblem`. */
@@ -24605,7 +24664,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
              there is something to fix WITHOUT pressing a button first. Clicking
              it re-fires the reveal. Chrome, so Tab steps over it. */
           extra:
-            validity.blocking.length > 0 ? (
+            !taOnly && validity.blocking.length > 0 ? (
               <button
                 type="button"
                 onClick={revealFirstProblem}
@@ -24614,7 +24673,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                 {validity.blocking.length} to fix
               </button>
             ) : undefined,
-          onSaveDraft: perms.canCreate ? () => submit(true) : undefined,
+          onSaveDraft: perms.canCreate && !taOnly ? () => submit(true) : undefined,
           isPending,
           /* NEXT UNTIL THE LAST SECTION, THEN SAVE (client 2026-08-27, on the
              first tab of a new order: "instead just show the Next button until

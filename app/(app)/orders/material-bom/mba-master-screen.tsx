@@ -20,7 +20,7 @@ import {
   CalendarClock,
   Sparkles,
 } from "lucide-react";
-import { TrimTaSection } from "@/components/orders/trim-ta/trim-ta-section";
+import { TaHubPointer } from "@/components/orders/ta/ta-hub-pointer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -7232,7 +7232,10 @@ export function MbaMasterScreen({
       icon: CalendarClock,
       content: (
         <SectionBody title="Trims T&A">
-          <TrimTaSection garmentOrderId={form.garment_order_id} bomDirty={dirty} />
+          {/* ENTERED ON THE T&A HUB SINCE 2026-11-26 (user: "enter all the T&A
+              in the separate T&A hub, not inside the entries") — the same
+              `TrimTaSection`, on the order's Trims tab there. */}
+          <TaHubPointer garmentOrderId={form.garment_order_id} tab="trims" what="trims T&A steps (12–17)" />
         </SectionBody>
       ),
     },

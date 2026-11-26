@@ -33,8 +33,9 @@ export function FabricTaTab({
 }: {
   /** The editor's `form.garment_order_id` — null until an order is picked. */
   garmentOrderId: string | null;
-  /** The BOM open in the editor — null for one not yet saved. */
-  bomId: string | null;
+  /** The BOM open in the editor — null for one not yet saved. Left out on the
+   *  T&A Hub, where no BOM is open, so the "not the current BOM" note stands down. */
+  bomId?: string | null;
 }) {
   const [state, setState] = useState<
     | { for: string; data: FabricTaResult; error?: undefined }
@@ -82,7 +83,7 @@ export function FabricTaTab({
 
   return (
     <div className="space-y-4">
-      {bomId !== order.bomId && (
+      {bomId !== undefined && bomId !== order.bomId && (
         <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
           {bomId
             ? "This is not the order's current recorded Fabric Plan, so the steps below are measured against that one — the store buys against the current BOM, not a draft or an older revision."

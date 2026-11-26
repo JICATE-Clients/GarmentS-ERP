@@ -115,8 +115,11 @@ export async function setLineCapacity(lineId: string, pcsPerDay: number | null):
     return { ok: false, error: "Pieces per day must be a whole number above 0." };
   }
   const sb = await createClient();
-  const { error } = await sb.from("production_lines").update({ pcs_per_day: pcsPerDay }).eq("id", lineId);
+  // RLS turns a refused UPDATE into 0 rows with no error (production_lines is
+  // scoped to the CURRENT unit), so ask for the row back and say so if none came.
+  const { data, error } = await sb.from("production_lines").update({ pcs_per_day: pcsPerDay }).eq("id", lineId).select("id");
   if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "That line could not be changed — it belongs to another unit, or was removed." };
   revalidatePath(PATH);
   return { ok: true };
 }

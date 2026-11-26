@@ -27,3 +27,11 @@ export const TA_HUB_TONES: StatusToneOverrides = {
 export function hubTone(state: HubState): StatusTone {
   return statusTone(state, TA_HUB_TONES);
 }
+
+/** An open order's tabs on the hub — `?tab=`; absent or unknown = "all". */
+export const HUB_TABS = ["all", "order", "fabric", "trims"] as const;
+export type HubTab = (typeof HUB_TABS)[number];
+
+export function parseHubTab(raw: string | null | undefined): HubTab {
+  return (HUB_TABS as readonly string[]).includes(raw ?? "") ? (raw as HubTab) : "all";
+}

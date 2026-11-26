@@ -25,7 +25,7 @@ Built as **Orders ▸ Order Management ▸ T&A Hub** (`/orders/ta-hub`).
   - A day loaded past capacity flags every order sewing on it.
   - A unit with no figures never alerts.
   - Figures are set from the hub's "Line capacity" sheet.
-- **The tabs stay.** The Fabric BOM and Material BOM T&A tabs are unchanged; the hub links to them.
+- ~~**The tabs stay.**~~ Reversed 2026-11-26, see "T&A is entered on the hub" below.
 - **Gate at budget submit:**
   - `taSubmitProblem` refuses a budget whose order has no T&A ladder rows.
   - Order save is NOT held; that stays advisory since 2026-08-31.
@@ -33,6 +33,21 @@ Built as **Orders ▸ Order Management ▸ T&A Hub** (`/orders/ta-hub`).
   - Later milestones in the same chain move by the same number of working days.
   - This is the "Expected" column. Planned dates are never rewritten.
   - A step that recovers brings the chain back to plan.
+
+## T&A is entered on the hub (user, 2026-11-26)
+"We need to enter all the T&A in the separate T&A hub, not inside the entries" (screenshot 4343). This reverses the 25 Nov meeting's "don't touch the entry screens yet".
+- **An open order has four tabs** (`?open=<id>&tab=`):
+  - All milestones: the read-across, Done / Delayed.
+  - Order T&A: Work Flow · Activity · Approval. This is Order Entry's own T&A section, embedded with `taOnly` and never copied.
+  - Fabric: `FabricTaTab`, steps 6–11.
+  - Trims: `TrimTaSection`, steps 12–17.
+- **Save T&A** = `saveOrderTa` (lib/orders/amendments/actions.ts).
+  - It writes only the two T&A tables, through the same `taActivityRows` / `taApprovalRows` merge, so completions survive by `row_uid`.
+  - T&A is outside the approval lock (0576), so it saves on approved and amending orders. Order Entry's Save never could.
+  - The PP-approval mode is a header column: written only when the order is writable, and its control is disabled otherwise.
+- **The entry screens point here.** Order Entry, Fabric BOM and Material BOM keep their T&A rail row, showing one line and a link to this order's hub tab (`TaHubPointer`).
+- **Order Entry's Save no longer rewrites T&A** once a ladder exists (`writeChildren(…, "if-empty")`). A stale Order Entry tab would otherwise wipe what was entered on the hub.
+  - A NEW order still stores the buyer's template on its first save (client guide O6).
 
 ## Departures from the client's proposal
 - **No new `order_time_action_plans` table.** The milestones already live in five places; a sixth copy would drift.
