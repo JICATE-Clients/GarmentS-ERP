@@ -513,11 +513,19 @@ const REDIRECTED: Record<string, string> = {
   "/resolve/setup/problem-catalog": "/resolve/setup/job-types?type=rules&tab=assist",
   "/resolve/setup/unit-settings": "/resolve/setup/job-types?type=rules&tab=unit",
   "/resolve/setup/rules": "/resolve/setup/job-types?type=rules",
-  // Give Out IT Jobs merged into Give Out Jobs (user 2026-11-25), opening on its IT view.
-  "/resolve/desk": "/resolve/triage?type=it",
+  // Give Out IT Jobs merged into Give Out Jobs (user 2026-11-25), and that into My Jobs'
+  // Give out tab (user 2026-11-26), opening on its IT view.
+  "/resolve/desk": "/resolve/inbox?view=give&type=it",
   // See Progress cut from 5 rows to 3 (user 2026-11-25): the IT screens are the IT side of Summary / People.
   "/resolve/desk/dashboard": "/resolve/analytics?type=it",
-  "/resolve/desk/performance": "/resolve/workload?type=it",
+  "/resolve/desk/performance": "/resolve/analytics?view=people&type=it",
+  // Help & Repairs 10 rows to 6 (user 2026-11-26): Give Out Jobs is My Jobs' Give out tab, Note a
+  // Phone Call is Tell a Problem's "For someone who called" tab, People is Reports' People tab,
+  // and the Do the Work hub (only My Jobs left) gave way to a plain My Jobs row.
+  "/resolve/triage": "/resolve/inbox?view=give",
+  "/resolve/desk/log": "/resolve/report?for=call",
+  "/resolve/workload": "/resolve/analytics?view=people",
+  "/resolve/work": "/resolve/inbox",
   // Approval Flows MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
   "/approvals/flows": "/admin/approval-settings",
   // Stores ▸ Processing MOVED to Process ▸ Processing (user 2026-11-17, decision S2): a dyeing / finishing

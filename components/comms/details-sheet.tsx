@@ -65,12 +65,11 @@ export function DetailsSheet({
   // owner (whoever made it) adds people; everyone else sees Add greyed out,
   // WhatsApp's way, and a tap says who can.
   // A CHANNEL only lands here when its abilities did not load, so it follows
-  // the channel rule itself (0935, user 2026-11-26 "apply", artifact
-  // https://claude.ai/artifact/Jy8ye7oG6fpvTJersp7p56): any member adds people
-  // to a PRIVATE channel; a public one is joined from Browse channels. It used
-  // to read `can_manage` and say "owners or admins", which is no rule any more.
-  const canAdd =
-    c.kind === "group" ? isOwner : c.kind === "channel" ? !!c.me?.active && (c.visibility !== "public" || isOwner) : c.can_manage;
+  // the channel rule itself (0939, user 2026-11-26 "apply", artifact
+  // https://claude.ai/artifact/DTCs7nxJSTwxCJBWuCoz8i): any member adds people
+  // to any channel, public included. It used to read `can_manage` and say
+  // "owners or admins", which is no rule any more.
+  const canAdd = c.kind === "group" ? isOwner : c.kind === "channel" ? !!c.me?.active : c.can_manage;
   const ownerName = active.find((m) => m.role === "owner")?.full_name ?? "the owner";
   const settingsDirty = (name.trim() || null) !== (c.name ?? null) || (topic.trim() || null) !== (c.topic ?? null);
 
@@ -105,9 +104,7 @@ export function DetailsSheet({
                     : toast.toast(
                         c.kind === "group"
                           ? `Only ${ownerName}, who made this group, can add people.`
-                          : c.kind === "channel" && c.visibility === "public"
-                            ? "People join a public channel themselves, from Browse channels."
-                            : "You can't add people here.",
+                          : "You can't add people here.",
                         "info",
                       )
                 }

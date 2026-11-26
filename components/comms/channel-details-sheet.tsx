@@ -8,7 +8,6 @@ import {
   Bell,
   BellOff,
   Bookmark,
-  Globe,
   Camera,
   Building2,
   Check,
@@ -159,9 +158,11 @@ export function ChannelDetailsSheet({
     ? keepPool.filter((m) => (m.full_name ?? "").toLowerCase().includes(keepQuery.trim().toLowerCase()))
     : keepPool;
   const owners = active.filter((m) => m.role === "owner");
-  // No Add in a PUBLIC channel (user 2026-11-17, artifact "Public Channel Add").
+  // EVERY MEMBER ADDS, PUBLIC CHANNELS TOO (0939, user 2026-11-26 "apply", artifact
+  // https://claude.ai/artifact/DTCs7nxJSTwxCJBWuCoz8i). This reverses 2026-11-17's
+  // "no Add in a public channel"; the database decides through `can.add_members`.
   const isPublic = c.visibility === "public";
-  const canAddHere = can.add_members && !isPublic;
+  const canAddHere = can.add_members;
   const slug = normalizeChannelName(name);
   const nameProblem = can.rename ? channelNameProblem(slug) : null;
   const dirty =
@@ -362,9 +363,8 @@ export function ChannelDetailsSheet({
           {can.governs && can.role === null && <p className="mt-1 text-xs text-muted-foreground">You manage this public channel as a workspace admin.</p>}
           <div className="mt-4 flex gap-3">
             {/* 0856: Add stays for everyone, greyed when you cannot add (WhatsApp).
-                Never in a PUBLIC channel (user 2026-11-17, artifact "Public Channel
-                Add"): everyone is in it, or joins it from Browse channels. */}
-            {!c.is_archived && !isPublic && (
+                Public channels too since 0939 (user 2026-11-26). */}
+            {!c.is_archived && (
               <RoundAction
                 icon={UserPlus}
                 label="Add"
@@ -724,20 +724,13 @@ export function ChannelDetailsSheet({
               {findingMember ? <X className="h-5 w-5" /> : <Search className="h-5 w-5" />}
             </IconButton>
           </div>
-          {isPublic && !c.is_archived && (
-            <p className="mx-5 mb-2 flex items-start gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
-              <Globe className="mt-px h-4 w-4 shrink-0" aria-hidden />
-              <span>
-                This is a public channel. Everyone can join it from <b className="text-foreground">Browse channels</b>, so there is no Add here.
-              </span>
-            </p>
-          )}
           {canAddHere && (
             <MemberActionRow icon={UserPlus} label="Add people" onClick={() => setShowAdd((v) => !v)} expanded={showAdd} />
           )}
           {/* EVERY MEMBER ADDS (user 2026-11-23, artifact "Pulse: Who Can Add Channel Members",
               option A; 0935 reverses 0836's owner-only). The database decides through
-              `can.add_members`, so until 0935 is applied a member still sees this line. */}
+              `can.add_members`, so until 0939 is applied a member still sees this line
+              (and, on a public channel, no Add at all). */}
           {!can.add_members && !c.is_archived && !isPublic && (
             <p className="mx-5 mb-2 flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
               <Lock className="h-4 w-4 shrink-0" aria-hidden />

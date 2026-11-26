@@ -98,6 +98,17 @@ export function isCommsMissing(e: unknown): boolean {
  * an embed resolves to null for every message anybody else wrote — the reason
  * lib/orders/community/service.ts records at length.
  */
+/**
+ * Names for people a message @mentions who are NOT in the chat it is shown in —
+ * a forwarded mention, or someone since removed (user 2026-11-26, screenshot
+ * 144903 "@Someone"; artifact https://claude.ai/artifact/K4Jq8Q6745X876UycgHZ3k,
+ * option A). Through creator_names(): id + name only, nothing else of theirs.
+ */
+export async function mentionNames(ids: string[]): Promise<Map<string, string | null>> {
+  const s = await createClient();
+  return resolveNames(s, ids.slice(0, 200));
+}
+
 async function resolveNames(s: Sb, ids: (string | null | undefined)[]): Promise<Map<string, string | null>> {
   const unique = Array.from(new Set(ids.filter((v): v is string => typeof v === "string" && UUID_RE.test(v))));
   if (unique.length === 0) return new Map();
