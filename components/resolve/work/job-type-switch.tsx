@@ -3,16 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { ToggleGroup } from "@/components/ui/segmented";
+import type { JobType } from "@/lib/resolve/job-type";
 
-/** `complaint` is offered only where a caller asks for it (Settings ▸ Job Types & Teams). */
-export type JobType = "repair" | "it" | "complaint";
-
-/** `?type=` off the query string, falling back to whichever side the person may open. */
-export function pickJobType(raw: string | undefined, canRepair: boolean, canIt: boolean): JobType {
-  if (raw === "it" && canIt) return "it";
-  if (raw === "repair" && canRepair) return "repair";
-  return canRepair ? "repair" : "it";
-}
+// The type and `pickJobType` live in a plain module so server pages can call
+// it; only the type is re-exported here (a type crosses the boundary freely).
+export type { JobType };
 
 /**
  * Repair / IT on a merged Resolve screen (user 2026-11-25): Give Out Jobs

@@ -43,6 +43,7 @@ import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
 import { DetailsSheet } from "./details-sheet";
 import { ChannelDetailsSheet } from "./channel-details-sheet";
+import { ChannelNotifyMenu } from "./channel-notify-menu";
 import { announceChannelsChanged } from "./sidebar-channels";
 import type { ChannelAbilities } from "@/lib/comms/channels";
 import { applyReaction } from "@/lib/comms/reactions";
@@ -953,17 +954,22 @@ export function ConversationView({
     { label: "Reminders", onClick: () => router.push("/comms/reminders") },
     ...(me?.active
       ? [
-          {
-            label: mutedNow ? "Unmute notifications" : "Mute notifications",
-            disabled: menuBusy,
-            onClick: () =>
-              startMenu(async () => {
-                const next = !mutedNow;
-                const r = await setMuted(id, next);
-                if (!r.ok) return toastError(r.error);
-                setMutedNow(next);
-              }),
-          },
+          // A channel's notifications are the header 🔔 (user 2026-11-26): one job, one control.
+          ...(conversation.kind === "channel" && !announcement
+            ? []
+            : [
+                {
+                  label: mutedNow ? "Unmute notifications" : "Mute notifications",
+                  disabled: menuBusy,
+                  onClick: () =>
+                    startMenu(async () => {
+                      const next = !mutedNow;
+                      const r = await setMuted(id, next);
+                      if (!r.ok) return toastError(r.error);
+                      setMutedNow(next);
+                    }),
+                },
+              ]),
           {
             // The list rows no longer carry an archive button, so this menu is
             // the one way in AND out of Archived.
@@ -1239,6 +1245,14 @@ export function ConversationView({
             // everyone is in it or joins from Browse channels.
             canAdd={!!abilities?.add_members && !conversation.is_archived && conversation.visibility !== "public"}
             onOpenInfo={() => setDetailsOpen(true)}
+          />
+        )}
+        {/* 🔔 NOTIFY YOU ABOUT… (user 2026-11-26, artifact "Pulse Channel Notify
+            Menu"): All new posts · Just mentions · Mute and hide, for a member. */}
+        {conversation.kind === "channel" && !announcement && me?.active && (
+          <ChannelNotifyMenu
+            conversationId={conversation.id}
+            level={me.notify_level}
           />
         )}
         {/* 🔍 BESIDE THE ⋮ (user 2026-11-13, screenshots 100059 / 100441 and the

@@ -48,6 +48,7 @@ import {
   CHANNEL_NAME_MAX,
   CHANNEL_ROLE_LABEL,
   CHANNEL_TOPIC_MAX,
+  NOTIFY_HINT,
   NOTIFY_LABEL,
   NOTIFY_LEVELS,
   channelNameProblem,
@@ -569,7 +570,7 @@ export function ChannelDetailsSheet({
           </div>
         </Sheet>
 
-        <Sheet open={panel === "notify"} onClose={() => setPanel(null)} title="Notifications" size="sm" alignToPane>
+        <Sheet open={panel === "notify"} onClose={() => setPanel(null)} title="Notify you about…" size="sm" alignToPane>
           {c.me && (
             <div className="-mx-2 flex flex-col" role="radiogroup" aria-label="Notify me about">
               {NOTIFY_LEVELS.map((l) => (
@@ -586,7 +587,10 @@ export function ChannelDetailsSheet({
                   }}
                   className="flex min-h-[48px] items-center gap-3 rounded-lg px-3 text-left text-[15px] text-heading hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <span className="flex-1">{NOTIFY_LABEL[l]}</span>
+                  <span className="flex-1 py-1.5">
+                    <span className="block">{NOTIFY_LABEL[l]}</span>
+                    <span className="block text-[12.5px] leading-4 text-muted-foreground">{NOTIFY_HINT[l]}</span>
+                  </span>
                   {c.me?.notify_level === l && <Check className="h-4 w-4 text-primary" aria-hidden />}
                 </button>
               ))}
