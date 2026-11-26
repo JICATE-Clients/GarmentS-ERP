@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { NAV_TINT, type NavTint } from "@/lib/nav/tints";
 
 /**
  * A small caption above a run of `SidebarItem`s, per the contextual sidebar's
@@ -31,6 +32,7 @@ import { cn } from "@/lib/utils";
 export function SidebarSection({
   label,
   icon: Icon,
+  tint,
   current = false,
   fold,
   actions,
@@ -39,6 +41,9 @@ export function SidebarSection({
   label?: string;
   /** The group's icon — switches the caption to the heading form above. */
   icon?: LucideIcon;
+  /** The section's own colour (lib/nav/tints.ts): a light tile in it always,
+   *  solid while you are inside. Without it, the grey icon and `--hue` tile. */
+  tint?: NavTint;
   /** The screen in view is one of this section's rows. */
   current?: boolean;
   fold?: { open: boolean; onToggle: () => void };
@@ -62,7 +67,13 @@ export function SidebarSection({
             // six-group module added six squares beside the rail's own. The
             // unlit heading keeps the same 26px slot — so the guide line and
             // the rows' indent do not move — with a plain grey icon in it.
-            current ? "bg-[var(--hue)] text-white" : "text-muted-foreground",
+            tint
+              ? current
+                ? NAV_TINT[tint].solid
+                : NAV_TINT[tint].soft
+              : current
+                ? "bg-[var(--hue)] text-white"
+                : "text-muted-foreground",
           )}
         >
           <Icon className="h-[15px] w-[15px]" strokeWidth={2} />

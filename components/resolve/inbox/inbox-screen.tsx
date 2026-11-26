@@ -64,6 +64,8 @@ export function InboxScreen(props: InboxScreenProps) {
     resolverLists && !resolverLists.mine.length && resolverLists.take.length ? "take" : "mine",
   );
   const [lane, setLane] = useState<Lane>("all");
+  /** My Problems' "Late" filter (compact list, artifact 4dUsyqR3SENzshsJejAD8b). */
+  const [lateOnly, setLateOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<TicketDetail | null>(props.initial);
   const [selected, setSelected] = useState<string | null>(props.initial?.ticket.id ?? null);
@@ -85,6 +87,7 @@ export function InboxScreen(props: InboxScreenProps) {
     const needle = query.trim().toLowerCase();
     const keep = (r: InboxRow) =>
       (lane === "all" || r.lane === lane) &&
+      (!lateOnly || r.clockTone === "bad") &&
       (!needle || [r.ref_no, r.title, r.sub].some((v) => v.toLowerCase().includes(needle)));
     if (raiserLists) {
       return [
@@ -103,7 +106,7 @@ export function InboxScreen(props: InboxScreenProps) {
     }));
     if (tab === "mine") grouped.push({ key: "wait", label: "Waiting", tone: "plain" as const, rows: lists.wait.filter(keep) });
     return grouped.filter((s) => s.rows.length);
-  }, [raiserLists, resolverLists, tab, lane, query]);
+  }, [raiserLists, resolverLists, tab, lane, lateOnly, query]);
   const flat = sections.flatMap((s) => s.rows);
   const waitIds = useMemo(() => new Set(resolverLists?.wait.map((r) => r.id) ?? []), [resolverLists]);
 
@@ -113,6 +116,8 @@ export function InboxScreen(props: InboxScreenProps) {
   );
   const showLanes = laneCounts.length > 1 || lane !== "all";
   const showSearch = baseRows.length > SEARCH_FROM || query !== "";
+  const lateCount = baseRows.filter((r) => r.clockTone === "bad").length;
+  const selectedRow = baseRows.find((r) => r.id === selected) ?? null;
 
   // A live refresh brings new LISTS; the open ticket is re-read with them, so
   // the pane never shows a step someone else already took. Skips the first
@@ -178,6 +183,8 @@ export function InboxScreen(props: InboxScreenProps) {
   const empty: { tone: keyof typeof ART; icon: typeof Check; title: string; text: string; action?: { label: string; run: () => void; solid?: boolean } } =
     query
       ? { tone: "muted", icon: Search, title: `No job matches "${query.trim()}"`, text: "Check the spelling, or look in another tab.", action: { label: "Clear search", run: () => setQuery("") } }
+      : lateOnly
+        ? { tone: "done", icon: Check, title: "Nothing is late", text: "Every problem you told us is on time.", action: { label: "Show all", run: () => setLateOnly(false) } }
       : lane !== "all"
         ? {
             tone: lane,
@@ -200,7 +207,13 @@ export function InboxScreen(props: InboxScreenProps) {
   const EmptyIcon = empty.icon;
 
   return (
-    <div className="grid h-[calc(100dvh-11rem-env(safe-area-inset-bottom))] min-h-[26rem] overflow-hidden md:h-[calc(100dvh-10.5rem)] md:min-h-[34rem] rounded-xl border border-border bg-surface md:grid-cols-[22rem_minmax(0,1fr)]">
+    <div
+      className={cn(
+        "grid h-[calc(100dvh-11rem-env(safe-area-inset-bottom))] min-h-[26rem] overflow-hidden md:h-[calc(100dvh-10.5rem)] md:min-h-[34rem] rounded-xl border border-border bg-surface",
+        // My Problems' list is narrower (user 2026-11-26 "side bar innam compact").
+        mode === "raiser" ? "md:grid-cols-[17.5rem_minmax(0,1fr)]" : "md:grid-cols-[22rem_minmax(0,1fr)]",
+      )}
+    >
       {/* ---- the list ---- */}
       <section
         aria-label={mode === "resolver" ? "Inbox" : "My requests"}
@@ -208,7 +221,38 @@ export function InboxScreen(props: InboxScreenProps) {
       >
         {/* Colour panel (user 2026-11-26, https://claude.ai/artifact/YHssXd3atjTYQVUL1atcFx):
             three colour tiles, type chips in words, search only for a long list. */}
-        <div className="flex flex-col gap-2.5 border-b border-border p-3">
+        <div className={cn("flex flex-col border-b border-border", mode === "raiser" ? "gap-2 p-2" : "gap-2.5 p-3")}>
+          {/* MY PROBLEMS, COMPACT (user 2026-11-26 "apply", artifact
+              https://claude.ai/artifact/4dUsyqR3SENzshsJejAD8b): one filter row,
+              All · each type · Late, in place of the chips. */}
+          {mode === "raiser" && baseRows.length > 0 && (
+            <div role="group" aria-label="Show" className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+              <MiniFilter
+                on={lane === "all" && !lateOnly}
+                onClick={() => {
+                  setLane("all");
+                  setLateOnly(false);
+                }}
+                n={baseRows.length}
+              >
+                All
+              </MiniFilter>
+              {laneCounts.map(({ lane: l, n }) => {
+                const Icon = ROUTE_LOOK[l].icon;
+                return (
+                  <MiniFilter key={l} on={lane === l} onClick={() => setLane(lane === l ? "all" : l)} n={n} title={`Only ${ROUTE_LOOK[l].label}`}>
+                    <Icon className="size-3.5" aria-hidden="true" />
+                    {LANE_WORD[l]}
+                  </MiniFilter>
+                );
+              })}
+              {(lateCount > 0 || lateOnly) && (
+                <MiniFilter on={lateOnly} onClick={() => setLateOnly((v) => !v)} n={lateCount} late>
+                  Late
+                </MiniFilter>
+              )}
+            </div>
+          )}
           {/* The raiser's page header already names the list and carries
               "Report a problem" — the list does not say either twice. */}
           {mode === "resolver" && counts && (
@@ -240,7 +284,7 @@ export function InboxScreen(props: InboxScreenProps) {
               })}
             </div>
           )}
-          {showLanes && (
+          {mode === "resolver" && showLanes && (
             <div role="group" aria-label="Job type" className="flex flex-wrap gap-1.5">
               <LaneChip on={lane === "all"} onClick={() => setLane("all")} onClass="bg-foreground text-background">
                 All <span className="tabular-nums opacity-70">{baseRows.length}</span>
@@ -325,9 +369,31 @@ export function InboxScreen(props: InboxScreenProps) {
                       data-row={r.id}
                       onClick={() => openTicket(r.id)}
                       aria-current={r.id === selected ? "true" : undefined}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-3 pr-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                        mode === "raiser" ? "gap-2 py-1.5 pl-2.5 pr-2.5" : "gap-2.5 py-2 pl-3 pr-2",
+                      )}
                     >
                       <LaneTile lane={r.lane} />
+                      {mode === "raiser" ? (
+                        <>
+                          <span className="min-w-0 flex-1">
+                            <span className={cn("flex items-center gap-1 text-[12.5px] font-semibold", r.group === "done" && "text-muted-foreground")}>
+                              {r.dangerous && <TriangleAlert className="size-3.5 flex-none text-danger" aria-label="Dangerous" />}
+                              <Truncated text={r.title} className="min-w-0" />
+                            </span>
+                            <span className="flex items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground">
+                              <span className="font-mono text-[10px]" title={r.ref_no}>
+                                {shortRef(r.ref_no)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              {r.yourTurn ? <Clock tone="ok">Your turn</Clock> : <Clock tone={r.clockTone}>{r.clock}</Clock>}
+                            </span>
+                          </span>
+                          <span className={cn("size-2 flex-none rounded-full", r.yourTurn ? DOT.ok : DOT[r.clockTone])} aria-hidden="true" />
+                        </>
+                      ) : (
+                      <>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1 text-[13px] font-semibold">
                           {r.dangerous && <TriangleAlert className="size-3.5 flex-none text-danger" aria-label="Dangerous" />}
@@ -349,6 +415,8 @@ export function InboxScreen(props: InboxScreenProps) {
                           <Clock tone={r.clockTone}>{r.clock}</Clock>
                         )}
                       </span>
+                      </>
+                      )}
                     </button>
                     {mode === "resolver" && tab === "take" && (
                       <Button
@@ -368,7 +436,7 @@ export function InboxScreen(props: InboxScreenProps) {
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-border px-2.5 py-1.5 text-[11px] text-muted-foreground">
-          <span className="hidden md:inline">↑ ↓ moves between tickets</span>
+          <span className="hidden md:inline">{mode === "raiser" ? "↑ ↓ to move" : "↑ ↓ moves between tickets"}</span>
           <LiveBadge status={live} />
         </div>
       </section>
@@ -388,6 +456,11 @@ export function InboxScreen(props: InboxScreenProps) {
             <RaiserPane
               key={detail.ticket.id}
               detail={detail}
+              clock={
+                selectedRow && selectedRow.id === detail.ticket.id && !selectedRow.yourTurn
+                  ? { text: selectedRow.clock, tone: selectedRow.clockTone }
+                  : null
+              }
               meId={meId}
               onBack={() => setPaneOpen(false)}
               onChanged={reload}
@@ -452,6 +525,60 @@ const ART = {
   buy: "bg-emerald-500",
   concern: "bg-violet-500",
 } as const;
+
+/** "SD-2026-000007" to "SD-000007": the year is noise in a narrow list; the full ref is on hover and in the pane. */
+function shortRef(ref: string): string {
+  return ref.replace(/-\d{4}-/, "-");
+}
+
+/** The state dot at a row's end, the same tone as its clock words. */
+const DOT: Record<InboxRow["clockTone"], string> = {
+  ok: "bg-success",
+  warn: "bg-warning",
+  bad: "bg-danger ring-[3px] ring-danger-soft",
+  idle: "bg-border",
+};
+
+function MiniFilter({
+  on,
+  onClick,
+  n,
+  late = false,
+  title,
+  children,
+}: {
+  on: boolean;
+  onClick: () => void;
+  n: number;
+  late?: boolean;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    // button-shape: exempt -- a compact filter tab in the list's one filter row
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      title={title}
+      className={cn(
+        "inline-flex h-7 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+        on
+          ? late
+            ? "bg-danger-solid text-white"
+            : "bg-foreground text-background"
+          : late
+            ? "text-danger hover:bg-danger-soft"
+            : "text-muted-foreground hover:bg-surface-muted",
+      )}
+    >
+      {children}
+      <span className={cn("rounded-full px-1.5 text-[10.5px] tabular-nums", on ? "bg-white/20" : late ? "bg-danger-soft" : "bg-surface-muted")}>
+        {n}
+      </span>
+    </button>
+  );
+}
 
 function LaneChip({
   on,
