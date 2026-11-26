@@ -205,8 +205,20 @@ export function ChannelDetailsSheet({
       );
   }
 
+  // MEMBERS NEVER MANAGE MEMBERS (user 2026-11-26 "apply", artifact
+  // https://claude.ai/artifact/N1YbRnjdthmKfmJdKxdgeh, option A). The database
+  // decides (0940), and the screen ALSO asks your own role in THIS channel, so
+  // a workspace admin or a Communication > Edit role who is only a member sees
+  // just "Message" even before 0940 is applied: roles and hand-over are the
+  // owner's; Remove is the owner's, or a moderator's for a plain member.
+  const iOwn = can.role === "owner";
+  const iModerate = can.role === "admin";
+  const canSetRoles = can.set_roles && iOwn;
   const mayRemove = (m: CommMember) =>
-    m.user_id !== meId && can.remove_members && (m.role === "member" || can.remove_privileged);
+    m.user_id !== meId &&
+    can.remove_members &&
+    (iOwn || (iModerate && m.role === "member")) &&
+    (m.role === "member" || can.remove_privileged);
   const transferCandidates = active.filter((m) => m.user_id !== meId && m.role !== "owner");
   // You first, then owners, moderators and members — each group in the order they joined.
   const ROLE_ORDER: Record<MemberRole, number> = { owner: 0, admin: 1, member: 2 };
@@ -220,7 +232,7 @@ export function ChannelDetailsSheet({
   // Info Full Page"): a big round picture, the name with a pencil, "Public channel · N
   // members", three round buttons, the description, then plain rows (the files tiles were
   // removed 2026-11-24, user) divided by hairlines — no cards. Forms open in their own small sheets.
-  const canTransfer = can.transfer && transferCandidates.length > 0;
+  const canTransfer = can.transfer && iOwn && transferCandidates.length > 0;
   const creator = c.members.find((m) => m.added_by === m.user_id) ?? owners[0];
   const muted = c.me?.notify_level === "none";
   // 0855: on a channel that is already private, the same sheet is "Who stays".
@@ -761,7 +773,7 @@ export function ChannelDetailsSheet({
             </div>
           )}
           {/* A whole department in one tap stays the owner's (0935); set_roles is that same test. */}
-          {canAddHere && can.set_roles && c.department_id && (
+          {canAddHere && canSetRoles && c.department_id && (
             <MemberActionRow
               icon={Building2}
               label={`Add ${c.department_name ?? "department"} members`}
@@ -773,7 +785,7 @@ export function ChannelDetailsSheet({
           <ul className="py-1">
             {(memberQuery.trim() ? foundMembers : showAllMembers ? sortedMembers : sortedMembers.slice(0, MEMBER_PEEK)).map((m) => {
               const me = m.user_id === meId;
-              const manageable = !me && (can.set_roles || mayRemove(m));
+              const manageable = !me && (canSetRoles || mayRemove(m));
               // Now that anyone can add, the list says who did. The creator "added" themselves.
               const addedBy =
                 m.added_by && m.added_by !== m.user_id
@@ -858,7 +870,7 @@ export function ChannelDetailsSheet({
                   });
                 }}
               />
-              {can.set_roles &&
+              {canSetRoles &&
                 (["admin", "member", "owner"] as const)
                   .filter((r) => r !== acting.role)
                   .map((r) => (
