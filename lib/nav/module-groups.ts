@@ -48,6 +48,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Module } from "@/lib/auth/types";
+import type { NavTint } from "./tints";
 
 /**
  * Module → sub-module grouping for the sidebar, and the source the group hub
@@ -201,6 +202,8 @@ export interface ModuleGroup {
    * much icons".
    */
   icon: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   description: string;
   /**
    * NO SIDEBAR ROW, but everything else about the group stays live.
@@ -247,6 +250,8 @@ export interface ModuleLink {
    * as the groups beside it, such as a module's Dashboard.
    */
   icon?: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   /**
    * BUILT, BUT ITS TABLE IS NOT IN THIS DATABASE — the same flag a `GroupChild`
    * carries, and it is here because its absence let one screen lie.
@@ -1807,6 +1812,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "reporting",
         label: "Ask for Help",
         icon: LifeBuoy,
+        tint: "blue",
         description: "Tell us a problem and see what happened to it",
         children: [
           { href: "/resolve/report", label: "Tell a Problem", description: "Something broken, IT help, something to buy, or a complaint — tell us in one chat, or note it for someone who called" },
@@ -1826,12 +1832,13 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
       // lane (2026-10-26) — it replaced My Work, Requirements and Complaints.
       // "How to Fix" (/resolve/kb) left the sidebar 2026-11-25; its screen is
       // kept for the ticket's "save as fix steps" and the help chat.
-      { kind: "link", href: "/resolve/inbox", label: "My Jobs", icon: Wrench },
+      { kind: "link", href: "/resolve/inbox", label: "My Jobs", icon: Wrench, tint: "amber" },
       {
         kind: "group",
         slug: "insights",
         label: "See Progress",
         icon: Activity,
+        tint: "violet",
         description: "How the work is going — counts, who has what, and every job",
         children: [
           // 5 rows → 3 (user 2026-11-25): Problem Summary + IT Summary are one
@@ -1849,6 +1856,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "setup",
         label: "Settings",
         icon: Settings,
+        tint: "teal",
         description: "Places and QR stickers, job types and teams, the Assist problem list and unit rules",
         // 9 rows → 6 (user 2026-11-25), then 6 → 3 (user 2026-11-26). Job Types & Teams has a
         // Repair / IT / Complaint switch (Repair Setup, IT Desk Setup and Complaint Types were
@@ -1988,6 +1996,8 @@ export interface NavChild {
   label: string;
   /** The group's heading icon (`ModuleGroup.icon`); absent on a plain link. */
   icon?: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   /**
    * A group's OWN children, one level further in — the sidebar's THIRD
    * level (client override, 2026-09-05: Sidebar normally stops at two, per
@@ -2012,11 +2022,12 @@ export function moduleNavChildren(moduleHref: string): NavChild[] | undefined {
             href: `${moduleHref}/${e.slug}`,
             label: e.label,
             icon: e.icon,
+            tint: e.tint,
             children: e.children
               .filter((c) => !c.cardOnly && c.status !== "todo")
               .map((c) => ({ href: c.href, label: c.label, newUntil: c.newUntil })),
           }
-        : { href: e.href, label: e.label, icon: e.icon },
+        : { href: e.href, label: e.label, icon: e.icon, tint: e.tint },
     );
 }
 
