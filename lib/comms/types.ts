@@ -394,6 +394,8 @@ export const sendMessageInput = z.object({
   /** 0876: the message this one quotes (swipe to reply). */
   quote_of_id: uuid.nullable().default(null),
   attachments: z.array(attachmentInput).max(ATTACHMENTS_PER_MESSAGE).default([]),
+  /** A forwarded copy: its @mentions are shown by name but alert nobody. */
+  forwarded: z.boolean().default(false),
 });
 export type SendMessageInput = z.input<typeof sendMessageInput>;
 

@@ -34,11 +34,12 @@ import {
   setChatFlags,
   setMuted,
   clearChatForMe,
+  loadMentionNames,
 } from "@/lib/comms/actions";
 import { loadMessages, loadMessagesById } from "@/lib/comms/live-reads";
 import { attachmentDownloadUrl } from "@/lib/comms/attachment-actions";
 import { shareMessage, useCanShare } from "@/lib/comms/share-file";
-import { plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
+import { mentionIds, plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
 import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
 import { DetailsSheet } from "./details-sheet";
@@ -286,10 +287,30 @@ export function ConversationView({
   // it still reacts, saves and reads as in any chat.
   const announcement = !!conversation.is_announcement;
   const canWrite = canPost && (!announcement || !!conversation.community?.is_admin);
-  const names = useMemo(
-    () => new Map(conversation.members.map((m) => [m.user_id, m.full_name] as const)),
-    [conversation.members],
-  );
+  // @MENTIONS OF PEOPLE NOT IN THIS CHAT (user 2026-11-26, screenshot 144903:
+  // a forwarded "@Someone"; artifact https://claude.ai/artifact/K4Jq8Q6745X876UycgHZ3k,
+  // option A). The members name most mentions; anyone else a loaded message
+  // names is looked up once from the company list and kept here. Members win.
+  const [outsideNames, setOutsideNames] = useState<Record<string, string | null>>({});
+  const askedNames = useRef(new Set<string>());
+  useEffect(() => {
+    const known = new Set(conversation.members.map((m) => m.user_id.toLowerCase()));
+    const missing = Array.from(new Set(messages.flatMap((m) => mentionIds(m.body)))).filter(
+      (x) => !known.has(x) && !askedNames.current.has(x),
+    );
+    if (missing.length === 0) return;
+    for (const x of missing) askedNames.current.add(x);
+    // Not cancelled on a re-run: the ids are already marked asked, so a dropped
+    // answer would never be asked for again.
+    void loadMentionNames(missing).then((found) => {
+      if (Object.keys(found).length) setOutsideNames((prev) => ({ ...prev, ...found }));
+    });
+  }, [messages, conversation.members]);
+  const names = useMemo(() => {
+    const map = new Map<string, string | null>(Object.entries(outsideNames));
+    for (const m of conversation.members) map.set(m.user_id, m.full_name);
+    return map;
+  }, [conversation.members, outsideNames]);
   const memberIds = useMemo(() => conversation.members.filter((m) => !m.removed_at).map((m) => m.user_id), [conversation.members]);
   // Read by the Realtime handlers without re-subscribing when they change.
   const namesRef = useRef(names);
@@ -1241,9 +1262,8 @@ export function ConversationView({
             conversationId={conversation.id}
             channelName={conversation.title.replace(/^#/, "")}
             members={conversation.members}
-            // No Add in a PUBLIC channel (user 2026-11-17, artifact "Public Channel Add"):
-            // everyone is in it or joins from Browse channels.
-            canAdd={!!abilities?.add_members && !conversation.is_archived && conversation.visibility !== "public"}
+            // Every member adds, public channels too (0939, user 2026-11-26).
+            canAdd={!!abilities?.add_members && !conversation.is_archived}
             onOpenInfo={() => setDetailsOpen(true)}
           />
         )}

@@ -154,7 +154,7 @@ export async function forwardMessage(
       }
       // The browser's id keeps the first send idempotent; the rest are new.
       const clientId = i === 0 ? t.client_id : crypto.randomUUID();
-      const r = await sendMessage({ conversation_id: t.conversation_id, client_id: clientId, body: bodies[i], attachments: copies });
+      const r = await sendMessage({ conversation_id: t.conversation_id, client_id: clientId, body: bodies[i], attachments: copies, forwarded: true });
       if (!r.ok) {
         await drop();
         lastError = r.error;
