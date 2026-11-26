@@ -139,7 +139,6 @@ export async function getSetupSummary(): Promise<SetupSummary> {
       side("IT", out["/resolve/setup/service-categories"]),
       side("Complaint", out["/resolve/setup/complaint-categories"]),
     ) || null;
-  out["/resolve/setup/rules"] = join(out["/resolve/setup/problem-catalog"], out["/resolve/setup/unit-settings"]) || null;
 
   return out;
 }

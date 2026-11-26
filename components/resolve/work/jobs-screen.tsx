@@ -9,7 +9,6 @@ import { useFacetFilter, createdDateFacet, createdByFacet, type FacetGroup } fro
 import { PageHeader } from "@/components/ui/page-header";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { useToast } from "@/components/ui/toast";
-import { LaneTile } from "@/components/resolve/inbox/inbox-bits";
 import { LiveBadge } from "@/components/resolve/live/live-badge";
 import { useLiveRefresh } from "@/components/resolve/live/use-live-refresh";
 import { useCurrentLocationId } from "@/lib/auth/location-context";
@@ -23,9 +22,8 @@ import {
 } from "@/lib/resolve/types";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { AssignSheet, type Person } from "./assign-sheet";
-import { ticketClock } from "./queue-clock";
-import { AssignButton, QueueList, QueueRow } from "./queue-rows";
-import { ticketHaystack, ticketLine } from "./ticket-columns";
+import { JobsByCategory } from "./jobs-by-category";
+import { ticketHaystack } from "./ticket-columns";
 
 export type JobCounts = { open: number; late: number; waiting: number; completed30: number };
 
@@ -239,25 +237,15 @@ export function JobsScreen({
           ))}
         </div>
       )}
-      <QueueList
-        label="All jobs"
-        fit
+      {/* Grouped by category, not one list of problems (user 2026-11-26,
+          mock-up https://claude.ai/artifact/MFWuum3btg3eiVSeeEdT1u). */}
+      <JobsByCategory
         rows={filtered}
-        getKey={(r) => r.id}
+        trades={trades}
+        nowMs={nowMs}
+        canAssign={canAssign}
+        onAssign={setAssigning}
         empty={rows.length ? "No job matches these filters." : "No jobs reported in this unit yet."}
-        renderRow={(r) => (
-          <QueueRow
-            id={r.id}
-            lead={<LaneTile lane="fix" />}
-            title={r.title}
-            dangerous={r.is_dangerous}
-            refNo={r.ref_no}
-            meta={ticketLine(r)}
-            clock={ticketClock(r, nowMs)}
-            compact
-            action={canAssign ? <AssignButton onClick={() => setAssigning(r)} /> : undefined}
-          />
-        )}
       />
       <AssignSheet
         key={assigning?.id ?? "none"}

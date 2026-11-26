@@ -19,7 +19,8 @@ import { SettingsHome, type SettingsSection } from "@/components/resolve/admin/s
  * now carries something the sidebar does not — a live one-line summary per
  * settings screen — so it is worth landing on.
  */
-// Settings 6 rows → 3 (user 2026-11-26): one card per row.
+// Settings 6 rows → 3 → 2 (user 2026-11-26): one card per row. Assist & Unit Rules is now
+// the Assist & Rules side of Job Types & Teams.
 const SECTIONS: { title: string; items: { href: string; label: string }[] }[] = [
   {
     title: "Who does the work",

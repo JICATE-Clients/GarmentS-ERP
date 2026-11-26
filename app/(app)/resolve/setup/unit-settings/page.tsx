@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
-// Unit Rules is a tab of Settings > Assist & Unit Rules (user 2026-11-26, Settings cut from 6 rows to 3).
-// Old links and bookmarks open that screen.
+// Unit Rules is a tab of the Assist & Rules side of Settings > Job Types & Teams (user 2026-11-26).
+// Old links and bookmarks open that tab.
 export default function Page() {
-  redirect("/resolve/setup/rules?tab=unit");
+  redirect("/resolve/setup/job-types?type=rules&tab=unit");
 }

@@ -7,7 +7,7 @@ import { Tabs } from "@/components/ui/tabs";
  * A merged Resolve ▸ Settings screen's tab strip (user 2026-11-25: Settings cut
  * from 9 rows to 6; 2026-11-26: 6 rows to 3). Job Types & Teams holds Repair
  * Types · Teams · Special Rules on its Repair side and Help Types · Reply Time
- * on its IT side; Assist & Unit Rules holds Problem List · Unit Rules.
+ * on its IT side; its Assist & Rules side holds Problem List · Unit Rules.
  *
  * Each tab's content is rendered by the server page and handed in, so switching
  * is instant and every screen keeps its own data and actions untouched. The open

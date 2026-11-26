@@ -6,12 +6,16 @@ import { TeamsScreen } from "@/components/resolve/admin/teams-screen";
 import { RoutingScreen } from "@/components/resolve/admin/routing-screen";
 import { ServiceCategoriesScreen } from "@/components/resolve/admin/service-categories-screen";
 import { ServiceSlaScreen } from "@/components/resolve/admin/service-sla-screen";
+import { ProblemCatalogScreen } from "@/components/resolve/admin/problem-catalog-screen";
+import { UnitSettingsScreen } from "@/components/resolve/admin/unit-settings-screen";
 import { ComplaintCategoriesScreen } from "@/components/resolve/complaints/categories-screen";
 import { JobTypeSwitch, type JobType } from "@/components/resolve/work/job-type-switch";
 import { getCurrentLocationId } from "@/lib/auth/location";
 import { requireRh } from "@/lib/resolve/auth";
-import { listServiceCategories, listServiceSla } from "@/lib/resolve/desk-service";
+import { listCatalog, listCatalogRouting } from "@/lib/resolve/catalog-service";
+import { getDeskUnitSettings, listDeskApproverIds, listServiceCategories, listServiceSla } from "@/lib/resolve/desk-service";
 import {
+  getUnitSettings,
   listComplaintCategories,
   listPeople,
   listPlaces,
@@ -27,14 +31,22 @@ import {
  * one row with a Repair / IT / Complaint switch, the same switch See Progress
  * uses. Each side keeps its own tabs and every screen is unchanged; only the
  * open side's data is read. The old addresses redirect here with `?type=&tab=`.
+ *
+ * The Assist & Unit Rules row was removed the same day (user 2026-11-26, option
+ * A): its two tabs, Problem List and Unit Rules, are this page's fourth side,
+ * "Assist & Rules" (`?type=rules`), so nothing it set became unreachable.
  */
-const DESCRIPTION: Record<JobType, string> = {
+type Side = JobType | "rules";
+
+const DESCRIPTION: Record<Side, string> = {
   repair: "The kinds of repair, the team for each, and special rules that send a job to one person",
   it: "Kinds of IT request with their team and starting priority, and how soon IT must reply and fix",
   complaint: "What a concern can be about, who looks into it, and who may see the confidential ones",
+  rules: "What Raagam Assist offers a reporter, who hears about late jobs, how long each job has, and how new jobs are sorted",
 };
 
-const pickType = (raw: string | undefined): JobType => (raw === "it" || raw === "complaint" ? raw : "repair");
+const pickType = (raw: string | undefined): Side =>
+  raw === "it" || raw === "complaint" || raw === "rules" ? raw : "repair";
 
 export default async function JobTypesPage({ searchParams }: { searchParams: Promise<{ type?: string; tab?: string }> }) {
   await requireRh("admin");
@@ -96,9 +108,49 @@ export default async function JobTypesPage({ searchParams }: { searchParams: Pro
         ]}
       />
     );
-  } else {
+  } else if (type === "complaint") {
     const [rows, people] = await Promise.all([listComplaintCategories(), listPeople()]);
     body = <ComplaintCategoriesScreen rows={rows} perms={perms} people={people} />;
+  } else {
+    const [{ areas, items }, routing, settings, people, desk, deskApproverIds] = await Promise.all([
+      listCatalog(),
+      listCatalogRouting(),
+      getUnitSettings(),
+      listPeople(),
+      getDeskUnitSettings(),
+      // Only feeds an advisory warning: a failed read hides the warning, never the page.
+      listDeskApproverIds().catch(() => null),
+    ]);
+    // `keepMounted`: Unit Rules is a form with its own Save, and a tab switch
+    // must not throw away what was typed into it.
+    body = (
+      <SetupTabs
+        key="rules"
+        keepMounted
+        initial={sp.tab ?? "assist"}
+        items={[
+          {
+            key: "assist",
+            label: "Problem List",
+            content: <ProblemCatalogScreen areas={areas} items={items} routing={routing} perms={perms} />,
+          },
+          {
+            key: "unit",
+            label: "Unit Rules",
+            // Keyed by unit so switching units in the topbar reopens the form on that unit's values.
+            content: (
+              <UnitSettingsScreen
+                key={settings.location_id}
+                settings={settings}
+                desk={desk}
+                deskApproverIds={deskApproverIds}
+                people={people}
+              />
+            ),
+          },
+        ]}
+      />
+    );
   }
 
   return (
@@ -106,7 +158,7 @@ export default async function JobTypesPage({ searchParams }: { searchParams: Pro
       <PageHeader
         title="Job Types & Teams"
         description={DESCRIPTION[type]}
-        actions={<JobTypeSwitch value={type} canRepair canIt canComplaint basePath="/resolve/setup/job-types" />}
+        actions={<JobTypeSwitch value={type} canRepair canIt canComplaint canRules basePath="/resolve/setup/job-types" />}
       />
       {body}
     </div>
