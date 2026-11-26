@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { wordsFor } from "@/components/resolve/ticket/ticket-timeline";
-import { fmtDate, fmtTime } from "@/lib/format";
+import { fmtClock, fmtDate } from "@/lib/format";
 import type { TicketDetail } from "@/lib/resolve/types";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +18,28 @@ import { cn } from "@/lib/utils";
 
 type Item =
   | { kind: "msg"; at: string; who: string; mine: boolean; body: string; note: boolean; photos: string[] }
-  | { kind: "sys"; at: string; text: string; photos: string[] };
+  | { kind: "sys"; at: string; text: string; tone: SysTone; photos: string[] };
+
+type SysTone = "plain" | "warn" | "bad" | "good";
+
+/**
+ * THE CLOCK LINES IN PLAIN WORDS, IN COLOUR (user 2026-11-26, artifact
+ * https://claude.ai/artifact/4dUsyqR3SENzshsJejAD8b): "Missed its SLA" means
+ * nothing on the shop floor. Only the feed says it this way; the ticket page's
+ * timeline keeps its own words (`wordsFor`).
+ */
+const PLAIN: Record<string, { text: string; tone: SysTone }> = {
+  sla_warning: { text: "🕒 Almost late: close to its due time", tone: "warn" },
+  sla_breached: { text: "⏰ Late: it went past its due time", tone: "bad" },
+  stale: { text: "🔔 No news for a while: a reminder was sent", tone: "warn" },
+};
+const GOOD = new Set(["fixed", "resolved", "fulfilled", "closed", "confirmed"]);
+const SYS_LOOK: Record<SysTone, string> = {
+  plain: "border border-border bg-surface text-muted-foreground",
+  warn: "bg-warning-soft text-warning",
+  bad: "bg-danger-soft text-danger",
+  good: "bg-success-soft text-success",
+};
 
 const HIDDEN = new Set(["created", "note", "replied"]);
 
@@ -68,10 +89,12 @@ export function TicketFeed({ detail, meId }: { detail: TicketDetail; meId: strin
     const who = a.actor_id === meId ? "you" : a.actor_name;
     const photos = a.action === "fixed" ? fixPhotos.filter((p) => p.fix_round === fixRound + 1).map((p) => p.url as string) : [];
     if (a.action === "fixed") fixRound += 1;
+    const plain = PLAIN[a.action];
     items.push({
       kind: "sys",
       at: a.created_at,
-      text: [wordsFor(a.action).verb + (who ? ` by ${who}` : ""), a.note].filter(Boolean).join(" · "),
+      text: plain ? plain.text : [wordsFor(a.action).verb + (who ? ` by ${who}` : ""), a.note].filter(Boolean).join(" · "),
+      tone: plain ? plain.tone : GOOD.has(a.action) ? "good" : "plain",
       photos,
     });
   }
@@ -97,8 +120,9 @@ export function TicketFeed({ detail, meId }: { detail: TicketDetail; meId: strin
             )}
             {it.kind === "sys" ? (
               <div className="flex max-w-full flex-col items-center gap-1.5 self-center">
-                <p className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-center text-xs text-muted-foreground">
-                  {it.text} · {fmtTime(it.at)}
+                <p className={cn("rounded-lg px-2.5 py-1 text-center text-xs font-medium", SYS_LOOK[it.tone])}>
+                  {it.text}
+                  <span className="ml-1 font-normal opacity-80">· {fmtClock(it.at)}</span>
                 </p>
                 {it.photos.map((u) => (
                   <Photo key={u} url={u} />
@@ -128,7 +152,7 @@ export function TicketFeed({ detail, meId }: { detail: TicketDetail; meId: strin
                   <p className="text-xs font-semibold">
                     {it.note && <span className="text-warning">Team note · </span>}
                     {it.who}
-                    <span className="ml-1.5 font-normal text-muted-foreground">{fmtTime(it.at)}</span>
+                    <span className="ml-1.5 font-normal text-muted-foreground">{fmtClock(it.at)}</span>
                   </p>
                   <p className="whitespace-pre-wrap break-words">{it.body}</p>
                   {it.photos.length > 0 && (
