@@ -7,7 +7,6 @@ import { CalendarDays, Paperclip, UserRound as UserRoundIcon } from "lucide-reac
 import { Sheet } from "@/components/ui/sheet";
 import { Tabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { SEG_IDLE, SEG_ITEM, SEG_LIT, SEG_TRACK } from "@/components/ui/segmented";
 import { SubSheetFooter } from "@/components/orders/sub-sheet-footer";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { useCreateIntent } from "@/lib/use-create-intent";
@@ -180,7 +179,7 @@ function MonthYearInput({
       {/* The format, drawn faint while the box is empty: the app hides placeholders
           (lib/ui/placeholders.ts), and "MM/YYYY" is the one hint this box needs. */}
       {!shown && (
-        <span aria-hidden className="pointer-events-none absolute left-0 text-sm text-muted-foreground/70">
+        <span aria-hidden className="pointer-events-none absolute left-2.5 text-sm text-muted-foreground/70 md:left-0.5">
           MM/YYYY
         </span>
       )}
@@ -276,7 +275,7 @@ function DmyDateInput({
         aria-label={ariaLabel}
       />
       {!text && (
-        <span aria-hidden className="pointer-events-none absolute left-0 text-sm text-muted-foreground/70">
+        <span aria-hidden className="pointer-events-none absolute left-2.5 text-sm text-muted-foreground/70 md:left-0.5">
           DD/MM/YYYY
         </span>
       )}
@@ -477,6 +476,63 @@ const blankFamily = (key: string): FamilyRow => ({
   other_information: "",
   residing_with_employee: false,
 });
+
+/**
+ * GUARDIAN AND MOTHER ARE FAMILY MEMBERS TOO (user 2026-11-26: "guardian name and mother
+ * name in the identity … should be default present in the family members, it should fetch
+ * like that"). Identity's Guardian (S/O · D/O → FATHER, W/O → HUSBAND, C/O → OTHER) and
+ * Mother Name are kept as rows of Family Members:
+ *  - a row already standing for that person (same relation, and blank or the name it held
+ *    before this keystroke) is updated in place, so typing never stacks duplicates;
+ *  - otherwise the untouched blank row is used, or a row is added;
+ *  - a row of that relation holding a DIFFERENT name is the operator's own entry and is
+ *    left alone — nothing typed by hand is overwritten;
+ *  - clearing the Identity name leaves the row; removing a member is the operator's call.
+ * Only the list on screen changes; it is saved with Family Members, as any row is.
+ */
+type IdentityKin = { guardian: string; guardianRel: string; mother: string };
+const kinOf = (f: { guardian_name?: string | null; guardian_relation?: string | null; mother_name?: string | null }): IdentityKin => ({
+  guardian: (f.guardian_name ?? "").trim(),
+  guardianRel: f.guardian_relation === "W/O" ? "HUSBAND" : f.guardian_relation === "C/O" ? "OTHER" : "FATHER",
+  mother: (f.mother_name ?? "").trim(),
+});
+const isBlankFamily = (r: FamilyRow) => !r.name.trim() && !r.relation && !r.date_of_birth && !r.stated_age && !r.other_information.trim();
+function familyWithKin(rows: FamilyRow[], prev: IdentityKin | null, next: IdentityKin, mkKey: () => string): FamilyRow[] {
+  const norm = (v: string) => v.trim().toUpperCase();
+  let out = rows;
+  const pairs: [string, string, string, string][] = [
+    [prev?.guardianRel ?? next.guardianRel, prev?.guardian ?? "", next.guardianRel, next.guardian],
+    ["MOTHER", prev?.mother ?? "", "MOTHER", next.mother],
+  ];
+  for (const [prevRel, prevName, rel, name] of pairs) {
+    if (!name) continue;
+    const i = out.findIndex(
+      (r) =>
+        (r.relation === rel || r.relation === prevRel) &&
+        (!r.name.trim() || (!!prevName && norm(r.name) === norm(prevName)) || norm(r.name) === norm(name)),
+    );
+    if (i >= 0) {
+      if (out[i].name === name && out[i].relation === rel) continue;
+      out = out.map((r, j) => (j === i ? { ...r, name, relation: rel } : r));
+    } else if (out.some((r) => r.relation === rel)) {
+      continue;
+    } else {
+      const blank = out.findIndex(isBlankFamily);
+      out =
+        blank >= 0
+          ? out.map((r, j) => (j === blank ? { ...r, name, relation: rel } : r))
+          : [...out, { ...blankFamily(mkKey()), name, relation: rel }];
+    }
+  }
+  // IDENTITY'S ROWS LEAD THE LIST (user 2026-11-26, screenshot 095333: "pulling it from the
+  // identity should be here first") — Guardian, then Mother, then everyone else as they were.
+  const lead = [
+    next.guardian ? out.find((r) => r.relation === next.guardianRel && norm(r.name) === norm(next.guardian)) : undefined,
+    next.mother ? out.find((r) => r.relation === "MOTHER" && norm(r.name) === norm(next.mother)) : undefined,
+  ].filter((r): r is FamilyRow => !!r);
+  if (lead.length === 0 || lead.every((r, i) => out[i] === r)) return out;
+  return [...lead, ...out.filter((r) => !lead.includes(r))];
+}
 
 type ExperienceRow = {
   key: string;
@@ -1169,6 +1225,13 @@ export default function PersonClient({
 
   const set = (patch: Partial<PersonInput>) =>
     setForm((f) => ({ ...f, ...patch }));
+  /** Guardian / Mother typed on Identity: the form, and their Family Members rows. */
+  const setKin = (patch: Partial<PersonInput>) => {
+    const prev = kinOf(form);
+    const next = kinOf({ ...form, ...patch });
+    set(patch);
+    setFamily((xs) => familyWithKin(xs, prev, next, newKey));
+  };
 
   /**
    * A REAL DIRTY FLAG, not "does the form hold values".
@@ -1291,6 +1354,8 @@ export default function PersonClient({
             residing_with_employee: r.residing_with_employee,
           })),
         );
+        // Guardian and Mother from Identity stand in Family Members (user 2026-11-26).
+        setFamily((xs) => familyWithKin(xs, null, kinOf(next), newKey));
         setExperience(
           c.experience.map((r) => ({
             key: newKey(),
@@ -2802,7 +2867,7 @@ export default function PersonClient({
                         className="w-full"
                         value={form.guardian_relation ?? ""}
                         onChange={(e) =>
-                          set({
+                          setKin({
                             guardian_relation:
                               (e.target
                                 .value as PersonInput["guardian_relation"]) ||
@@ -2829,7 +2894,7 @@ export default function PersonClient({
                       uppercase
                       value={form.guardian_name ?? ""}
                       onChange={(e) =>
-                        set({ guardian_name: onlyLetters(e.target.value) || null })
+                        setKin({ guardian_name: onlyLetters(e.target.value) || null })
                       }
                     />
                   </div>
@@ -2842,7 +2907,7 @@ export default function PersonClient({
                     uppercase
                     value={form.mother_name ?? ""}
                     onChange={(e) =>
-                      set({ mother_name: onlyLetters(e.target.value) || null })
+                      setKin({ mother_name: onlyLetters(e.target.value) || null })
                     }
                   />
                 </Field>
@@ -4168,51 +4233,16 @@ export default function PersonClient({
           ]),
           content: (
             <div className="space-y-6">
-              {/* PHONE: THE TWO YES/NO ANSWERS AS CHIPS ON ONE ROW (client
-                  2026-09-30, the "Medical" mock-up, option 2 — the How They
-                  Joined pattern). Each chip is still its own boolean; the full
-                  wording is the accessible name. From `md` the switches in the
-                  track below are shown instead, exactly as before. */}
-              <div className="space-y-1.5 md:hidden">
-                <span className="block text-sm text-muted-foreground">
-                  Has / is
-                </span>
-                <div role="group" aria-label="Has / is" data-segmented="" className={cn(SEG_TRACK, "w-full")}>
-                  {(
-                    [
-                      ["major_operation", "Major Operation", "Major Operation"],
-                      [
-                        "willing_donate_blood",
-                        "Blood Donor",
-                        "Willing To Donate Blood",
-                      ],
-                    ] as const
-                  ).map(([key, short, full]) => {
-                    const on = !!form[key];
-                    return (
-                      // button-shape: exempt -- several may be on at once (each chip is its own boolean), which ToggleGroup's one value cannot hold; drawn from the SEG_* strings
-                      <button
-                        key={key}
-                        type="button"
-                        aria-pressed={on}
-                        aria-label={full}
-                        onClick={() => set({ [key]: !on })}
-                        className={cn(SEG_ITEM, "min-w-0 flex-1 shrink justify-center", on ? SEG_LIT : SEG_IDLE)}
-                      >
-                        {/* truncate-reveal: exempt -- a fixed two-phrase vocabulary; the full wording is the accessible name */}
-                        <span className="truncate">{short}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {/* SAME ON A PHONE AS ON THE WEB (user 2026-11-26, screenshots 092656 / 092703): the
+                  phone used to swap the two switches for a "Has / is" box of chips (2026-09-30);
+                  it now shows the Major Operation and Blood Donor switches like the desktop. */}
               <FieldGrid>
                 {/* Phone order: Operation Details (when it applies), Physique /
                     Illness, then Handicap Details — `order` on the wrappers, so
                     the desktop order is untouched. The hides sit on WRAPPERS:
                     the lines style gives `[data-field]` an unlayered
                     `display: grid`, which would beat a class on the Field. */}
-                <div className="max-md:order-last">
+                <div>
                   <TextField
                     label="Handicap Details"
                     value={form.handicap_details}
@@ -4221,7 +4251,7 @@ export default function PersonClient({
                     size="md"
                   />
                 </div>
-                <div className="max-md:hidden">
+                <div>
                   <Field label="Major Operation" size="sm">
                     <Toggle
                       checked={form.major_operation}
@@ -4233,13 +4263,7 @@ export default function PersonClient({
                 {/* Only when it applies, on a phone: Major Operation is on, or
                     details were already typed — a value on file is never
                     hidden just because the chip is off. */}
-                <div
-                  className={
-                    form.major_operation || form.operation_details
-                      ? undefined
-                      : "max-md:hidden"
-                  }
-                >
+                <div>
                   <TextField
                     label="Operation Details"
                     value={form.operation_details}
@@ -4248,7 +4272,7 @@ export default function PersonClient({
                     size="md"
                   />
                 </div>
-                <div className="max-md:hidden">
+                <div>
                   <Field label="Blood Donor" size="sm">
                     <Toggle
                       checked={form.willing_donate_blood}
@@ -4800,7 +4824,7 @@ export default function PersonClient({
                           columns split them across two rows on a laptop.
                           Each switch carries its own word, so no label column
                           is needed. */}
-                      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                      <div className="flex flex-nowrap items-center gap-x-2 sm:flex-wrap sm:gap-x-6 sm:gap-y-2">
                         <Toggle
                           checked={row.can_speak}
                           onChange={(v) =>
@@ -4850,58 +4874,15 @@ export default function PersonClient({
           ]),
           content: (
             <div className="space-y-6">
-              {/* PHONE: THE THREE AS CHIPS ON ONE ROW (client 2026-09-30,
-                  option 3 of the "How They Joined" mock-up: "compact, tight,
-                  orey row"). Stacked label-over-switch they took six lines for
-                  three yes/no answers. "Through" is said once above; each chip
-                  is still its own boolean, so nothing about what is saved
-                  changes. `aria-pressed` + the full wording as the name keep it
-                  a toggle to a screen reader. From `md` the switches below are
-                  shown instead, exactly as before. */}
-              <div className="space-y-1.5 md:hidden">
-                <span className="block text-sm text-muted-foreground">
-                  Through
-                </span>
-                <div role="group" aria-label="Through" data-segmented="" className={cn(SEG_TRACK, "w-full")}>
-                  {(
-                    [
-                      [
-                        "through_advertisement",
-                        "Advertisement",
-                        "Through Our Advertisement",
-                      ],
-                      [
-                        "through_voluntarily",
-                        "Voluntarily",
-                        "Through Voluntarily",
-                      ],
-                    ] as const
-                  ).map(([key, short, full]) => {
-                    const on = !!form[key];
-                    return (
-                      // button-shape: exempt -- several may be on at once (each chip is its own boolean), which ToggleGroup's one value cannot hold; drawn from the SEG_* strings
-                      <button
-                        key={key}
-                        type="button"
-                        aria-pressed={on}
-                        aria-label={full}
-                        onClick={() => set({ [key]: !on })}
-                        className={cn(SEG_ITEM, "min-w-0 flex-1 shrink justify-center", on ? SEG_LIT : SEG_IDLE)}
-                      >
-                        {/* truncate-reveal: exempt -- a fixed three-word vocabulary; the full wording is the accessible name */}
-                        <span className="truncate">{short}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {/* SAME ON A PHONE AS ON THE WEB (user 2026-11-26, screenshot 093051): the "Through"
+                  chip box the phone used to show instead (2026-09-30) is gone; the switches show. */}
               {/* ONE LINE: Advertisement · Voluntarily · Interview Dt (user 2026-11-25). */}
               <div data-three-col>
               <FieldGrid>
                 {/* The hides sit on WRAPPERS: the lines style gives
                     `[data-field]` an unlayered `display: grid`, which would
                     beat a `max-md:hidden` on the Field itself. */}
-                <div className="max-md:hidden">
+                <div>
                   <Field label="Through Our Advertisement" size="sm">
                     <Toggle
                       checked={form.through_advertisement}
@@ -4910,7 +4891,7 @@ export default function PersonClient({
                     />
                   </Field>
                 </div>
-                <div className="max-md:hidden">
+                <div>
                   <Field label="Through Voluntarily" size="sm">
                     <Toggle
                       checked={form.through_voluntarily}

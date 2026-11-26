@@ -4178,3 +4178,15 @@ table td.text-muted-foreground {
 [data-field-style="lines"] [data-person-page] [data-contact-row="4"] [data-field-grid] > [data-span-half] {
   grid-column: 1 / -1;
 }
+/* EDUCATION ON A PHONE: LABEL ABOVE THE BOX (user 2026-11-26, screenshot 093424). Beside a
+   long label ("Month & Year of Passing") the MM/YYYY box was squeezed to ~90px and its hint
+   ran into the calendar icon; above it, the box takes the full width. */
+@media (max-width: 767px) {
+  [data-field-style="lines"] [data-person-page] [data-edu-row] [data-field]:has(> [data-field-label]) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.25rem;
+  }
+  [data-field-style="lines"] [data-person-page] [data-edu-row] [data-field]:has(> [data-field-label]) > [data-field-label]:not([aria-hidden])::after {
+    content: none;
+  }
+}
