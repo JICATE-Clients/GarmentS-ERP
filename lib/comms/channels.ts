@@ -22,10 +22,17 @@ export const CHANNEL_ROLE_LABEL: Record<MemberRole, string> = {
 
 export const NOTIFY_LEVELS = ["all", "mentions", "none"] as const;
 export type NotifyLevel = (typeof NOTIFY_LEVELS)[number];
+// Slack's words (user 2026-11-26, artifact "Pulse Channel Notify Menu"); the
+// stored values are unchanged. Read by the channel header's 🔔 and Channel info.
 export const NOTIFY_LABEL: Record<NotifyLevel, string> = {
-  all: "All messages",
-  mentions: "Mentions only",
-  none: "Nothing",
+  all: "All new posts",
+  mentions: "Just mentions",
+  none: "Mute and hide",
+};
+export const NOTIFY_HINT: Record<NotifyLevel, string> = {
+  all: "Every new message in this channel",
+  mentions: "When someone @mentions you",
+  none: "No alerts. Only a badge when someone @mentions you",
 };
 
 export const CHANNEL_SCOPES = ["active", "archived"] as const;
