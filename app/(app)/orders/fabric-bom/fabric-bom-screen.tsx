@@ -254,7 +254,7 @@ import {
   yarnPurchaseWithConversion,
 } from "@/lib/orders/fabric-bom/loose-conversion";
 import { colorLossesFromDraft, colorLossesToDraft } from "@/lib/orders/fabric-bom/color-loss";
-import { FabricTaTab } from "@/components/orders/fabric-ta/fabric-ta-tab";
+import { TaHubPointer } from "@/components/orders/ta/ta-hub-pointer";
 import { yarnStageProblems } from "@/lib/orders/fabric-bom/yarn-stage-routes";
 import type {
   BomTaskRow,
@@ -11508,7 +11508,10 @@ export function FabricBomScreen({
       icon: CalendarClock,
       content: (
         <SectionBody title="T&A">
-          <FabricTaTab garmentOrderId={form.garment_order_id} bomId={editId} />
+          {/* ENTERED ON THE T&A HUB SINCE 2026-11-26 (user: "enter all the T&A
+              in the separate T&A hub, not inside the entries") — the same
+              `FabricTaTab`, on the order's Fabric tab there. */}
+          <TaHubPointer garmentOrderId={form.garment_order_id} tab="fabric" what="fabric T&A steps (6–11)" />
         </SectionBody>
       ),
     },

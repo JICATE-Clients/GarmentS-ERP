@@ -10,7 +10,9 @@ import {
   Clock,
   ExternalLink,
   Factory,
+  Layers,
   ListChecks,
+  Package,
   RotateCcw,
   Undo2,
 } from "lucide-react";
@@ -41,7 +43,9 @@ import {
   type DelayReason,
   type HubSource,
 } from "@/lib/orders/ta-hub/engine";
-import { hubTone } from "@/lib/orders/ta-hub/view";
+import { hubTone, type HubTab } from "@/lib/orders/ta-hub/view";
+import { FabricTaTab } from "@/components/orders/fabric-ta/fabric-ta-tab";
+import { TrimTaSection } from "@/components/orders/trim-ta/trim-ta-section";
 import type { HubList, HubListRow, HubMilestone, HubOrder } from "@/lib/orders/ta-hub/types";
 import {
   clearTaDelay,
@@ -82,7 +86,19 @@ const inPile = (r: HubListRow, p: Pile) =>
           ? r.capacityPct != null
           : true;
 
-export function TaHubScreen({ list, openId }: { list: HubList; openId: string | null }) {
+export function TaHubScreen({
+  list,
+  openId,
+  tab,
+  orderEditor,
+}: {
+  list: HubList;
+  openId: string | null;
+  tab: HubTab;
+  /** Order Entry's T&A section, embedded (`taOnly`) — rendered by the page only
+   *  for the Order T&A tab. */
+  orderEditor: ReactNode;
+}) {
   const router = useRouter();
   const [pile, setPile] = useState<Pile>("all");
   const [q, setQ] = useState("");
@@ -97,7 +113,7 @@ export function TaHubScreen({ list, openId }: { list: HubList; openId: string | 
 
   const open = (id: string | null) => router.push(id ? `/orders/ta-hub?open=${id}` : "/orders/ta-hub");
 
-  if (openId) return <OrderView amendmentId={openId} onBack={() => open(null)} />;
+  if (openId) return <OrderView amendmentId={openId} tab={tab} orderEditor={orderEditor} onBack={() => open(null)} />;
 
   const count = (p: Pile) => searched.filter((r) => inPile(r, p)).length;
   const columns: Column<HubListRow>[] = [
@@ -204,8 +220,62 @@ type ActionState = { kind: "done" | "delay"; m: HubMilestone } | null;
 
 type TableRow = { group: HubSource; n: number; m?: undefined } | { m: HubMilestone; group?: undefined };
 
-function OrderView({ amendmentId, onBack }: { amendmentId: string; onBack: () => void }) {
+/**
+ * THE FOUR TABS OF AN OPEN ORDER (user 2026-11-26: "we need to enter all the
+ * T&A in the separate T&A hub … i dont see any provision for it in T&A hub").
+ * "All milestones" reads across every source; the other three are where each
+ * part of the T&A is ENTERED — the same panels Order Entry, Fabric BOM and
+ * Material BOM used to host, which now link here instead.
+ */
+const TAB_OPTIONS: { value: HubTab; label: string; icon: typeof ListChecks }[] = [
+  { value: "all", label: "All milestones", icon: ListChecks },
+  { value: "order", label: "Order T&A", icon: CalendarClock },
+  { value: "fabric", label: "Fabric", icon: Layers },
+  { value: "trims", label: "Trims", icon: Package },
+];
+
+function OrderView({
+  amendmentId,
+  tab,
+  orderEditor,
+  onBack,
+}: {
+  amendmentId: string;
+  tab: HubTab;
+  orderEditor: ReactNode;
+  onBack: () => void;
+}) {
   const router = useRouter();
+  const goTab = (t: HubTab) => router.push(`/orders/ta-hub?open=${amendmentId}${t === "all" ? "" : `&tab=${t}`}`);
+  const tabs = <ToggleGroup<HubTab> label="Show" value={tab} onChange={goTab} options={TAB_OPTIONS} />;
+
+  /* Order T&A is Order Entry's own editor, which carries its own identity
+     band and its own way back (to All milestones), so nothing is stacked
+     above it but the tabs. */
+  if (tab === "order") {
+    return (
+      <div className="flex h-full flex-col gap-3">
+        {tabs}
+        {orderEditor}
+      </div>
+    );
+  }
+  return <OrderMilestones amendmentId={amendmentId} tab={tab} tabs={tabs} onBack={onBack} />;
+}
+
+function OrderMilestones({
+  amendmentId,
+  tab,
+  tabs,
+  onBack,
+}: {
+  amendmentId: string;
+  tab: HubTab;
+  tabs: ReactNode;
+  onBack: () => void;
+}) {
+  const router = useRouter();
+  const goTab = (t: HubTab) => router.push(`/orders/ta-hub?open=${amendmentId}&tab=${t}`);
   const [state, setState] = useState<{ for: string; order?: HubOrder; error?: string } | null>(null);
   const [nonce, setNonce] = useState(0);
   const [action, setAction] = useState<ActionState>(null);
@@ -339,7 +409,11 @@ function OrderView({ amendmentId, onBack }: { amendmentId: string; onBack: () =>
               disabledReason={busy ? "Saving…" : null}
             />
           )}
-          {m.href && <RowIconAction label="Open where it is done" name={m.label} icon={ExternalLink} onClick={() => router.push(m.href!)} />}
+          {m.source === "fabric" || m.source === "trim" ? (
+            <RowIconAction label="Open its tab" name={m.label} icon={ExternalLink} onClick={() => goTab(m.source === "fabric" ? "fabric" : "trims")} />
+          ) : (
+            m.href && <RowIconAction label="Open where it is done" name={m.label} icon={ExternalLink} onClick={() => router.push(m.href!)} />
+          )}
         </span>
       )),
     },
@@ -384,6 +458,8 @@ function OrderView({ amendmentId, onBack }: { amendmentId: string; onBack: () =>
         </dl>
       )}
 
+      {tabs}
+
       {flash && <p className="text-xs text-danger">{flash}</p>}
       {o.notes.map((n) => (
         <p key={n} className="text-xs text-warning">
@@ -391,6 +467,7 @@ function OrderView({ amendmentId, onBack }: { amendmentId: string; onBack: () =>
         </p>
       ))}
 
+      {tab === "all" && (
       <div className="w-fit max-w-full">
         <DataTable
           compact
@@ -405,9 +482,15 @@ function OrderView({ amendmentId, onBack }: { amendmentId: string; onBack: () =>
               </span>
             ) : null
           }
-          empty="This order has no T&A yet — save the order's T&A tab first."
+          empty="This order has no T&A yet — enter it on the Order T&A tab."
         />
       </div>
+      )}
+
+      {/* Fabric 6–11 and Trims 12–17 — the panels the two BOMs used to host.
+          Each reads and saves its own rows; neither is a copy. */}
+      {tab === "fabric" && <FabricTaTab garmentOrderId={amendmentId} />}
+      {tab === "trims" && <TrimTaSection garmentOrderId={amendmentId} bomDirty={false} />}
 
       <MilestoneSheet
         action={action}

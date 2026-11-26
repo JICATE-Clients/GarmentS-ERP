@@ -1529,6 +1529,20 @@ async function writeChildren(
   data: AmendmentInput,
   /** The open Amendment Entry's frozen scope, or null outside one (0616). */
   scope: FrozenScope | null = null,
+  /**
+   * THE T&A IS ENTERED ON THE T&A HUB (user 2026-11-26), so Order Entry's Save
+   * no longer owns the two T&A tables:
+   *  - "write"    — a NEW order: the buyer's template, seeded on the screen, is
+   *                 stored with it (client guide O6: applied on save).
+   *  - "if-empty" — an UPDATE from Order Entry: the template is written only
+   *                 while the order has no ladder yet (an order raised before
+   *                 the template, a draft). Once a ladder exists it is the
+   *                 hub's, and this save neither deletes nor rewrites it — a
+   *                 stale Order Entry tab would otherwise wipe what was just
+   *                 entered on the hub.
+   * The hub itself saves through `saveOrderTa`, never through here.
+   */
+  ta: "write" | "if-empty" = "write",
 ): Promise<Result> {
   /* WHICH GRIDS THIS SAVE MAY REWRITE. Outside an amendment: all of them. Inside
      one: only a table the scope opens for insert AND delete; T&A is outside the
@@ -1580,12 +1594,25 @@ async function writeChildren(
    * "before the delete loop" reason `ta` is. The two read different tables and
    * neither reads the other's answer, so they share one round trip.
    */
-  const [ta, approvals] = await Promise.all([
-    taActivityRows(s, amendmentId, data, quantityRows),
-    taApprovalRows(s, amendmentId, data),
-  ]);
-  if (!ta.ok) return fail(ta.error);
-  if (!approvals.ok) return fail(approvals.error);
+  let writeTa = ta === "write";
+  if (ta === "if-empty") {
+    const { count, error } = await s
+      .from("garment_order_amendment_ta_activities")
+      .select("id", { count: "exact", head: true })
+      .eq("amendment_id", amendmentId);
+    // A failed read is an error, never "no ladder" — reading it as empty would
+    // overwrite the hub's T&A with the template.
+    if (error) return fail(`Could not read the order's T&A: ${error.message}`);
+    writeTa = !count;
+  }
+  const [taRes, approvals] = writeTa
+    ? await Promise.all([
+        taActivityRows(s, amendmentId, data, quantityRows),
+        taApprovalRows(s, amendmentId, data),
+      ])
+    : [null, null];
+  if (taRes && !taRes.ok) return fail(taRes.error);
+  if (approvals && !approvals.ok) return fail(approvals.error);
 
   const inserts: [string, Record<string, unknown>[]][] = [
     ["garment_order_amendment_styles", styleRows],
@@ -1626,11 +1653,17 @@ async function writeChildren(
        before changing anything here — putting `normalizeTaActivities(data)`
        in this slot instead would compile, pass every check, and destroy
        every completion record on the order. */
-    ["garment_order_amendment_ta_activities", ta.rows],
     /* The order's approval tracker. MERGED, NOT REPLACED — same shape and
        the same reasoning as ta_activities immediately above. Read
-       `taApprovalRows` before changing anything here. */
-    ["garment_order_amendment_ta_approvals", approvals.rows],
+       `taApprovalRows` before changing anything here.
+       BOTH ARE ABSENT WHEN `writeTa` IS FALSE, and absence is what leaves them
+       alone: this list drives the delete loop too (see below). */
+    ...(taRes?.ok && approvals?.ok
+      ? ([
+          ["garment_order_amendment_ta_activities", taRes.rows],
+          ["garment_order_amendment_ta_approvals", approvals.rows],
+        ] as [string, Record<string, unknown>[]][])
+      : []),
     // THIS LIST DRIVES THE DELETE LOOP AS WELL AS THE INSERTS. An entry added
     // only to the insert side would leave the previous rows in place and add
     // the new ones beside them, doubling the grid on every save.
@@ -2306,6 +2339,69 @@ export async function updateAmendment(
   return saveUnderOverride(id, override, () => saveAmendment(id, data));
 }
 
+/**
+ * SAVE ONLY THE ORDER'S T&A — the T&A Hub's Save (user 2026-11-26: "we need
+ * to enter all the T&A in the separate T&A hub").
+ *
+ * The hub hosts Order Entry's own T&A section (embedded, `taOnly`), so the
+ * payload is the same `AmendmentInput` Order Entry builds — but only the two
+ * T&A tables are written, through the same `taActivityRows` / `taApprovalRows`
+ * merge Order Entry's save used, so completions stored by the dashboard and the
+ * hub's Done survive by `row_uid` exactly as before.
+ *
+ * T&A IS OUTSIDE THE APPROVAL LOCK (0576, `UNLOCKED_CHILD_TABLES`), so this
+ * saves on an approved or amending order too — which Order Entry's Save never
+ * could, since it refuses the whole order. The PP-approval mode is a HEADER
+ * column and stays under the lock: it is written only when the order itself is
+ * writable, and otherwise left as stored.
+ */
+export async function saveOrderTa(id: string, data: AmendmentInput): Promise<Result> {
+  const [allowed, lock] = await Promise.all([can("orders", "edit"), assertOrderWritable(id, "order")]);
+  if (!allowed) return fail("Forbidden");
+  const p = amendmentInput.safeParse(data);
+  if (!p.success) return fail(p.error.issues[0]?.message ?? "Validation failed");
+  const s = await createClient();
+
+  const quantityRows = normalizeQuantities(p.data);
+  const [taRes, approvals] = await Promise.all([
+    taActivityRows(s, id, p.data, quantityRows),
+    taApprovalRows(s, id, p.data),
+  ]);
+  if (!taRes.ok) return fail(taRes.error);
+  if (!approvals.ok) return fail(approvals.error);
+
+  const tables: [string, Record<string, unknown>[]][] = [
+    ["garment_order_amendment_ta_activities", taRes.rows],
+    ["garment_order_amendment_ta_approvals", approvals.rows],
+  ];
+  const deletes = await Promise.all(tables.map(([t]) => s.from(t).delete().eq("amendment_id", id)));
+  const delErr = deletes.find((r) => r.error)?.error;
+  if (delErr) return fail(delErr.message);
+  const written = await Promise.all(
+    tables
+      .filter(([, rows]) => rows.length > 0)
+      .map(([t, rows]) => s.from(t).insert(rows.map((r) => ({ ...r, amendment_id: id })))),
+  );
+  const insErr = written.find((r) => r.error)?.error;
+  if (insErr) return fail(insErr.message);
+
+  // The PP mode — only on an order whose header is open (no lock, no revision).
+  if (lock.ok && !lock.amendment && !lock.override) {
+    const { error } = await s
+      .from("garment_order_amendments")
+      .update({
+        production_based_pp_approval: p.data.production_based_pp_approval,
+        pp_approval_trigger_mode: p.data.pp_approval_trigger_mode,
+      })
+      .eq("id", id);
+    if (error) return fail(error.message);
+  }
+
+  await writeAudit({ action: "garment_order_amendment.ta_saved", entityType: "garment_order_amendment", entityId: id });
+  revalidatePath("/orders/ta-hub");
+  return { ok: true };
+}
+
 /** Every colourway name the order's Fabric BOM(s) use — lines and Manual
  *  entries. A failed read is an error, never "uses nothing", or the guard
  *  would wave the rename through exactly when it could not look. */
@@ -2447,7 +2543,7 @@ async function saveAmendment(
           })
           .eq("id", sales_order_id)
       : null,
-    writeChildren(s, id, p.data, scope),
+    writeChildren(s, id, p.data, scope, "if-empty"),
   ]);
   if (!childRes.ok) return childRes;
 
