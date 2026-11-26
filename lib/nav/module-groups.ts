@@ -1861,12 +1861,12 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         description: "Places and QR stickers, job types and teams, the Assist problem list and unit rules",
         // 9 rows → 6 (user 2026-11-25), then 6 → 3 (user 2026-11-26). Job Types & Teams has a
         // Repair / IT / Complaint switch (Repair Setup, IT Desk Setup and Complaint Types were
-        // three rows answering "who handles it"); Assist & Unit Rules tabs Problem List and
-        // Unit Rules. Every old address redirects onto its side and tab.
+        // three rows answering "who handles it"). Assist & Unit Rules was removed the same day
+        // (option A): Problem List and Unit Rules are Job Types & Teams' fourth side,
+        // "Assist & Rules". Every old address redirects onto its side and tab.
         children: [
           { href: "/resolve/setup/places", label: "Places & QR Stickers", description: "Rooms, machines and things, and their QR stickers" },
-          { href: "/resolve/setup/job-types", label: "Job Types & Teams", description: "Repair, IT and complaint types, the team for each, special rules and IT reply time" },
-          { href: "/resolve/setup/rules", label: "Assist & Unit Rules", description: "The problems Raagam Assist shows people, who hears about late jobs, and days allowed per job" },
+          { href: "/resolve/setup/job-types", label: "Job Types & Teams", description: "Repair, IT and complaint types, the team for each, IT reply time, the Assist problem list and unit rules" },
         ],
       },
     ],

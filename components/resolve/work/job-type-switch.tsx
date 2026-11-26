@@ -21,12 +21,15 @@ export function JobTypeSwitch({
   canRepair,
   canIt = true,
   canComplaint = false,
+  canRules = false,
   basePath = "/resolve/triage",
 }: {
-  value: JobType;
+  /** `rules` is Settings ▸ Job Types & Teams' fourth side only (Assist & Rules). */
+  value: JobType | "rules";
   canRepair: boolean;
   canIt?: boolean;
   canComplaint?: boolean;
+  canRules?: boolean;
   basePath?: string;
 }) {
   const router = useRouter();
@@ -35,6 +38,7 @@ export function JobTypeSwitch({
     ...(canRepair ? [{ value: "repair" as const, label: "Repair" }] : []),
     ...(canIt ? [{ value: "it" as const, label: "IT" }] : []),
     ...(canComplaint ? [{ value: "complaint" as const, label: "Complaint" }] : []),
+    ...(canRules ? [{ value: "rules" as const, label: "Assist & Rules" }] : []),
   ];
   if (options.length < 2) return null;
   return (
