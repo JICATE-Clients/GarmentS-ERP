@@ -33,7 +33,7 @@ export default async function BrokenReportPage({
   const checkedAt = new Date().toISOString();
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 md:flex md:min-h-0 md:flex-1 md:flex-col">
       <PageHeader title="Fix something" back={{ href: "/resolve/report", label: "Tell a problem" }} />
       {/* No places yet is NOT a dead end: the form asks "Where is it?" instead
           and the report is routed as needs-sorting. Only an admin can fix the

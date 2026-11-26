@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { ToggleGroup } from "@/components/ui/segmented";
 
-export type JobType = "repair" | "it";
+/** `complaint` is offered only where a caller asks for it (Settings ▸ Job Types & Teams). */
+export type JobType = "repair" | "it" | "complaint";
 
 /** `?type=` off the query string, falling back to whichever side the person may open. */
 export function pickJobType(raw: string | undefined, canRepair: boolean, canIt: boolean): JobType {
@@ -24,11 +25,13 @@ export function JobTypeSwitch({
   value,
   canRepair,
   canIt = true,
+  canComplaint = false,
   basePath = "/resolve/triage",
 }: {
   value: JobType;
   canRepair: boolean;
   canIt?: boolean;
+  canComplaint?: boolean;
   basePath?: string;
 }) {
   const router = useRouter();
@@ -36,6 +39,7 @@ export function JobTypeSwitch({
   const options = [
     ...(canRepair ? [{ value: "repair" as const, label: "Repair" }] : []),
     ...(canIt ? [{ value: "it" as const, label: "IT" }] : []),
+    ...(canComplaint ? [{ value: "complaint" as const, label: "Complaint" }] : []),
   ];
   if (options.length < 2) return null;
   return (
