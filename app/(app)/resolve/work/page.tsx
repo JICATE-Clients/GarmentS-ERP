@@ -1,7 +1,7 @@
-import { GroupHub } from "@/components/shell/group-hub";
+import { redirect } from "next/navigation";
 
-// Sub-module hub — cards and permission come from lib/nav/module-groups.ts,
-// the same registry the sidebar reads.
+// The "Do the Work" hub (user 2026-11-26): Give Out Jobs and Note a Phone Call
+// became tabs, leaving only My Jobs, which is now a plain sidebar row.
 export default function Page() {
-  return <GroupHub moduleHref="/resolve" slug="work" />;
+  redirect("/resolve/inbox");
 }

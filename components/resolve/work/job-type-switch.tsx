@@ -47,7 +47,11 @@ export function JobTypeSwitch({
       role="tablist"
       value={value}
       options={options}
-      onChange={(next) => startTransition(() => router.push(`${basePath}?type=${next}`))}
+      // A base that already carries a tab (`/resolve/inbox?view=give`) adds
+      // the type after it rather than starting a second query string.
+      onChange={(next) =>
+        startTransition(() => router.push(`${basePath}${basePath.includes("?") ? "&" : "?"}type=${next}`))
+      }
     />
   );
 }
