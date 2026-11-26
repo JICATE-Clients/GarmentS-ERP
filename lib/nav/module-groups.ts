@@ -1858,16 +1858,15 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "setup",
         label: "Settings",
         icon: Settings,
-        description: "Places and QR stickers, repair and IT desk setup, complaint types and unit rules",
-        // 9 rows → 6 (user 2026-11-25): Repair Types + Repair Teams + Who Gets Which Job are
-        // tabs of Repair Setup; IT Help Types + IT Reply Time are tabs of IT Desk Setup.
+        description: "Places and QR stickers, job types and teams, the Assist problem list and unit rules",
+        // 9 rows → 6 (user 2026-11-25), then 6 → 3 (user 2026-11-26). Job Types & Teams has a
+        // Repair / IT / Complaint switch (Repair Setup, IT Desk Setup and Complaint Types were
+        // three rows answering "who handles it"); Assist & Unit Rules tabs Problem List and
+        // Unit Rules. Every old address redirects onto its side and tab.
         children: [
           { href: "/resolve/setup/places", label: "Places & QR Stickers", description: "Rooms, machines and things, and their QR stickers" },
-          { href: "/resolve/setup/repair", label: "Repair Setup", description: "Repair types, each repair team, and special rules that send a job to one person" },
-          { href: "/resolve/setup/complaint-categories", label: "Complaint Types", description: "Kinds of complaint, who looks into each, and who may see the private ones" },
-          { href: "/resolve/setup/it-desk", label: "IT Desk Setup", description: "Kinds of IT request, the team for each, and how many minutes IT has to reply and fix" },
-          { href: "/resolve/setup/problem-catalog", label: "Problem List", description: "The problems Raagam Assist shows people, and where each one goes" },
-          { href: "/resolve/setup/unit-settings", label: "Unit Rules", description: "Who hears about late jobs, days allowed per job, and how new jobs are sorted" },
+          { href: "/resolve/setup/job-types", label: "Job Types & Teams", description: "Repair, IT and complaint types, the team for each, special rules and IT reply time" },
+          { href: "/resolve/setup/rules", label: "Assist & Unit Rules", description: "The problems Raagam Assist shows people, who hears about late jobs, and days allowed per job" },
         ],
       },
     ],

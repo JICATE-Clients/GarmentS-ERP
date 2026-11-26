@@ -8,18 +8,11 @@ import {
   BookOpen,
   Check,
   ChevronRight,
-  EyeOff,
   LocateFixed,
   MapPin,
-  Monitor,
   PencilLine,
-  Printer,
   Search,
-  ShieldCheck,
   TriangleAlert,
-  UserRound,
-  Users,
-  Wifi,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -35,7 +28,6 @@ import { submitAssist } from "@/lib/resolve/assist-actions";
 import type { SimilarTicket } from "@/lib/resolve/types";
 import type { KbSearchHit } from "@/lib/resolve/desk-types";
 import {
-  NEEDED_BY,
   NEEDED_BY_LABEL,
   RQ_REASONS,
   RQ_REASON_LABEL,
@@ -51,6 +43,7 @@ import { SimilarReports } from "@/components/resolve/report/similar-reports";
 import type { ReportPlaceOption } from "@/components/resolve/report/broken-report-form";
 import { AnonymousReceipt } from "@/components/resolve/complaint/anonymous-receipt";
 import { KbSteps } from "@/components/resolve/kb/kb-steps";
+import { ResolveBackLink } from "@/components/resolve/resolve-back-bar";
 import {
   ANSWER_BAR,
   AssistHeader,
@@ -110,21 +103,19 @@ const QUICK_CHECKS: Record<string, { q: string; fix: string }[]> = {
 };
 
 /**
- * The first question is "What is the problem with?" — six big tiles, the
- * "Yes or No Helper" opening (user 2026-11-25: make the chat look like the
- * artifact). An IT tile lands straight on its catalog area (0751 code); the
- * rest open their lane. "Other IT help" below the tiles keeps ERP, email and
- * new-setup reachable, and the search box still searches the whole catalog.
+ * The first question is "What do you need?" — the four lanes as compact
+ * square tiles, all in one row (user 2026-11-26, mock-up
+ * https://claude.ai/artifact/KF2czi3YR9oSChv3CojqQ5). It replaced the six
+ * Printer / Computer / Internet / Machine / Need to buy / A concern tiles of
+ * 2026-11-25. Each tile opens its lane; the IT lane then asks which area
+ * (printer, computer, network …), so the Yes / No quick checks still run.
+ * Each lane's one-line description is the tile's tooltip. The search box
+ * still searches the whole catalog.
  */
-type TileKey = "printer" | "computer" | "internet" | "machine" | "buy" | "concern";
-const TILES: { key: TileKey; label: string; lane: AssistLane; area: string | null; icon: LucideIcon }[] = [
-  { key: "printer", label: "Printer", lane: "it", area: "I-PRN", icon: Printer },
-  { key: "computer", label: "Computer", lane: "it", area: "I-PC", icon: Monitor },
-  { key: "internet", label: "Internet", lane: "it", area: "I-NET", icon: Wifi },
-  { key: "machine", label: "Machine", lane: "fix", area: null, icon: ROUTE_LOOK.fix.icon },
-  { key: "buy", label: "Need to buy", lane: "buy", area: null, icon: ROUTE_LOOK.buy.icon },
-  { key: "concern", label: "A concern", lane: "concern", area: null, icon: ROUTE_LOOK.concern.icon },
-];
+type TileKey = AssistLane;
+const TILES: { key: TileKey; label: string; lane: AssistLane; area: string | null; icon: LucideIcon }[] = (
+  ["fix", "it", "buy", "concern"] as const
+).map((lane) => ({ key: lane, label: ROUTE_LOOK[lane].label, lane, area: null, icon: ROUTE_LOOK[lane].icon }));
 
 type Step =
   | "lane"| "area" | "item" | "custom" | "check" | "checkFix" | "detail" | "kb" | "place" | "similar" | "danger"
@@ -234,6 +225,12 @@ export function AssistChat({
   /** IT "Since when, and who's affected?" — the two halves picked before the answer is sent. */
   const [pickSince, setPickSince] = useState<string | null>(null);
   const [pickWho, setPickWho] = useState<string | null>(null);
+  /** EASY QUESTIONS (user 2026-11-26, mock-up
+   *  https://claude.ai/artifact/NjtdFse8gKWtaKZ9q9iy4h): a three-way choice is
+   *  asked as two Yes / No questions. `true` = the first was answered No and
+   *  the second is showing ("Has your work stopped?" then "Is something not
+   *  working right?"; "Today?" then "This week?"). Cleared with every answer. */
+  const [secondAsk, setSecondAsk] = useState(false);
 
   const logRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -274,7 +271,7 @@ export function AssistChat({
     }
     const rows = logRef.current?.querySelectorAll("[data-assist-chips]");
     rows?.[rows.length - 1]?.querySelector<HTMLElement>("[data-assist-chip]")?.focus({ preventScroll: true });
-  }, [s.step, typeFirst]);
+  }, [s.step, typeFirst, secondAsk]);
 
   /** Merge answers, then walk to the first open question (unless told where). */
   function answer(patch: Partial<State>) {
@@ -287,6 +284,7 @@ export function AssistChat({
     setMoreItems(false);
     setPickSince(null);
     setPickWho(null);
+    setSecondAsk(false);
   }
   /** "Change" on the newest answer: the chat exactly as it was before it. */
   function back() {
@@ -298,6 +296,7 @@ export function AssistChat({
     setMoreItems(false);
     setPickSince(null);
     setPickWho(null);
+    setSecondAsk(false);
   }
   const canBack = history.length > 0 && !isPending && s.step !== "sent" && s.step !== "fixed";
   function focusBox() {
@@ -341,9 +340,6 @@ export function AssistChat({
     }
   }
 
-  function pickLane(lane: AssistLane) {
-    answer({ ...EMPTY, lane });
-  }
   function pickTile(t: (typeof TILES)[number]) {
     const a = t.area ? areas.find((x) => x.lane === t.lane && x.code === t.area) : null;
     answer({ ...EMPTY, lane: t.lane, tile: t.key, areaId: a?.id ?? null });
@@ -507,7 +503,7 @@ export function AssistChat({
   const canEdit = !isPending && s.step !== "sent" && s.step !== "fixed";
   const showTrail = s.step !== "review" && s.step !== "sent" && s.step !== "fixed";
   const cardNo = showTrail;
-  const photoQ = s.lane === "fix" ? "A photo helps them bring the right tools. Add one?" : "A photo of the screen or error helps. Add one?";
+  const photoQ = s.lane === "fix" ? "Take a photo?" : "Take a photo of the screen?";
   const DETAIL_CLEAR: Partial<State> = { quickCount: 0, checks: [], checkFix: false, detail: null, kbHits: null, kbDone: false };
   /** Every question answered so far, in the order asked, with what "Change" clears. */
   const trail: { key: string; q: string; a: string; img?: string; clear: Partial<State> }[] = [];
@@ -553,44 +549,44 @@ export function AssistChat({
   /** The open question's heading — the same words the chat bubbles used. */
   const heading: { q: string; help?: string } =
     s.step === "lane"
-      ? { q: `Hi${firstName ? ` ${firstName}` : ""}! What is the problem with?`, help: "Tap one — or search below." }
+      ? { q: `Hi${firstName ? ` ${firstName}` : ""}! What do you need?`, help: "Tap one — or search below." }
       : s.step === "area"
-        ? { q: s.lane ? AREA_Q[s.lane] : "" }
+        ? { q: s.lane ? AREA_Q[s.lane] : "", help: s.lane === "concern" ? "Only the people who handle it will see this." : undefined }
         : s.step === "item"
           ? { q: "Which one?" }
           : s.step === "custom"
-            ? { q: "Say it in a few words.", help: "Type it in the box below." }
+            ? { q: "Tell us in a few words.", help: "Type it in the box below." }
             : s.step === "check"
               ? { q: quick[s.checks.length]?.q ?? "" }
               : s.step === "checkFix"
                 ? { q: "Is it working now?" }
                 : s.step === "detail"
-                  ? { q: DETAIL_Q[s.lane ?? "fix"], help: splitDetail ? "Pick one from each row." : undefined }
+                  ? { q: splitDetail ? "When did it start? Who has this problem?" : DETAIL_Q[s.lane ?? "fix"], help: splitDetail ? "Pick one from each row." : undefined }
                   : s.step === "kb"
-                    ? { q: "This usually fixes it. Want to try it first?" }
+                    ? { q: "Try this fix first?", help: "It usually works." }
                     : s.step === "place"
                       ? { q: "Where is it?" }
                       : s.step === "similar"
-                        ? { q: "This place already has open reports.", help: "If one is yours, join it — you'll be told when it's fixed." }
+                        ? { q: "Someone already reported a problem here.", help: "Is it the same as yours? Tap it to join." }
                         : s.step === "danger"
-                          ? { q: "Could it hurt someone?", help: "A live wire, a gas smell, a loose shelf." }
+                          ? { q: "Is it dangerous?", help: "Fire, shock, gas smell, something falling." }
                           : s.step === "impact"
-                            ? { q: "How is it affecting your work?" }
+                            ? { q: secondAsk ? "Is something not working right?" : "Has your work stopped?" }
                             : s.step === "qty"
                               ? { q: "How many?" }
                               : s.step === "needed"
-                                ? { q: "When do you need it?" }
+                                ? { q: secondAsk ? "Do you need it this week?" : "Do you need it today?" }
                                 : s.step === "reason"
-                                  ? { q: "Why is it needed?" }
+                                  ? { q: "Why do you need it?" }
                                   : s.step === "superior"
-                                    ? { q: "Is it about your own superior?" }
+                                    ? { q: "Is it about your boss?" }
                                     : s.step === "anon"
-                                      ? { q: "Send it with your name, or anonymously?" }
+                                      ? { q: "Hide your name?", help: "If Yes, nobody will know it was you." }
                                       : s.step === "photo"
-                                        ? { q: photoQ, help: "You can skip this." }
+                                        ? { q: photoQ, help: s.lane === "fix" ? "It helps them bring the right tools." : "It helps them see the error." }
                                         : s.step === "note"
-                                          ? { q: "Anything else they should know?", help: "Type it below, or tap No." }
-                                          : { q: "Ready to send", help: "Tap anything to change it." };
+                                          ? { q: "Want to say more?", help: "Type it below, or tap No." }
+                                          : { q: "Ready to send?", help: "Tap anything to change it." };
 
   if (!canReport) {
     return (
@@ -610,7 +606,10 @@ export function AssistChat({
       <AssistBackContext.Provider value={canBack ? back : null}>
       <div
         ref={logRef}
-        className="flex min-h-[40dvh] flex-col gap-2.5 px-3.5 pt-3.5 pb-3 md:min-h-0 md:flex-1 md:overflow-y-auto"
+        // The question sits in the middle (`my-auto` on it, which stays safe
+        // when a long list does overflow) and the log scrolls without a bar
+        // (user 2026-11-26: "remove the scroll bar"). Wheel and touch still scroll.
+        className="flex min-h-[40dvh] flex-col gap-2.5 px-3.5 pt-3.5 pb-3 [scrollbar-width:none] md:min-h-0 md:flex-1 md:overflow-y-auto [&::-webkit-scrollbar]:hidden"
         style={SPOOL_GLOW}
         aria-live="polite"
       >
@@ -645,8 +644,8 @@ export function AssistChat({
         )}
 
         {/* ── The one question now open, in its card ─────────────────────── */}
-        <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface px-4 py-5 shadow-[0_8px_28px_-16px_rgba(30,40,90,.35)] motion-safe:animate-rise [&_[data-assist-chips]]:mx-auto [&_[data-assist-chips]]:justify-center [&_[data-assist-chips]]:pl-0">
-          {at("lane") && <AssistBuddy size={64} className="mx-auto text-foreground" />}
+        <div className="my-auto flex flex-col gap-3 px-2 py-3 motion-safe:animate-rise [&_[data-assist-chips]]:mx-auto [&_[data-assist-chips]]:justify-center [&_[data-assist-chips]]:pl-0">
+          {at("lane") && <AssistBuddy size={52} className="mx-auto text-foreground" />}
           {cardNo && (
             <span className="text-center text-xs font-bold uppercase tracking-wider text-primary">Question {trail.length + 1}</span>
           )}
@@ -807,9 +806,9 @@ export function AssistChat({
           <>
             <div
               role="group"
-              aria-label="What is the problem with"
+              aria-label="What do you need"
               data-assist-chips
-              className="ml-[34px] grid max-w-md grid-cols-2 gap-2 motion-safe:animate-[rise_0.3s_ease_0.45s_both] sm:grid-cols-3"
+              className="ml-[34px] grid grid-cols-[repeat(2,6rem)] gap-2 motion-safe:animate-[rise_0.3s_ease_0.45s_both] sm:grid-cols-[repeat(4,6rem)]"
             >
               {TILES.map((t) => {
                 const r = ROUTE_LOOK[t.lane];
@@ -821,19 +820,17 @@ export function AssistChat({
                     type="button"
                     data-assist-chip
                     onClick={() => pickTile(t)}
-                    className={`flex flex-col items-center gap-2 rounded-2xl border-[1.5px] border-border bg-surface px-1.5 py-3.5 text-[13.5px] font-bold shadow-sm transition hover:-translate-y-px hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${r.ring}`}
+                    title={r.sub}
+                    className={`flex h-20 flex-col items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-border bg-surface px-1.5 text-xs font-semibold leading-tight shadow-sm transition hover:-translate-y-px hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${r.ring}`}
                   >
-                    <span className={`flex size-11 items-center justify-center rounded-xl ${r.tile}`} aria-hidden="true">
-                      <Icon className="size-6" />
+                    <span className={`flex size-8 items-center justify-center rounded-lg ${r.tile}`} aria-hidden="true">
+                      <Icon className="size-[17px]" />
                     </span>
                     {t.label}
                   </button>
                 );
               })}
             </div>
-            <Chips label="More">
-              <Chip label="Other IT help" sub="ERP, email, phone, new setup" icon={ROUTE_LOOK.it.icon} tile={ROUTE_LOOK.it.tile} onClick={() => pickLane("it")} />
-            </Chips>
           </>
         )}
 
@@ -904,13 +901,13 @@ export function AssistChat({
 
         {at("detail") && splitDetail && (
           <>
-            <span className="pl-[34px] text-xs font-semibold uppercase tracking-wide text-muted-foreground">Since when</span>
+            <span className="pl-[34px] text-xs font-semibold uppercase tracking-wide text-muted-foreground">When did it start</span>
             <Chips label="Since when">
               {sinceChips.map((d) => (
                 <Chip key={d} label={d} ring={look?.ring} selected={pickSince === d} onClick={() => pickHalf(d, pickWho)} />
               ))}
             </Chips>
-            <span className="pl-[34px] text-xs font-semibold uppercase tracking-wide text-muted-foreground">Who&apos;s affected</span>
+            <span className="pl-[34px] text-xs font-semibold uppercase tracking-wide text-muted-foreground">Who has this problem</span>
             <Chips label="Who's affected">
               {whoChips.map((d) => (
                 <Chip key={d} label={d} ring={look?.ring} selected={pickWho === d} onClick={() => pickHalf(pickSince, d)} />
@@ -935,7 +932,7 @@ export function AssistChat({
         {at("kb") && s.kbHits?.[0] && (
           <Chips>
             <Chip
-              label="This fixed it"
+              label="It worked"
               icon={Check}
               tile={ROUTE_LOOK.it.tile}
               onClick={() => {
@@ -943,7 +940,7 @@ export function AssistChat({
                 answer({ step: "fixed" });
               }}
             />
-            <Chip label="Still need help" onClick={() => answer({ kbDone: true })} />
+            <Chip label="Still not working" onClick={() => answer({ kbDone: true })} />
           </Chips>
         )}
 
@@ -980,23 +977,22 @@ export function AssistChat({
 
         {at("similar") && (
           <Chips>
-            <Chip label="Mine is different — carry on" onClick={() => answer({ similarDone: true })} disabled={joiningId !== null} />
+            <Chip label="No, mine is different" onClick={() => answer({ similarDone: true })} disabled={joiningId !== null} />
           </Chips>
         )}
 
         {at("danger") && (
-          <Chips>
-            <Chip label="Yes — it's dangerous" sub="Alert them now" danger onClick={() => answer({ danger: true })} />
-            <Chip label="No" sub="Ordinary repair" icon={ShieldCheck} onClick={() => answer({ danger: false })} />
-          </Chips>
+          <YesNo label="Is it dangerous" onYes={() => answer({ danger: true })} onNo={() => answer({ danger: false })} />
         )}
 
         {at("impact") && (
-          <Chips>
-            {IMPACTS.map((o) => (
-              <Chip key={o.value} label={o.label} sub={o.sub} icon={TriangleAlert} tile={o.tile} onClick={() => answer({ impact: o.value })} />
-            ))}
-          </Chips>
+          // Two Yes / No questions for the three answers: stopped = cannot_work,
+          // not stopped but not right = degraded, neither = a plain request.
+          <YesNo
+            label={secondAsk ? "Is something not working right" : "Has your work stopped"}
+            onYes={() => answer({ impact: secondAsk ? "degraded" : "cannot_work" })}
+            onNo={() => (secondAsk ? answer({ impact: "request" }) : setSecondAsk(true))}
+          />
         )}
 
         {at("qty") && (
@@ -1009,11 +1005,12 @@ export function AssistChat({
         )}
 
         {at("needed") && (
-          <Chips>
-            {NEEDED_BY.map((k) => (
-              <Chip key={k} label={NEEDED_BY_LABEL[k]} ring={look?.ring} onClick={() => answer({ neededBy: k })} />
-            ))}
-          </Chips>
+          // Today? then This week? — otherwise this month.
+          <YesNo
+            label={secondAsk ? "Do you need it this week" : "Do you need it today"}
+            onYes={() => answer({ neededBy: secondAsk ? "week" : "today" })}
+            onNo={() => (secondAsk ? answer({ neededBy: "month" }) : setSecondAsk(true))}
+          />
         )}
 
         {at("reason") && (
@@ -1025,23 +1022,11 @@ export function AssistChat({
         )}
 
         {at("superior") && (
-          <Chips>
-            <Chip label="Yes" sub="Keep it away from my reporting line" icon={ShieldCheck} tile={ROUTE_LOOK.concern.tile} onClick={() => answer({ superior: true })} />
-            <Chip label="No" sub="Someone else, or a situation" icon={Users} onClick={() => answer({ superior: false })} />
-          </Chips>
+          <YesNo label="Is it about your boss" onYes={() => answer({ superior: true })} onNo={() => answer({ superior: false })} />
         )}
 
         {at("anon") && (
-          <Chips>
-            <Chip label="With my name" sub="The handler can reply to me" icon={UserRound} tile={ROUTE_LOOK.concern.tile} onClick={() => answer({ anonymous: false })} />
-            <Chip
-              label="Anonymously"
-              sub="No name kept; a private tracking link once"
-              icon={EyeOff}
-              tile="bg-slate-200 text-slate-800 dark:bg-slate-400/15 dark:text-slate-200"
-              onClick={() => answer({ anonymous: true })}
-            />
-          </Chips>
+          <YesNo label="Hide your name" onYes={() => answer({ anonymous: true })} onNo={() => answer({ anonymous: false })} />
         )}
 
         {at("photo") && (
@@ -1053,15 +1038,15 @@ export function AssistChat({
                 setPhoto(p);
                 answer({ photoDone: true });
               }}
-              takeLabel="Add photo"
+              takeLabel="Yes, take photo"
             />
-            <Chip label="Skip" onClick={() => answer({ photoDone: true })} />
+            <Chip label="No" onClick={() => answer({ photoDone: true })} />
           </Chips>
         )}
 
         {at("note") && (
           <Chips>
-            <Chip label={note.trim() ? "Keep my note" : "No, that's all"} onClick={() => answer({ noteAsked: true, step: "review" })} />
+            <Chip label={note.trim() ? "Keep my note" : "No"} onClick={() => answer({ noteAsked: true, step: "review" })} />
           </Chips>
         )}
 
@@ -1191,10 +1176,10 @@ function nextStep(s: State): Step {
 }
 
 const AREA_Q: Record<AssistLane, string> = {
-  fix: "What needs fixing?",
-  it: "What kind of IT problem?",
+  fix: "What is broken?",
+  it: "What is not working?",
   buy: "What do you need?",
-  concern: "What is it about? Only the people who handle it will see it.",
+  concern: "What is it about?",
 };
 /** "What happened" choices when no catalog item supplies its own — the person
  *  picked "Something else" before choosing an area. */
@@ -1205,10 +1190,10 @@ const DETAIL_FALLBACK: Record<AssistLane, string[]> = {
   concern: ["Happened once", "Keeps happening"],
 };
 const DETAIL_Q: Record<AssistLane, string> = {
-  fix: "What's happening?",
-  it: "Since when, and who's affected?",
+  fix: "What is wrong with it?",
+  it: "What is wrong?",
   buy: "",
-  concern: "How often?",
+  concern: "What happened?",
 };
 function SEND_LABEL(lane: AssistLane | null, dangerous: boolean, anonymous: boolean) {
   if (lane === "fix") return dangerous ? "Send urgent report" : "Send report";
@@ -1283,13 +1268,22 @@ function Frame({
   children: React.ReactNode;
 }) {
   return (
+    // EDGE TO EDGE on a desktop (user 2026-11-26): no gap above, left, right or
+    // below — <main> drops its padding while this frame is on screen
+    // (app/(app)/layout.tsx), so no border or rounding of its own either.
     // One screen on a desktop: the conversation scrolls inside the frame and
     // the answers stay docked at its foot, so the page itself never scrolls.
+    // The frame FILLS what is left of <main> (flex-1, down from the page and
+    // AssistLayout) rather than guessing it as 100dvh minus a constant — the
+    // constant missed the Help & Repairs Back bar (2026-11-04) and the page
+    // grew a scrollbar (user 2026-11-26).
     <section
       aria-label="Raagam Assist"
-      className="flex w-full flex-col border-border bg-background md:h-[calc(100dvh-12.5rem)] md:min-h-[30rem] md:rounded-2xl md:border md:shadow-sm"
+      data-assist-frame
+      className="flex w-full flex-col overflow-hidden bg-background md:min-h-[26rem] md:flex-1"
     >
       <AssistHeader
+        back={<ResolveBackLink />}
         mood={mood}
         status={
           lane === "it"

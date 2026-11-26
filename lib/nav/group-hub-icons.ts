@@ -179,6 +179,8 @@ export const GROUP_HUB_ICONS: Readonly<Record<string, HubMark>> = {
   "/resolve/desk/log": { icon: PhoneCall, tone: "accent" },
   "/resolve/setup/it-desk": { icon: Laptop, tone: "info" },
   "/resolve/setup/problem-catalog": { icon: ListTree, tone: "accent" },
+  "/resolve/setup/job-types": { icon: Hammer, tone: "primary" },
+  "/resolve/setup/rules": { icon: ListTree, tone: "accent" },
 };
 
 /** The mark for an href, or `undefined` so the card keeps its own defaults. */

@@ -1,19 +1,7 @@
-import { PageHeader } from "@/components/ui/page-header";
-import { ProblemCatalogScreen } from "@/components/resolve/admin/problem-catalog-screen";
-import { requireRh } from "@/lib/resolve/auth";
-import { listCatalog, listCatalogRouting } from "@/lib/resolve/catalog-service";
+import { redirect } from "next/navigation";
 
-export default async function ProblemCatalogPage() {
-  await requireRh("admin");
-  const [{ areas, items }, routing] = await Promise.all([listCatalog(), listCatalogRouting()]);
-  const perms = { canCreate: true, canEdit: true, canDelete: true };
-  return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Problem List"
-        description="What Raagam Assist offers a reporter in each lane, and where each problem goes"
-      />
-      <ProblemCatalogScreen areas={areas} items={items} routing={routing} perms={perms} />
-    </div>
-  );
+// Problem List is a tab of Settings > Assist & Unit Rules (user 2026-11-26, Settings cut from 6 rows to 3).
+// Old links and bookmarks open that screen.
+export default function Page() {
+  redirect("/resolve/setup/rules?tab=assist");
 }

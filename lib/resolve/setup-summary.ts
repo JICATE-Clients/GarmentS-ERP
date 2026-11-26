@@ -131,6 +131,15 @@ export async function getSetupSummary(): Promise<SetupSummary> {
   out["/resolve/setup/repair"] =
     join(out["/resolve/setup/trades"], out["/resolve/setup/teams"], rules && rules.length > 0 && plural(rules.length, "special rule")) || null;
   out["/resolve/setup/it-desk"] = join(out["/resolve/setup/service-categories"], out["/resolve/setup/service-sla"]) || null;
+  // Settings 6 → 3 (user 2026-11-26): the two rows that now hold the screens above.
+  const side = (word: string, line: string | null | undefined) => (line ? `${word}: ${line}` : null);
+  out["/resolve/setup/job-types"] =
+    join(
+      side("Repair", out["/resolve/setup/trades"]),
+      side("IT", out["/resolve/setup/service-categories"]),
+      side("Complaint", out["/resolve/setup/complaint-categories"]),
+    ) || null;
+  out["/resolve/setup/rules"] = join(out["/resolve/setup/problem-catalog"], out["/resolve/setup/unit-settings"]) || null;
 
   return out;
 }

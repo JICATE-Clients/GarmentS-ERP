@@ -5,8 +5,9 @@ import { Tabs } from "@/components/ui/tabs";
 
 /**
  * A merged Resolve ▸ Settings screen's tab strip (user 2026-11-25: Settings cut
- * from 9 rows to 6 — Repair Setup holds Repair Types · Teams · Special Rules,
- * IT Desk Setup holds Help Types · Reply Time).
+ * from 9 rows to 6; 2026-11-26: 6 rows to 3). Job Types & Teams holds Repair
+ * Types · Teams · Special Rules on its Repair side and Help Types · Reply Time
+ * on its IT side; Assist & Unit Rules holds Problem List · Unit Rules.
  *
  * Each tab's content is rendered by the server page and handed in, so switching
  * is instant and every screen keeps its own data and actions untouched. The open
@@ -16,9 +17,17 @@ import { Tabs } from "@/components/ui/tabs";
 export function SetupTabs({
   items,
   initial,
+  keepMounted = false,
 }: {
   items: { key: string; label: string; content: ReactNode }[];
   initial: string;
+  /**
+   * Keep every tab mounted and hide the others, so a tab holding a form with its
+   * own Save (Unit Rules) keeps what was typed when the operator looks at another
+   * tab and comes back. Every tab hands `Tabs` the SAME panel tree, so React
+   * reconciles it in place instead of remounting it.
+   */
+  keepMounted?: boolean;
 }) {
   const [tab, setTab] = useState(items.some((i) => i.key === initial) ? initial : items[0]?.key);
 
@@ -33,5 +42,17 @@ export function SetupTabs({
     }
   }
 
+  if (keepMounted) {
+    const panels = (
+      <>
+        {items.map((i) => (
+          <div key={i.key} hidden={i.key !== tab}>
+            {i.content}
+          </div>
+        ))}
+      </>
+    );
+    return <Tabs items={items.map((i) => ({ ...i, content: panels }))} value={tab} onChange={change} />;
+  }
   return <Tabs items={items} value={tab} onChange={change} />;
 }
