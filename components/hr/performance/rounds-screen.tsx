@@ -90,7 +90,7 @@ export function RoundsScreen({ rows, canCreate, canEdit, canDelete }: Props) {
       }
       setDirty(false);
       setOpen(false);
-      success(editId ? "Round saved" : "Round added — add people to it on Appraisals");
+      success(editId ? "Round saved" : "Round added - add people to it on Appraisals");
       router.refresh();
     });
   }
@@ -172,7 +172,7 @@ export function RoundsScreen({ rows, canCreate, canEdit, canDelete }: Props) {
       }
       canDelete={canDelete}
       deleteDisabledReason={
-        r.status !== "draft" ? "Only a draft round can be deleted" : r.counts.total > 0 ? "People are in this round — remove them first" : null
+        r.status !== "draft" ? "Only a draft round can be deleted" : r.counts.total > 0 ? "People are in this round - remove them first" : null
       }
       isPending={isPending}
       menu={[

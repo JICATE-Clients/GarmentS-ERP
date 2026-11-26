@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Pencil } from "lucide-react";
+import { ArrowLeft, Info, Pencil } from "lucide-react";
 import { useDeferredValue, useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { PersonCell } from "@/components/ui/person-avatar";
 import { Select } from "@/components/ui/select";
+import { Sheet } from "@/components/ui/sheet";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { useToast } from "@/components/ui/toast";
 import { fmtDate } from "@/lib/format";
@@ -26,6 +27,7 @@ import {
   type AttPerson,
   type AttendanceSheet,
   type DayCode,
+  totalsOf,
   type PersonKind,
 } from "@/lib/hr/attendance-correction-types";
 import { MovementDownload } from "../movement-register/movement-download";
@@ -96,8 +98,38 @@ export function AttendanceCorrectionClient({
   const mirror = (patch: Partial<typeof here>) => window.history.replaceState(null, "", url({ ...here, ...patch }));
   const go = (patch: Partial<typeof here>) => startTransition(() => router.replace(url({ ...here, ...patch }), { scroll: false }));
 
+  // DATE FILTER (user 2026-11-23): From – To inside one month. Changing From to
+  // another month loads that month; To is held to the same month. The register,
+  // the totals, Improper punches and the Excel all follow the chosen days.
+  const monthEnd = (m: string) => {
+    const [yy, mm] = m.split("-").map(Number);
+    return `${m}-${String(new Date(Date.UTC(yy, mm, 0)).getUTCDate()).padStart(2, "0")}`;
+  };
+  const firstDay = sheet.month === ATTENDANCE_START.slice(0, 7) ? ATTENDANCE_START : `${sheet.month}-01`;
+  const lastDay = monthEnd(sheet.month);
+  const [range, setRange] = useState<{ month: string; from: string; to: string }>({ month: "", from: "", to: "" });
+  const from = range.month === sheet.month && range.from ? range.from : firstDay;
+  const to = range.month === sheet.month && range.to ? range.to : lastDay;
+  const ranged = from > firstDay || to < lastDay;
+  const inRange = (p: AttPerson): AttPerson => {
+    if (!ranged) return p;
+    const days = p.days.filter((d) => d.date >= from && d.date <= to);
+    return { ...p, days, totals: totalsOf(days) };
+  };
+  const pickFrom = (v: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v < ATTENDANCE_START) return;
+    const m = v.slice(0, 7);
+    const keepTo = to.slice(0, 7) === m && to >= v ? to : monthEnd(m);
+    setRange({ month: m, from: v, to: keepTo });
+    if (m !== sheet.month) go({ month: m });
+  };
+  const pickTo = (v: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    setRange({ month: sheet.month, from, to: v < from ? from : v > lastDay ? lastDay : v });
+  };
+
   const activeDept = sheet.departments.some((d) => d.id === dept) ? dept : "";
-  const rows = sheet.people.filter(
+  const rows = sheet.people.map(inRange).filter(
     (p) =>
       (!activeDept || p.departmentId === activeDept) &&
       (!search || [p.name, p.code, p.biometricId].some((v) => v?.toLowerCase().includes(search))),
@@ -196,15 +228,12 @@ export function AttendanceCorrectionClient({
     n(p.totals.paidDays),
   ]);
   const sideLabel = sheet.kind === "staff" ? "Staff" : "Workers";
-  // Total days / WO / HL / WD are the CALENDAR's, the same for everyone (user
-  // 2026-11-16) — stated once, from whoever was employed the whole month.
-  const month = sheet.people.reduce<AttPerson | null>((best, p) => (!best || p.totals.totalDays > best.totals.totalDays ? p : best), null)?.totals;
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Attendance"
-        description="The month's final attendance per person — present, on duty, leave and loss of pay, counted from the punches and approved Time Off."
+        description="The month's final attendance per person - present, on duty, leave and loss of pay, counted from the punches and approved Time Off."
         // NO EMPTY BAND ABOVE THE FILTERS (user 2026-11-16: "fix this space,
         // move everything a little bit up"). The header row held only Back and
         // Download; Download now ends the filter row, and the tab's ✕ / Esc go back.
@@ -221,14 +250,11 @@ export function AttendanceCorrectionClient({
             { value: "worker", label: "Workers" },
           ]}
         />
-        <Field label="Month" w="term">
-          <Input
-            type="month"
-            value={sheet.month}
-            max={thisMonth}
-            min={ATTENDANCE_START.slice(0, 7)}
-            onChange={(e) => /^\d{4}-\d{2}$/.test(e.target.value) && e.target.value >= "2000-01" && go({ month: e.target.value })}
-          />
+        <Field label="From" w="code">
+          <Input type="date" value={from} min={ATTENDANCE_START} max={monthEnd(thisMonth)} onChange={(e) => pickFrom(e.target.value)} />
+        </Field>
+        <Field label="To" w="code">
+          <Input type="date" value={to} min={from} max={lastDay} onChange={(e) => pickTo(e.target.value)} />
         </Field>
         <Field label="Department" w="term">
           <Select
@@ -259,7 +285,7 @@ export function AttendanceCorrectionClient({
         </Field>
         <div className="ml-auto self-end">
           <MovementDownload
-            title={`Attendance ${sideLabel} ${monthName(sheet.month)}`}
+            title={ranged ? `Attendance ${sideLabel} ${fmtDate(from)} to ${fmtDate(to)}` : `Attendance ${sideLabel} ${monthName(sheet.month)}`}
             headers={sheetHeaders}
             rows={sheetRows}
           />
@@ -267,12 +293,12 @@ export function AttendanceCorrectionClient({
       </FieldRow>
       {!sheet.correctionsReady && (
         <p className="text-sm text-warning">
-          Corrections are off until migration 0848 is run — the totals below are as calculated.
+          Corrections are off until migration 0848 is run - the totals below are as calculated.
         </p>
       )}
       {sheet.sharedCards.map((c) => (
         <p key={c.card} className="rounded-control border border-danger/40 bg-danger/5 px-3 py-2 text-sm text-danger">
-          Card number {c.card} is on {c.names.length} records — {c.names.join(", ")}. Its punches are counted for {c.names[0]} only, so the others read absent. Correct the card
+          Card number {c.card} is on {c.names.length} records - {c.names.join(", ")}. Its punches are counted for {c.names[0]} only, so the others read absent. Correct the card
           number on the wrong record (People ▸ Staff / Workers).
         </p>
       ))}
@@ -281,11 +307,6 @@ export function AttendanceCorrectionClient({
       )}
       {!open && (
       <>
-      <p className="text-sm text-muted-foreground">
-        {loading ? "Working out the month…" : `${rows.length} ${rows.length === 1 ? "person" : "people"} · ${monthName(sheet.month)}`}
-        {!loading && sheet.month === ATTENDANCE_START.slice(0, 7) && ` · counted from ${fmtDate(ATTENDANCE_START)}`}
-        {sheet.month === thisMonth && !loading && " · P / A filled up to today"}
-      </p>
       <div className="flex flex-wrap items-center gap-2">
         <ToggleGroup<"register" | "improper" | "totals">
           label="View"
@@ -300,42 +321,15 @@ export function AttendanceCorrectionClient({
             { value: "totals", label: "Totals" },
           ]}
         />
-        {month && (
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                ["Total days", month.totalDays, "text-foreground"],
-                ["Week off", month.weekOff, "text-success"],
-                ["Holidays", month.holidays, "text-danger"],
-                ["Working days", month.workingDays, "text-primary"],
-              ] as const
-            ).map(([label, v, cls]) => (
-              <div key={label} className="flex items-baseline gap-1.5 rounded-control border border-border bg-surface px-2.5 py-1">
-                <span className="text-xs text-muted-foreground">{label}</span>
-                <span className={`text-base font-semibold tabular-nums ${cls}`}>{v}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        <AttendanceKey firstMonth={sheet.month === ATTENDANCE_START.slice(0, 7)} />
       </div>
-      {view === "register" ? (
-        <p className="text-xs text-muted-foreground">
-          <b className="text-success">P</b> present · <b className="text-danger">A</b> absent · <b className="text-warning">PD</b> pending — came late, left early or missed a punch with nothing applied; clears with a permission or a Regularise, A at month end · WO week off · HL holiday · OD on duty · CL / EL / SL / CO leave · LOP loss of pay · a half day shows both halves ·{" "}
-          <b className="text-warning">PR</b> permission · <b className="text-warning">PC</b> permission comp-off · orange dot late · amber box corrected by HR. Hover a day
-          for its times; click a name to correct a day and see the whole history.
-        </p>
-      ) : view === "improper" ? null : (
-      <p className="text-xs text-muted-foreground">
-        Total Days in the month · WO week off · HL holiday · WD working days · P present · A absent · OD on duty · CL casual · EL earned · SL sick · CO comp off · LOP loss of pay · Perm
-        permission hours · Perm CO permission taken from extra hours worked · Paid (so far) = present + OD + CL + EL + CO + week offs and holidays already past. Click a name to see and correct the
-        days.
-      </p>
-      )}
       <div className={loading ? "opacity-60 transition-opacity" : undefined}>
         {view === "register" ? (
           <AttendanceGrid
             people={rows}
             month={sheet.month}
+            fromDay={Number(from.slice(8))}
+            toDay={Number(to.slice(8))}
             onOpen={(p) => openPerson(p.key)}
             onPending={(p) => {
               // A person's PD count → their improper punches, and why.
@@ -481,7 +475,7 @@ function PersonDays({
 
 
   return (
-    <section ref={top} className="scroll-mt-4 space-y-3" aria-label={`${person.name} — attendance`}>
+    <section ref={top} className="scroll-mt-4 space-y-3" aria-label={`${person.name} - attendance`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border pb-2">
         <button type="button" onClick={onClose} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
           <ArrowLeft className="size-4" aria-hidden />
@@ -519,7 +513,7 @@ function PersonDays({
               { value: "attention", label: `Needs a look (${days.filter(needsLook).length})` },
             ]}
           />
-          {!canEdit && <span className="text-xs text-muted-foreground">Read only — correcting a day needs HR edit access.</span>}
+          {!canEdit && <span className="text-xs text-muted-foreground">Read only - correcting a day needs HR edit access.</span>}
         </div>
 
         <ul className="divide-y divide-border overflow-hidden rounded-control border border-border bg-surface">
@@ -652,5 +646,92 @@ function PersonDays({
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * THE KEY (user 2026-11-23: "this key is so long, make it like a small pop-up so they can
+ * read it more clearly"). One small sheet, one line per code: its coloured badge — the
+ * same colour it wears in the register — and what it means.
+ */
+function AttendanceKey({ firstMonth }: { firstMonth: boolean }) {
+  const [open, setOpen] = useState(false);
+  const badge = (code: string, cls: string) => (
+    <span className={`inline-flex min-w-9 justify-center rounded px-1.5 py-0.5 text-xs font-bold ${cls}`}>{code}</span>
+  );
+  const codes: [string, string, string][] = [
+    ["P", DAY_LOOK.P.badge, "Present"],
+    ["A", DAY_LOOK.A.badge, "Absent"],
+    ["PD", DAY_LOOK.PD.badge, "Pending - came late, left early or missed a punch, with nothing applied. Clears with a permission or a Regularise; becomes A at month end."],
+    ["HD", DAY_LOOK.HD.badge, "Half day - the cell shows both halves"],
+    ["WO", DAY_LOOK.WO.badge, "Week off"],
+    ["HL", DAY_LOOK.H.badge, "Holiday"],
+    ["OD", DAY_LOOK.OD.badge, "On duty"],
+    ["CL", DAY_LOOK.CL.badge, "Casual leave"],
+    ["EL", DAY_LOOK.EL.badge, "Earned leave"],
+    ["SL", DAY_LOOK.SL.badge, "Sick leave"],
+    ["CO", DAY_LOOK.CO.badge, "Comp off"],
+    ["LOP", DAY_LOOK.LOP.badge, "Loss of pay"],
+    ["PR", "bg-warning/15 text-warning", "Permission"],
+    ["PC", "bg-warning/15 text-warning", "Permission comp-off (from extra hours worked)"],
+  ];
+  const totals: [string, string][] = [
+    ["WD", "Working days"],
+    ["Perm", "Permission hours"],
+    ["Perm CO", "Permission taken from extra hours worked"],
+    ["Paid", "Present + OD + CL + EL + CO + week offs and holidays already past"],
+  ];
+  return (
+    <>
+      <Button variant="outline" className="ml-auto" onClick={() => setOpen(true)}>
+        <Info className="size-4" aria-hidden />
+        Key
+      </Button>
+      {open && (
+        <Sheet open size="sm" alignToPane title="Key" onClose={() => setOpen(false)}>
+          <div className="space-y-5 text-sm">
+            <section className="space-y-1.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Day codes</h3>
+              <ul className="space-y-1.5">
+                {codes.map(([c, cls, text]) => (
+                  <li key={c} className="flex items-start gap-3">
+                    {badge(c, cls)}
+                    <span className="pt-0.5">{text}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section className="space-y-1.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Marks on a day</h3>
+              <ul className="space-y-1.5">
+                <li className="flex items-center gap-3">
+                  <span className="inline-flex min-w-9 justify-center"><span className="size-2 rounded-full bg-warning" /></span>
+                  Small dot under the letter - came late
+                </li>
+              </ul>
+            </section>
+            <section className="space-y-1.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Totals</h3>
+              <ul className="space-y-1.5">
+                {totals.map(([c, text]) => (
+                  <li key={c} className="flex items-start gap-3">
+                    <b className="min-w-14 text-xs">{c}</b>
+                    <span>{text}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section className="space-y-1 text-muted-foreground">
+              <h3 className="text-xs font-semibold uppercase tracking-wide">Tips</h3>
+              <p>Hover a day to see its punch times.</p>
+              <p>Click a name to correct a day and see the whole history.</p>
+              <p>
+                The current month is filled up to today{firstMonth ? `, and counted from ${fmtDate(ATTENDANCE_START)}` : ""}.
+              </p>
+            </section>
+          </div>
+        </Sheet>
+      )}
+    </>
   );
 }

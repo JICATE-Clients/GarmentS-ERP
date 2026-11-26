@@ -40,7 +40,7 @@ export default async function FineRegisterPage({
     : "All months";
 
   const markdown = [
-    `# Fine Summary Report — ${period}`,
+    `# Fine Summary Report - ${period}`,
     "",
     "| Staff Name | Fine Reason (Remarks) | Amount | Approver Name |",
     "|---|---|---:|---|",
@@ -56,7 +56,7 @@ export default async function FineRegisterPage({
     <div className="space-y-4">
       <PageHeader
         title="Fine Summary Report"
-        description={`Approved staff fines — ${period}`}
+        description={`Approved staff fines - ${period}`}
         actions={<RegisterToolbar markdown={markdown} fileName={`fine-summary-${month ?? "all"}.md`} />}
       />
 

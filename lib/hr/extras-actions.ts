@@ -97,7 +97,12 @@ export async function createAdjustment(payload: AdjustmentInput): Promise<R> {
   const p = adjustmentInput.safeParse(payload);
   if (!p.success) return bad(p.error.issues[0]?.message ?? "Invalid input");
   const s = await createClient();
-  const { error } = await s.from("hr_adjustments").insert({ ...p.data, status: "active", created_by: await uid() });
+  let { error } = await s.from("hr_adjustments").insert({ ...p.data, status: "active", created_by: await uid() });
+  // Before 0936 adds the type columns: save the type's name as the label alone.
+  if (error?.code === "PGRST204") {
+    const { allowance_id: _a, deduction_id: _d, ...rest } = p.data;
+    ({ error } = await s.from("hr_adjustments").insert({ ...rest, status: "active", created_by: await uid() }));
+  }
   if (error) return bad(error.message);
   revAdj();
   return { ok: true };

@@ -366,18 +366,20 @@ export function ApprovalTrail({
   const next = run.status === "in_progress" ? panel.next : null;
   const summary =
     run.status === "in_progress"
-      ? `With the ${at} — waiting for ${panel.waiting.length ? panel.waiting.join(", ") : at}`
+      ? `With the ${at} - waiting for ${panel.waiting.length ? panel.waiting.join(", ") : at}`
       : run.status === "completed"
-        ? `Approved by the ${at} — closed`
+        ? `Approved by the ${at} - closed`
         : run.status === "rejected"
-          ? `Rejected by the ${at} — closed`
-          : `Withdrawn while with the ${at} — closed`;
+          ? `Rejected by the ${at} - closed`
+          : `Withdrawn while with the ${at} - closed`;
   const kind =
     run.subject_table === "timeoff_encashments"
       ? "encashment"
       : run.subject_table === "timeoff_comp_off_credits"
         ? "claim"
-        : "request";
+        : run.subject_table === "hr_advances"
+          ? "advance"
+          : "request";
   function sendOn() {
     if (!run) return;
     setSendError(null);

@@ -17,9 +17,13 @@ const employeeRef = {
 // ============================================================================
 // Advances (0210)
 // ============================================================================
-export const ADVANCE_STATUSES = ["open", "repaying", "closed", "cancelled"] as const;
+// pending / rejected / withdrawn: an employee's REQUEST before it is approved (0936).
+export const ADVANCE_STATUSES = ["pending", "rejected", "withdrawn", "open", "repaying", "closed", "cancelled"] as const;
 export type AdvanceStatus = (typeof ADVANCE_STATUSES)[number];
 export const ADVANCE_STATUS_LABELS: Record<AdvanceStatus, string> = {
+  pending: "Waiting approval",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
   open: "Open",
   repaying: "Repaying",
   closed: "Closed",
@@ -36,6 +40,13 @@ export interface HrAdvance {
   reason: string | null;
   advance_date: string | null;
   status: AdvanceStatus;
+  // 0936 — the request's shape.
+  loan_type_id?: string | null;
+  instalments?: number | null;
+  instalment_amount?: number | null;
+  recover_from?: string | null;
+  location_id?: string | null;
+  decision_remark?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -65,6 +76,8 @@ export interface HrAdjustment {
   employee_name: string | null;
   kind: AdjustmentKind;
   label: string;
+  allowance_id?: string | null;
+  deduction_id?: string | null;
   amount: number;
   effective_month: string | null;
   recurring: boolean;
@@ -77,6 +90,9 @@ export const adjustmentInput = z.object({
   ...employeeRef,
   kind: z.enum(ADJUSTMENT_KINDS),
   label: z.string().min(1),
+  // 0936 — the type picked from the Allowance / Deduction master (Pay Setup).
+  allowance_id: z.string().uuid().optional().nullable(),
+  deduction_id: z.string().uuid().optional().nullable(),
   amount: z.coerce.number().nonnegative().default(0),
   effective_month: z.string().optional().nullable(),
   recurring: z.boolean().default(false),

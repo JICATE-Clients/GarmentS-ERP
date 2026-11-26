@@ -1,16 +1,7 @@
-import { PageHeader } from "@/components/ui/page-header";
-import { ComplaintCategoriesScreen } from "@/components/resolve/complaints/categories-screen";
-import { requireRh } from "@/lib/resolve/auth";
-import { listComplaintCategories, listPeople } from "@/lib/resolve/service";
+import { redirect } from "next/navigation";
 
-export default async function ComplaintCategoriesPage() {
-  await requireRh("admin");
-  const [rows, people] = await Promise.all([listComplaintCategories(), listPeople()]);
-  const perms = { canCreate: true, canEdit: true, canDelete: true };
-  return (
-    <div className="space-y-4">
-      <PageHeader title="Complaint Types" description="What a concern can be about, who looks into it, and who may see the confidential ones" />
-      <ComplaintCategoriesScreen rows={rows} perms={perms} people={people} />
-    </div>
-  );
+// Complaint Types is the Complaint side of Settings > Job Types & Teams (user 2026-11-26, Settings cut from 6 rows to 3).
+// Old links and bookmarks open that screen.
+export default function Page() {
+  redirect("/resolve/setup/job-types?type=complaint");
 }

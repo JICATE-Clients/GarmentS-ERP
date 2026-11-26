@@ -17,7 +17,7 @@ export default async function Page() {
         description={
           viewer.myStaffId
             ? "Memos HR has issued to you. Acknowledge each one, or say why you disagree."
-            : "HR issues a memo; the person acknowledges or disputes it — HR records it from the signed copy for workers — and HR closes it, saying whether it counts toward further action."
+            : "HR issues a memo; the person acknowledges or disputes it - HR records it from the signed copy for workers - and HR closes it, saying whether it counts toward further action."
         }
       />
       {/* useOpenIntent reads the URL, so the screen sits in Suspense. */}

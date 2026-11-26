@@ -226,6 +226,9 @@ export const SEG_ITEM =
 export const SEG_LIT =
   "ty-btn-solid ty-btn-primary bg-(--primary) hover:bg-(--primary-hover) font-semibold text-primary-foreground shadow-sm";
 export const SEG_IDLE = "text-muted-foreground hover:bg-surface-muted hover:text-foreground";
+const SEG_QUIET_TRACK = "border-transparent bg-surface-muted";
+const SEG_QUIET_LIT = "bg-surface font-semibold text-foreground shadow-sm";
+const SEG_QUIET_IDLE = "text-muted-foreground hover:text-foreground";
 
 export type ToggleOption<T extends string> = {
   value: T;
@@ -270,6 +273,7 @@ export function ToggleGroup<T extends string>({
   options,
   label,
   role = "group",
+  quiet = false,
   className,
 }: {
   value: T | null;
@@ -279,11 +283,19 @@ export function ToggleGroup<T extends string>({
   label: string;
   /** `tablist` when the words switch whole panels, as a tab row would. */
   role?: "group" | "tablist";
+  /**
+   * THE SAME SHAPE IN QUIET COLOURS (user 2026-11-23, artifact "Pulse: Neat chat
+   * tabs", option A): a soft track with the lit word on white, for a filter that
+   * sits above a list and must not outshout it. Only the colours differ, so the
+   * one-shape rule above still holds. Off by default: every other switch keeps
+   * the filled primary word.
+   */
+  quiet?: boolean;
   className?: string;
 }) {
   const tabs = role === "tablist";
   return (
-    <div role={role} aria-label={label} data-segmented="" className={cn(SEG_TRACK, className)}>
+    <div role={role} aria-label={label} data-segmented="" className={cn(SEG_TRACK, quiet && SEG_QUIET_TRACK, className)}>
       {options.map((o) => {
         const lit = value === o.value;
         const Icon = o.icon;
@@ -297,7 +309,7 @@ export function ToggleGroup<T extends string>({
             disabled={o.disabled}
             title={o.title}
             onClick={() => onChange(o.value)}
-            className={cn(SEG_ITEM, lit ? SEG_LIT : SEG_IDLE)}
+            className={cn(SEG_ITEM, quiet ? (lit ? SEG_QUIET_LIT : SEG_QUIET_IDLE) : lit ? SEG_LIT : SEG_IDLE)}
           >
             {Icon && <Icon aria-hidden className={lit ? undefined : o.iconTone} />}
             {o.label}

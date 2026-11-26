@@ -94,7 +94,7 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
     <aside
       data-focus-region="header"
       className={cn(
-        "scrollbar-none w-72 shrink-0 space-y-4 overflow-y-auto",
+        "scrollbar-none flex w-64 shrink-0 flex-col gap-2 overflow-y-auto",
         p.className,
       )}
     >
@@ -114,17 +114,17 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
         4px ring of the card's own surface, which is what makes it read as
         raised rather than pasted on.
       */}
-      <Card className="overflow-hidden">
+      <Card className="shrink-0 overflow-hidden">
         <div
           aria-hidden
-          className="h-14"
+          className="h-9"
           style={{
             backgroundImage:
               "linear-gradient(120deg, var(--primary), var(--accent))",
           }}
         />
-        <CardBody className="space-y-3 pt-0">
-          <div className="-mt-10 flex flex-col items-center gap-2 text-center">
+        <CardBody className="space-y-2 pb-3 pt-0">
+          <div className="-mt-8 flex flex-col items-center gap-1 text-center">
             {/* 80px, down from 112. The column is fixed at 288px and holds
                 two cards; at 112 plus its own preview the Personal Info heading
                 sat below the fold on a laptop (client 2026-09-16: "bottom card
@@ -136,7 +136,7 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
                 type="button"
                 aria-label={`View the photo of ${title}`}
                 onClick={() => photoRef.current?.view()}
-                className="h-20 w-20 cursor-zoom-in overflow-hidden rounded-2xl ring-4 ring-surface"
+                className="h-14 w-14 cursor-zoom-in overflow-hidden rounded-2xl ring-4 ring-surface"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- a Supabase storage public URL, same as PhotoUpload's own preview. */}
                 <img
@@ -149,13 +149,13 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
               <div
                 className={
                   (p.photoRequired ? "border-2 border-dashed border-danger " : "") +
-                  "grid h-20 w-20 place-items-center rounded-2xl bg-primary-soft text-2xl font-bold text-primary ring-4 ring-surface"
+                  "grid h-14 w-14 place-items-center rounded-2xl bg-primary-soft text-xl font-bold text-primary ring-4 ring-surface"
                 }
               >
                 {initials(p.name) ? (
                   <span aria-hidden>{initials(p.name)}</span>
                 ) : (
-                  <UserRound aria-hidden className="h-9 w-9" />
+                  <UserRound aria-hidden className="h-8 w-8" />
                 )}
               </div>
             )}
@@ -196,8 +196,11 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
                 nothing to type. SAVE refuses instead: "Photo" is a field of
                 `sectionValidity` in person-client, so the button goes dead and
                 `onBlockedSave` names it. */}
+            {/* "Photograph *" and its Upload share ONE line (2026-11-24, the column fits
+                the screen). */}
+            <div className="flex w-full items-center justify-center gap-2">
             {p.photoRequired && (
-              <p className="text-xs font-medium text-foreground">
+              <p className="shrink-0 text-xs font-medium text-foreground">
                 Photograph
                 {/* required-star: exempt -- there is no box to hold the cursor
                     in. `<Field required>` draws this star AND stamps
@@ -229,13 +232,14 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
                 showPreview={false}
               />
             )}
+            </div>
           </div>
 
           <dl className="divide-y divide-border rounded-lg border border-border">
             {facts.map(([label, value]) => (
               <div
                 key={label}
-                className="flex items-center justify-between gap-3 px-3 py-2"
+                className="flex items-center justify-between gap-3 px-3 py-1"
               >
                 <dt className="shrink-0 text-xs text-muted-foreground">
                   {label}
@@ -252,8 +256,12 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
         </CardBody>
       </Card>
 
-      <Card>
-        <CardBody className="space-y-3">
+      {/* FILLS THE COLUMN (user 2026-11-24, screenshot 143717: "the right side is too
+          short now, fit it in the screen"): on a tall screen this card stretches to the
+          editor's bottom edge and its rows share the height; on a short one they keep
+          their compact size and nothing scrolls. */}
+      <Card className="flex flex-1 flex-col">
+        <CardBody className="flex flex-1 flex-col gap-1 py-3">
           <h2 className="text-sm font-semibold text-foreground">
             Personal Info
           </h2>
@@ -263,9 +271,13 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
               Four brand tints cycle; `--danger` and `--warning` are deliberately
               not among them, because those mean a STATE elsewhere in this app
               and a red chip beside a blood group would read as a problem. */}
-          <ul className="space-y-3">
+          {/* ONE LINE A ROW (user 2026-11-24: "this right side also should not scroll,
+              fit the screen"): chip and label on the left, the value on the right,
+              like the card above — six rows of ~30px instead of ~50px. A long value
+              (an address) ends in "…" and reveals itself on hover. */}
+          <dl className="flex flex-1 flex-col divide-y divide-border">
             {personal.map(([Icon, label, value], i) => (
-              <li key={label} className="flex items-start gap-3">
+              <div key={label} className="flex flex-1 items-center gap-2 py-1">
                 <span
                   className={
                     [
@@ -274,22 +286,18 @@ export function PersonProfileAside(p: PersonProfileAsideProps) {
                       "bg-info-soft text-info",
                       "bg-success-soft text-success",
                     ][i % 4] +
-                    " grid h-8 w-8 shrink-0 place-items-center rounded-lg"
+                    " grid h-6 w-6 shrink-0 place-items-center rounded-md"
                   }
                 >
-                  <Icon aria-hidden className="h-4 w-4" />
+                  <Icon aria-hidden className="h-3.5 w-3.5" />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[11px] text-muted-foreground">
-                    {label}
-                  </div>
-                  <div className="break-words text-sm font-medium text-foreground">
-                    {value ?? "—"}
-                  </div>
-                </div>
-              </li>
+                <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
+                <dd className="m-0 min-w-0 flex-1 text-right">
+                  <Truncated text={value ?? "—"} className="block text-xs font-semibold text-foreground" />
+                </dd>
+              </div>
             ))}
-          </ul>
+          </dl>
         </CardBody>
       </Card>
     </aside>

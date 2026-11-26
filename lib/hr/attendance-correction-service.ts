@@ -7,11 +7,10 @@ import { readPunches } from "@/lib/hr/punch-read";
 import { listCategoryTimings } from "@/lib/masters/category-timing-service";
 import { shiftMinutes, timingOn, type CategoryTiming } from "@/lib/masters/category-timing-types";
 import { computeGroupDays, type Person, type PersonDay } from "./timing-calc";
-import { ATTENDANCE_START } from "./attendance-correction-types";
+import { ATTENDANCE_START, totalsOf } from "./attendance-correction-types";
 import type {
   AttDay,
   AttPerson,
-  AttTotals,
   AttendanceSheet,
   DayCode,
   DayPart,
@@ -90,43 +89,8 @@ function leaveCode(t: TimeOffRow): DayCode {
 
 const clock = (ms: number | null) => (ms == null ? null : fmtTime(nowTime(new Date(ms))));
 
-export function totalsOf(days: AttDay[]): AttTotals {
-  const t: AttTotals = {
-    totalDays: 0, weekOff: 0, holidays: 0, workingDays: 0, present: 0, od: 0, cl: 0, el: 0, sl: 0,
-    co: 0, lop: 0, absent: 0, pending: 0, upcoming: 0, late: 0, permissionMin: 0, permCoMin: 0, paidDays: 0, corrections: 0,
-  };
-  const key: Record<DayCode, keyof AttTotals | null> = {
-    P: "present", HD: null, A: "absent", OD: "od", CL: "cl", EL: "el", SL: "sl", CO: "co", LOP: "lop", WO: "weekOff", H: "holidays", PD: "pending",
-  };
-  // THE WHOLE MONTH, FROM THE CALENDAR (user 2026-11-16: "total days for
-  // everyone … Sunday is 5 … unless their week off differs in their staff
-  // record"). Total Days, WO, HL and WD count every day of the person's
-  // employment in the month — days still to come included — so they are the
-  // same for everyone with the same week off. Paid counts only days already
-  // judged: a Sunday still to come is not yet paid.
-  let paidOffs = 0;
-  for (const d of days) {
-    if (!d.counted) continue;
-    t.totalDays++;
-    if (d.future && !d.parts.length) {
-      t.upcoming++;
-      continue;
-    }
-    if (!d.future) for (const p of d.parts) if (p.code === "WO" || p.code === "H") paidOffs += p.w;
-    if (d.corrected) t.corrections++;
-    if (d.lateMin > 0 && d.parts.some((p) => p.code === "P")) t.late++;
-    t.permissionMin += d.permissionMin;
-    t.permCoMin += d.permCoMin;
-    for (const p of d.parts) {
-      const k = key[p.code];
-      if (k) (t[k] as number) += p.w;
-    }
-  }
-  t.workingDays = t.totalDays - t.weekOff - t.holidays;
-  // SL is paid only if the leave type says so; it is unpaid in this setup (0770 seed).
-  t.paidDays = t.present + t.od + t.cl + t.el + t.co + paidOffs;
-  return t;
-}
+// totalsOf lives in the types file now, so the screen can recount a date range.
+export { totalsOf };
 
 /**
  * `only`: ONE person's month — the employee's own Calendar (user 2026-11-17:
@@ -188,6 +152,8 @@ export async function getAttendanceSheet(
 
   // One person (their own Calendar) is read whether or not the record is active.
   let peopleQ = only ? s.from(table).select(sel) : s.from(table).select(sel).eq("is_active", true);
+  // Management (owners) do not punch — never on the register (user 2026-11-21).
+  if (kind === "staff" && !only) peopleQ = peopleQ.neq("employment_type", "Management");
   let offQ = s
     .from("timeoff_requests")
     .select(
@@ -436,6 +402,15 @@ export async function getAttendanceSheet(
       .map(([id, name]) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
+  // GROUPED BY DEPARTMENT, A → Z, as the HR dashboard lists people (user 2026-11-24:
+  // "department-wise ascending order, like in the dashboard"). No department last;
+  // A → Z by name inside each. The register, its pages and the Excel all read this order.
+  out.sort(
+    (a, b) =>
+      (a.departmentName ? 0 : 1) - (b.departmentName ? 0 : 1) ||
+      (a.departmentName ?? "").localeCompare(b.departmentName ?? "") ||
+      a.name.localeCompare(b.name),
+  );
   return {
     month,
     kind,

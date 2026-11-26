@@ -39,9 +39,24 @@ function targetFor(path: string): { href: string; label: string } {
 export function ResolveBackBar() {
   const path = usePathname() ?? "/resolve";
   if (OWN_BACK.some((r) => r.test(path))) return null;
+  return (
+    // Hidden where Raagam Assist is on screen: its own bar carries the Back
+    // (`ResolveBackLink`), so the chat starts right under the tabs (user
+    // 2026-11-26, mock-up https://claude.ai/artifact/2w72pmeyq4KEE91kTTzVuM).
+    // Decided by CSS, not the path: /resolve/report/broken?place= shows a form
+    // instead of the chat and keeps this bar.
+    <div className="-mt-1 mb-1 flex h-7 items-center [main:has([data-assist-frame])_&]:hidden">
+      <ResolveBackLink />
+    </div>
+  );
+}
+
+/** The Back itself — the bar above draws it, and so does Raagam Assist's own
+ *  header. Same target, same discard check, either place. */
+export function ResolveBackLink() {
+  const path = usePathname() ?? "/resolve";
   const to = targetFor(path);
   return (
-    <div className="-mt-1 mb-1 flex h-7 items-center">
       <Link
         href={to.href}
         aria-label={`Back to ${to.label}`}
@@ -54,6 +69,5 @@ export function ResolveBackBar() {
         <ArrowLeft className="size-4" aria-hidden />
         Back
       </Link>
-    </div>
   );
 }

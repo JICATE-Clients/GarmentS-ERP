@@ -164,3 +164,21 @@ export function previewText(body: string | null | undefined, names: Map<string, 
 export function mentionIds(body: string | null | undefined): string[] {
   return bodyPieces(body).flatMap((p) => ("mention" in p ? [p.mention] : []));
 }
+
+/**
+ * THE NAMES A LIST OF HITS PRINTS — its authors AND everyone its bodies
+ * @mention. Mentions, Search, Saved and Reminders each built this from the
+ * authors alone, so a mentioned person who wrote none of the listed messages
+ * (on the Mentions screen: the reader, every time) read "@someone"
+ * (user 2026-11-25). The server resolves the mentioned names in `withTitles`.
+ */
+export function hitNames(
+  hits: readonly { message: { author_id: string | null; author_name: string | null }; mention_names?: Record<string, string | null> }[],
+): Map<string, string | null> {
+  const names = new Map<string, string | null>();
+  for (const h of hits) {
+    for (const [id, name] of Object.entries(h.mention_names ?? {})) if (name) names.set(id, name);
+    if (h.message.author_id && h.message.author_name) names.set(h.message.author_id, h.message.author_name);
+  }
+  return names;
+}

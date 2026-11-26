@@ -1,7 +1,6 @@
 import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { getAppUser } from "@/lib/auth/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { foldReactions } from "./reactions";
 import { cardKind, type EventData, type PollData, type RsvpAnswer } from "./cards";
@@ -23,6 +22,7 @@ import {
   type ChannelListing,
   type CommMember,
   type CommMessage,
+  type MessageQuote,
   type ConversationDetail,
   type ConversationKind,
   type ConversationSummary,
@@ -114,9 +114,19 @@ async function departmentNames(s: Sb, ids: (string | null)[]): Promise<Map<strin
   return new Map(((data ?? []) as { id: string; name: string }[]).map((d) => [d.id, d.name]));
 }
 
-async function myId(): Promise<string | null> {
-  return (await getAppUser())?.id ?? null;
-}
+/* THE ID FROM THE TOKEN, NOT THE WHOLE USER (2026-11-25, artifact "Pulse at
+   chat speed", change 1). Every read here needs only who is asking — and
+   getAppUser() is a database round trip (profile, permissions, roles, screen
+   permissions) that React's cache() does not dedupe inside a server action, so
+   every new message paid it again before its own query could start. The JWT is
+   verified locally (getClaims, as in lib/auth/server.ts), so this costs no
+   trip; RLS still decides every row. */
+const myId = cache(async function myId(): Promise<string | null> {
+  const s = await createClient();
+  const { data } = await s.auth.getClaims();
+  const sub = data?.claims?.sub;
+  return typeof sub === "string" ? sub : null;
+});
 
 /**
  * Titles for a set of conversations, as the caller should see them: a DM is
@@ -486,7 +496,7 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const threaded = rows.filter((r) => !r.parent_id && r.reply_count > 0).map((r) => r.id);
-  const [names, savedR, hiddenR, fwdR, copyR, sentR, lastR] = await Promise.all([
+  const [names, savedR, hiddenR, fwdR, copyR, sentR, lastR, quoteR] = await Promise.all([
     resolveNames(s, rows.map((r) => r.author_id)),
     me
       ? s.from("comm_saved").select("message_id").eq("user_id", me).in("message_id", ids)
@@ -511,8 +521,12 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
           .order("created_at", { ascending: false })
           .limit(500)
       : Promise.resolve({ data: [], error: null }),
+    // 0876, asked separately like 0812 / 0872: which rows quote another
+    // (swipe to reply). Before 0876 the column is missing → none quote.
+    s.from("comm_messages").select("id, quote_of_id").in("id", ids).not("quote_of_id", "is", null),
   ]);
   if (lastR.error) fail("thread replies", lastR.error);
+  const quotes = await quotesOf(s, quoteR.error ? [] : ((quoteR.data ?? []) as { id: string; quote_of_id: string }[]));
   const lastReplier = new Map<string, string | null>();
   for (const r of (lastR.data ?? []) as { parent_id: string; author_id: string | null }[]) {
     if (!lastReplier.has(r.parent_id)) lastReplier.set(r.parent_id, r.author_id);
@@ -554,12 +568,58 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
       forwarded: forwarded.has(r.id),
       thread_ref: threadRefs.get(r.id) ?? null,
       also_sent: alsoSent.has(r.id),
+      quote: quotes.get(r.id) ?? null,
       last_reply_author_id: lastReplier.get(r.id) ?? null,
       reactions: foldReactions(r.comm_reactions ?? [], me),
       poll: cards.polls.get(r.id) ?? null,
       event: cards.events.get(r.id) ?? null,
     };
   });
+}
+
+/**
+ * 0876: for each reply that quotes a message, what the quote shows — author,
+ * the text (or the first file's name), or that it was deleted. RLS-scoped: a
+ * quoted message the reader cannot see is left out, and the reply reads as an
+ * ordinary message.
+ */
+async function quotesOf(
+  s: Sb,
+  links: { id: string; quote_of_id: string }[],
+): Promise<Map<string, MessageQuote>> {
+  const out = new Map<string, MessageQuote>();
+  if (links.length === 0) return out;
+  const { data, error } = await s
+    .from("comm_messages")
+    .select("id, author_id, body, deleted_at, comm_attachments!message_id(file_name)")
+    .in("id", [...new Set(links.map((l) => l.quote_of_id))]);
+  if (error) return out;
+  const rows = (data ?? []) as {
+    id: string;
+    author_id: string | null;
+    body: string | null;
+    deleted_at: string | null;
+    comm_attachments: { file_name: string }[] | null;
+  }[];
+  const names = await resolveNames(s, rows.map((r) => r.author_id));
+  const byId = new Map(
+    rows.map((r) => [
+      r.id,
+      {
+        id: r.id,
+        author_id: r.author_id,
+        author_name: r.author_id ? names.get(r.author_id) ?? null : null,
+        body: r.deleted_at ? null : r.body,
+        deleted: !!r.deleted_at,
+        file_name: r.deleted_at ? null : (r.comm_attachments?.[0]?.file_name ?? null),
+      } satisfies MessageQuote,
+    ]),
+  );
+  for (const l of links) {
+    const q = byId.get(l.quote_of_id);
+    if (q) out.set(l.id, q);
+  }
+  return out;
 }
 
 /**
@@ -890,13 +950,23 @@ async function withTitles(s: Sb, messages: CommMessage[], me: string | null): Pr
   const { data, error } = await s.from("comm_conversations").select("id, kind, name").in("id", convIds);
   if (error) fail("conversations", error);
   const convs = (data ?? []) as { id: string; kind: ConversationKind; name: string | null }[];
-  const titles = await titlesFor(s, convs, me);
+  // The people the bodies @mention, in ONE call, so a list of hits from many
+  // chats prints their names instead of "@someone" (see `hitNames`). A failed
+  // lookup degrades to "@someone" rather than losing the whole list.
+  const [titles, mentioned] = await Promise.all([
+    titlesFor(s, convs, me),
+    resolveNames(s, messages.flatMap((m) => mentionIds(m.body))).catch(() => new Map<string, string | null>()),
+  ]);
   const kinds = new Map(convs.map((c) => [c.id, c.kind]));
-  return messages.map((m) => ({
-    message: m,
-    conversation_title: titles.get(m.conversation_id) ?? "Conversation",
-    conversation_kind: kinds.get(m.conversation_id),
-  }));
+  return messages.map((m) => {
+    const ids = mentionIds(m.body);
+    return {
+      message: m,
+      conversation_title: titles.get(m.conversation_id) ?? "Conversation",
+      conversation_kind: kinds.get(m.conversation_id),
+      ...(ids.length ? { mention_names: Object.fromEntries(ids.map((id) => [id, mentioned.get(id) ?? null])) } : {}),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1104,6 +1174,39 @@ export async function getSavedPage(query: SavedQuery = {}): Promise<{ items: Sav
 }
 
 // ---------------------------------------------------------------------------
+// Reminders (0934, user 2026-11-23, artifact "Pulse: Message reminders", A)
+// ---------------------------------------------------------------------------
+
+/** `hit` is null when the caller can no longer read the message. */
+export type ReminderItem = {
+  id: string;
+  message_id: string;
+  remind_at: string;
+  fired_at: string | null;
+  done_at: string | null;
+  hit: MessageHit | null;
+};
+
+/** The caller's reminders, soonest first. Runs as the caller, like the Saved list. */
+export async function getReminders(): Promise<ReminderItem[]> {
+  const s = await createClient();
+  const me = await myId();
+  if (!me) return [];
+  const { data, error } = await s.rpc("comm_my_reminders");
+  if (error) fail("reminders (comm_my_reminders)", error);
+  const rows = (data ?? []) as (Omit<ReminderItem, "hit"> & { available: boolean })[];
+  const ids = rows.filter((r) => r.available).map((r) => r.message_id);
+  let hits = new Map<string, MessageHit>();
+  if (ids.length > 0) {
+    const { data: msgs, error: mErr } = await s.from("comm_messages").select(MESSAGE_SELECT).in("id", ids);
+    if (mErr) fail("reminders", mErr);
+    const list = await withTitles(s, await hydrate(s, (msgs ?? []) as unknown as RawMessage[], me), me);
+    hits = new Map(list.map((h) => [h.message.id, h]));
+  }
+  return rows.map(({ available: _available, ...r }) => ({ ...r, hit: hits.get(r.message_id) ?? null }));
+}
+
+// ---------------------------------------------------------------------------
 // Mentions (user 2026-11-06, artifact "Pulse: fixing the Mentions shortcut",
 // option A). The shortcut used to open /comms/notifications — every alert —
 // while its badge counted only @mentions.
@@ -1190,6 +1293,37 @@ export async function getMentionsPage(query: { cursor?: string | null; unreadOnl
     .map((hit) => ({ hit, unread: isUnread(hit.message) }))
     .filter((it) => !query.unreadOnly || it.unread);
   return { items, next };
+}
+
+/**
+ * Who the caller mentions most in this chat, most first (user 2026-11-23, artifact
+ * "Pulse: Most Mentioned First", option C). Counts the caller's own latest 300
+ * messages that mention someone, so it follows who they work with now. Returns
+ * more than the five shown, because some may have left the chat since.
+ */
+export async function getFrequentMentions(conversationId: string): Promise<string[]> {
+  const s = await createClient();
+  const me = await myId();
+  if (!me) return [];
+  const { data, error } = await s
+    .from("comm_messages")
+    .select("comm_mentions!inner(user_id)")
+    .eq("conversation_id", conversationId)
+    .eq("author_id", me)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(300);
+  if (error) fail("frequent mentions", error);
+  const counts = new Map<string, number>();
+  for (const row of (data ?? []) as unknown as { comm_mentions: { user_id: string }[] }[]) {
+    for (const { user_id } of row.comm_mentions) {
+      if (user_id !== me) counts.set(user_id, (counts.get(user_id) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 20)
+    .map(([id]) => id);
 }
 
 /**

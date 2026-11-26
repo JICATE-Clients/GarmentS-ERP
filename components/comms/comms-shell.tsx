@@ -1,19 +1,23 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { createClient } from "@/lib/supabase/client";
 import type { CommunitySummary, ConversationSummary } from "@/lib/comms/types";
 import { Plus } from "lucide-react";
 import { rememberPulsePlace } from "@/lib/comms/analytics-back";
+import { startDraftSync } from "@/lib/comms/drafts";
 import { cn } from "@/lib/utils";
 import { ConversationList } from "./conversation-list";
 import { NewChatPanel, type NewChatMode } from "./new-chat-panel";
 import { NewConversationSheet } from "./new-conversation-sheet";
 import { PhotosProvider } from "./person-photo";
+import { ShareSetupStrip } from "@/components/pwa/share-setup-strip";
 import { READ_SYNC_EVENT } from "./read-sync";
+import { loadMyChats } from "@/lib/comms/live-reads";
+import { LIST_REFRESH_EVENT } from "@/lib/comms/list-refresh";
 import type { MyFavorite } from "@/lib/favorites/service";
 
 /**
@@ -42,10 +46,20 @@ import type { MyFavorite } from "@/lib/favorites/service";
  *
  * One Realtime listener on `comm_messages` INSERT, unfiltered — Supabase
  * applies the table's SELECT policy per subscriber, so it delivers only rows
- * this person may read — and a debounced `router.refresh()` re-reads the list
- * (unread counts come from the database, never counted in the browser). A tab
- * returning to view or the network coming back refreshes too, which is what
- * covers an event missed while disconnected.
+ * this person may read — and a debounced re-read of the list (unread counts
+ * come from the database, never counted in the browser). A tab returning to
+ * view or the network coming back refreshes too, which is what covers an event
+ * missed while disconnected.
+ *
+ * THE LIST ALONE, NOT THE ROUTE (2026-11-24, artifact "Make Pulse fast",
+ * change 1). That re-read used to be `router.refresh()`: every message anyone
+ * sent re-ran the whole Pulse layout and the open page on every open Pulse —
+ * about ten database reads per message, per person — and the list flickered.
+ * On the chat list and in a chat, where nothing else on screen depends on a
+ * new message (the open chat fetches its own), only `loadMyChats()` runs now
+ * and its answer replaces the list in place. Other hub pages (Home, Mentions,
+ * Saved …) show message-derived data of their own, so they keep the full
+ * refresh. A fresh `chats` prop from any later full refresh still wins.
  *
  * `top` is the workspace bar (0750), drawn by the server layout above every view.
  */
@@ -62,8 +76,12 @@ export function CommsShell({
   channelPhotos,
   favorites,
   analytics = false,
+  canCreateChannel = false,
 }: {
   children: ReactNode;
+  /** 0874: a Super Admin, or someone a Super Admin allowed — Create a channel
+   *  and Create new section are offered only then (lib/comms/channel-creators.ts). */
+  canCreateChannel?: boolean;
   /** 0857: a workspace owner / admin — the list shows the Analytics shortcut. */
   analytics?: boolean;
   top?: ReactNode;
@@ -83,8 +101,23 @@ export function CommsShell({
   const user = useAppUser();
   const instance = useId().replace(/[^A-Za-z0-9]/g, "");
   const [composing, setComposing] = useState(false);
+  // The list as last read — from the layout, or from loadMyChats() since.
+  const [liveChats, setLiveChats] = useState(chats);
+  const [chatsProp, setChatsProp] = useState(chats);
+  if (chats !== chatsProp) {
+    setChatsProp(chats);
+    setLiveChats(chats);
+  }
+  // Where a new message changes nothing but the list (see the note above).
+  const listOnly = useRef(false);
+  useEffect(() => {
+    listOnly.current = pathname === "/comms" || pathname.startsWith("/comms/c/");
+  }, [pathname]);
   // Analytics' "← Back" returns here (lib/comms/analytics-back.ts).
   useEffect(() => rememberPulsePlace(pathname), [pathname]);
+  // Drafts (lib/comms/drafts.ts, 0875): whose drafts the list marks, the
+  // server's copy pulled in, and anything unsynced sent on leaving the page.
+  useEffect(() => startDraftSync(user.id), [user.id]);
   // Chats' New button and the mobile ＋ (SECTION_ACTIONS "/comms") both land
   // as ?new=1, so the one sheet lives here on every hub route.
   // `a=group` (the Groups heading's ⋮ ▸ New group, user 2026-11-05) opens
@@ -95,6 +128,14 @@ export function CommsShell({
   // ?new=1 slides the New chat panel in over it instead of opening the sheet.
   // The sheet stays for the hub views that show no list (Channels, Search …).
   const [newChat, setNewChat] = useState<NewChatMode | null>(null);
+  /* PHONE: THE LIST FIRST (user 2026-11-21, artifact "Pulse – Phone start
+     screen", option A — it replaces the same morning's "Phone Pulse without
+     tabs", which opened on Home). On a narrow frame /comms is the chat list:
+     opening Pulse and Back from any chat or channel land there, as WhatsApp
+     does. Shortcuts ▸ Home opens the feed at /comms/home, with its own ← to the
+     list. The New chat panel slides over the list, so it brings the list
+     forward from Home too. Wide, both panes show as before. */
+  const phoneList = pathname === "/comms" || newChat !== null;
   useCreateIntent(() => {
     const group = new URLSearchParams(window.location.search).get("a") === "group";
     if (chats && window.location.pathname === "/comms") {
@@ -109,9 +150,20 @@ export function CommsShell({
     const supabase = createClient();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let dropped = false;
+    let seq = 0;
     const refresh = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => router.refresh(), 800);
+      timer = setTimeout(() => {
+        if (!listOnly.current) {
+          router.refresh();
+          return;
+        }
+        // Only the newest answer lands: a slow read never overwrites a newer one.
+        const mine = ++seq;
+        void loadMyChats().then((r) => {
+          if (r.ok && mine === seq) setLiveChats(r.chats);
+        });
+      }, 300);
     };
     const channel = supabase
       .channel(`comms-list:${user.id}:${instance}`)
@@ -131,18 +183,21 @@ export function CommsShell({
     // 0871: a chat read (or marked unread) on ANOTHER device of this person —
     // the list's counts and the Pulse badge follow (components/comms/read-sync.tsx).
     window.addEventListener(READ_SYNC_EVENT, refresh);
+    // A Pulse screen saying only the list's rows changed (lib/comms/list-refresh.ts).
+    window.addEventListener(LIST_REFRESH_EVENT, refresh);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("online", refresh);
       window.removeEventListener(READ_SYNC_EVENT, refresh);
+      window.removeEventListener(LIST_REFRESH_EVENT, refresh);
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
   }, [router, user.id, instance]);
 
   const openId = /^\/comms\/c\/([0-9a-f-]{36})/i.exec(pathname)?.[1]?.toLowerCase() ?? null;
-  const isHome = pathname === "/comms";
+  const isHome = pathname === "/comms" || pathname === "/comms/home";
   // /comms/new: the New message screen (moved off /comms on 2026-11-05, when
   // /comms became the Home feed). A pane like a conversation.
   const isNew = pathname === "/comms/new";
@@ -177,7 +232,7 @@ export function CommsShell({
         // FLAT (user 2026-11-05): wide, the two panes share one white surface
         // with a hairline between them — the 2026-10-29 cards-on-a-muted-ground
         // look is withdrawn. Narrow, one pane fills the frame.
-        <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1">
           <aside
             aria-label="Chats"
             // THE PHONE HOME (user 2026-11-14, artifact "Pulse Type and Spacing",
@@ -192,7 +247,7 @@ export function CommsShell({
               // WhatsApp's width (user 2026-10-31, screenshot 122843): 460px wide fits
               // All · Unread · Favourites · Groups · ▾ on one line.
               "relative @3xl/comms:flex @3xl/comms:w-[18rem] @3xl/comms:shrink-0 @3xl/comms:border-r @3xl/comms:border-border",
-              isHome ? "flex w-full" : "hidden",
+              isHome && phoneList ? "flex w-full" : "hidden",
             )}
           >
             {/* NO BAND ON THE PHONE (user 2026-11-14, screenshot 121350: "remove
@@ -200,8 +255,11 @@ export function CommsShell({
                 name and initials, added the same morning, is gone; the list
                 fills the pane as it does on a laptop. */}
             <div className="flex min-h-0 flex-1 flex-col">
+            {/* The one step this phone is missing for the Share-sheet tile
+                (user 2026-11-20, artifact "Raagam Pulse for every phone", A). */}
+            <ShareSetupStrip />
             <ConversationList
-              conversations={chats}
+              conversations={liveChats ?? chats}
               activeId={openId}
               composing={isNew}
               home={isHome}
@@ -212,6 +270,7 @@ export function CommsShell({
               onNewChat={setNewChat}
               favorites={favorites}
               analytics={analytics}
+              canCreateChannel={canCreateChannel}
             />
             </div>
             {newChat === null && (
@@ -231,13 +290,27 @@ export function CommsShell({
               open={newChat !== null}
               startMode={newChat ?? "direct"}
               onClose={() => setNewChat(null)}
+              canCreateChannel={canCreateChannel}
             />
           </aside>
           {/* `data-pulse`: a conversation shown here has the sidebar beside it
               when wide, so it hides its own back arrow (conversation-view.tsx). */}
-          <div data-pulse="" className={cn(PANE, "group/pulse flex-1 bg-surface", isHome ? "hidden @3xl/comms:flex" : "flex")}>
+          <div data-pulse="" className={cn(PANE, "group/pulse flex-1 bg-surface", isHome && phoneList ? "hidden @3xl/comms:flex" : "flex")}>
             {children}
           </div>
+          {/* The phone's + on the Home feed: it opens New chat over the list pane. */}
+          {pathname === "/comms/home" && newChat === null && (
+            // button-shape: exempt -- the phone's floating + (a 56px square with a shadow), not a toolbar button
+            <button
+              type="button"
+              onClick={() => setNewChat("direct")}
+              aria-label="New chat"
+              title="New chat"
+              className="absolute bottom-5 right-4 z-20 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-[0_6px_16px_rgba(0,0,0,.28)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden @3xl/comms:hidden"
+            >
+              <Plus className="h-6 w-6" aria-hidden />
+            </button>
+          )}
         </div>
       ) : (
         children

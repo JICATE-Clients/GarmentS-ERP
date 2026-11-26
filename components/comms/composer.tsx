@@ -1,5 +1,7 @@
 "use client";
 
+import { MentionList, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions } from "./mention-list";
+
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -13,6 +15,7 @@ import {
   List,
   ListOrdered,
   Loader2,
+  Mic,
   Paperclip,
   Send,
   Smile,
@@ -20,12 +23,14 @@ import {
   Strikethrough,
   TextQuote,
   Underline,
+  Video,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { docToMessage, textToDoc } from "@/lib/comms/rich-text";
+import { draftScope, readDraft, writeDraft } from "@/lib/comms/drafts";
 import { createClient } from "@/lib/supabase/client";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import {
@@ -36,6 +41,7 @@ import {
   mentionToken,
   recordToken,
   RECORD_KINDS,
+  withMemberMentions,
   type AttachmentInput,
   type CommMember,
   type RecordPreview,
@@ -48,6 +54,8 @@ import { ComposerEmojiPanel } from "./emoji-picker";
 import { fileSize } from "./message-body";
 import { RecordPickerSheet } from "./record-picker-sheet";
 import { AttachMenu, type AttachItem } from "./attach-menu";
+import { ClipRecorder, type ClipKind } from "./clip-recorder";
+import { CameraScreen, type CameraMode } from "./camera-screen";
 import { ContactSheet, EventSheet, PollSheet } from "./attach-sheets";
 import { STICKER_TOKEN, contactBody } from "@/lib/comms/cards";
 
@@ -205,6 +213,10 @@ export function Composer({
   onPosted,
   fill,
   footer,
+  header,
+  focusKey = 0,
+  draftParent = null,
+  stackTools = false,
 }: {
   conversationId: string;
   members: CommMember[];
@@ -229,12 +241,20 @@ export function Composer({
    *  send to # channel" (Slack). Drawn inside the plain box under its action
    *  row; in `chat` mode, directly under the pill, lined up with its text. */
   footer?: ReactNode;
+  /** A thread's reply box: the parent message, so its draft is kept apart from the chat's. */
+  draftParent?: string | null;
+  /** 0876: drawn above the box — the message being quoted ("swipe to reply"). */
+  header?: ReactNode;
+  /** 0876: bump to put the caret in the box (a swipe chose a message to quote). */
+  focusKey?: number;
+  /** A narrow pane's box (the thread panel): once the text runs past one line,
+   *  the icons drop to a strip under it and the words take the full width. */
+  stackTools?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const fileRef = useRef<HTMLInputElement>(null);
   // The 📎 menu's pickers (attach-menu.tsx): each opens the chooser for its kind.
   const mediaRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLInputElement>(null);
   const stickerRef = useRef<HTMLInputElement>(null);
   const [card, setCard] = useState<null | "contact" | "poll" | "event">(null);
@@ -261,6 +281,8 @@ export function Composer({
   // ProseMirror keeps the handlers it was created with, so it reads the
   // latest key handler through a ref (assigned in an effect further down).
   const keyRef = useRef<(e: globalThis.KeyboardEvent) => boolean>(() => false);
+  // Same for paste: it calls `addFiles`, which reads the current uploads.
+  const pasteRef = useRef<(e: ClipboardEvent) => boolean>(() => false);
   const editor = useEditor(
     {
       immediatelyRender: false,
@@ -297,10 +319,14 @@ export function Composer({
             "[&_code]:rounded [&_code]:bg-surface-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
             "[&_pre]:rounded-md [&_pre]:bg-surface-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:p-0",
             "[&_a]:text-primary [&_a]:underline",
-            "[&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:float-left [&_.is-editor-empty:first-child]:before:h-0 [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
+            // The hint ("Type a message"). Laid OVER the empty line, one line with "…" on a
+            // narrow phone. Never a zero-height float with overflow-hidden: that clips the
+            // text to nothing, which is how the hint vanished on 2026-11-20.
+            "[&_.is-editor-empty:first-child]:relative [&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:absolute [&_.is-editor-empty:first-child]:before:inset-x-0 [&_.is-editor-empty:first-child]:before:top-0 [&_.is-editor-empty:first-child]:before:truncate [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
           ),
         },
         handleKeyDown: (_view, e) => keyRef.current(e),
+        handlePaste: (_view, e) => pasteRef.current(e),
       },
       onUpdate: ({ editor: ed }) => {
         setText(docToMessage(ed.getJSON()));
@@ -312,6 +338,10 @@ export function Composer({
     // Once per box: it is keyed by conversation.
     [],
   );
+  // 0876: a swipe-to-reply puts the caret in the box, as WhatsApp does.
+  useEffect(() => {
+    if (focusKey > 0) editor?.commands.focus("end");
+  }, [focusKey, editor]);
   // Lights the bar's buttons for what is on at the caret (Bold stays lit while typing bold).
   const active = useEditorState({
     editor,
@@ -325,6 +355,34 @@ export function Composer({
     editor.commands.focus("end");
   }, [fill, editor]);
 
+  // DRAFTS (user 2026-11-21, artifact "Pulse – Message drafts", option C;
+  // lib/comms/drafts.ts). The box opens with what was left in it — after
+  // another app, a closed browser or the phone going off — and every change
+  // is kept on the device at once and on the server a moment later. Nothing is
+  // written until the restore has run, so the empty first render can never
+  // overwrite the draft it is about to show.
+  const scope = draftScope(conversationId, draftParent);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!editor) return;
+    const put = () => {
+      const d = readDraft(meId, scope);
+      if (!d || !editor.isEmpty) return;
+      // emitUpdate: onUpdate sets `text` from the restored document.
+      editor.commands.setContent(textToDoc(d.t), { emitUpdate: true });
+      setPicked(new Map(d.p));
+    };
+    put();
+    restored.current = true;
+    // A newer draft typed on another device arrives after the server pull.
+    window.addEventListener("pulse-drafts-pulled", put);
+    return () => window.removeEventListener("pulse-drafts-pulled", put);
+  }, [editor, meId, scope]);
+  useEffect(() => {
+    if (!restored.current) return;
+    writeDraft(meId, scope, text, [...picked]);
+  }, [meId, scope, text, picked]);
+
   const [dragging, setDragging] = useState(false);
   // The formatting bar: "auto" = shown on a desktop, folded on a phone, where
   // its ten buttons would wrap to two rows over the message (2026-10-29). Aa
@@ -333,16 +391,23 @@ export function Composer({
   const aaOn = useSyncExternalStore(subscribeAa, readAa, () => false);
   // The emoji button that opened the picker, or null while it is shut.
   const [emojiAt, setEmojiAt] = useState<HTMLButtonElement | null>(null);
+  // 📹 / 🎤 — the clip being recorded (artifact "Pulse Audio Video Clips",
+  // 2026-11-20); the recording bar stands in the pill's place while it is set.
+  const [clipKind, setClipKind] = useState<ClipKind | null>(null);
+  // 📹 and 📎 ▸ Camera open the full-screen camera (2026-11-24, artifact
+  // "Chat camera — full screen"); only 🎤 still uses the bar above.
+  const [camera, setCamera] = useState<CameraMode | null>(null);
   const uploading = uploads.some((u) => u.status === "uploading" || u.status === "checking");
-  useUnsavedGuard(text.trim().length > 0 || uploads.length > 0 || busy);
+  // Typed text no longer holds off the silent update: it is kept as a draft
+  // (below) and comes back after the reload. Files and a send in flight are not.
+  useUnsavedGuard(uploads.length > 0 || busy);
 
+  const frequentMentions = useFrequentMentions(conversationId);
   const candidates = useMemo(() => {
     if (!mention) return [];
-    const q = mention.query.toLowerCase();
-    return members
-      .filter((m) => !m.removed_at && m.mentionable !== false && m.user_id !== meId && (m.full_name ?? "").toLowerCase().includes(q))
-      .slice(0, 6);
-  }, [mention, members, meId]);
+    // Every member, scrolled (mention-list.tsx) — no longer the first six.
+    return mentionCandidates(members, mention.query, meId, frequentMentions);
+  }, [mention, members, meId, frequentMentions]);
 
   /** Opens the member list while the caret sits just after "@name" on its line. */
   function readMention(ed: Editor) {
@@ -352,7 +417,7 @@ export function Composer({
     }
     const m = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(textBeforeCaret(ed));
     setMention(m ? { query: m[2], from: ed.state.selection.from - m[2].length - 1 } : null);
-    setHi(0);
+    setHi(m ? mentionBest(mentionCandidates(members, m[2], meId, frequentMentions), m[2]) : 0);
   }
 
   function pickMention(m: CommMember) {
@@ -373,7 +438,8 @@ export function Composer({
     for (const [label, token] of [...picked].sort((a, b) => b[0].length - a[0].length)) {
       out = out.split(label).join(token);
     }
-    return out;
+    // A pasted or hand-typed @Name of a member is a mention too (withMemberMentions).
+    return withMemberMentions(out, members, meId);
   }
 
   /** Text at the caret, as typed (no formatting read from it). */
@@ -511,7 +577,10 @@ export function Composer({
   function pickAttach(item: AttachItem) {
     if (item === "doc") fileRef.current?.click();
     else if (item === "media") mediaRef.current?.click();
-    else if (item === "camera") cameraRef.current?.click();
+    else if (item === "camera") {
+      setProblem(null);
+      setCamera("photo");
+    }
     else if (item === "audio") audioRef.current?.click();
     else if (item === "sticker") stickerRef.current?.click();
     else if (item === "record") setLinking(true);
@@ -541,6 +610,32 @@ export function Composer({
     }
     await onSend(STICKER_TOKEN, [{ storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size }]);
     setStickering(false);
+  }
+
+  /** A recorded clip: uploaded, checked (0761) and posted on its own, like a sticker. */
+  async function sendClip(file: File, caption: string | null = null): Promise<boolean> {
+    const bad = attachmentProblem(file);
+    if (bad) {
+      setProblem(`${file.name}: ${bad}`);
+      return false;
+    }
+    setProblem(null);
+    const key = crypto.randomUUID();
+    const path = attachmentPath(conversationId, file.name, key);
+    const up = await uploadWithProgress(supabase, path, file, () => {});
+    if (!up.ok) {
+      setProblem(up.error);
+      return false;
+    }
+    const v = await verifyUpload(path);
+    if (!v.ok) {
+      setProblem(v.error);
+      return false;
+    }
+    const body = caption ? withTokens(caption) : null;
+    const ok = await onSend(body, [{ storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size }]);
+    if (!ok) void discardUpload(path);
+    return ok;
   }
 
   async function submit() {
@@ -601,10 +696,66 @@ export function Composer({
     // data-focus-scope="off" keeps the app-wide Enter-advance out of the box.
     return false;
   }
+  /**
+   * A PASTED SCREENSHOT IS AN ATTACHMENT (user 2026-11-25: "screenshot eduthuttu
+   * paste panna paste aagala"). ProseMirror only understands text and HTML, so
+   * an image on the clipboard — Win+Shift+S, PrtScn, "Copy image" — was
+   * dropped without a word. Any FILE on the clipboard now goes the same way as
+   * the paperclip and a drop (`addFiles`: same checks, same chips). Text pastes
+   * exactly as before: when the clipboard holds no file, this declines and the
+   * editor handles it. A screenshot arrives named "image.png", so it is renamed
+   * by the time it was pasted, the way the phone names a photo.
+   */
+  function onPaste(e: ClipboardEvent): boolean {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length === 0) return false;
+    // Copying an image from a web page also puts its HTML on the clipboard;
+    // the file is what was meant, so the text half is not inserted as well.
+    e.preventDefault();
+    const stamp = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const named = files.map((file, i) => {
+      if (file.name && file.name !== "image.png" && file.name !== "image.jpeg") return file;
+      const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+      const when = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} ${pad(stamp.getHours())}.${pad(stamp.getMinutes())}.${pad(stamp.getSeconds())}`;
+      return new File([file], `Screenshot ${when}${files.length > 1 ? ` (${i + 1})` : ""}.${ext}`, { type: file.type });
+    });
+    void addFiles(named);
+    return true;
+  }
   useEffect(() => {
     keyRef.current = onKeyDown;
+    pasteRef.current = onPaste;
   });
 
+  const hasText = text.trim().length > 0;
+  /* THE ICONS STEP BELOW A LONG MESSAGE (user 2026-11-25, screenshot 122512,
+     artifact "Thread Reply Box", option A). The pill keeps 156px on its right
+     for 📹 🎤 Aa 📎 at every height; in the ~330px thread panel that left the
+     words ~120px, one or two Tamil words a line, and the box grew until the
+     thread was gone. With `stackTools`, once the text wraps the icons sit in a
+     strip under it (Slack's box), the words take the full width, and the box
+     stops at about six lines and scrolls inside. LATCHED: it goes back only when
+     the box is empty — the wider text can fit on one line again, and switching
+     back on that would flip the layout with every keystroke. */
+  const [tall, setTall] = useState(false);
+  if (tall && !hasText) setTall(false);
+  const stacked = chat && stackTools && tall && hasText;
+  useEffect(() => {
+    if (!stackTools || !editor) return;
+    let dom: HTMLElement;
+    try {
+      dom = editor.view.dom as HTMLElement;
+    } catch {
+      return; // the editor's view is not mounted yet
+    }
+    // One line is ~21px (24px on a phone); a second line passes 30.
+    const ro = new ResizeObserver(() => {
+      if (dom.offsetHeight > 30) setTall(true);
+    });
+    ro.observe(dom);
+    return () => ro.disconnect();
+  }, [stackTools, editor]);
   const canSend = !busy && !uploading && (text.trim().length > 0 || uploads.some((u) => u.status === "done"));
 
   const formatButtons = FORMAT.map((f) => (
@@ -635,6 +786,7 @@ export function Composer({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
+      {header}
       {dragging && (
         <p className="pointer-events-none absolute inset-x-3 top-1 text-center text-xs font-medium text-primary" aria-live="polite">
           Drop files to attach them
@@ -680,26 +832,13 @@ export function Composer({
         </form>
       )}
       {mention && candidates.length > 0 && (
-        <ul
-          role="listbox"
-          aria-label="Mention someone"
-          className="absolute bottom-full left-3 z-20 mb-1 w-64 overflow-hidden rounded-lg border border-border bg-surface shadow-lg"
-        >
-          {candidates.map((m, i) => (
-            <li
-              key={m.user_id}
-              role="option"
-              aria-selected={i === hi}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pickMention(m);
-              }}
-              className={cn("cursor-pointer px-3 py-2 text-sm", i === hi ? "bg-primary-soft text-primary" : "text-foreground")}
-            >
-              @{m.full_name ?? "someone"}
-            </li>
-          ))}
-        </ul>
+        <MentionList
+          candidates={candidates}
+          oftenCount={mentionOftenCount(candidates, mention.query, frequentMentions)}
+          hi={hi}
+          onPick={pickMention}
+          className="absolute bottom-full left-3 z-20 mb-1"
+        />
       )}
 
       {uploads.length > 0 && (
@@ -764,7 +903,8 @@ export function Composer({
         <div
           role="toolbar"
           aria-label="Formatting"
-          className="scrollbar-none mb-1.5 flex items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-surface-muted px-1 py-0.5"
+          // A phone has no Aa to shut it again (the pill drops Aa there), so the bar stays desktop-only.
+          className="scrollbar-none mb-1.5 flex items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-surface-muted px-1 py-0.5 max-md:hidden"
         >
           {formatButtons}
         </div>
@@ -796,6 +936,19 @@ export function Composer({
             focus, and the zoomed page pushed Send off the right edge. The rule
             every field already follows (globals.css, "Form controls change at
             md+ only"); this box is a contenteditable, so it never inherited it. */}
+        {/* THE PILL STAYS (user 2026-11-20, screenshot: "apply this type box",
+            after trying the Slack box and a one-line row the same day). It
+            grows taller for long messages — see below for how far — then
+            scrolls; it was 128px / 112px. */}
+        {/* THE BOX FITS THE TEXT (user 2026-11-20, screenshot of a long Tamil
+            letter scrolling inside the box: "text evlo irukku athukku set
+            aagaramari box expand aaganum"; artifact "Pulse – Box fits the
+            text", option A). It grows line by line up to the chat's own height
+            (half the screen on a phone, where the keyboard holds the rest) and
+            scrolls only past that; the message list above gives up the room.
+            Replaces the 45dvh / 33dvh cap and its ⤢ expand button, which only a
+            press could open — a box that is always as tall as it can be has
+            nothing left to expand. */}
         {/* The live-formatting box (Tiptap). The ProseMirror area inside takes
             the keys; this wrapper only draws the pill / the plain box. */}
         <EditorContent
@@ -803,11 +956,51 @@ export function Composer({
           onClick={() => editor?.commands.focus()}
           className={
             chat
-              ? "order-3 max-h-32 min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[84px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-28"
-              : "max-h-48 min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-28 md:text-sm"
+              ? cn(
+                  "order-3 max-h-[calc(100dvh-210px)] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[156px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[50dvh] max-md:pr-[120px]",
+                  // A phone gives the words the 📹 🎤 room back once typing starts.
+                  // PHONE PILL (user 2026-11-20, screenshot: "Type a / message" on
+                  // two lines): no Aa on a phone, so the pill keeps 📹 🎤 📎 only.
+                  hasText && "max-md:pr-[48px]",
+                  // `peer`: the icon strip below follows the pill's focus colour.
+                  "peer",
+                  stacked && "pb-[46px] pl-4 pr-4 max-md:pr-4 max-h-[13rem] max-md:max-h-[13rem]",
+                  clipKind && "hidden",
+                )
+              : "max-h-[calc(100dvh-210px)] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[50dvh] md:text-sm"
           }
         />
-        <div className={cn(chat ? "contents" : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1")}>
+        {/* The strip the icons sit on under a long message (`stacked`): text
+            scrolled down passes beneath it, not under the icons. */}
+        {stacked && !clipKind && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute bottom-[2px] left-[2px] right-[52px] z-[5] h-[42px] rounded-b-[22px] border-t border-border bg-[#f0f2f5] peer-focus-within:bg-surface dark:bg-surface-muted dark:peer-focus-within:bg-surface"
+          />
+        )}
+        {clipKind && (
+          <ClipRecorder
+            key={clipKind}
+            kind={clipKind}
+            onSend={sendClip}
+            onClose={() => setClipKind(null)}
+            onProblem={setProblem}
+          />
+        )}
+        {camera && (
+          <CameraScreen
+            key={camera}
+            initialMode={camera}
+            onSend={sendClip}
+            onClose={() => setCamera(null)}
+            onProblem={setProblem}
+            onGallery={() => {
+              setCamera(null);
+              mediaRef.current?.click();
+            }}
+          />
+        )}
+        <div className={cn(chat ? (clipKind ? "hidden" : "contents") : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1", !chat && clipKind && "hidden")}>
           <input
             ref={fileRef}
             type="file"
@@ -822,7 +1015,6 @@ export function Composer({
               others narrow the dialog to their kind. Every file is still
               checked by attachmentProblem and, on the server, by its bytes. */}
           <input ref={mediaRef} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mp4,.mov,.webm" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
-          <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={audioRef} type="file" multiple accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/wav,audio/x-wav,audio/webm,.mp3,.m4a,.aac,.ogg,.wav" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={stickerRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => void sendSticker(e.target.files?.[0])} />
           <span title={`Attach: ${ATTACHMENT_TYPES_LABEL}`} className={cn(chat && "absolute bottom-[5px] right-14 z-10")}>
@@ -850,12 +1042,40 @@ export function Composer({
             title="Show or hide formatting"
             className={cn(
               "text-[15px] font-bold underline underline-offset-[3px]",
-              chat && "absolute bottom-[5px] right-[92px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
+              chat && "absolute bottom-[5px] right-[92px] z-10 h-[34px] w-[34px] text-[#54656f] max-md:hidden dark:text-[#aebac1]",
               chat && aaOn && "bg-primary-soft text-primary dark:text-primary",
             )}
           >
             <span aria-hidden>Aa</span>
           </Button>
+          {/* SLACK'S 📹 AND 🎤 (2026-11-20, artifact "Pulse Audio Video Clips"):
+              left of Aa in the pill. On a phone they step aside while the
+              operator types, so the words keep the room. */}
+          {(["video", "audio"] as const).map((k) => (
+            // button-shape: exempt -- in a chat, a 34px icon inside the message pill, the same box as the 😊 and 📎 beside it
+            <Button
+              key={k}
+              type="button"
+              variant="ghost"
+              size="icon"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setProblem(null);
+                if (k === "video") setCamera("video");
+                else setClipKind(k);
+              }}
+              disabled={busy || uploading}
+              aria-label={k === "video" ? "Record a video clip" : "Record a voice clip"}
+              title={k === "video" ? "Record a video clip" : "Record a voice clip"}
+              className={cn(
+                chat && "absolute bottom-[5px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
+                chat && (k === "video" ? "right-[164px] max-md:right-[128px]" : "right-[128px] max-md:right-[92px]"),
+                chat && hasText && "max-md:hidden",
+              )}
+            >
+              {k === "video" ? <Video className={chat ? "h-5 w-5" : "h-4 w-4"} /> : <Mic className={chat ? "h-5 w-5" : "h-4 w-4"} />}
+            </Button>
+          ))}
           {/* button-shape: exempt -- in a chat, the 34px 😊 inside the message pill (WhatsApp's row, 2026-10-31) */}
           <Button
             type="button"

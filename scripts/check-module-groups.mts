@@ -499,6 +499,23 @@ const OLD_NAV_LEAVES: Record<string, string[]> = {
 // through MODULE_GROUPS and never consults this table — an entry for it now
 // would be dead weight that reads as a live rule.
 const REDIRECTED: Record<string, string> = {
+  // Resolve ▸ Settings cut from 9 rows to 6 (user 2026-11-25), then 6 to 3 (user 2026-11-26):
+  // each old screen is a side or a tab of Job Types & Teams or Assist & Unit Rules now.
+  "/resolve/setup/trades": "/resolve/setup/job-types?type=repair&tab=types",
+  "/resolve/setup/teams": "/resolve/setup/job-types?type=repair&tab=teams",
+  "/resolve/setup/routing": "/resolve/setup/job-types?type=repair&tab=rules",
+  "/resolve/setup/service-categories": "/resolve/setup/job-types?type=it&tab=types",
+  "/resolve/setup/service-sla": "/resolve/setup/job-types?type=it&tab=reply-time",
+  "/resolve/setup/repair": "/resolve/setup/job-types?type=repair",
+  "/resolve/setup/it-desk": "/resolve/setup/job-types?type=it",
+  "/resolve/setup/complaint-categories": "/resolve/setup/job-types?type=complaint",
+  "/resolve/setup/problem-catalog": "/resolve/setup/rules?tab=assist",
+  "/resolve/setup/unit-settings": "/resolve/setup/rules?tab=unit",
+  // Give Out IT Jobs merged into Give Out Jobs (user 2026-11-25), opening on its IT view.
+  "/resolve/desk": "/resolve/triage?type=it",
+  // See Progress cut from 5 rows to 3 (user 2026-11-25): the IT screens are the IT side of Summary / People.
+  "/resolve/desk/dashboard": "/resolve/analytics?type=it",
+  "/resolve/desk/performance": "/resolve/workload?type=it",
   // Approval Flows MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
   "/approvals/flows": "/admin/approval-settings",
   // Stores ▸ Processing MOVED to Process ▸ Processing (user 2026-11-17, decision S2): a dyeing / finishing

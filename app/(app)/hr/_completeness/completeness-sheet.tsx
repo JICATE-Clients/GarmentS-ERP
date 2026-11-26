@@ -16,6 +16,7 @@ import {
 } from "@/lib/hr/completeness-actions";
 import {
   PAY_MODES,
+  AC_TYPES,
   STATUTORY_STATUSES,
   type StatutoryStatus,
 } from "@/lib/hr/types";
@@ -163,7 +164,7 @@ export default function CompletenessSheet({
     <Sheet
       open
       onClose={onClose}
-      title={`${isSalary ? "Salary Registry" : "Bank Details"} — ${row.name}`}
+      title={`${isSalary ? "Salary Registry" : "Bank Details"} - ${row.name}`}
       // `Sheet`'s own default (`lg`). AGENTS.md's `size="sm"` rule is for a
       // `[Click]`-opened SUB-detail inside an already-open editor; this is a
       // record editor opened from a list row, which is the shape `lg` is the
@@ -203,7 +204,7 @@ export default function CompletenessSheet({
                 own, and it falls to one column when the sheet is narrow. */}
             <SectionGrid>
               <SectionColumn>
-                <DetailSection label="Pay — Statutory" cols={12}>
+                <DetailSection label="Pay - Statutory" cols={12}>
                   {money("Gross Salary", "stat_gross", "sr-stat-gross")}
                   {money("Basic", "stat_basic", "sr-stat-basic")}
                   {money("DA", "stat_da", "sr-stat-da")}
@@ -218,7 +219,7 @@ export default function CompletenessSheet({
                 </DetailSection>
               </SectionColumn>
               <SectionColumn>
-                <DetailSection label="Pay — Actual" cols={12}>
+                <DetailSection label="Pay - Actual" cols={12}>
                   {money("Gross Salary", "act_gross", "sr-act-gross")}
                   {money("Basic", "act_basic", "sr-act-basic")}
                   {money("DA", "act_da", "sr-act-da")}
@@ -280,11 +281,22 @@ export default function CompletenessSheet({
               />
             </Field>
             <Field label="A/c Type" size="sm" htmlFor="bd-ac-type">
-              <Input
+              <Select
                 id="bd-ac-type"
                 value={account.ac_type ?? ""}
                 onChange={(e) => setA({ ac_type: e.target.value })}
-              />
+              >
+                <option value=""></option>
+                {/* A value saved before the list keeps its place on the record. */}
+                {[
+                  ...AC_TYPES,
+                  ...(account.ac_type && !(AC_TYPES as readonly string[]).includes(account.ac_type) ? [account.ac_type] : []),
+                ].map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </Select>
             </Field>
             <Field label="A/c No" size="sm" htmlFor="bd-ac-no">
               <Input

@@ -56,6 +56,17 @@ export async function getMyStaffPhotoUrl(): Promise<string | null> {
   }
 }
 
+/**
+ * The caller's own staff id by the same match as the record above — for ANY login
+ * with a staff record, role or not (user 2026-11-20: "all people can see their profile
+ * … it should be editable anytime"). `AppUser.myStaffId` is set only for a login with
+ * no HR role, so a HOD or a supervisor had a read-only profile.
+ */
+export async function getMyStaffId(): Promise<string | null> {
+  const row = await findMyStaff("id");
+  return typeof row?.id === "string" ? row.id : null;
+}
+
 /** THE one "which staff row is mine" rule — email first, then employee code. */
 async function findMyStaff(cols: string): Promise<Record<string, unknown> | null> {
   const user = await requireUser();

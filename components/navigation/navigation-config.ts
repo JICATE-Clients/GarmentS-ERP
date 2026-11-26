@@ -107,6 +107,7 @@ type NavUser = Pick<AppUser, "isSuperAdmin" | "permissions" | "moduleMode" | "sc
  */
 const STAFF_LIST = "/hr/staff";
 export const MY_PROFILE_LABEL = "My Profile";
+const MANAGEMENT_LIST = "/hr/management";
 
 /** The row a nav surface should draw for `{href, label}` for this user. */
 export function navEntry<T extends { href: string; label: string }>(user: NavUser, row: T): T {
@@ -128,6 +129,9 @@ export function navLabel(user: NavUser, pathname: string, label: string): string
 /** May the user open this href — its screen's View (0658)? A hub / group row
  *  is not a screen and answers true; its children decide whether it shows. */
 export function screenVisible(user: NavUser, href: string): boolean {
+  // People ▸ Management Staff is the owners, with their pay and bank — SUPER ADMINS ONLY
+  // (user 2026-11-23: "it should only be for high people"). Not HR, not a HOD, not staff.
+  if (href === MANAGEMENT_LIST || href.startsWith(`${MANAGEMENT_LIST}/`)) return !!user?.isSuperAdmin;
   const screen = screenOfPath(href);
   if (!screen) {
     // A Master Data sub-module row (/masters/geo) is a hub, not a screen, and

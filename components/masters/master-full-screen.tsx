@@ -344,6 +344,7 @@ export function MasterFullScreen({
   onEnterSection,
   railCollapsed = false,
   fitRail = false,
+  wideRail = false,
   railHeading = "Sections",
   mobileNav = "strip",
   drawerTrigger = "bar",
@@ -506,6 +507,15 @@ export function MasterFullScreen({
    * spacing are the client's own (2026-08-27).
    */
   fitRail?: boolean;
+  /**
+   * A 232px RAIL (272 until 2026-11-23: "shrink the left bar more"; sub-rows drop their icon), FOR A RECORD WHOSE SECTION NAMES MUST READ WHOLE (user
+   * 2026-11-20, HR Staff / Worker: "make the left side bar a little wider, the
+   * full name should show"). That rail nests three deep and its names are long
+   * ("About the Person", "Languages Known", "Conduct & Achievements"), so at
+   * 192px half of them cut to "About the Per…". Opt-in per screen: the 192px
+   * default is the client's own (2026-08-27) and stays everywhere else.
+   */
+  wideRail?: boolean;
   /**
    * What the rail calls itself. Default "Sections".
    *
@@ -1640,7 +1650,9 @@ export function MasterFullScreen({
              it goes without the rail needing that exemption revisited. */
           railCollapsed
             ? "md:grid-cols-[1fr]"
-            : fitRail
+            : wideRail
+              ? "md:grid-cols-[232px_1fr]"
+              : fitRail
               ? "md:grid-cols-[200px_1fr]"
               : "md:grid-cols-[192px_1fr]",
         )}
@@ -1840,7 +1852,12 @@ export function MasterFullScreen({
                     once open, and `aria-expanded` keeps the fact available to a
                     screen reader. The trade is real and was taken knowingly: a
                     closed group is now discoverable only by clicking its row. */}
-                <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-primary" : "text-muted-foreground")} />
+                {/* A `wideRail` sub-row drops the icon it shares with its parent row, so its
+                    name sits under the parent's name and the rail can be narrower (user
+                    2026-11-23: "shrink the left bar more"). */}
+                {!(wideRail && s.sub) && (
+                  <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-primary" : "text-muted-foreground")} />
+                )}
                 {/* truncate-reveal: exempt -- rail chrome, not a value. The
                     vocabulary is fixed and short, and clicking the step shows
                     the section whose heading names it again in full. */}

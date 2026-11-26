@@ -13,7 +13,7 @@ export default async function Page() {
     <div className="space-y-4">
       <PageHeader
         title="Full & Final"
-        description="Gratuity, leave encashment, dues and recoveries for each exit — approved, then marked paid."
+        description="Gratuity, leave encashment, dues and recoveries for each exit - approved, then marked paid."
       />
       <Suspense>
         <SettlementsScreen

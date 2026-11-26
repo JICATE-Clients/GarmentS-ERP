@@ -148,6 +148,7 @@ export function PersonProfileView({
   onEdit,
   loadChildren,
   title,
+  hideRings = false,
   breadcrumb,
 }: {
   kind: PersonKind;
@@ -170,6 +171,8 @@ export function PersonProfileView({
   loadChildren?: () => Promise<Children>;
   /** Heading and breadcrumb, when the page is not HR ▸ Staff / Workers. */
   title?: string;
+  /** My Profile: no "fields filled" rings and no Pay Structure card (user 2026-11-23). */
+  hideRings?: boolean;
   breadcrumb?: string;
 }) {
   /**
@@ -381,7 +384,9 @@ export function PersonProfileView({
     str(row, "perm_address1"),
     str(row, "perm_address2"),
     str(row, "perm_address3"),
-    [str(row, "perm_city"), str(row, "perm_pin")].filter(Boolean).join(" - "),
+    str(row, "perm_city"),
+    str(row, "perm_district"),
+    [str(row, "perm_state"), str(row, "perm_pin")].filter(Boolean).join(" - "),
   ]
     .filter(Boolean)
     .join(", ");
@@ -433,9 +438,9 @@ export function PersonProfileView({
         </p>
       )}
 
-      <div className="grid items-start gap-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
         {/* ═══ LEFT — profile + personal info ═══════════════════════════ */}
-        <div className="space-y-4 xl:col-span-3">
+        <div className="min-w-0 space-y-4 xl:col-span-3">
           <Card>
             <CardBody className="space-y-4">
               {/* Below `xl` this card is full width, so the identity reads as
@@ -575,7 +580,8 @@ export function PersonProfileView({
         </div>
 
         {/* ═══ MIDDLE — rings, pay, experience, documents, people ════════ */}
-        <div className="space-y-4 xl:col-span-6">
+        <div className="min-w-0 space-y-4 xl:col-span-6">
+          {!hideRings && (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {rings.map((r) => (
               <Card key={r.label}>
@@ -591,7 +597,9 @@ export function PersonProfileView({
               </Card>
             ))}
           </div>
+          )}
 
+          {!hideRings && (
           <Card>
             <CardBody className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
@@ -670,6 +678,7 @@ export function PersonProfileView({
               )}
             </CardBody>
           </Card>
+          )}
 
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
@@ -831,7 +840,7 @@ export function PersonProfileView({
         </div>
 
         {/* ═══ RIGHT — key dates calendar + salary summary ═══════════════ */}
-        <div className="space-y-4 xl:col-span-3">
+        <div className="min-w-0 space-y-4 xl:col-span-3">
           <Card>
             <CardBody>
               <KeyDatesCalendar dates={keyDates} />
@@ -854,12 +863,12 @@ export function PersonProfileView({
                   </tr>
                 </thead>
                 <tbody className="[&_td]:py-1.5">
-                  <SummaryGroup title="Pay — Actual" />
+                  <SummaryGroup title="Pay - Actual" />
                   <SummaryRow label="Basic" value={pay.act.basic} />
                   <SummaryRow label="DA" value={pay.act.da} />
                   <SummaryRow label="HRA" value={pay.act.hra} />
                   <SummaryRow label="Others" value={pay.act.others} />
-                  <SummaryGroup title="Pay — Statutory" />
+                  <SummaryGroup title="Pay - Statutory" />
                   <SummaryRow label="Gross" value={pay.stat.gross} />
                   <SummaryGroup title="Statutory" />
                   <SummaryText

@@ -10,6 +10,7 @@ import { notifyForMessage } from "./notify";
 import { createChannelInput, type CreateChannelInput } from "./channels";
 import { resolveRecords, searchRecords } from "./records";
 import {
+  getFrequentMentions,
   getMessages,
   getMessagesByIds,
   getSavedPage,
@@ -19,6 +20,7 @@ import {
   type SavedQuery,
   getPinned,
   getThread,
+  listMyConversations,
   searchDirectory,
   searchMessages,
 } from "./service";
@@ -37,6 +39,7 @@ import {
   updateConversationInput,
   type CommMessage,
   type CommReaction,
+  type ConversationSummary,
   type CreateGroupInput,
   type DirectoryPerson,
   type MessageHit,
@@ -137,9 +140,9 @@ export async function createGroup(input: CreateGroupInput): Promise<Result> {
 }
 
 /**
- * Create a channel (0751). No `can()` pre-check here: a workspace owner/admin
- * may create one without communication:create, and only the RPC knows both
- * halves. `create_key` makes a retried submit return the first channel.
+ * Create a channel (0751). No pre-check here: since 0874 only a Super Admin or
+ * someone a Super Admin switched on may, and the RPC is where that is decided.
+ * `create_key` makes a retried submit return the first channel.
  */
 export async function createChannel(input: CreateChannelInput): Promise<Result> {
   const parsed = createChannelInput.safeParse(input);
@@ -291,6 +294,30 @@ export async function markRead(conversationId: string, until?: string | null): P
   return { ok: true };
 }
 
+/**
+ * 0933: when each person first read one of MY messages, by user id. `null` means
+ * the answer is unavailable (including before 0933 is applied), which the screen
+ * must not present as "no time was recorded".
+ */
+export async function messageReadTimes(messageId: string): Promise<Record<string, string> | null> {
+  if (typeof messageId !== "string" || !UUID_RE.test(messageId)) return null;
+  const s = await createClient();
+  const { data, error } = await s.rpc("comm_message_read_times", { p_message: messageId });
+  if (error) return null;
+  const rows = (data ?? []) as { user_id: string; read_at: string }[];
+  return Object.fromEntries(rows.map((r) => [r.user_id, r.read_at]));
+}
+
+/** Who I mention most in this chat. Empty on any failure: the @ list is then plain A to Z. */
+export async function loadFrequentMentions(conversationId: string): Promise<string[]> {
+  if (typeof conversationId !== "string" || !UUID_RE.test(conversationId)) return [];
+  try {
+    return await getFrequentMentions(conversationId);
+  } catch {
+    return [];
+  }
+}
+
 /** 0810: move the read marker back so the chat shows unread again (person chat ⌄ menu). */
 export async function markUnread(conversationId: string): Promise<Result> {
   if (typeof conversationId !== "string" || !UUID_RE.test(conversationId)) return fail("Unknown conversation.");
@@ -352,13 +379,19 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
   const body = d.body && d.body.trim() ? d.body : null;
   if (!body && d.attachments.length === 0) return fail("Type a message or attach a file.");
 
-  const me = await getAppUser();
-  if (!me) return fail("You are signed out.");
+  // THE ID FROM THE TOKEN (2026-11-25, artifact "Pulse at chat speed", change
+  // 2): the full user — a database round trip — was loaded before the message
+  // could go, only for the sender's name in the alert. The JWT is verified
+  // locally; the name is read in after(), once the reply has gone back.
+  // comm_send_message's comm_actor() is still the guard.
+  const s = await createClient();
+  const { data: claims } = await s.auth.getClaims();
+  const meId = typeof claims?.claims?.sub === "string" ? claims.claims.sub : null;
+  if (!meId) return fail("You are signed out.");
   // Per-instance only (lib/rate-limit.ts says so); it stops a stuck key or a
   // script, it is not the guard. 30 sends in 10 s is far past any typist.
-  if (!allow(`comm-send:${me.id}`, 30, 10_000)) return fail("You are sending too fast. Wait a moment.");
+  if (!allow(`comm-send:${meId}`, 30, 10_000)) return fail("You are sending too fast. Wait a moment.");
 
-  const s = await createClient();
   const { data, error } = await s.rpc("comm_send_message", {
     p_conv: d.conversation_id,
     p_client_id: d.client_id,
@@ -371,20 +404,40 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
   // 0872: the copy of a thread reply is tied to it, so the chat can say
   // "replied to a thread". Before 0872 is applied the function is missing; the
   // message has still been sent, it simply reads as an ordinary one.
-  if (r.created && d.thread_reply_id && !d.parent_id) {
+  // ONE SEND, ONE ALERT (user 2026-11-20, screenshot 1000263710: three
+  // "SUDHAN mentioned you" in two minutes). A thread reply with "Also send to
+  // the chat" is TWO messages — the reply and this copy — carrying the same
+  // @mention, and each was keyed on its own id, so the person mentioned was
+  // told twice (and pushed twice). The first fix keyed the copy's alert on the
+  // REPLY's id, but that only worked once 0872 was on the database; without it
+  // the copy still alerted under its own id (user 2026-11-21, "Raagam Admin
+  // mentioned you in #Test2" twice at 11:53; artifact "Pulse – One message,
+  // one alert", option B). So the copy now raises NO alert of its own at all — the reply it copies already
+  // told everyone it names, with the same words. That holds with or without
+  // 0872, and a browser that names a thread_reply_id it does not own can only
+  // silence its own message.
+  const isThreadCopy = !!d.thread_reply_id && !d.parent_id;
+  if (r.created && isThreadCopy) {
     await s.rpc("comm_mark_thread_copy", { p_copy: r.id, p_reply: d.thread_reply_id });
   }
-  if (r.created) {
-    after(() =>
-      notifyForMessage({
+  // 0876: a swipe-to-reply ties the reply to the message it quotes. The reply
+  // is already sent; before 0876 is applied (or if the quoted message was
+  // deleted meanwhile) it simply reads as an ordinary message.
+  if (r.created && d.quote_of_id && !d.parent_id) {
+    await s.rpc("comm_mark_quote", { p_message: r.id, p_quoted: d.quote_of_id });
+  }
+  if (r.created && !isThreadCopy) {
+    after(async () => {
+      const me = await getAppUser().catch(() => null);
+      await notifyForMessage({
         conversationId: d.conversation_id,
         messageId: r.id,
         mentioned: r.mentioned ?? [],
-        senderId: me.id,
-        senderName: me.fullName,
+        senderId: meId,
+        senderName: me?.fullName ?? null,
         isNewMessage: true,
-      }).catch(() => {}),
-    );
+      }).catch(() => {});
+    });
   }
   return { ok: true, id: r.id, created_at: r.created_at, created: r.created };
 }
@@ -602,6 +655,23 @@ export async function attachmentUrl(storagePath: string): Promise<{ ok: true; ur
 // ---------------------------------------------------------------------------
 // Reads the screen calls after first paint (older pages, threads, pickers)
 // ---------------------------------------------------------------------------
+
+/**
+ * THE CHAT LIST ALONE (2026-11-24, artifact "Make Pulse fast", change 1). A new
+ * message used to `router.refresh()` the whole Pulse layout and the open page —
+ * the list, workspace, communities, both photo maps, favourites, the open chat
+ * and its messages — on every open Pulse, for every message. The list is the
+ * only thing a new message changes, so this re-reads exactly that. Unread
+ * counts still come from the database, never counted in the browser. Read
+ * through RLS as the caller, like the layout's own read.
+ */
+export async function loadMyChats(): Promise<{ ok: true; chats: ConversationSummary[] } | Fail> {
+  try {
+    return { ok: true, chats: await listMyConversations() };
+  } catch {
+    return fail("The chat list could not be loaded.");
+  }
+}
 
 export async function loadMessages(
   conversationId: string,

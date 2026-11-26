@@ -141,8 +141,8 @@ export function ScheduleSheet({
       onClose={onClose}
       title={
         reschedule
-          ? `Reschedule — ${candidate?.name ?? ""}`
-          : `Schedule round ${nextRound} — ${candidate?.name ?? ""}`
+          ? `Reschedule - ${candidate?.name ?? ""}`
+          : `Schedule round ${nextRound} - ${candidate?.name ?? ""}`
       }
       size="sm"
       footer={

@@ -105,6 +105,14 @@ export const JOBS = {
     everyMinutes: 5,
     runNowNote: "Requests past a deadline are flagged and their people told now, exactly as the 5-minute run would. Nothing is flagged twice.",
   },
+  "comm-reminders": {
+    label: "Pulse reminders",
+    does: "Alerts each person whose message reminder has come due, on the bell and their phone.",
+    schedule: "*/5 * * * *",
+    when: "Every 5 minutes",
+    everyMinutes: 5,
+    runNowNote: "Reminders already due are sent now. Each reminder is sent once.",
+  },
 } as const satisfies Record<string, JobDef>;
 
 export type JobKey = keyof typeof JOBS;

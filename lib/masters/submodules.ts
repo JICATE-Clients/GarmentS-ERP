@@ -136,14 +136,15 @@ export const SUBMODULES: SubmoduleDef[] = [
     // A `note` is for something the cards cannot say themselves; when the thing
     // it describes is done, the note goes with it.
     children: [
-      { slug: "allowance", label: "Allowance", singular: "Allowance", description: "Salary allowance types", type: "custom", custom: "allowance", icon: "allowance" },
-      { slug: "deduction", label: "Deduction", singular: "Deduction", description: "Salary deduction types", type: "custom", custom: "deduction", icon: "deduction" },
+      // MOVED to HR ▸ Pay ▸ Pay Setup (0936, user 2026-11-24). The card stays and opens it there.
+      { slug: "allowance", label: "Allowance", singular: "Allowance", description: "Salary allowance types — on HR ▸ Pay ▸ Pay Setup", type: "link", href: "/hr/pay-setup?tab=allowances", external: true, icon: "allowance" },
+      { slug: "deduction", label: "Deduction", singular: "Deduction", description: "Salary deduction types — on HR ▸ Pay ▸ Pay Setup", type: "link", href: "/hr/pay-setup?tab=deductions", external: true, icon: "deduction" },
       { slug: "hostel-category", label: "Hostel Category", singular: "Hostel Category", description: "Hostel categories", type: "custom", custom: "hostel_category", icon: "hostel-category" },
       { slug: "holiday", label: "Holiday", singular: "Holiday", description: "Holiday calendar", type: "custom", custom: "holiday", icon: "holiday" },
       { slug: "work-timing", label: "Work Timing", singular: "Work Timing", description: "Punch In / Out for each Staff and Worker category", type: "custom", custom: "work_timing", icon: "work-timing" },
       { slug: "working-hour", label: "Working Hour", singular: "Working Hour", description: "Working-hour rules", type: "custom", custom: "working_hour", icon: "working-hour" },
       { slug: "leave-type", label: "Leave Type", singular: "Leave Type", description: "Leave types", type: "custom", custom: "leave_type", icon: "leave-type" },
-      { slug: "advance-loan-type", label: "Advance and Loan Type", singular: "Advance / Loan Type", description: "Advance & loan types", type: "custom", custom: "advance_loan_type", icon: "advance-loan-type" },
+      { slug: "advance-loan-type", label: "Advance and Loan Type", singular: "Advance / Loan Type", description: "Advance & loan types — on HR ▸ Pay ▸ Pay Setup", type: "link", href: "/hr/pay-setup?tab=advances", external: true, icon: "advance-loan-type" },
       { slug: "department", label: "Department", singular: "Department", description: "Org departments", type: "custom", custom: "department", icon: "department" },
       { slug: "designation", label: "Designation", singular: "Designation", description: "Job titles / designations", type: "custom", custom: "designation", icon: "designation" },
       { slug: "employee-category", label: "Employee Category", singular: "Employee Category", description: "Employee categories", type: "custom", custom: "employee_category", icon: "employee-category" },

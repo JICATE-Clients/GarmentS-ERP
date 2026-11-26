@@ -156,7 +156,7 @@ export function DocumentsScreen({ docs, required, people, selfOnly }: Props) {
       const path = `${f.folder}/${crypto.randomUUID()}.${ext}`;
       const up = await createClient().storage.from(DOC_BUCKET).upload(path, file, { upsert: false, contentType: file.type });
       if (up.error) {
-        toastError(`Upload failed — ${up.error.message}`);
+        toastError(`Upload failed - ${up.error.message}`);
         return;
       }
       const r = await registerDocument({
@@ -174,7 +174,7 @@ export function DocumentsScreen({ docs, required, people, selfOnly }: Props) {
         return;
       }
       setOpen(false);
-      success("Uploaded — waiting for HR to verify");
+      success("Uploaded - waiting for HR to verify");
       router.refresh();
     });
   }
@@ -315,14 +315,14 @@ export function DocumentsScreen({ docs, required, people, selfOnly }: Props) {
           columns={[...withCreatedColumns(allColumns, docs), allStatus, allActions]}
           rows={docs}
           getKey={(d) => d.id}
-          empty="No documents uploaded yet — pick a person to upload theirs."
+          empty="No documents uploaded yet - pick a person to upload theirs."
         />
       )}
 
       <Sheet
         open={open}
         onClose={() => setOpen(false)}
-        title={chosen ? `Upload a document — ${chosen.name}` : "Upload a document"}
+        title={chosen ? `Upload a document - ${chosen.name}` : "Upload a document"}
         size="sm"
         footer={
           <div className="flex items-center justify-between gap-2">

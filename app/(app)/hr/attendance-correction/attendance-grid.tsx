@@ -30,21 +30,33 @@ const WEEKDAY = ["S", "M", "T", "W", "T", "F", "S"];
 export function AttendanceGrid({
   people,
   month,
+  fromDay,
+  toDay,
   onOpen,
   onPending,
   empty,
 }: {
   people: AttPerson[];
   month: string;
+  /** The date filter's From / To, as days of the month (default: the whole month). */
+  fromDay?: number;
+  toDay?: number;
   onOpen: (p: AttPerson) => void;
   /** The PD count clicked — show that person's improper punches and why. */
   onPending?: (p: AttPerson) => void;
   empty: string;
 }) {
   const pg = usePagination(people);
+  // DEPARTMENT COLUMN, AS ON THE DASHBOARD (user 2026-11-24, screenshot 095743): the rows
+  // arrive grouped by department (attendance-correction-service); the name is said once
+  // per group with its head-count, and a firmer rule starts each group.
+  const deptCount = new Map<string, number>();
+  for (const p of people) deptCount.set(p.departmentName ?? "", (deptCount.get(p.departmentName ?? "") ?? 0) + 1);
   const [y, m] = month.split("-").map(Number);
   const daysIn = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const days = Array.from({ length: daysIn }, (_, i) => i + 1);
+  const first = Math.max(1, fromDay ?? 1);
+  const last = Math.min(daysIn, toDay ?? daysIn);
+  const days = Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i);
   const dow = (d: number) => new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   const n = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 
@@ -57,7 +69,8 @@ export function AttendanceGrid({
         <table className="w-full border-collapse text-xs">
           <thead>
             <tr className="bg-[var(--table-head-bg)] text-[var(--table-head-fg)]">
-              <th className="sticky left-0 z-[2] w-32 min-w-32 bg-[var(--table-head-bg)] px-2 py-1 text-left text-xs font-bold">NAME</th>
+              <th className="sticky left-0 z-[2] w-28 min-w-28 bg-[var(--table-head-bg)] px-2 py-1 text-left text-xs font-bold">DEPARTMENT</th>
+              <th className="sticky left-28 z-[2] w-32 min-w-32 bg-[var(--table-head-bg)] px-2 py-1 text-left text-xs font-bold">NAME</th>
               {days.map((d) => (
                 <th
                   key={d}
@@ -77,12 +90,25 @@ export function AttendanceGrid({
             </tr>
           </thead>
           <tbody>
-            {pg.paged.map((p) => {
+            {pg.paged.map((p, i) => {
               const byDay = new Map(p.days.map((d) => [Number(d.date.slice(8)), d]));
               const t = p.totals;
+              const dept = p.departmentName ?? "";
+              const startsGroup = i === 0 || (pg.paged[i - 1]?.departmentName ?? "") !== dept;
               return (
-                <tr key={p.key} className="border-t border-border hover:bg-primary/5">
-                  <td className="sticky left-0 z-[1] w-32 min-w-32 max-w-32 bg-surface px-1.5 py-0.5">
+                <tr
+                  key={p.key}
+                  className={cn("hover:bg-primary/5", startsGroup && i > 0 ? "border-t-2 border-[var(--table-head-border)]" : "border-t border-border")}
+                >
+                  <td className="sticky left-0 z-[1] w-28 min-w-28 max-w-28 bg-surface px-2 py-0.5 align-top">
+                    {startsGroup && (
+                      <span className="flex min-w-0 items-baseline gap-1.5 pt-1.5">
+                        <Truncated text={dept || "No department"} touch={false} className="block min-w-0 text-xs font-bold" />
+                        <span className="shrink-0 text-[10px] font-semibold text-muted-foreground">{deptCount.get(dept) ?? 0}</span>
+                      </span>
+                    )}
+                  </td>
+                  <td className="sticky left-28 z-[1] w-32 min-w-32 max-w-32 bg-surface px-1.5 py-0.5">
                     <button
                       type="button"
                       onClick={() => onOpen(p)}
@@ -91,7 +117,6 @@ export function AttendanceGrid({
                     >
                       <PersonCell name={p.name} person={p.key}>
                         <Truncated text={p.name} touch={false} className="block text-xs font-semibold" />
-                        <Truncated text={p.departmentName || "—"} touch={false} className="block text-[10px] text-muted-foreground" />
                       </PersonCell>
                     </button>
                   </td>

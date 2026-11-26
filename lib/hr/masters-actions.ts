@@ -4,7 +4,9 @@ import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
 // A regular staff member (My Profile) writes only through `updateMyProfile`.
 import { isOwnProfileOnly, myStaffId } from "@/lib/hr/own-profile";
-import { SELF_CHILDREN, SELF_LOCKED_COLUMNS } from "@/lib/hr/self-profile";
+import { getMyStaffId } from "@/lib/hr/my-profile";
+import { SELF_CHILDREN, SELF_COLUMNS } from "@/lib/hr/self-profile";
+import { isManagement } from "@/lib/hr/types";
 import { createAdminClient } from "@/lib/supabase/server";
 import { deleteOrDeactivate } from "@/lib/masters/delete-guard";
 import { checkDuplicateName } from "@/lib/masters/dup-guard";
@@ -22,7 +24,7 @@ import {
   type PayrollSettingsInput,
 } from "@/lib/hr/types";
 
-type Result = { ok: true } | { ok: false; error: string };
+type Result = { ok: true; id?: string } | { ok: false; error: string };
 
 /* ---- Contractors ---- */
 
@@ -64,8 +66,9 @@ export async function updateContractor(id: string, data: ContractorInput): Promi
  * CAN STILL BRING IN A ROW WITH NO FACE: do not read the column as never-null
  * until that hole is closed on purpose.
  */
-function missingPhoto(data: { photo_url?: string | null }): Result | null {
-  return String(data.photo_url ?? "").trim()
+function missingPhoto(data: { photo_url?: string | null; employment_type?: string | null }): Result | null {
+  // Management (owners) give only the basics — no photograph (user 2026-11-21).
+  return isManagement(data) || String(data.photo_url ?? "").trim()
     ? null
     : { ok: false, error: "Photo is required." };
 }
@@ -117,18 +120,16 @@ export async function createWorker(
   const badCode = await personCodeProblem("workers", parsed.data.code);
   if (badCode) return badCode;
   const supabase = await createClient();
-  const { data: row, error } = await supabase
-    .from("workers")
-    .insert(withoutBlankLocation(parsed.data))
-    .select("id")
-    .single();
+  const { data: row, error } = await tolerant0937(withoutBlankLocation(parsed.data), (p) =>
+    supabase.from("workers").insert(p).select("id").single(),
+  );
   if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "worker", row.id, children);
     if (childErr) return { ok: false, error: childErr };
   }
   revalidatePath("/hr/workers");
-  return { ok: true };
+  return { ok: true, id: row.id as string };
 }
 
 export async function updateWorker(
@@ -146,10 +147,9 @@ export async function updateWorker(
   const badCode = await personCodeProblem("workers", parsed.data.code, id);
   if (badCode) return badCode;
   const supabase = await createClient();
-  const { error } = await supabase
-    .from("workers")
-    .update(withoutBlankLocation(parsed.data))
-    .eq("id", id);
+  const { error } = await tolerant0937(withoutBlankLocation(parsed.data), (p) =>
+    supabase.from("workers").update(p).eq("id", id),
+  );
   if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "worker", id, children);
@@ -179,7 +179,26 @@ export async function updateWorker(
  * The same treatment on UPDATE: the column cannot hold null, so a blank there
  * means "leave it as it is" rather than "clear it".
  */
-function withoutBlankLocation(data: PersonInput): Record<string, unknown> {
+/**
+ * DISTRICT / STATE BEFORE 0937 IS APPLIED. The four columns are new; until the migration
+ * runs, PostgREST refuses any save that names one (PGRST204) and the WHOLE record would
+ * fail to save. A save refused for exactly that is retried without the four, so everything
+ * else still lands. Once 0937 is applied the first attempt succeeds and this never fires.
+ */
+const ADDRESS_0937 = ["perm_district", "perm_state", "corr_district", "corr_state"];
+async function tolerant0937<T extends { error: { code?: string; message: string } | null }>(
+  payload: Record<string, unknown>,
+  run: (p: Record<string, unknown>) => PromiseLike<T>,
+): Promise<T> {
+  const first = await run(payload);
+  const e = first.error;
+  if (!e || e.code !== "PGRST204" || !ADDRESS_0937.some((c) => e.message.includes(c))) return first;
+  const rest = { ...payload };
+  for (const c of ADDRESS_0937) delete rest[c];
+  return run(rest);
+}
+
+function withoutBlankLocation(data: PersonInput | StaffInput): Record<string, unknown> {
   const out: Record<string, unknown> = { ...data };
   if (out.location_id == null) delete out.location_id;
   return out;
@@ -281,18 +300,16 @@ export async function createStaff(
   const badCode = await personCodeProblem("staff", parsed.data.code);
   if (badCode) return badCode;
   const supabase = await createClient();
-  const { data: row, error } = await supabase
-    .from("staff")
-    .insert(withoutBlankLocation(parsed.data))
-    .select("id")
-    .single();
+  const { data: row, error } = await tolerant0937(withoutBlankLocation(parsed.data), (p) =>
+    supabase.from("staff").insert(p).select("id").single(),
+  );
   if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "staff", row.id, children);
     if (childErr) return { ok: false, error: childErr };
   }
   revalidatePath("/hr/staff");
-  return { ok: true };
+  return { ok: true, id: row.id as string };
 }
 
 export async function updateStaff(
@@ -312,10 +329,9 @@ export async function updateStaff(
   const badCode = await personCodeProblem("staff", parsed.data.code, id);
   if (badCode) return badCode;
   const supabase = await createClient();
-  const { error } = await supabase
-    .from("staff")
-    .update(withoutBlankLocation(parsed.data))
-    .eq("id", id);
+  const { error } = await tolerant0937(withoutBlankLocation(parsed.data), (p) =>
+    supabase.from("staff").update(p).eq("id", id),
+  );
   if (error) return personSaveError(error, parsed.data.code);
   if (children) {
     const childErr = await replacePersonChildren(supabase, "staff", id, children);
@@ -348,15 +364,14 @@ export async function deleteStaff(
 /** Where each self-editable child list lives — the same tables `replacePersonChildren` writes. */
 const SELF_CHILD_TABLE: Record<(typeof SELF_CHILDREN)[number], string> = {
   family: "hr_family_members",
-  experience: "hr_work_experience",
-  internalRefs: "hr_internal_references",
-  nominations: "hr_nominations",
-  bankAccounts: "hr_bank_accounts",
-  externalRefs: "hr_external_references",
   emergencyContacts: "hr_emergency_contacts",
   education: "hr_education",
   technical: "hr_technical_details",
   languages: "hr_languages",
+  experience: "hr_work_experience",
+  externalRefs: "hr_external_references",
+  internalRefs: "hr_internal_references",
+  nominations: "hr_nominations",
 };
 
 /**
@@ -364,7 +379,7 @@ const SELF_CHILD_TABLE: Record<(typeof SELF_CHILDREN)[number], string> = {
  *
  * The record is NEVER taken from the browser: it is the caller's own
  * `myStaffId`, resolved on the server from their login (lib/auth/self-service.ts).
- * Every column is written EXCEPT `SELF_LOCKED_COLUMNS` — the photo (the Admin's),
+ * Only `SELF_COLUMNS` are written — their PERSONAL details (2026-11-20); the photo (the Admin's),
  * and the email and employee code a login finds its record by — and every list in
  * `SELF_CHILDREN` (lib/hr/self-profile.ts; all details open since 2026-11-13). The
  * locked three are dropped however the request was built, so a hand-made POST
@@ -381,21 +396,24 @@ export async function updateMyProfile(
   data: StaffInput,
   children: Partial<StaffChildren>,
 ): Promise<Result> {
-  const id = await myStaffId();
-  if (!id || !(await can("hr_payroll", "view"))) return { ok: false, error: "Forbidden" };
+  // Any login with a staff record (user 2026-11-20), matched from the session —
+  // never from the browser. `myStaffId` first: it is already resolved for a
+  // role-less login and costs nothing.
+  const id = (await myStaffId()) ?? (await getMyStaffId());
+  if (!id) return { ok: false, error: "No staff record is linked to this login." };
   const parsed = staffInput.safeParse(data);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Validation failed" };
   }
-  // No photo rule here: the photo is the Admin's (SELF_LOCKED_COLUMNS), so the person can
+  // No photo rule here: the photo is the Admin's (not in SELF_COLUMNS), so the person can
   // neither satisfy it nor change it — HR's own saves still require it.
 
   const patch: Record<string, unknown> = {};
   for (const [c, v] of Object.entries(withoutBlankLocation(parsed.data) as Record<string, unknown>))
-    if (!SELF_LOCKED_COLUMNS.has(c)) patch[c] = v;
+    if (SELF_COLUMNS.has(c)) patch[c] = v;
 
   const admin = createAdminClient();
-  const { error } = await admin.from("staff").update(patch).eq("id", id);
+  const { error } = await tolerant0937(patch, (p) => admin.from("staff").update(p).eq("id", id));
   if (error) return { ok: false, error: error.message };
 
   // REPLACE, as `replacePersonChildren` does — but only these lists, and a row

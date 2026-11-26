@@ -280,7 +280,7 @@ export async function discardDraft(versionId: string): Promise<R> {
   const s = await createClient();
   const { error, count } = await s.from("cd_policy_versions").delete({ count: "exact" }).eq("id", versionId).eq("status", "draft");
   if (error) return bad(msg(error, "Could not discard the draft"));
-  if (!count) return bad("That draft is already gone — reload");
+  if (!count) return bad("That draft is already gone - reload");
   revalidateConduct();
   return { ok: true };
 }
@@ -290,7 +290,7 @@ export async function deletePolicy(id: string): Promise<R> {
   const s = await createClient();
   const { error, count } = await s.from("cd_policies").delete({ count: "exact" }).eq("id", id);
   if (error) return bad(msg(error, "Could not delete the policy"));
-  if (!count) return bad("Only a policy never published can be deleted — retire it instead");
+  if (!count) return bad("Only a policy never published can be deleted - retire it instead");
   revalidateConduct();
   return { ok: true };
 }

@@ -96,7 +96,7 @@ export async function applyTimeoff(payload: ApplyInput, file?: { path: string; n
     const at = await s.rpc("timeoff_attach_file", { p_id: id, p_path: file.path, p_name: file.name });
     if (at.error) {
       await s.storage.from(TIMEOFF_FILE_BUCKET).remove([file.path]);
-      warning = `Applied, but the file was not attached — ${dbMessage(at.error, "it could not be linked")}`;
+      warning = `Applied, but the file was not attached - ${dbMessage(at.error, "it could not be linked")}`;
     }
   }
   notifyStarted(WORKFLOWS.timeoff_request.subjectTable, id);
@@ -147,7 +147,7 @@ export async function loadPersonBalances(person: string): Promise<BalanceRow[]> 
 }
 
 /** The approval panel for one request, encashment or comp-off claim. */
-export async function loadTimeoffPanel(kind: "request" | "encashment" | "claim", id: string) {
+export async function loadTimeoffPanel(kind: "request" | "encashment" | "claim" | "advance", id: string) {
   const panel = await getApprovalPanel(subjectTableOf(kind), id);
   // Who the open step waits for, by name (0818) — "SURESH", not "the HOD".
   let waiting: string[] = [];
@@ -181,20 +181,22 @@ export async function hrNextStage(runId: string): Promise<string | null> {
  * has no run and is still decided by HR directly.
  */
 /** The engine table behind each kind of Time Off item. */
-function subjectTableOf(kind: "request" | "encashment" | "claim"): string {
+function subjectTableOf(kind: "request" | "encashment" | "claim" | "advance"): string {
   return kind === "request"
     ? WORKFLOWS.timeoff_request.subjectTable
     : kind === "encashment"
       ? WORKFLOWS.timeoff_encashment.subjectTable
-      : WORKFLOWS.timeoff_comp_off.subjectTable;
+      : kind === "advance"
+        ? WORKFLOWS.hr_advance_request.subjectTable
+        : WORKFLOWS.timeoff_comp_off.subjectTable;
 }
 
 export async function decideTimeoff(
-  items: { kind: "request" | "encashment" | "claim"; id: string }[],
+  items: { kind: "request" | "encashment" | "claim" | "advance"; id: string }[],
   decision: "approve" | "reject",
   comment: string,
 ): Promise<R> {
-  if (decision === "reject" && !comment.trim()) return bad("Say why — a reason is required to reject");
+  if (decision === "reject" && !comment.trim()) return bad("Say why - a reason is required to reject");
   let done = 0;
   const failures: string[] = [];
   // Claims without a run (filed before 0835) — the old one-step decision.
@@ -227,7 +229,7 @@ export async function decideTimeoff(
   }
   revalidateTimeoff();
   if (failures.length) {
-    return bad(done ? `${done} done; ${failures.length} refused — ${failures[0]}` : failures[0]);
+    return bad(done ? `${done} done; ${failures.length} refused - ${failures[0]}` : failures[0]);
   }
   return { ok: true, count: done };
 }
@@ -237,9 +239,9 @@ export async function decideTimeoff(
  * the HR Manager to the ED (0820). Not an approval: whoever approves closes
  * the request, so sending it on is the only way it climbs a stage.
  */
-export async function forwardTimeoff(kind: "request" | "encashment" | "claim", id: string, comment: string): Promise<R> {
+export async function forwardTimeoff(kind: "request" | "encashment" | "claim" | "advance", id: string, comment: string): Promise<R> {
   const run = await getRunForSubject(subjectTableOf(kind), id).catch(() => null);
-  if (!run || run.status !== "in_progress") return bad("This request is no longer waiting for a decision — reload");
+  if (!run || run.status !== "in_progress") return bad("This request is no longer waiting for a decision - reload");
   const s = await createClient();
   const { error } = await s.rpc("hr_approval_forward", { p_run_id: run.id, p_comment: comment.trim() || null });
   if (error) return bad(dbMessage(error, "Could not send it on"));
@@ -289,7 +291,7 @@ export async function claimCompOffHours(
 ): Promise<R> {
   if (!person) return bad("Pick the person");
   if (dates.length === 0) return bad("Pick at least one worked date");
-  if (!from || !to || to <= from) return bad("Enter when the extra time was worked — To must be after From");
+  if (!from || !to || to <= from) return bad("Enter when the extra time was worked - To must be after From");
   if (!reason.trim()) return bad("Say what the work was");
   const who = splitPersonKey(person);
   const s = await createClient();
@@ -302,7 +304,7 @@ export async function claimCompOffHours(
     p_reason: reason,
   });
   if (error) {
-    if (error.code === "PGRST202") return bad("Comp-off hours need migration 0849 — ask the admin to run it");
+    if (error.code === "PGRST202") return bad("Comp-off hours need migration 0849 - ask the admin to run it");
     return bad(dbMessage(error, "Could not claim"));
   }
   const { data: made } = await s
@@ -399,7 +401,7 @@ export async function deleteLeaveType(id: string): Promise<R> {
   const { error } = await s.from("timeoff_leave_types").delete().eq("id", id);
   if (error) {
     // 23503: requests or balances point at it — switch it off instead.
-    if (error.code === "23503") return bad("This type has been used — switch it to Inactive instead of deleting it");
+    if (error.code === "23503") return bad("This type has been used - switch it to Inactive instead of deleting it");
     return bad(dbMessage(error, "Could not delete"));
   }
   revalidateTimeoff();
@@ -449,7 +451,7 @@ export async function saveStagePeople(stage: "hr" | "ed", staffIds: string[]): P
     .select("id");
   if (error) return bad(dbMessage(error, "Could not save the stage"));
   // RLS turns a refused UPDATE into 0 rows, not an error.
-  if (!data?.length) return bad("Could not save the stage — run migration 0847 first.");
+  if (!data?.length) return bad("Could not save the stage - run migration 0847 first.");
   revalidateTimeoff();
   return { ok: true };
 }

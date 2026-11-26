@@ -7,7 +7,11 @@ import { SHARE_RECEIVE_PATH } from "@/lib/comms/share-inbox";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Raagam ERP",
-    short_name: "Raagam",
+    // "Raagam Pulse" (user 2026-11-20, artifact "Raagam Pulse in the Share
+    // sheet"): Android labels the Share-sheet tile with this, so people sharing
+    // from WhatsApp or the gallery find Pulse by name. Android has ONE label per
+    // installed app, so the home-screen icon reads the same.
+    short_name: "Raagam Pulse",
     description: "Raagam Exports — garment export ERP",
     id: "/",
     start_url: "/",

@@ -41,10 +41,10 @@ export const NEEDED_BY_LABEL: Record<NeededBy, string> = {
 export const RQ_REASONS = ["ran_out", "broken", "new_joiner", "new_work", "other"] as const;
 export type RqReason = (typeof RQ_REASONS)[number];
 export const RQ_REASON_LABEL: Record<RqReason, string> = {
-  ran_out: "Ran out",
-  broken: "Old one broken",
-  new_joiner: "New joiner",
-  new_work: "New work",
+  ran_out: "Finished",
+  broken: "Old one broke",
+  new_joiner: "For a new person",
+  new_work: "For new work",
   other: "Other",
 };
 

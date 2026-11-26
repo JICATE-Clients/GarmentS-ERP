@@ -211,7 +211,7 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
     if (!draft.incident_date) return "Enter the incident date";
     if (!/^\d{4}-\d{2}$/.test(draft.deduction_month)) return "Pick the deduction month";
     if (draft.deduction_mode !== "direct" && !((pickedStaff?.monthly_salary ?? 0) > 0))
-      return "This staff member has no monthly salary — use a direct amount";
+      return "This staff member has no monthly salary - use a direct amount";
     if (!(preview && preview > 0)) return "The fine amount must be greater than zero";
     if (!draft.remarks.trim()) return "Remarks are mandatory";
     return null;
@@ -236,7 +236,7 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
       }
       setDirty(false);
       setEditorOpen(false);
-      success("Fine saved as draft — no effect on payroll until it is approved");
+      success("Fine saved as draft - no effect on payroll until it is approved");
       router.refresh();
       if (thenSubmit && r.id) {
         const staffRow = staffOf.get(draft.staff_id);
@@ -279,7 +279,7 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
     startTransition(async () => {
       const r = await submitFine(id, true);
       if (r.ok) {
-        success("Submitted — locked and sent to the MD / HR Manager for approval");
+        success("Submitted - locked and sent to the MD / HR Manager for approval");
         setConfirmFor(null);
         router.refresh();
       } else toastError(r.error);
@@ -292,7 +292,7 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
     startTransition(async () => {
       const r = await abandonFine(id, abandonReason);
       if (r.ok) {
-        success("Fine abandoned — kept for the audit, excluded from payroll");
+        success("Fine abandoned - kept for the audit, excluded from payroll");
         setAbandonFor(null);
         setAbandonReason("");
         router.refresh();
@@ -385,7 +385,7 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
         footer={
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">
-              {draftProblem ?? "Saved as a draft — no effect on payroll until approved."}
+              {draftProblem ?? "Saved as a draft - no effect on payroll until approved."}
             </span>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setEditorOpen(false)}>Cancel</Button>
@@ -477,7 +477,7 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
             )}
           </FieldRow>
 
-          <Field label="Remarks" required hint="Mandatory — the reason for the fine. It prints on the Fine Summary Report.">
+          <Field label="Remarks" required hint="Mandatory - the reason for the fine. It prints on the Fine Summary Report.">
             <Textarea rows={3} value={draft.remarks} onChange={(e) => set("remarks", e.target.value)} />
           </Field>
         </div>
@@ -561,14 +561,14 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
       <Sheet
         open={!!viewFor}
         onClose={() => setViewFor(null)}
-        title={viewFor ? `${viewFor.code ?? "Fine"} — ${viewFor.staff_name ?? ""}` : "Fine"}
+        title={viewFor ? `${viewFor.code ?? "Fine"} - ${viewFor.staff_name ?? ""}` : "Fine"}
         size="md"
       >
         {viewFor && (
           <div className="space-y-5 text-sm">
             <div className="flex items-center gap-2">
               <StatusPill tone={FINE_STATUS_TONES[viewFor.status]}>{FINE_STATUS_LABELS[viewFor.status]}</StatusPill>
-              {viewFor.status !== "draft" && <span className="text-xs text-muted-foreground">Locked — read-only record</span>}
+              {viewFor.status !== "draft" && <span className="text-xs text-muted-foreground">Locked - read-only record</span>}
             </div>
             <dl className="space-y-1">
               <Fact label="Incident">{viewFor.incident_ref} · {fmtDate(viewFor.incident_date)}</Fact>

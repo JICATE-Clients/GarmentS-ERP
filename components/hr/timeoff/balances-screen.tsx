@@ -249,13 +249,13 @@ export function BalancesScreen({ years, yearId, sheet, types, overrides, canEdit
         columns={[...columns, actions]}
         rows={visible}
         getKey={(p) => p.key}
-        empty="No balances — add leave types that track a balance on Time Off Setup."
+        empty="No balances - add leave types that track a balance on Time Off Setup."
       />
 
       <Sheet
         open={!!adjustFor}
         onClose={() => setAdjustFor(null)}
-        title={adjustFor ? `Adjust balance — ${adjustFor.name}` : "Adjust balance"}
+        title={adjustFor ? `Adjust balance - ${adjustFor.name}` : "Adjust balance"}
         asPage
         footer={
           <div className="flex flex-wrap items-center justify-between gap-2">

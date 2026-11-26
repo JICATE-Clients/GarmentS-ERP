@@ -19,30 +19,18 @@ import { SettingsHome, type SettingsSection } from "@/components/resolve/admin/s
  * now carries something the sidebar does not — a live one-line summary per
  * settings screen — so it is worth landing on.
  */
+// Settings 6 rows → 3 (user 2026-11-26): one card per row.
 const SECTIONS: { title: string; items: { href: string; label: string }[] }[] = [
   {
     title: "Who does the work",
     items: [
-      { href: "/resolve/setup/trades", label: "Trades" },
-      { href: "/resolve/setup/teams", label: "Teams" },
+      { href: "/resolve/setup/job-types", label: "Job types & teams" },
       { href: "/resolve/setup/places", label: "Places & QR" },
-      { href: "/resolve/setup/routing", label: "Routing" },
     ],
   },
   {
-    title: "What people can pick",
-    items: [
-      { href: "/resolve/setup/problem-catalog", label: "Problem catalog" },
-      { href: "/resolve/setup/service-categories", label: "IT categories" },
-      { href: "/resolve/setup/complaint-categories", label: "Concern categories" },
-    ],
-  },
-  {
-    title: "Rules & timings",
-    items: [
-      { href: "/resolve/setup/service-sla", label: "IT response times" },
-      { href: "/resolve/setup/unit-settings", label: "Unit settings" },
-    ],
+    title: "What people see, and the rules",
+    items: [{ href: "/resolve/setup/rules", label: "Assist & unit rules" }],
   },
 ];
 

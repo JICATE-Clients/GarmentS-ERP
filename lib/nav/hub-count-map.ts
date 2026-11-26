@@ -196,6 +196,10 @@ export const HUB_COUNT_TABLES: Record<string, string | null> = {
   "/hr/attendance": null,
   "/hr/piece-records": "worker_piece_records",
   "/hr/payroll": "payroll_runs",
+  // Same table as Advances; the count there already covers requests.
+  "/hr/advance-requests": null,
+  // Three masters on one screen; no single count.
+  "/hr/pay-setup": null,
   "/hr/advances": "hr_advances",
   "/hr/adjustments": "hr_adjustments",
   "/hr/fines": "hr_staff_fine_deductions",

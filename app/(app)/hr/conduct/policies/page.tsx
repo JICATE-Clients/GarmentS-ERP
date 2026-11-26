@@ -21,7 +21,7 @@ export default async function Page() {
         description={
           viewer.myStaffId
             ? "The company's policies that apply to you. Read each one and confirm you have."
-            : "Each policy is written as a draft and published. A new version replaces the old one, and everyone it applies to acknowledges it again — themselves, or HR from a signed sheet."
+            : "Each policy is written as a draft and published. A new version replaces the old one, and everyone it applies to acknowledges it again - themselves, or HR from a signed sheet."
         }
       />
       <Suspense>

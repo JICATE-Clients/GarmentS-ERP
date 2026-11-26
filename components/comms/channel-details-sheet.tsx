@@ -1,8 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type ReactNode } from "react";
-import Link from "next/link";
+import { useState, useTransition, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -15,7 +14,6 @@ import {
   Check,
   Crown,
   Hash,
-  Images,
   Layers,
   Loader2,
   Lock,
@@ -50,6 +48,7 @@ import {
   CHANNEL_NAME_MAX,
   CHANNEL_ROLE_LABEL,
   CHANNEL_TOPIC_MAX,
+  NOTIFY_HINT,
   NOTIFY_LABEL,
   NOTIFY_LEVELS,
   channelNameProblem,
@@ -59,8 +58,6 @@ import {
 } from "@/lib/comms/channels";
 import type { CommMember, ConversationDetail, DirectoryPerson, MemberRole } from "@/lib/comms/types";
 import { fmtDate, fmtDateTime } from "@/lib/format";
-import { loadPulseFiles } from "@/lib/comms/pulse-actions";
-import type { PulseFile } from "@/lib/comms/files-service";
 import { Face, PhotoImg, useChannelPhoto } from "./person-photo";
 import { ChannelPhotoCrop, photoFileProblem, saveChannelPhoto, usePhotoFile } from "./channel-photo";
 import { PeoplePicker } from "./people-picker";
@@ -152,19 +149,6 @@ export function ChannelDetailsSheet({
     if (why) toast.error(why);
     else setPhotoFile(f);
   });
-  // This channel's files for "Media, links and docs" — read when the sheet opens, through
-  // the same RLS-scoped reader Pulse's Files filter uses. null = not read yet.
-  const [files, setFiles] = useState<PulseFile[] | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    loadPulseFiles()
-      .then((r) => live && setFiles(r.ok ? r.files.filter((f) => f.conversation_id === c.id) : []))
-      .catch(() => live && setFiles([]));
-    return () => {
-      live = false;
-    };
-  }, [open, c.id]);
 
   const active = c.members.filter((m) => !m.removed_at);
   // Who can be kept when it goes private: every active member but me.
@@ -233,8 +217,8 @@ export function ChannelDetailsSheet({
 
   // WHATSAPP'S GROUP INFO (user 2026-11-10, five screenshots and the artifact "Channel
   // Info Full Page"): a big round picture, the name with a pencil, "Public channel · N
-  // members", three round buttons, the description, the chat's files, then plain rows
-  // divided by hairlines — no cards. Forms open in their own small sheets.
+  // members", three round buttons, the description, then plain rows (the files tiles were
+  // removed 2026-11-24, user) divided by hairlines — no cards. Forms open in their own small sheets.
   const canTransfer = can.transfer && transferCandidates.length > 0;
   const creator = c.members.find((m) => m.added_by === m.user_id) ?? owners[0];
   const muted = c.me?.notify_level === "none";
@@ -444,29 +428,6 @@ export function ChannelDetailsSheet({
           </section>
         )}
 
-        <section className="pb-3 pt-1">
-          <InfoRow icon={Images} label="Media, links and docs" value={files === null ? undefined : String(files.length)} onClick={() => router.push("/comms?filter=files")} />
-          {files && files.length > 0 && (
-            <div className="flex gap-2.5 px-5">
-              {files.slice(0, 3).map((f) => (
-                <Link
-                  key={f.id}
-                  href={`/comms/files/${f.id}`}
-                  title={f.file_name}
-                  className="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-[11px] font-bold uppercase text-muted-foreground hover:bg-primary-soft hover:text-primary"
-                >
-                  {fileBadge(f.file_name)}
-                </Link>
-              ))}
-              {files.length > 3 && (
-                <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-sm font-semibold text-muted-foreground">
-                  +{files.length - 3}
-                </span>
-              )}
-            </div>
-          )}
-        </section>
-
         <section className="py-1.5">
           <InfoRow icon={Bookmark} label="Saved messages" onClick={() => router.push("/comms/saved")} />
           {onPinned && (
@@ -609,7 +570,7 @@ export function ChannelDetailsSheet({
           </div>
         </Sheet>
 
-        <Sheet open={panel === "notify"} onClose={() => setPanel(null)} title="Notifications" size="sm" alignToPane>
+        <Sheet open={panel === "notify"} onClose={() => setPanel(null)} title="Notify you about…" size="sm" alignToPane>
           {c.me && (
             <div className="-mx-2 flex flex-col" role="radiogroup" aria-label="Notify me about">
               {NOTIFY_LEVELS.map((l) => (
@@ -626,7 +587,10 @@ export function ChannelDetailsSheet({
                   }}
                   className="flex min-h-[48px] items-center gap-3 rounded-lg px-3 text-left text-[15px] text-heading hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <span className="flex-1">{NOTIFY_LABEL[l]}</span>
+                  <span className="flex-1 py-1.5">
+                    <span className="block">{NOTIFY_LABEL[l]}</span>
+                    <span className="block text-[12.5px] leading-4 text-muted-foreground">{NOTIFY_HINT[l]}</span>
+                  </span>
                   {c.me?.notify_level === l && <Check className="h-4 w-4 text-primary" aria-hidden />}
                 </button>
               ))}
@@ -736,8 +700,9 @@ export function ChannelDetailsSheet({
         {/* ---- members ----
             A PEOPLE LIST, NOT A FORM (user 2026-11-10, artifact "Channel Members List",
             from a WhatsApp group-info screenshot): green round action rows on top, then one
-            row per person — a 44px face, the name, the role underneath, and a tag only for
-            Owner / Moderator. The per-row role <Select> and ✕ are gone: a manager TAPS a row
+            row per person — a 44px face, the name and the role underneath. The green Owner /
+            Moderator tag repeated that line and is gone (user 2026-11-23, artifact "Pulse
+            Remove Owner", option B). The per-row role <Select> and ✕ are gone: a manager TAPS a row
             and the person's actions open in a sheet (Message · roles · Remove). */}
         <section id="channel-members" aria-label={`Members, ${active.length}`} className="scroll-mt-4 py-1">
           <div className="flex min-h-[44px] items-center justify-between gap-2 px-5 pt-2">
@@ -770,9 +735,9 @@ export function ChannelDetailsSheet({
           {canAddHere && (
             <MemberActionRow icon={UserPlus} label="Add people" onClick={() => setShowAdd((v) => !v)} expanded={showAdd} />
           )}
-          {/* OWNER ONLY ADDS (user 2026-11-12, artifact "Channel Add — Owner Only", option B):
-              a moderator or member sees no add control, and this one line says why, so the
-              missing button does not read as a fault. 0836 refuses the add in the database. */}
+          {/* EVERY MEMBER ADDS (user 2026-11-23, artifact "Pulse: Who Can Add Channel Members",
+              option A; 0935 reverses 0836's owner-only). The database decides through
+              `can.add_members`, so until 0935 is applied a member still sees this line. */}
           {!can.add_members && !c.is_archived && !isPublic && (
             <p className="mx-5 mb-2 flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
               <Lock className="h-4 w-4 shrink-0" aria-hidden />
@@ -802,7 +767,8 @@ export function ChannelDetailsSheet({
               </Button>
             </div>
           )}
-          {canAddHere && c.department_id && (
+          {/* A whole department in one tap stays the owner's (0935); set_roles is that same test. */}
+          {canAddHere && can.set_roles && c.department_id && (
             <MemberActionRow
               icon={Building2}
               label={`Add ${c.department_name ?? "department"} members`}
@@ -815,6 +781,16 @@ export function ChannelDetailsSheet({
             {(memberQuery.trim() ? foundMembers : showAllMembers ? sortedMembers : sortedMembers.slice(0, MEMBER_PEEK)).map((m) => {
               const me = m.user_id === meId;
               const manageable = !me && (can.set_roles || mayRemove(m));
+              // Now that anyone can add, the list says who did. The creator "added" themselves.
+              const addedBy =
+                m.added_by && m.added_by !== m.user_id
+                  ? m.added_by === meId
+                    ? "Added by you"
+                    : m.added_by_name
+                      ? `Added by ${m.added_by_name}`
+                      : ""
+                  : "";
+              const line = me ? (m.full_name ?? "") : CHANNEL_ROLE_LABEL[m.role];
               const body = (
                 <>
                   <WithPresence userId={m.user_id} size="md">
@@ -824,11 +800,8 @@ export function ChannelDetailsSheet({
                   </WithPresence>
                   <span className="min-w-0 flex-1">
                     <span className="block break-words text-base text-heading">{me ? "You" : (m.full_name ?? "—")}</span>
-                    <span className="block text-[13px] text-muted-foreground">{me ? (m.full_name ?? "") : CHANNEL_ROLE_LABEL[m.role]}</span>
+                    <span className="block break-words text-[13px] text-muted-foreground">{addedBy ? `${line} · ${addedBy}` : line}</span>
                   </span>
-                  {m.role !== "member" && (
-                    <span className="shrink-0 rounded-md bg-success-soft px-2 py-0.5 text-xs font-semibold text-success">{CHANNEL_ROLE_LABEL[m.role]}</span>
-                  )}
                 </>
               );
               return (
@@ -1085,10 +1058,4 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
       {children}
     </button>
   );
-}
-
-/** The tile word for a file: its extension, or FILE. */
-function fileBadge(name: string): string {
-  const ext = name.includes(".") ? name.split(".").pop() : "";
-  return ext && ext.length <= 4 ? ext : "file";
 }

@@ -16,6 +16,7 @@ import type { SavedItem } from "@/lib/comms/service";
 import { fmtDateTime } from "@/lib/format";
 import { MessageBody } from "./message-body";
 import { Face } from "./person-photo";
+import { hitNames } from "@/lib/comms/format";
 
 export type SavedFilters = { q: string; conversation: string | null; kind: SearchKind | null; hasFile: boolean };
 
@@ -105,7 +106,7 @@ export function SavedView({
     toast.success("Removed from saved.");
   }
 
-  const names = new Map(items.flatMap((x) => (x.hit ? [[x.hit.message.author_id ?? "", x.hit.message.author_name] as const] : [])));
+  const names = hitNames(items.flatMap((x) => (x.hit ? [x.hit] : [])));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -114,6 +115,9 @@ export function SavedView({
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <h1 className="flex-1 text-sm font-semibold text-heading">Saved messages</h1>
+        <Link href="/comms/reminders" className="text-xs font-medium text-primary hover:underline">
+          Reminders
+        </Link>
       </header>
 
       <div className="space-y-2 border-b border-border p-2">

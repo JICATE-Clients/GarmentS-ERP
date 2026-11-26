@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { StatusPill } from "@/components/ui/status-pill";
+import { Toggle } from "@/components/ui/toggle";
 import { useToast } from "@/components/ui/toast";
 import { PersonAccessTree } from "@/components/permissions/person-access-tree";
 import { ALL_UNITS, RoleChips, UnitChips, unitsPayload } from "@/components/permissions/access-pickers";
@@ -19,6 +20,7 @@ import {
 import { approveScreenOf } from "@/lib/approvals/approve-screen";
 import { WORKFLOWS, type WorkflowKey } from "@/lib/approvals/workflows";
 import { saveUserAccess } from "@/lib/permissions/actions";
+import { setChannelCreator } from "@/lib/comms/channel-creator-actions";
 import type { AccessLocation, AccessUser, ScreenBlock } from "@/lib/permissions/service";
 import type { Action, Module } from "@/lib/auth/types";
 import { assignRole, removeRole } from "@/app/(app)/admin/actions";
@@ -61,6 +63,8 @@ export function PersonAccessSheet({
   approvalWorkflows,
   canEdit,
   meId,
+  canCreateChannels = false,
+  viewerIsSuperAdmin = false,
   onInvite,
 }: {
   open: boolean;
@@ -80,6 +84,10 @@ export function PersonAccessSheet({
   approvalWorkflows: string[];
   canEdit: boolean;
   meId: string;
+  /** 0874: a Super Admin has allowed them to create channels & sections. */
+  canCreateChannels?: boolean;
+  /** Only a real Super Admin may flip that switch (user 2026-11-20). */
+  viewerIsSuperAdmin?: boolean;
   /** Opens the invite sheet for this person (send / resend the sign-in mail). */
   onInvite: (() => void) | null;
 }) {
@@ -103,6 +111,9 @@ export function PersonAccessSheet({
   /* Role's modules first (user 2026-11-16, screenshot 4210), then Their
      modules. No All modules (user 2026-11-16). */
   const [scope, setScope] = useState<ModuleScope>("role");
+  /* MESSAGES ▸ CREATE CHANNELS & SECTIONS (0874, user 2026-11-20, options A +
+     S1): one per-person switch, and only a Super Admin can change it. */
+  const [creator, setCreator] = useState(canCreateChannels);
 
   const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
   const rolesDirty = !sameSet(roleIds, heldIds);
@@ -111,7 +122,8 @@ export function PersonAccessSheet({
   const blocksKey = (b: ScreenBlock[]) => b.map((x) => `${x.screen}|${x.action}`).sort().join(",");
   const blocksDirty = blocksKey(blocks) !== blocksKey(access?.blocks ?? []);
   const extrasDirty = treeDirty || blocksDirty || active !== (access?.access?.is_active ?? true);
-  const dirty = rolesDirty || unitsDirty || extrasDirty;
+  const creatorDirty = creator !== canCreateChannels;
+  const dirty = rolesDirty || unitsDirty || extrasDirty || creatorDirty;
   useUnsavedGuard(isPending || (open && dirty));
 
   const noUnit = !units.includes(ALL_UNITS) && units.length === 0;
@@ -160,6 +172,10 @@ export function PersonAccessSheet({
           blocks: liveBlocks,
         });
         if (!res.ok) return toastError(res.error);
+      }
+      if (profile && creatorDirty) {
+        const r = await setChannelCreator(profile.id, creator);
+        if (!r.ok) return toastError(r.error);
       }
       success(`Access saved for ${name}`);
       onClose();
@@ -227,6 +243,22 @@ export function PersonAccessSheet({
                   <p className="text-muted-foreground">No email in HR &amp; Payroll ▸ People ▸ Staff — add one there first.</p>
                 ) : (
                   <UnitChips locations={locations} value={units} onChange={setUnits} readOnly={locked} />
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Messages</p>
+                {!profile ? (
+                  <p className="text-muted-foreground">Can be allowed to create channels once they have a login.</p>
+                ) : (
+                  <>
+                    <Toggle
+                      label="Can create channels & sections"
+                      checked={creator}
+                      onChange={setCreator}
+                      disabled={locked || !viewerIsSuperAdmin || isPending}
+                    />
+                    {!viewerIsSuperAdmin && <p className="text-xs text-muted-foreground">Only a Super Admin can change this.</p>}
+                  </>
                 )}
               </div>
             </>

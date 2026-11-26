@@ -45,8 +45,8 @@ export const FINE_EVENT_LABELS: Record<string, string> = {
   draft_edit: "Draft edited",
   manager_review: "Sent for manager review",
   approval: "Approved",
-  rejection_revert: "Rejected — reverted",
-  abandon_revert: "Abandoned — reverted",
+  rejection_revert: "Rejected - reverted",
+  abandon_revert: "Abandoned - reverted",
   draft_deleted: "Draft deleted",
 };
 
@@ -112,7 +112,7 @@ export const fineDraftInput = z
     fine_amount: z.coerce.number().optional().nullable(),
     days_of_pay: z.coerce.number().optional().nullable(),
     pct_of_gross: z.coerce.number().optional().nullable(),
-    remarks: z.string().trim().min(1, "Remarks are mandatory — say why the fine is being raised"),
+    remarks: z.string().trim().min(1, "Remarks are mandatory - say why the fine is being raised"),
   })
   .superRefine((v, ctx) => {
     if (v.deduction_mode === "direct" && !(Number(v.fine_amount) > 0)) {

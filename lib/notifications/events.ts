@@ -438,6 +438,16 @@ export const NOTIFICATION_EVENTS = {
     push: true,
     fallbackToAdmins: false,
   },
+  // Raised by /api/cron/comm-reminders (0934), keyed on the reminder and its time.
+  "comms.reminder": {
+    module: "comms",
+    label: "A message reminder is due",
+    audience: "The person who set the reminder, and nobody else",
+    staticAudience: null,
+    mandatory: false,
+    push: true,
+    fallbackToAdmins: false,
+  },
 
   // ---- Logistics ▸ Transport (doc/vehicle program/plan.md) -------------------
   // Raised by dispatchTrip / completeTrip, keyed on the trip id, to the people

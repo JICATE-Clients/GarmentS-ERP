@@ -1468,6 +1468,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         children: [
           { href: "/hr/workers", label: "Workers", description: "Worker master and bulk import" },
           { href: "/hr/staff", label: "Staff", description: "Staff master" },
+          // The owners, apart from Staff (user 2026-11-21).
+          { href: "/hr/management", label: "Management Staff", description: "Owners and directors — basic details only" },
           { href: "/hr/contractors", label: "Contractors", description: "Contractor master" },
           // Lifecycle REMOVED (user 2026-11-04: "remove lifecycle from people").
           // Team Lifecycle (joining, documents, exits, full & final) does the
@@ -1545,6 +1547,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/hr/bank-details", label: "Bank Details", description: "Bank accounts salaries are paid into" },
           { href: "/hr/payroll", label: "Payroll Runs", description: "Run payroll for a period" },
           { href: "/hr/payslip", label: "Payslips", description: "Generate and issue payslips" },
+          // 0936 — an employee asks; HOD → HR Manager → ED approve (user 2026-11-24).
+          { href: "/hr/advance-requests", label: "Advance Requests", description: "Ask for a salary advance and follow its approval" },
           { href: "/hr/advances", label: "Advances", description: "Advances and loans against pay" },
           { href: "/hr/adjustments", label: "Allowances & Deductions", description: "One-off and recurring pay adjustments" },
           // 0629 — doc/order/punishment fine.md. Beside Allowances & Deductions
@@ -1553,6 +1557,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // recurring adjustment is not.
           { href: "/hr/fines", label: "Fines & Deductions", description: "Staff fines — draft, confirm, MD / HR Manager approval, then payroll" },
           { href: "/hr/comp-events", label: "Bonus & Increments", description: "Bonus, increment and compensation events" },
+          // 0936 — like Time Off Setup: the pay masters, edited by HR (user 2026-11-24).
+          { href: "/hr/pay-setup", label: "Pay Setup", description: "Allowance, deduction and advance / loan types" },
         ],
       },
       {
@@ -1805,10 +1811,10 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         children: [
           { href: "/resolve/report", label: "Tell a Problem", description: "Something broken, IT help, something to buy, or a complaint — tell us in one chat" },
           { href: "/resolve/my-reports", label: "My Problems", description: "Everything you told us — say it is fixed, open it again, or give stars" },
-          // Redirects to the PUBLIC /p/track (no login — an anonymous concern
-          // is followed by its link alone). The row is an in-module hop because
-          // check:nav resolves every leaf under app/(app); see that page.
-          { href: "/resolve/track", label: "Check My Complaint", description: "Check a secret complaint with its private link" },
+          // "Check My Complaint" (/resolve/track → the PUBLIC /p/track) left the
+          // sidebar 2026-11-25 (user: "remove check my complaint"). The URL is
+          // kept: the anonymous receipt and the help chat still link to /p/track,
+          // and that is the way in — a secret complaint is followed by its link.
         ],
       },
       {
@@ -1821,11 +1827,14 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // One inbox for every lane (2026-10-26) — it replaced My Work,
           // Requirements and Complaints, whose URLs redirect here.
           { href: "/resolve/inbox", label: "My Jobs", description: "Every job given to you — repair, IT, buying and complaints — in one list" },
-          { href: "/resolve/triage", label: "Sort New Jobs", description: "New repair jobs — decide, give to someone, and check — most urgent first" },
-          // The hub was `desk-hub` until 2026-10-26: `/resolve/desk` is the queue itself.
-          { href: "/resolve/desk", label: "Give Out IT Jobs", description: "IT requests to give to someone — urgent first, then oldest first" },
+          // Sort New Jobs + Give Out IT Jobs merged (user 2026-11-25): one row,
+          // a Repair / IT switch on the page. `/resolve/desk` redirects here.
+          { href: "/resolve/triage", label: "Give Out Jobs", description: "New repair jobs and IT requests to give to someone — urgent first, then oldest first" },
           { href: "/resolve/desk/log", label: "Note a Phone Call", description: "Write down a problem for someone who called, emailed or sent a WhatsApp" },
-          { href: "/resolve/kb", label: "How to Fix", description: "Easy fix steps written from old jobs — search them" },
+          // "How to Fix" (/resolve/kb) left the sidebar 2026-11-25 (user:
+          // "remove how to fix", screenshot 111159). The screen and its URL are
+          // kept: a ticket's "save as fix steps", the help chat and Note a Phone
+          // Call still suggest and open its articles.
         ],
       },
       {
@@ -1835,10 +1844,12 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         icon: Activity,
         description: "How the work is going — counts, who has what, and every job",
         children: [
-          { href: "/resolve/analytics", label: "Problem Summary", description: "What breaks most, and how fast it gets fixed" },
-          { href: "/resolve/desk/dashboard", label: "IT Summary", description: "Live IT counts, who has which job, and late jobs" },
-          { href: "/resolve/workload", label: "Work per Person", description: "Open, stuck and late jobs for each team and person" },
-          { href: "/resolve/desk/performance", label: "IT Staff Scores", description: "How fast each IT person replies and fixes, and their stars" },
+          // 5 rows → 3 (user 2026-11-25): Problem Summary + IT Summary are one
+          // Summary row, Work per Person + IT Staff Scores one People row, each
+          // with a Repair / IT switch. `/resolve/desk/dashboard` and
+          // `/resolve/desk/performance` redirect to the IT side.
+          { href: "/resolve/analytics", label: "Summary", description: "Repair or IT — what breaks most, live counts, and how fast it gets fixed" },
+          { href: "/resolve/workload", label: "People", description: "Repair or IT — jobs each team and person holds, and IT staff scores" },
           { href: "/resolve/jobs", label: "All Jobs", description: "Every job in this unit — filter it and download it" },
         ],
       },
@@ -1847,17 +1858,15 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "setup",
         label: "Settings",
         icon: Settings,
-        description: "Repair types, places and QR stickers, teams, and who gets which job",
+        description: "Places and QR stickers, job types and teams, the Assist problem list and unit rules",
+        // 9 rows → 6 (user 2026-11-25), then 6 → 3 (user 2026-11-26). Job Types & Teams has a
+        // Repair / IT / Complaint switch (Repair Setup, IT Desk Setup and Complaint Types were
+        // three rows answering "who handles it"); Assist & Unit Rules tabs Problem List and
+        // Unit Rules. Every old address redirects onto its side and tab.
         children: [
-          { href: "/resolve/setup/trades", label: "Repair Types", description: "Electrical, plumbing, carpentry … the kinds of repair" },
           { href: "/resolve/setup/places", label: "Places & QR Stickers", description: "Rooms, machines and things, and their QR stickers" },
-          { href: "/resolve/setup/teams", label: "Repair Teams", description: "Each repair team, its leader and its people" },
-          { href: "/resolve/setup/routing", label: "Who Gets Which Job", description: "Send a repair type or a place to one person" },
-          { href: "/resolve/setup/complaint-categories", label: "Complaint Types", description: "Kinds of complaint, who looks into each, and who may see the private ones" },
-          { href: "/resolve/setup/service-categories", label: "IT Help Types", description: "Kinds of IT request, the team for each, and how urgent it starts" },
-          { href: "/resolve/setup/service-sla", label: "IT Reply Time", description: "How many minutes IT has to reply and to fix, for each urgency" },
-          { href: "/resolve/setup/problem-catalog", label: "Problem List", description: "The problems Raagam Assist shows people, and where each one goes" },
-          { href: "/resolve/setup/unit-settings", label: "Unit Rules", description: "Who hears about late jobs, days allowed per job, and how new jobs are sorted" },
+          { href: "/resolve/setup/job-types", label: "Job Types & Teams", description: "Repair, IT and complaint types, the team for each, special rules and IT reply time" },
+          { href: "/resolve/setup/rules", label: "Assist & Unit Rules", description: "The problems Raagam Assist shows people, who hears about late jobs, and days allowed per job" },
         ],
       },
     ],
