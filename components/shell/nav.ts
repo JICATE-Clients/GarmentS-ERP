@@ -29,6 +29,7 @@ import type { Module } from "@/lib/auth/types";
 import { TeamChat } from "@/components/icons/team-chat";
 import { MASTERS_SECTION_ACTIONS } from "@/lib/masters/masters-nav";
 import { moduleNavChildren } from "@/lib/nav/module-groups";
+import type { NavTint } from "@/lib/nav/tints";
 import { REPORTS, reportHref } from "@/lib/reports/catalog";
 
 /** A sub-module link nested under a module. Inherits the parent's `module` permission. */
@@ -37,6 +38,8 @@ export interface SubNavItem {
   label: string;
   /** A group's heading icon in the module menu (see `ModuleGroup.icon`). */
   icon?: LucideIcon;
+  /** The section's own colour tile (`ModuleGroup.tint`). */
+  tint?: NavTint;
   /** A group's own screens, for the sidebar's third level — see
    *  `NavChild` in lib/nav/module-groups.ts for why this exists at all. */
   children?: { href: string; label: string; newUntil?: string }[];

@@ -3,6 +3,9 @@ import { listPeopleCompleteness } from "@/lib/hr/completeness-service";
 import { listDepartments } from "@/lib/masters/department-service";
 import { listBanks } from "@/lib/masters/bank-service";
 import CompletenessClient from "../_completeness/completeness-client";
+import { listAllowances } from "@/lib/masters/allowance-service";
+import { listAdjustments } from "@/lib/hr/extras-service";
+import { isInactive } from "@/lib/masters/inactive";
 
 /**
  * Salary Registry — the COUNT of who still owes one, not a second editor.
@@ -19,11 +22,26 @@ import CompletenessClient from "../_completeness/completeness-client";
 export default async function SalaryRegistryPage() {
   await requirePermission("hr_payroll", "view");
 
-  const [rows, departments, banks] = await Promise.all([
+  const [rows, departments, banks, allowances, adjustments] = await Promise.all([
     listPeopleCompleteness(),
     listDepartments(),
     listBanks(),
+    listAllowances(),
+    listAdjustments(),
   ]);
+
+  // The Allowances tab (user 2026-11-26): its dropdown is Pay Setup's Allowance Types, and
+  // each person's lines are their recurring, active allowance rows (saveSalaryAllowances).
+  const personAllowances: Record<string, { allowance_id: string; amount: number; rate_basis: "day" | "month" }[]> = {};
+  for (const a of adjustments) {
+    if (a.kind !== "allowance" || !a.recurring || a.status !== "active" || !a.allowance_id) continue;
+    (personAllowances[`${a.employee_type}:${a.employee_id}`] ??= []).push({
+      allowance_id: a.allowance_id,
+      amount: Number(a.amount),
+      rate_basis: a.rate_basis === "day" ? "day" : "month",
+    });
+  }
+  const allowanceTypes = allowances.map((a) => ({ id: a.id, name: a.name, inactive: isInactive(a) }));
 
   const named = <T extends { id: string }>(
     list: T[],
@@ -36,6 +54,8 @@ export default async function SalaryRegistryPage() {
       rows={rows}
       departments={named(departments, (d) => d.name ?? d.short_name)}
       banks={named(banks, (b) => b.name)}
+      allowanceTypes={allowanceTypes}
+      personAllowances={personAllowances}
     />
   );
 }

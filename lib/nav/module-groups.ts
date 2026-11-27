@@ -48,6 +48,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Module } from "@/lib/auth/types";
+import type { NavTint } from "./tints";
 
 /**
  * Module → sub-module grouping for the sidebar, and the source the group hub
@@ -201,6 +202,8 @@ export interface ModuleGroup {
    * much icons".
    */
   icon: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   description: string;
   /**
    * NO SIDEBAR ROW, but everything else about the group stays live.
@@ -247,6 +250,8 @@ export interface ModuleLink {
    * as the groups beside it, such as a module's Dashboard.
    */
   icon?: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   /**
    * BUILT, BUT ITS TABLE IS NOT IN THIS DATABASE — the same flag a `GroupChild`
    * carries, and it is here because its absence let one screen lie.
@@ -1807,9 +1812,10 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "reporting",
         label: "Ask for Help",
         icon: LifeBuoy,
+        tint: "blue",
         description: "Tell us a problem and see what happened to it",
         children: [
-          { href: "/resolve/report", label: "Tell a Problem", description: "Something broken, IT help, something to buy, or a complaint — tell us in one chat" },
+          { href: "/resolve/report", label: "Tell a Problem", description: "Something broken, IT help, something to buy, or a complaint — tell us in one chat, or note it for someone who called" },
           { href: "/resolve/my-reports", label: "My Problems", description: "Everything you told us — say it is fixed, open it again, or give stars" },
           // "Check My Complaint" (/resolve/track → the PUBLIC /p/track) left the
           // sidebar 2026-11-25 (user: "remove check my complaint"). The URL is
@@ -1817,39 +1823,31 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // and that is the way in — a secret complaint is followed by its link.
         ],
       },
-      {
-        kind: "group",
-        slug: "work",
-        label: "Do the Work",
-        icon: Wrench,
-        description: "Your jobs, new jobs to sort, and phone calls to note",
-        children: [
-          // One inbox for every lane (2026-10-26) — it replaced My Work,
-          // Requirements and Complaints, whose URLs redirect here.
-          { href: "/resolve/inbox", label: "My Jobs", description: "Every job given to you — repair, IT, buying and complaints — in one list" },
-          // Sort New Jobs + Give Out IT Jobs merged (user 2026-11-25): one row,
-          // a Repair / IT switch on the page. `/resolve/desk` redirects here.
-          { href: "/resolve/triage", label: "Give Out Jobs", description: "New repair jobs and IT requests to give to someone — urgent first, then oldest first" },
-          { href: "/resolve/desk/log", label: "Note a Phone Call", description: "Write down a problem for someone who called, emailed or sent a WhatsApp" },
-          // "How to Fix" (/resolve/kb) left the sidebar 2026-11-25 (user:
-          // "remove how to fix", screenshot 111159). The screen and its URL are
-          // kept: a ticket's "save as fix steps", the help chat and Note a Phone
-          // Call still suggest and open its articles.
-        ],
-      },
+      // MY JOBS IS A PLAIN ROW (user 2026-11-26, 10 rows → 6,
+      // https://claude.ai/artifact/E6TGwZCSMGtzeA6w5gAPJ3). The "Do the Work"
+      // group held three rows; Give Out Jobs became My Jobs' "Give out" tab
+      // (`/resolve/triage` redirects there) and Note a Phone Call became Tell a
+      // Problem's "For someone who called" tab (`/resolve/desk/log`), so the
+      // group's hub `/resolve/work` redirects to My Jobs. One inbox for every
+      // lane (2026-10-26) — it replaced My Work, Requirements and Complaints.
+      // "How to Fix" (/resolve/kb) left the sidebar 2026-11-25; its screen is
+      // kept for the ticket's "save as fix steps" and the help chat.
+      { kind: "link", href: "/resolve/inbox", label: "My Jobs", icon: Wrench, tint: "amber" },
       {
         kind: "group",
         slug: "insights",
         label: "See Progress",
         icon: Activity,
+        tint: "violet",
         description: "How the work is going — counts, who has what, and every job",
         children: [
           // 5 rows → 3 (user 2026-11-25): Problem Summary + IT Summary are one
           // Summary row, Work per Person + IT Staff Scores one People row, each
           // with a Repair / IT switch. `/resolve/desk/dashboard` and
           // `/resolve/desk/performance` redirect to the IT side.
-          { href: "/resolve/analytics", label: "Summary", description: "Repair or IT — what breaks most, live counts, and how fast it gets fixed" },
-          { href: "/resolve/workload", label: "People", description: "Repair or IT — jobs each team and person holds, and IT staff scores" },
+          // Summary + People are one Reports row with two tabs (user 2026-11-26);
+          // `/resolve/workload` redirects to the People tab.
+          { href: "/resolve/analytics", label: "Reports", description: "Summary and People tabs, each Repair or IT — what breaks most, how fast it gets fixed, and jobs per person" },
           { href: "/resolve/jobs", label: "All Jobs", description: "Every job in this unit — filter it and download it" },
         ],
       },
@@ -1858,15 +1856,16 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "setup",
         label: "Settings",
         icon: Settings,
+        tint: "teal",
         description: "Places and QR stickers, job types and teams, the Assist problem list and unit rules",
         // 9 rows → 6 (user 2026-11-25), then 6 → 3 (user 2026-11-26). Job Types & Teams has a
         // Repair / IT / Complaint switch (Repair Setup, IT Desk Setup and Complaint Types were
-        // three rows answering "who handles it"); Assist & Unit Rules tabs Problem List and
-        // Unit Rules. Every old address redirects onto its side and tab.
+        // three rows answering "who handles it"). Assist & Unit Rules was removed the same day
+        // (option A): Problem List and Unit Rules are Job Types & Teams' fourth side,
+        // "Assist & Rules". Every old address redirects onto its side and tab.
         children: [
           { href: "/resolve/setup/places", label: "Places & QR Stickers", description: "Rooms, machines and things, and their QR stickers" },
-          { href: "/resolve/setup/job-types", label: "Job Types & Teams", description: "Repair, IT and complaint types, the team for each, special rules and IT reply time" },
-          { href: "/resolve/setup/rules", label: "Assist & Unit Rules", description: "The problems Raagam Assist shows people, who hears about late jobs, and days allowed per job" },
+          { href: "/resolve/setup/job-types", label: "Job Types & Teams", description: "Repair, IT and complaint types, the team for each, IT reply time, the Assist problem list and unit rules" },
         ],
       },
     ],
@@ -2002,6 +2001,8 @@ export interface NavChild {
   label: string;
   /** The group's heading icon (`ModuleGroup.icon`); absent on a plain link. */
   icon?: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   /**
    * A group's OWN children, one level further in — the sidebar's THIRD
    * level (client override, 2026-09-05: Sidebar normally stops at two, per
@@ -2026,11 +2027,12 @@ export function moduleNavChildren(moduleHref: string): NavChild[] | undefined {
             href: `${moduleHref}/${e.slug}`,
             label: e.label,
             icon: e.icon,
+            tint: e.tint,
             children: e.children
               .filter((c) => !c.cardOnly && c.status !== "todo")
               .map((c) => ({ href: c.href, label: c.label, newUntil: c.newUntil })),
           }
-        : { href: e.href, label: e.label, icon: e.icon },
+        : { href: e.href, label: e.label, icon: e.icon, tint: e.tint },
     );
 }
 

@@ -8,7 +8,6 @@ import {
   Bell,
   BellOff,
   Bookmark,
-  Globe,
   Camera,
   Building2,
   Check,
@@ -159,9 +158,11 @@ export function ChannelDetailsSheet({
     ? keepPool.filter((m) => (m.full_name ?? "").toLowerCase().includes(keepQuery.trim().toLowerCase()))
     : keepPool;
   const owners = active.filter((m) => m.role === "owner");
-  // No Add in a PUBLIC channel (user 2026-11-17, artifact "Public Channel Add").
+  // EVERY MEMBER ADDS, PUBLIC CHANNELS TOO (0939, user 2026-11-26 "apply", artifact
+  // https://claude.ai/artifact/DTCs7nxJSTwxCJBWuCoz8i). This reverses 2026-11-17's
+  // "no Add in a public channel"; the database decides through `can.add_members`.
   const isPublic = c.visibility === "public";
-  const canAddHere = can.add_members && !isPublic;
+  const canAddHere = can.add_members;
   const slug = normalizeChannelName(name);
   const nameProblem = can.rename ? channelNameProblem(slug) : null;
   const dirty =
@@ -204,8 +205,20 @@ export function ChannelDetailsSheet({
       );
   }
 
+  // MEMBERS NEVER MANAGE MEMBERS (user 2026-11-26 "apply", artifact
+  // https://claude.ai/artifact/N1YbRnjdthmKfmJdKxdgeh, option A). The database
+  // decides (0940), and the screen ALSO asks your own role in THIS channel, so
+  // a workspace admin or a Communication > Edit role who is only a member sees
+  // just "Message" even before 0940 is applied: roles and hand-over are the
+  // owner's; Remove is the owner's, or a moderator's for a plain member.
+  const iOwn = can.role === "owner";
+  const iModerate = can.role === "admin";
+  const canSetRoles = can.set_roles && iOwn;
   const mayRemove = (m: CommMember) =>
-    m.user_id !== meId && can.remove_members && (m.role === "member" || can.remove_privileged);
+    m.user_id !== meId &&
+    can.remove_members &&
+    (iOwn || (iModerate && m.role === "member")) &&
+    (m.role === "member" || can.remove_privileged);
   const transferCandidates = active.filter((m) => m.user_id !== meId && m.role !== "owner");
   // You first, then owners, moderators and members — each group in the order they joined.
   const ROLE_ORDER: Record<MemberRole, number> = { owner: 0, admin: 1, member: 2 };
@@ -219,7 +232,7 @@ export function ChannelDetailsSheet({
   // Info Full Page"): a big round picture, the name with a pencil, "Public channel · N
   // members", three round buttons, the description, then plain rows (the files tiles were
   // removed 2026-11-24, user) divided by hairlines — no cards. Forms open in their own small sheets.
-  const canTransfer = can.transfer && transferCandidates.length > 0;
+  const canTransfer = can.transfer && iOwn && transferCandidates.length > 0;
   const creator = c.members.find((m) => m.added_by === m.user_id) ?? owners[0];
   const muted = c.me?.notify_level === "none";
   // 0855: on a channel that is already private, the same sheet is "Who stays".
@@ -362,9 +375,8 @@ export function ChannelDetailsSheet({
           {can.governs && can.role === null && <p className="mt-1 text-xs text-muted-foreground">You manage this public channel as a workspace admin.</p>}
           <div className="mt-4 flex gap-3">
             {/* 0856: Add stays for everyone, greyed when you cannot add (WhatsApp).
-                Never in a PUBLIC channel (user 2026-11-17, artifact "Public Channel
-                Add"): everyone is in it, or joins it from Browse channels. */}
-            {!c.is_archived && !isPublic && (
+                Public channels too since 0939 (user 2026-11-26). */}
+            {!c.is_archived && (
               <RoundAction
                 icon={UserPlus}
                 label="Add"
@@ -724,20 +736,13 @@ export function ChannelDetailsSheet({
               {findingMember ? <X className="h-5 w-5" /> : <Search className="h-5 w-5" />}
             </IconButton>
           </div>
-          {isPublic && !c.is_archived && (
-            <p className="mx-5 mb-2 flex items-start gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
-              <Globe className="mt-px h-4 w-4 shrink-0" aria-hidden />
-              <span>
-                This is a public channel. Everyone can join it from <b className="text-foreground">Browse channels</b>, so there is no Add here.
-              </span>
-            </p>
-          )}
           {canAddHere && (
             <MemberActionRow icon={UserPlus} label="Add people" onClick={() => setShowAdd((v) => !v)} expanded={showAdd} />
           )}
           {/* EVERY MEMBER ADDS (user 2026-11-23, artifact "Pulse: Who Can Add Channel Members",
               option A; 0935 reverses 0836's owner-only). The database decides through
-              `can.add_members`, so until 0935 is applied a member still sees this line. */}
+              `can.add_members`, so until 0939 is applied a member still sees this line
+              (and, on a public channel, no Add at all). */}
           {!can.add_members && !c.is_archived && !isPublic && (
             <p className="mx-5 mb-2 flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-[13px] text-muted-foreground">
               <Lock className="h-4 w-4 shrink-0" aria-hidden />
@@ -768,7 +773,7 @@ export function ChannelDetailsSheet({
             </div>
           )}
           {/* A whole department in one tap stays the owner's (0935); set_roles is that same test. */}
-          {canAddHere && can.set_roles && c.department_id && (
+          {canAddHere && canSetRoles && c.department_id && (
             <MemberActionRow
               icon={Building2}
               label={`Add ${c.department_name ?? "department"} members`}
@@ -780,7 +785,7 @@ export function ChannelDetailsSheet({
           <ul className="py-1">
             {(memberQuery.trim() ? foundMembers : showAllMembers ? sortedMembers : sortedMembers.slice(0, MEMBER_PEEK)).map((m) => {
               const me = m.user_id === meId;
-              const manageable = !me && (can.set_roles || mayRemove(m));
+              const manageable = !me && (canSetRoles || mayRemove(m));
               // Now that anyone can add, the list says who did. The creator "added" themselves.
               const addedBy =
                 m.added_by && m.added_by !== m.user_id
@@ -865,7 +870,7 @@ export function ChannelDetailsSheet({
                   });
                 }}
               />
-              {can.set_roles &&
+              {canSetRoles &&
                 (["admin", "member", "owner"] as const)
                   .filter((r) => r !== acting.role)
                   .map((r) => (

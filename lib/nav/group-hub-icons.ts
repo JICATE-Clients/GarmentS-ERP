@@ -37,7 +37,6 @@ import {
   ShieldAlert,
   Headset,
   LayoutDashboard,
-  PhoneCall,
   Laptop,
   Timer,
   ListTree,
@@ -167,20 +166,17 @@ export const GROUP_HUB_ICONS: Readonly<Record<string, HubMark>> = {
   "/resolve/report": { icon: TriangleAlert, tone: "danger" },
   "/resolve/my-reports": { icon: ClipboardList, tone: "info" },
   "/resolve/inbox": { icon: Wrench, tone: "primary" },
-  "/resolve/triage": { icon: ListOrdered, tone: "warning" },
   "/resolve/jobs": { icon: ListChecks, tone: "info" },
-  "/resolve/workload": { icon: Users, tone: "accent" },
+  "/resolve/analytics": { icon: Users, tone: "accent" },
   "/resolve/setup/repair": { icon: Hammer, tone: "primary" },
   "/resolve/setup/places": { icon: QrCode, tone: "info" },
   "/resolve/setup/complaint-categories": { icon: ShieldAlert, tone: "danger" },
   "/resolve/setup/unit-settings": { icon: Settings, tone: "primary" },
   // Service Desk (stage 3)
   "/resolve/desk": { icon: Headset, tone: "primary" },
-  "/resolve/desk/log": { icon: PhoneCall, tone: "accent" },
   "/resolve/setup/it-desk": { icon: Laptop, tone: "info" },
   "/resolve/setup/problem-catalog": { icon: ListTree, tone: "accent" },
   "/resolve/setup/job-types": { icon: Hammer, tone: "primary" },
-  "/resolve/setup/rules": { icon: ListTree, tone: "accent" },
 };
 
 /** The mark for an href, or `undefined` so the card keeps its own defaults. */

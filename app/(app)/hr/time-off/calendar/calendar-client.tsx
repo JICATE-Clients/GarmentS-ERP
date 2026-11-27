@@ -228,11 +228,28 @@ export function CalendarGrid({
                           Regularise
                         </a>
                       )}
+                      {/* PUNCH IN / PUNCH OUT, PLAINLY (user 2026-11-27: "in their calendar there
+                          should be their punch in punch out timing"). Was one 10px grey line, laptop
+                          only — on a phone it did not exist. Now In and Out each on their own line,
+                          on every screen; a missing Out says so, since that is what makes a day PD. */}
                       {mine.firstIn && (
-                        <span className="mt-0.5 hidden text-[10px] tabular-nums text-muted-foreground md:block">
-                          {mine.firstIn}
-                          {mine.lastOut ? ` – ${mine.lastOut}` : ""}
-                          {mine.lateMin > 0 && mine.parts.some((pt) => pt.code === "P") ? " · late" : ""}
+                        <span className="mt-1 block space-y-0.5 text-[10px] leading-tight tabular-nums md:text-xs">
+                          <span className="block">
+                            <span className="text-muted-foreground">In </span>
+                            <span className={cn("font-semibold", mine.lateMin > 0 ? "text-warning" : "text-foreground")}>
+                              {mine.firstIn}
+                            </span>
+                          </span>
+                          <span className="block">
+                            <span className="text-muted-foreground">Out </span>
+                            {mine.lastOut ? (
+                              <span className={cn("font-semibold", mine.earlyMin > 0 ? "text-warning" : "text-foreground")}>
+                                {mine.lastOut}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-danger">—</span>
+                            )}
+                          </span>
                         </span>
                       )}
                     </>
@@ -254,7 +271,7 @@ export function CalendarGrid({
       <p className="text-xs text-muted-foreground">
         <span className="mr-1 inline-block size-2.5 rounded-sm bg-danger/30 align-middle" /> HL holiday (paid)
         <span className="ml-3 mr-1 inline-block size-2.5 rounded-sm bg-success/30 align-middle" /> WO week off (Sunday - a holiday on a Sunday stays WO)
-        {myDays && " · P present · A absent · PD pending - late, early or a missing punch: regularise it before the month ends or it counts as absent · CL / EL / SL / CO leave · OD on duty · LOP loss of pay"}
+        {myDays && " · P present · A absent · PD pending - late, early or a missing punch: regularise it before the month ends or it counts as absent · CL / EL / SL / CO leave · OD on duty · LOP loss of pay · In / Out your first and last punch (amber = late in or early out, red — = no out punch)"}
         {canEdit && " · Click a day to mark it a holiday, or to change or remove one."}
       </p>
 

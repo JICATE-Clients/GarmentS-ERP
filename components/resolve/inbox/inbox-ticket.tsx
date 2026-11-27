@@ -2,8 +2,9 @@
 
 import { useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronLeft, ExternalLink, Info, Keyboard, MoreHorizontal, Star, TriangleAlert, X } from "lucide-react";
+import { ChevronLeft, ExternalLink, Info, Keyboard, MessageCircle, MoreHorizontal, Pencil, SendHorizontal, Star, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { PhotoCapture, type CapturedPhoto } from "@/components/resolve/report/photo-capture";
@@ -41,7 +42,8 @@ import {
 } from "@/lib/resolve/desk-actions";
 import { decideRequirement, fulfilRequirement, withdrawRequirement } from "@/lib/resolve/assist-actions";
 import { inboxPeople } from "@/lib/resolve/inbox-actions";
-import { LANE_OF_KIND } from "@/lib/resolve/inbox-types";
+import { LANE_OF_KIND, type ClockTone } from "@/lib/resolve/inbox-types";
+import type { AssistLane } from "@/lib/resolve/assist-types";
 import type { TicketAction, TicketDetail } from "@/lib/resolve/types";
 import { cn } from "@/lib/utils";
 import { Chip, LaneTile, StepChain } from "./inbox-bits";
@@ -88,10 +90,13 @@ function Header({
   detail,
   onBack,
   onMore,
+  className,
   children,
 }: {
   detail: TicketDetail;
   onBack: () => void;
+  /** The raiser's lane-coloured band (My Problems). */
+  className?: string;
   /** On the ticket page: opens the details and the rarer actions. */
   onMore?: () => void;
   children?: ReactNode;
@@ -106,7 +111,7 @@ function Header({
     t.kind === "requirement" && t.rq_qty ? `Qty ${t.rq_qty}` : null,
   ].filter(Boolean);
   return (
-    <div className="flex flex-col gap-2.5 border-b border-border px-3.5 pb-2.5 pt-3">
+    <div className={cn("flex flex-col gap-2.5 border-b border-border px-3.5 pb-2.5 pt-3", className)}>
       <div className="flex items-start gap-2.5">
         <Button variant="outline" size="sm" className="w-8 px-0 md:hidden" onClick={onBack} aria-label="Back to the list">
           <ChevronLeft aria-hidden="true" />
@@ -729,25 +734,62 @@ export function ResolverPane({
 // RAISER
 // =====================================================================================
 
+/*
+ * MY PROBLEMS IN COLOUR (user 2026-11-26 "apply", artifact
+ * https://claude.ai/artifact/4dUsyqR3SENzshsJejAD8b): the header is a band in
+ * the ticket's lane colour, the "what now" card turns red when the ticket is
+ * late, and the replies are one compact bar: ✎ opens a type box in the same
+ * place, 💬 goes back to the tap replies.
+ */
+const LANE_BAND: Record<AssistLane, string> = {
+  fix: "bg-gradient-to-r from-amber-50 to-surface dark:from-amber-400/10",
+  it: "bg-gradient-to-r from-sky-50 to-surface dark:from-sky-400/10",
+  buy: "bg-gradient-to-r from-emerald-50 to-surface dark:from-emerald-400/10",
+  concern: "bg-gradient-to-r from-violet-50 to-surface dark:from-violet-400/10",
+};
+/** The tap replies, each in its own soft colour, in RAISER_QUICK's order. */
+const QUICK_TINT = [
+  "bg-sky-100 text-sky-800 hover:bg-sky-200 dark:bg-sky-400/15 dark:text-sky-300",
+  "bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-400/15 dark:text-red-300",
+  "bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-400/15 dark:text-emerald-300",
+  "bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-400/15 dark:text-amber-300",
+  "bg-violet-100 text-violet-800 hover:bg-violet-200 dark:bg-violet-400/15 dark:text-violet-300",
+];
+
 export function RaiserPane({
   detail,
   meId,
   onBack,
   onChanged,
   onMore,
+  clock = null,
 }: {
   detail: TicketDetail;
   meId: string;
   onBack: () => void;
   onChanged: () => void;
   onMore?: () => void;
+  /** The list row's clock ("22 h late"), when the list has it. */
+  clock?: { text: string; tone: ClockTone } | null;
 }) {
   const t = detail.ticket;
   const { run, isPending } = useRun(onChanged);
   const [reopening, setReopening] = useState(false);
   const [saidYes, setSaidYes] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
-  useUnsavedGuard(isPending);
+  const [typing, setTyping] = useState(false);
+  const [text, setText] = useState("");
+  // Half-typed words survive the silent auto-reload (AGENTS.md "Auto-reload guard").
+  useUnsavedGuard(isPending || text.trim() !== "");
+  const lane = LANE_OF_KIND[t.kind];
+
+  function sendTyped() {
+    const body = text.trim();
+    if (!body) return;
+    run(() => addNote(t.id, body, "reporter"), `Sent to ${t.team_name ?? "the team"}.`);
+    setText("");
+    setTyping(false);
+  }
 
   const has = (a: TicketAction) => detail.actions.includes(a);
   const isIt = t.kind === "service";
@@ -867,13 +909,23 @@ export function RaiserPane({
           : ["closed", "resolved", "fulfilled", "fixed"].includes(t.status)
             ? "Finished. Thank you."
             : "Waiting for someone to take it.";
+    const late = clock?.tone === "bad" && !st.stopped;
     ask = (
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-muted px-3 py-2.5">
+      <div
+        className={cn(
+          "flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5",
+          late ? "border-danger bg-danger-soft" : "border-border bg-surface/70",
+        )}
+      >
         <div>
-          <p className="text-sm font-semibold">{line}</p>
+          <p className={cn("text-sm font-semibold", late && "text-danger")}>
+            {late ? `⏰ ${line.replace(/\.$/, "")}. It is ${clock.text}.` : line}
+          </p>
           {detail.myRating && <p className="text-xs text-muted-foreground">You rated it {"★".repeat(detail.myRating.stars)}</p>}
           {!detail.myRating && !st.stopped && t.status !== "closed" && (
-            <p className="text-xs text-muted-foreground">Nothing needed from you.</p>
+            <p className="text-xs text-muted-foreground">
+              {late ? "Nothing needed from you. Tap \u201cIt's urgent\u201d below if you cannot work." : "Nothing needed from you."}
+            </p>
           )}
         </div>
         {withdrawAction &&
@@ -897,24 +949,83 @@ export function RaiserPane({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Header detail={detail} onBack={onBack} onMore={onMore}>
+      <Header detail={detail} onBack={onBack} onMore={onMore} className={LANE_BAND[lane]}>
         {ask}
       </Header>
       <TicketFeed detail={detail} meId={meId} />
       {has("note_reporter") && (
-        <div className="flex flex-col gap-1 border-t border-border px-2.5 py-2">
-          <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
-            {RAISER_QUICK.map((q) => (
-              <Chip
-                key={q}
-                disabled={isPending}
-                onClick={() => run(() => addNote(t.id, q, "reporter"), `Sent to ${t.team_name ?? "the team"}.`)}
-              >
-                {q}
-              </Chip>
-            ))}
+        <div className="border-t border-border px-2.5 pb-1.5 pt-2">
+          <div
+            className={cn(
+              "flex h-11 items-center gap-2 rounded-xl border px-1.5",
+              typing ? "border-primary bg-surface ring-[3px] ring-primary-soft" : "border-border bg-surface-muted",
+            )}
+          >
+            {typing ? (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-8 flex-none px-0"
+                  onClick={() => {
+                    setTyping(false);
+                    setText("");
+                  }}
+                  aria-label="Back to quick replies"
+                  title="Quick replies"
+                >
+                  <MessageCircle aria-hidden="true" />
+                </Button>
+                <Input
+                  autoFocus
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      sendTyped();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setTyping(false);
+                      setText("");
+                    }
+                  }}
+                  maxLength={1000}
+                  aria-label={`Message to ${t.team_name ?? "the team"}`}
+                  placeholder={`Type to ${t.team_name ?? "the team"}…`}
+                  className="h-8 min-w-0 flex-1 border-0 bg-transparent px-1 shadow-none focus-visible:ring-0"
+                />
+                <Button size="sm" className="w-8 flex-none px-0" disabled={!text.trim() || isPending} onClick={sendTyped} aria-label="Send" title="Send">
+                  <SendHorizontal aria-hidden="true" />
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button size="sm" className="w-8 flex-none px-0" onClick={() => setTyping(true)} aria-label="Type a message" title="Type a message">
+                  <Pencil aria-hidden="true" />
+                </Button>
+                <span className="h-5 w-px flex-none bg-border" aria-hidden="true" />
+                <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(90deg,#000_92%,transparent)]">
+                  {RAISER_QUICK.map((q, i) => (
+                    // button-shape: exempt -- a pill-shaped tap reply in the compact reply bar
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => run(() => addNote(t.id, q, "reporter"), `Sent to ${t.team_name ?? "the team"}.`)}
+                      className={cn(
+                        "h-7 flex-none whitespace-nowrap rounded-full px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
+                        QUICK_TINT[i % QUICK_TINT.length],
+                      )}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
-          <p className="text-[11px] text-muted-foreground">Tap to send. {t.team_name ?? "The team"} sees it.</p>
+          <p className="mt-1 px-1 text-[11px] text-muted-foreground">{t.team_name ?? "The team"} sees what you send.</p>
         </div>
       )}
     </div>

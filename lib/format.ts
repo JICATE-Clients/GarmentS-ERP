@@ -115,6 +115,18 @@ export function fmtTime(value: string | null | undefined): string {
  * and what the client reads. Only the DATE half changed. Switching to 24-hour
  * is a one-line change here and nowhere else.
  */
+/**
+ * The clock time of a TIMESTAMP — "4:50 pm". `fmtTime` reads a bare "HH:MM"
+ * (a shift start, a time column) and answers "—" to an ISO timestamp, which is
+ * how every line of the Help & Repairs chat read "· —" (user 2026-11-26).
+ */
+export function fmtClock(value: string | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return "—";
+  return d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+}
+
 export function fmtDateTime(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value);

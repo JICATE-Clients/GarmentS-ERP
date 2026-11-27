@@ -500,7 +500,8 @@ const OLD_NAV_LEAVES: Record<string, string[]> = {
 // would be dead weight that reads as a live rule.
 const REDIRECTED: Record<string, string> = {
   // Resolve ▸ Settings cut from 9 rows to 6 (user 2026-11-25), then 6 to 3 (user 2026-11-26):
-  // each old screen is a side or a tab of Job Types & Teams or Assist & Unit Rules now.
+  // each old screen is a side or a tab of Job Types & Teams now (Assist & Unit Rules, its own
+  // row for a day, became the Assist & Rules side, user 2026-11-26 option A).
   "/resolve/setup/trades": "/resolve/setup/job-types?type=repair&tab=types",
   "/resolve/setup/teams": "/resolve/setup/job-types?type=repair&tab=teams",
   "/resolve/setup/routing": "/resolve/setup/job-types?type=repair&tab=rules",
@@ -509,13 +510,22 @@ const REDIRECTED: Record<string, string> = {
   "/resolve/setup/repair": "/resolve/setup/job-types?type=repair",
   "/resolve/setup/it-desk": "/resolve/setup/job-types?type=it",
   "/resolve/setup/complaint-categories": "/resolve/setup/job-types?type=complaint",
-  "/resolve/setup/problem-catalog": "/resolve/setup/rules?tab=assist",
-  "/resolve/setup/unit-settings": "/resolve/setup/rules?tab=unit",
-  // Give Out IT Jobs merged into Give Out Jobs (user 2026-11-25), opening on its IT view.
-  "/resolve/desk": "/resolve/triage?type=it",
+  "/resolve/setup/problem-catalog": "/resolve/setup/job-types?type=rules&tab=assist",
+  "/resolve/setup/unit-settings": "/resolve/setup/job-types?type=rules&tab=unit",
+  "/resolve/setup/rules": "/resolve/setup/job-types?type=rules",
+  // Give Out IT Jobs merged into Give Out Jobs (user 2026-11-25), and that into My Jobs'
+  // Give out tab (user 2026-11-26), opening on its IT view.
+  "/resolve/desk": "/resolve/inbox?view=give&type=it",
   // See Progress cut from 5 rows to 3 (user 2026-11-25): the IT screens are the IT side of Summary / People.
   "/resolve/desk/dashboard": "/resolve/analytics?type=it",
-  "/resolve/desk/performance": "/resolve/workload?type=it",
+  "/resolve/desk/performance": "/resolve/analytics?view=people&type=it",
+  // Help & Repairs 10 rows to 6 (user 2026-11-26): Give Out Jobs is My Jobs' Give out tab, Note a
+  // Phone Call is Tell a Problem's "For someone who called" tab, People is Reports' People tab,
+  // and the Do the Work hub (only My Jobs left) gave way to a plain My Jobs row.
+  "/resolve/triage": "/resolve/inbox?view=give",
+  "/resolve/desk/log": "/resolve/report?for=call",
+  "/resolve/workload": "/resolve/analytics?view=people",
+  "/resolve/work": "/resolve/inbox",
   // Approval Flows MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
   "/approvals/flows": "/admin/approval-settings",
   // Stores ▸ Processing MOVED to Process ▸ Processing (user 2026-11-17, decision S2): a dyeing / finishing

@@ -21,6 +21,7 @@ import {
   getPinned,
   getThread,
   listMyConversations,
+  mentionNames,
   searchDirectory,
   searchMessages,
 } from "./service";
@@ -432,7 +433,9 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
       await notifyForMessage({
         conversationId: d.conversation_id,
         messageId: r.id,
-        mentioned: r.mentioned ?? [],
+        // A FORWARDED copy alerts nobody it names (artifact K4Jq8Q6745X876UycgHZ3k):
+        // the mention was for the chat it was first written in.
+        mentioned: d.forwarded ? [] : (r.mentioned ?? []),
         senderId: meId,
         senderName: me?.fullName ?? null,
         isNewMessage: true,
@@ -729,6 +732,18 @@ export async function findPeople(query: string, limit = 20): Promise<{ ok: true;
     return { ok: true, people: await searchDirectory(query, n) };
   } catch {
     return fail("People could not be searched. Try again.");
+  }
+}
+
+/** Names for @mentioned people outside this chat (see `mentionNames`). Empty on any failure: "@someone" stays. */
+export async function loadMentionNames(ids: string[]): Promise<Record<string, string | null>> {
+  if (!Array.isArray(ids)) return {};
+  const clean = Array.from(new Set(ids.filter((v) => typeof v === "string" && UUID_RE.test(v)).map((v) => v.toLowerCase())));
+  if (clean.length === 0) return {};
+  try {
+    return Object.fromEntries(await mentionNames(clean));
+  } catch {
+    return {};
   }
 }
 

@@ -4190,3 +4190,85 @@ table td.text-muted-foreground {
     content: none;
   }
 }
+
+/* SALARY REGISTRY / BANK DETAILS, TIGHT (user 2026-11-26, screenshot 113644: "fix this screen
+   ui"). Each row stood ~70px tall inside a box, so four figures filled a panel. As on New
+   Staff: no box around a section (its heading groups it), rows 0.5rem apart, and a label
+   column just wide enough for "Date of Leaving :", so Statutory and Actual still line up
+   across the two columns. */
+[data-field-style="lines"][data-compact-lines] [data-field-grid] {
+  row-gap: 0.5rem;
+}
+[data-field-style="lines"][data-compact-lines] [data-field]:has(> [data-field-label]) {
+  grid-template-columns: 9rem minmax(0, 1fr);
+}
+[data-field-style="lines"][data-compact-lines] [data-detail-section] {
+  padding-left: 0;
+  padding-right: 0;
+}
+/* …AND EACH SECTION HEADING SET APART AS ON NEW STAFF (user 2026-11-26: "the top headings you
+   are separated the inside headings for there fields right, do it here also"): a coloured bar
+   before it and a pastel wash behind, in that section's own colour (`--sec-on` on the
+   section), the same treatment as New Staff's page headings. */
+[data-field-style="lines"][data-compact-lines] [data-detail-section] > div:first-child > div:first-child {
+  color: color-mix(in srgb, var(--sec-on, var(--primary)) 80%, black);
+  border-left: 4px solid color-mix(in srgb, var(--sec-on, var(--primary)) 40%, white);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sec-on, var(--primary)) 9%, white), transparent 60%);
+  padding: 0.25rem 0.625rem;
+  border-radius: 0 0.375rem 0.375rem 0;
+  font-size: 0.8125rem;
+  flex: 1;
+}
+[data-field-style="lines"][data-compact-lines] [data-detail-section] > div:first-child {
+  margin-bottom: 0.5rem;
+}
+.dark [data-field-style="lines"][data-compact-lines] [data-detail-section] > div:first-child > div:first-child {
+  color: color-mix(in srgb, var(--sec-on, var(--primary)) 65%, white);
+  border-left-color: color-mix(in srgb, var(--sec-on, var(--primary)) 55%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sec-on, var(--primary)) 18%, transparent), transparent 60%);
+}
+/* SPACE BETWEEN THE SALARY TABS (user 2026-11-26: "in sub headings give me some space in
+   between") — the same 20px New Staff's inner tabs have, so each tab's underline stays its
+   own, and a little room between the strip and the fields under it. */
+[data-compact-lines] [role="tablist"][aria-orientation="horizontal"] {
+  gap: 1.25rem;
+  margin-bottom: 0.75rem;
+}
+/* SALARY REGISTRY ▸ ALLOWANCES: each line's three controls fill their own column, so they
+   sit exactly under their captions — the 75% cap above is for a label-beside-line field,
+   and here would leave each line short of its column and the columns looking misaligned. */
+[data-field-style="lines"][data-compact-lines] [data-grid-row] input:not([type="checkbox"]):not([type="radio"]),
+[data-field-style="lines"][data-compact-lines] [data-grid-row] select {
+  max-width: 100%;
+  width: 100%;
+}
+
+/* NO BOX ROUND A FIELD WHILE TYPING, ANYWHERE IN HR (user 2026-11-26, screenshot 160717:
+   "when u click to type it shows like this box, remove this from the whole hr module").
+   The underline style is HR's alone (staff / worker editors, My Profile, Salary Registry,
+   Bank Details), so this is keyed on it. A focused field still shows where the cursor is:
+   its line thickens to 2px in the primary colour (the :focus-visible rules above) — the
+   pale halo / ring drawn round the whole box is what goes. */
+[data-field-style="lines"] :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea, [data-field-trigger]):is(:focus, :focus-visible, :focus-within) {
+  outline: none !important;
+  box-shadow: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+[data-field-style="lines"] :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus {
+  border-bottom-width: 2px;
+  border-bottom-color: var(--primary);
+}
+/* …AND IT MUST OUTRANK THE APP-WIDE HALO. That rule (`0 0 0 3px #d4ecf9 !important`, above)
+   is (0,7,1); the one before this was (0,4,1), so the halo still drew on Salary Registry
+   (user 2026-11-26, screenshot 160911). The same selector under the lines marker wins. */
+[data-field-style="lines"]
+  :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    select,
+    textarea,
+    [data-field-trigger]
+  ):is(:focus, :focus-visible, :focus-within):not([aria-invalid="true"]):not([data-dup-error]) {
+  box-shadow: none !important;
+  outline: none !important;
+}

@@ -6,12 +6,13 @@ import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Field } from "@/components/ui/field";
+import { Field, FieldGrid } from "@/components/ui/field";
+import { Tabs } from "@/components/ui/tabs";
 import { DetailSection } from "@/components/masters/detail-section";
-import { SectionColumn, SectionGrid } from "@/components/masters/section-grid";
 import { useToast } from "@/components/ui/toast";
 import {
   saveBankDetails,
+  saveSalaryAllowances,
   saveSalaryRegistry,
 } from "@/lib/hr/completeness-actions";
 import {
@@ -42,15 +43,31 @@ import type { CompletenessKind } from "./completeness-client";
  * the money coercion, the IFSC regex and the Yes/No/Exempted vocabulary are one
  * definition with one place to change them.
  */
+/**
+ * THE FIELD TABS, TIDY (user 2026-11-26, screenshot 161825: "shrink the gaps and small down
+ * the lines"). At full width a label sat ~12rem from its line and each line ran ~30rem, so
+ * four figures spread across the whole sheet. Here: a label column just wide enough for
+ * "Date of Leaving :" (8rem), a 13rem line right after it, the two columns 2.5rem apart and
+ * rows 0.75rem apart. Classes on the pane rather than globals.css, so it shows at once.
+ */
+const TIGHT_PANE =
+  "max-w-[46rem] [&_[data-field-grid]]:!gap-x-10 [&_[data-field-grid]]:!gap-y-3 " +
+  "[&_[data-field]:has(>[data-field-label])]:!grid-cols-[8rem_minmax(0,13rem)] " +
+  "[&_[data-field]:has(>[data-field-label])]:!gap-x-2";
+
 export default function CompletenessSheet({
   kind,
   row,
   banks,
+  allowanceTypes = [],
+  allowances = [],
   onClose,
 }: {
   kind: CompletenessKind;
   row: PersonCompleteness;
   banks: { id: string; name: string }[];
+  allowanceTypes?: { id: string; name: string; inactive: boolean }[];
+  allowances?: { allowance_id: string; amount: number; rate_basis: "day" | "month" }[];
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -60,6 +77,25 @@ export default function CompletenessSheet({
   const [account, setAccount] = useState<AccountValues>(row.account);
   const [payMode, setPayMode] = useState<string>(row.payMode ?? "Cash");
 
+  /* THE ALLOWANCES TAB (user 2026-11-26): one line per allowance this person draws, the
+     type picked from Pay Setup's Allowance Types. Opens with a blank line ready to type
+     (AGENTS.md "Editable sub-tables open with a row"); a line with no type is not saved. */
+  type AllowanceLine = { key: string; allowance_id: string; rate_basis: "day" | "month"; amount: string };
+  const lineKey = () => Math.random().toString(36).slice(2);
+  const blankLine = (): AllowanceLine => ({ key: lineKey(), allowance_id: "", rate_basis: "month", amount: "" });
+  const [lines, setLines] = useState<AllowanceLine[]>(() =>
+    allowances.length
+      ? allowances.map((a) => ({
+          key: lineKey(),
+          allowance_id: a.allowance_id,
+          rate_basis: a.rate_basis,
+          amount: a.amount ? String(a.amount) : "",
+        }))
+      : [blankLine()],
+  );
+  const setLine = (key: string, patch: Partial<AllowanceLine>) =>
+    setLines((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+
   const isSalary = kind === "salary";
   const setS = (patch: Partial<SalaryValues>) =>
     setSalary((v) => ({ ...v, ...patch }));
@@ -68,7 +104,7 @@ export default function CompletenessSheet({
 
   function save() {
     startTransition(async () => {
-      const r = isSalary
+      let r = isSalary
         ? await saveSalaryRegistry(row.kind, row.id, salary)
         : await saveBankDetails(
             row.kind,
@@ -76,6 +112,16 @@ export default function CompletenessSheet({
             { pay_mode: payMode as (typeof PAY_MODES)[number] },
             account,
           );
+      if (r.ok && isSalary) {
+        r = await saveSalaryAllowances(
+          row.kind,
+          row.id,
+          row.name,
+          lines
+            .filter((l) => l.allowance_id)
+            .map((l) => ({ allowance_id: l.allowance_id, amount: Number(l.amount || 0), rate_basis: l.rate_basis })),
+        );
+      }
       if (r.ok) {
         success(isSalary ? "Salary registry saved." : "Bank details saved.");
         onClose();
@@ -109,6 +155,7 @@ export default function CompletenessSheet({
       />
     </Field>
   );
+
 
   const text = (
     label: string,
@@ -188,57 +235,197 @@ export default function CompletenessSheet({
           a section's fields one per line. Declared on a wrapper because
           `Sheet` takes no class for its body; every rule is a descendant
           selector, so the wrapper is all they need. */}
-      <div data-field-style="lines" className="space-y-4">
+      {/* The underline style is put on each FIELD pane, not round the whole editor: the
+          Allowances tab is a grid, and the lines rules restyle every input under them —
+          the Amount cell came out as an inset underline (user 2026-11-26, screenshot
+          145714: "misaligned"). `data-compact-lines` stays here for the tab strip. */}
+      {/* Space between the tabs (user 2026-11-26: "the headers make them space in between
+          all") — set here so it shows without the globals.css rule reloading. */}
+      <div
+        data-compact-lines
+        className="space-y-4 [&_[role=tablist]]:!gap-8 [&_[role=tablist]]:!mb-4"
+      >
         {isSalary ? (
           <div className="space-y-4">
-            {/* Both panels hold the same four names, so the section labels are
-              the only thing saying which set a figure belongs to — the reason
-              the record editor keeps them too. */}
-            {/* TWO AND TWO, side by side — the shape the client approved for
-                Permanent / Correspondence addresses (2026-09-16: "i want side
-                by side thing like permanent and corres address, all 4").
-                Statutory faces Actual and ESI faces PF, so the pair holding
-                the same four names is read across rather than scrolled
-                between. `SectionGrid` + `SectionColumn` is the repo's
-                two-column shape — the screen writes no `grid-cols-*` of its
-                own, and it falls to one column when the sheet is narrow. */}
-            <SectionGrid>
-              <SectionColumn>
-                <DetailSection label="Pay - Statutory" cols={12}>
-                  {money("Gross Salary", "stat_gross", "sr-stat-gross")}
-                  {money("Basic", "stat_basic", "sr-stat-basic")}
-                  {money("DA", "stat_da", "sr-stat-da")}
-                  {money("HRA", "stat_hra", "sr-stat-hra")}
-                </DetailSection>
-                <DetailSection label="ESI Details" cols={12}>
-                  {status("ESI", "esi_status", "sr-esi")}
-                  {text("ESI No.", "esi_no", "sr-esi-no")}
-                  {date("Date of Joining", "esi_date_of_joining", "sr-esi-doj")}
-                  {date("Date of Leaving", "esi_date_of_leaving", "sr-esi-dol")}
-                  {text("Dispensary", "esi_dispensary", "sr-esi-disp")}
-                </DetailSection>
-              </SectionColumn>
-              <SectionColumn>
-                <DetailSection label="Pay - Actual" cols={12}>
-                  {money("Gross Salary", "act_gross", "sr-act-gross")}
-                  {money("Basic", "act_basic", "sr-act-basic")}
-                  {money("DA", "act_da", "sr-act-da")}
-                  {money("HRA", "act_hra", "sr-act-hra")}
-                </DetailSection>
-                <DetailSection label="PF Details" cols={12}>
-                  {status("PF", "pf_status", "sr-pf")}
-                  {text("PF No.", "pf_no", "sr-pf-no")}
-                  {date("Date of Joining", "pf_date_of_joining", "sr-pf-doj")}
-                  {date("Date of Leaving", "pf_date_of_leaving", "sr-pf-dol")}
-                </DetailSection>
-              </SectionColumn>
-            </SectionGrid>
+            {/* FOUR TABS, NOT FOUR PANELS (user 2026-11-26, screenshot 114344: the New Staff
+                inner tabs, "first pay actual, pf details, then esi, then pay statutory"). One
+                section on screen at a time, so the editor never scrolls; every field stays in
+                the form state, so Save still writes all four. */}
+            <Tabs
+              defaultKey="actual"
+              items={[
+                {
+                  key: "actual",
+                  label: "Pay - Actual",
+                  content: (
+                    <div data-field-style="lines" data-compact-lines className={TIGHT_PANE}>
+                    <FieldGrid>
+                      {money("Gross Salary", "act_gross", "sr-act-gross")}
+                      {money("Basic", "act_basic", "sr-act-basic")}
+                      {money("DA", "act_da", "sr-act-da")}
+                      {money("HRA", "act_hra", "sr-act-hra")}
+                    </FieldGrid>
+                    </div>
+                  ),
+                },
+                {
+                  key: "allowances",
+                  label: "Allowances",
+                  content: (
+                    /* THE SAME UNDERLINE LOOK AS PAY - ACTUAL, NOT A BOXED GRID (user 2026-11-26:
+                       "why this whole box thing, remove it … normal like pay actual"). One line per
+                       allowance — Allowance · Per · Amount — under one row of captions. A select
+                       under the lines style keeps its arrow on screen, which the grid's
+                       spreadsheet cells showed only on hover. Hand-rolled, so it carries the
+                       contract markers itself: data-grid-row, data-row-remove (Ctrl+Del),
+                       data-row-add; and a type another line holds is greyed (pick once). */
+                    <div data-field-style="lines" data-compact-lines className="w-fit max-w-full space-y-3 overflow-x-auto">
+                      {lines.map((l, i) => {
+                        const usedElsewhere = new Set(
+                          lines.filter((x) => x.key !== l.key && x.allowance_id).map((x) => x.allowance_id),
+                        );
+                        return (
+                          <div
+                            key={l.key}
+                            data-grid-row
+                            // Each control FILLS its column (the lines style caps a field at 75%), so it
+                            // sits exactly under its caption; set here, not in globals.css.
+                            // LABEL BESIDE ITS LINE, as on Pay - Actual (user 2026-11-26: "near to the name
+                            // itself the line and dropdown should come"): "Allowance : ____ ⌄".
+                            className="grid grid-cols-[1.5rem_auto_16rem_auto_8.5rem_auto_8rem_1.75rem] items-center gap-x-2.5 text-sm [&>*]:min-w-0 [&>div]:w-full [&_input]:!w-full [&_input]:!max-w-full [&_select]:!w-full [&_select]:!max-w-full [&_[data-field-trigger]]:!w-full [&_[data-field-trigger]]:!max-w-full"
+                          >
+                            <span className="text-sm tabular-nums text-muted-foreground">{i + 1}</span>
+                            <label htmlFor={`sr-al-${l.key}`} className="whitespace-nowrap font-medium">
+                              Allowance&nbsp;:
+                            </label>
+                            <Select
+                              id={`sr-al-${l.key}`}
+                              aria-label="Allowance"
+                              value={l.allowance_id}
+                              onChange={(e) => setLine(l.key, { allowance_id: e.target.value })}
+                            >
+                              <option value="">
+                                {allowanceTypes.length ? "Select allowance" : "No allowance types on Pay Setup yet"}
+                              </option>
+                              {allowanceTypes
+                                .filter((t) => !t.inactive || t.id === l.allowance_id)
+                                .map((t) => (
+                                  <option key={t.id} value={t.id} disabled={usedElsewhere.has(t.id)}>
+                                    {t.name}
+                                    {usedElsewhere.has(t.id) ? " (already added)" : ""}
+                                  </option>
+                                ))}
+                            </Select>
+                            <label htmlFor={`sr-per-${l.key}`} className="ml-4 whitespace-nowrap font-medium">
+                              Per&nbsp;:
+                            </label>
+                            <Select
+                              id={`sr-per-${l.key}`}
+                              aria-label="Per"
+                              value={l.rate_basis}
+                              onChange={(e) =>
+                                setLine(l.key, { rate_basis: e.target.value === "day" ? "day" : "month" })
+                              }
+                            >
+                              <option value="month">Per Month</option>
+                              <option value="day">Per Day</option>
+                            </Select>
+                            <label htmlFor={`sr-amt-${l.key}`} className="ml-4 whitespace-nowrap font-medium">
+                              Amount&nbsp;:
+                            </label>
+                            <Input
+                              id={`sr-amt-${l.key}`}
+                              aria-label="Amount"
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="0.01"
+                              className="text-right"
+                              value={l.amount}
+                              onChange={(e) => setLine(l.key, { amount: e.target.value })}
+                            />
+                            {/* keepOne: the last line is cleared, never removed */}
+                            <button
+                              type="button"
+                              data-row-remove
+                              aria-label="Remove allowance"
+                              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-danger-soft hover:text-danger"
+                              onClick={() =>
+                                setLines((xs) =>
+                                  xs.length > 1 ? xs.filter((x) => x.key !== l.key) : [blankLine()],
+                                )
+                              }
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        );
+                      })}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-row-add
+                        // toolbar-size: exempt -- a grid "+ Add", not a header row
+                        onClick={() => setLines((xs) => [...xs, blankLine()])}
+                      >
+                        + Add allowance
+                      </Button>
+                    </div>
+                  ),
+                },
+                {
+                  key: "pf",
+                  label: "PF Details",
+                  content: (
+                    <div data-field-style="lines" data-compact-lines className={TIGHT_PANE}>
+                    <FieldGrid>
+                      {status("PF", "pf_status", "sr-pf")}
+                      {text("PF No.", "pf_no", "sr-pf-no")}
+                      {date("Date of Joining", "pf_date_of_joining", "sr-pf-doj")}
+                      {date("Date of Leaving", "pf_date_of_leaving", "sr-pf-dol")}
+                    </FieldGrid>
+                    </div>
+                  ),
+                },
+                {
+                  key: "esi",
+                  label: "ESI Details",
+                  content: (
+                    <div data-field-style="lines" data-compact-lines className={TIGHT_PANE}>
+                    <FieldGrid>
+                      {status("ESI", "esi_status", "sr-esi")}
+                      {text("ESI No.", "esi_no", "sr-esi-no")}
+                      {date("Date of Joining", "esi_date_of_joining", "sr-esi-doj")}
+                      {date("Date of Leaving", "esi_date_of_leaving", "sr-esi-dol")}
+                      {text("Dispensary", "esi_dispensary", "sr-esi-disp")}
+                    </FieldGrid>
+                    </div>
+                  ),
+                },
+                {
+                  key: "statutory",
+                  label: "Pay - Statutory",
+                  content: (
+                    <div data-field-style="lines" data-compact-lines className={TIGHT_PANE}>
+                    <FieldGrid>
+                      {money("Gross Salary", "stat_gross", "sr-stat-gross")}
+                      {money("Basic", "stat_basic", "sr-stat-basic")}
+                      {money("DA", "stat_da", "sr-stat-da")}
+                      {money("HRA", "stat_hra", "sr-stat-hra")}
+                    </FieldGrid>
+                    </div>
+                  ),
+                },
+              ]}
+            />
           </div>
         ) : (
           /* One DetailSection, per the surface table: 7 fields, no child grid.
            Rows: 3+6+3 = 12, then 3+3+3+3 = 12 — every row closes, which is what
            keeps mixed widths from reading as ragged whitespace. */
-          <DetailSection label="Bank Account" cols={12}>
+          <div data-field-style="lines" data-compact-lines>
+          <DetailSection label="Bank Account" cols={12} frameless className="[--sec-on:#0d9488]">
             <Field label="Pay Mode" size="sm" htmlFor="bd-pay-mode">
               <Select
                 id="bd-pay-mode"
@@ -313,6 +500,7 @@ export default function CompletenessSheet({
               />
             </Field>
           </DetailSection>
+          </div>
         )}
       </div>
     </Sheet>
