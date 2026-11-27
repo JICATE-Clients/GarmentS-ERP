@@ -157,6 +157,9 @@ export interface AppUser {
    * list), or no staff record. Decided in `lib/auth/self-service.ts`.
    */
   myStaffId?: string | null;
+  /** The software provider (PROVIDER_ADMIN_EMAILS) — sees the AI Usage / AI Billing menu
+   *  rows (lib/ai/provider-email.ts). Absent = false; never granted by a role. */
+  isAiProvider?: boolean;
   /** Where this person USUALLY works — an administrator's statement. Fallback only. */
   defaultLocationId: string | null;
   /**
