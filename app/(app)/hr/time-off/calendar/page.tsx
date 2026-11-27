@@ -58,7 +58,7 @@ async function myTiming(
   staffId: string | null,
   email: string | null,
   day: string,
-): Promise<{ in: string; out: string } | null> {
+): Promise<{ staffId: string; time: { in: string; out: string } | null } | null> {
   const a = createAdminClient();
   /* FOR EVERY LOGIN, NOT ONLY SELF-SERVICE (user 2026-11-27: "it is still not showing").
      `myStaffId` is deliberately null for a Super Admin or an HR-role holder — that is what
@@ -66,19 +66,21 @@ async function myTiming(
      own lookup: the session's staff id when there is one, else the staff row with this
      login's e-mail (case only; %, _ and  escaped, the same match self-service.ts makes). */
   const mail = email?.trim().toLowerCase();
-  let q = a.from("staff").select("category_id");
+  let q = a.from("staff").select("id, category_id");
   if (staffId) q = q.eq("id", staffId);
   else if (mail) q = q.ilike("email", mail.replace(/[\\%_]/g, (c) => "\\" + c));
   else return null;
   const { data: rows } = await q.order("created_at").limit(1);
-  const cat = ((rows ?? [])[0] as { category_id: string | null } | undefined)?.category_id ?? null;
-  if (!cat) return null;
+  const row = (rows ?? [])[0] as { id: string; category_id: string | null } | undefined;
+  if (!row) return null;
+  const cat = row.category_id;
+  if (!cat) return { staffId: row.id, time: null };
   const { data } = await a
     .from("hr_category_timings")
     .select("id, category_id, in_time, out_time, effective_from")
     .eq("category_id", cat);
   const t = timingOn((data ?? []) as CategoryTiming[], cat, day);
-  return t ? { in: clock(t.in_time), out: clock(t.out_time) } : null;
+  return { staffId: row.id, time: t ? { in: clock(t.in_time), out: clock(t.out_time) } : null };
 }
 
 function shiftMonth(ym: string, by: number): string {
@@ -105,8 +107,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   if (hol.error) throw new Error(hol.error.message);
 
   const me = await getAppUser();
-  const myTime = me ? await myTiming(me.myStaffId ?? null, me.email ?? null, t0) : null;
-  const myId = !canEdit ? (me?.myStaffId ?? null) : null;
+  const self = me ? await myTiming(me.myStaffId ?? null, me.email ?? null, t0) : null;
+  const myTime = self?.time ?? null;
+  /* EVERYONE SEES THEIR OWN ATTENDANCE (user 2026-11-27: "their attendance should show to all
+     of them — super admin, HOD, HR can't see it, fix it"). It used to stand down for whoever
+     can edit the Calendar, so HR and the Super Admin got the company view only. Now anyone
+     with a staff record gets their own days; an editor still clicks a day to mark a holiday. */
+  const myId = self?.staffId ?? null;
   const mine =
     myId && ym >= ATTENDANCE_START.slice(0, 7) ? ((await getAttendanceSheet(ym, "staff", myId)).people[0] ?? null) : null;
   const holidays = ((hol.data ?? []) as CalHoliday[]).filter((h) => (h.end_date ?? h.holiday_date) >= first);
