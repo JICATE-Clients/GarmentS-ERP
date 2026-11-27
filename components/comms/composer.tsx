@@ -55,6 +55,7 @@ import { fileSize } from "./message-body";
 import { RecordPickerSheet } from "./record-picker-sheet";
 import { AttachMenu, type AttachItem } from "./attach-menu";
 import { ClipRecorder, type ClipKind } from "./clip-recorder";
+import { CameraScreen, type CameraMode } from "./camera-screen";
 import { ContactSheet, EventSheet, PollSheet } from "./attach-sheets";
 import { STICKER_TOKEN, contactBody } from "@/lib/comms/cards";
 
@@ -215,6 +216,7 @@ export function Composer({
   header,
   focusKey = 0,
   draftParent = null,
+  stackTools = false,
 }: {
   conversationId: string;
   members: CommMember[];
@@ -245,12 +247,14 @@ export function Composer({
   header?: ReactNode;
   /** 0876: bump to put the caret in the box (a swipe chose a message to quote). */
   focusKey?: number;
+  /** A narrow pane's box (the thread panel): once the text runs past one line,
+   *  the icons drop to a strip under it and the words take the full width. */
+  stackTools?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const fileRef = useRef<HTMLInputElement>(null);
   // The 📎 menu's pickers (attach-menu.tsx): each opens the chooser for its kind.
   const mediaRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLInputElement>(null);
   const stickerRef = useRef<HTMLInputElement>(null);
   const [card, setCard] = useState<null | "contact" | "poll" | "event">(null);
@@ -277,6 +281,8 @@ export function Composer({
   // ProseMirror keeps the handlers it was created with, so it reads the
   // latest key handler through a ref (assigned in an effect further down).
   const keyRef = useRef<(e: globalThis.KeyboardEvent) => boolean>(() => false);
+  // Same for paste: it calls `addFiles`, which reads the current uploads.
+  const pasteRef = useRef<(e: ClipboardEvent) => boolean>(() => false);
   const editor = useEditor(
     {
       immediatelyRender: false,
@@ -313,10 +319,14 @@ export function Composer({
             "[&_code]:rounded [&_code]:bg-surface-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
             "[&_pre]:rounded-md [&_pre]:bg-surface-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:p-0",
             "[&_a]:text-primary [&_a]:underline",
-            "[&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:float-left [&_.is-editor-empty:first-child]:before:h-0 [&_.is-editor-empty:first-child]:before:max-w-full [&_.is-editor-empty:first-child]:before:overflow-hidden [&_.is-editor-empty:first-child]:before:text-ellipsis [&_.is-editor-empty:first-child]:before:whitespace-nowrap [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
+            // The hint ("Type a message"). Laid OVER the empty line, one line with "…" on a
+            // narrow phone. Never a zero-height float with overflow-hidden: that clips the
+            // text to nothing, which is how the hint vanished on 2026-11-20.
+            "[&_.is-editor-empty:first-child]:relative [&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:absolute [&_.is-editor-empty:first-child]:before:inset-x-0 [&_.is-editor-empty:first-child]:before:top-0 [&_.is-editor-empty:first-child]:before:truncate [&_.is-editor-empty:first-child]:before:text-muted-foreground [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
           ),
         },
         handleKeyDown: (_view, e) => keyRef.current(e),
+        handlePaste: (_view, e) => pasteRef.current(e),
       },
       onUpdate: ({ editor: ed }) => {
         setText(docToMessage(ed.getJSON()));
@@ -384,6 +394,9 @@ export function Composer({
   // 📹 / 🎤 — the clip being recorded (artifact "Pulse Audio Video Clips",
   // 2026-11-20); the recording bar stands in the pill's place while it is set.
   const [clipKind, setClipKind] = useState<ClipKind | null>(null);
+  // 📹 and 📎 ▸ Camera open the full-screen camera (2026-11-24, artifact
+  // "Chat camera — full screen"); only 🎤 still uses the bar above.
+  const [camera, setCamera] = useState<CameraMode | null>(null);
   const uploading = uploads.some((u) => u.status === "uploading" || u.status === "checking");
   // Typed text no longer holds off the silent update: it is kept as a draft
   // (below) and comes back after the reload. Files and a send in flight are not.
@@ -564,7 +577,10 @@ export function Composer({
   function pickAttach(item: AttachItem) {
     if (item === "doc") fileRef.current?.click();
     else if (item === "media") mediaRef.current?.click();
-    else if (item === "camera") cameraRef.current?.click();
+    else if (item === "camera") {
+      setProblem(null);
+      setCamera("photo");
+    }
     else if (item === "audio") audioRef.current?.click();
     else if (item === "sticker") stickerRef.current?.click();
     else if (item === "record") setLinking(true);
@@ -597,7 +613,7 @@ export function Composer({
   }
 
   /** A recorded clip: uploaded, checked (0761) and posted on its own, like a sticker. */
-  async function sendClip(file: File): Promise<boolean> {
+  async function sendClip(file: File, caption: string | null = null): Promise<boolean> {
     const bad = attachmentProblem(file);
     if (bad) {
       setProblem(`${file.name}: ${bad}`);
@@ -616,7 +632,8 @@ export function Composer({
       setProblem(v.error);
       return false;
     }
-    const ok = await onSend(null, [{ storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size }]);
+    const body = caption ? withTokens(caption) : null;
+    const ok = await onSend(body, [{ storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size }]);
     if (!ok) void discardUpload(path);
     return ok;
   }
@@ -679,11 +696,66 @@ export function Composer({
     // data-focus-scope="off" keeps the app-wide Enter-advance out of the box.
     return false;
   }
+  /**
+   * A PASTED SCREENSHOT IS AN ATTACHMENT (user 2026-11-25: "screenshot eduthuttu
+   * paste panna paste aagala"). ProseMirror only understands text and HTML, so
+   * an image on the clipboard — Win+Shift+S, PrtScn, "Copy image" — was
+   * dropped without a word. Any FILE on the clipboard now goes the same way as
+   * the paperclip and a drop (`addFiles`: same checks, same chips). Text pastes
+   * exactly as before: when the clipboard holds no file, this declines and the
+   * editor handles it. A screenshot arrives named "image.png", so it is renamed
+   * by the time it was pasted, the way the phone names a photo.
+   */
+  function onPaste(e: ClipboardEvent): boolean {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length === 0) return false;
+    // Copying an image from a web page also puts its HTML on the clipboard;
+    // the file is what was meant, so the text half is not inserted as well.
+    e.preventDefault();
+    const stamp = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const named = files.map((file, i) => {
+      if (file.name && file.name !== "image.png" && file.name !== "image.jpeg") return file;
+      const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+      const when = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} ${pad(stamp.getHours())}.${pad(stamp.getMinutes())}.${pad(stamp.getSeconds())}`;
+      return new File([file], `Screenshot ${when}${files.length > 1 ? ` (${i + 1})` : ""}.${ext}`, { type: file.type });
+    });
+    void addFiles(named);
+    return true;
+  }
   useEffect(() => {
     keyRef.current = onKeyDown;
+    pasteRef.current = onPaste;
   });
 
   const hasText = text.trim().length > 0;
+  /* THE ICONS STEP BELOW A LONG MESSAGE (user 2026-11-25, screenshot 122512,
+     artifact "Thread Reply Box", option A). The pill keeps 156px on its right
+     for 📹 🎤 Aa 📎 at every height; in the ~330px thread panel that left the
+     words ~120px, one or two Tamil words a line, and the box grew until the
+     thread was gone. With `stackTools`, once the text wraps the icons sit in a
+     strip under it (Slack's box), the words take the full width, and the box
+     stops at about six lines and scrolls inside. LATCHED: it goes back only when
+     the box is empty — the wider text can fit on one line again, and switching
+     back on that would flip the layout with every keystroke. */
+  const [tall, setTall] = useState(false);
+  if (tall && !hasText) setTall(false);
+  const stacked = chat && stackTools && tall && hasText;
+  useEffect(() => {
+    if (!stackTools || !editor) return;
+    let dom: HTMLElement;
+    try {
+      dom = editor.view.dom as HTMLElement;
+    } catch {
+      return; // the editor's view is not mounted yet
+    }
+    // One line is ~21px (24px on a phone); a second line passes 30.
+    const ro = new ResizeObserver(() => {
+      if (dom.offsetHeight > 30) setTall(true);
+    });
+    ro.observe(dom);
+    return () => ro.disconnect();
+  }, [stackTools, editor]);
   const canSend = !busy && !uploading && (text.trim().length > 0 || uploads.some((u) => u.status === "done"));
 
   const formatButtons = FORMAT.map((f) => (
@@ -890,11 +962,22 @@ export function Composer({
                   // PHONE PILL (user 2026-11-20, screenshot: "Type a / message" on
                   // two lines): no Aa on a phone, so the pill keeps 📹 🎤 📎 only.
                   hasText && "max-md:pr-[48px]",
+                  // `peer`: the icon strip below follows the pill's focus colour.
+                  "peer",
+                  stacked && "pb-[46px] pl-4 pr-4 max-md:pr-4 max-h-[13rem] max-md:max-h-[13rem]",
                   clipKind && "hidden",
                 )
               : "max-h-[calc(100dvh-210px)] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[50dvh] md:text-sm"
           }
         />
+        {/* The strip the icons sit on under a long message (`stacked`): text
+            scrolled down passes beneath it, not under the icons. */}
+        {stacked && !clipKind && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute bottom-[2px] left-[2px] right-[52px] z-[5] h-[42px] rounded-b-[22px] border-t border-border bg-[#f0f2f5] peer-focus-within:bg-surface dark:bg-surface-muted dark:peer-focus-within:bg-surface"
+          />
+        )}
         {clipKind && (
           <ClipRecorder
             key={clipKind}
@@ -902,6 +985,19 @@ export function Composer({
             onSend={sendClip}
             onClose={() => setClipKind(null)}
             onProblem={setProblem}
+          />
+        )}
+        {camera && (
+          <CameraScreen
+            key={camera}
+            initialMode={camera}
+            onSend={sendClip}
+            onClose={() => setCamera(null)}
+            onProblem={setProblem}
+            onGallery={() => {
+              setCamera(null);
+              mediaRef.current?.click();
+            }}
           />
         )}
         <div className={cn(chat ? (clipKind ? "hidden" : "contents") : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1", !chat && clipKind && "hidden")}>
@@ -919,7 +1015,6 @@ export function Composer({
               others narrow the dialog to their kind. Every file is still
               checked by attachmentProblem and, on the server, by its bytes. */}
           <input ref={mediaRef} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mp4,.mov,.webm" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
-          <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={audioRef} type="file" multiple accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/wav,audio/x-wav,audio/webm,.mp3,.m4a,.aac,.ogg,.wav" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={stickerRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => void sendSticker(e.target.files?.[0])} />
           <span title={`Attach: ${ATTACHMENT_TYPES_LABEL}`} className={cn(chat && "absolute bottom-[5px] right-14 z-10")}>
@@ -966,7 +1061,8 @@ export function Composer({
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 setProblem(null);
-                setClipKind(k);
+                if (k === "video") setCamera("video");
+                else setClipKind(k);
               }}
               disabled={busy || uploading}
               aria-label={k === "video" ? "Record a video clip" : "Record a voice clip"}

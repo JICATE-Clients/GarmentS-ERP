@@ -29,6 +29,7 @@ import type { Module } from "@/lib/auth/types";
 import { TeamChat } from "@/components/icons/team-chat";
 import { MASTERS_SECTION_ACTIONS } from "@/lib/masters/masters-nav";
 import { moduleNavChildren } from "@/lib/nav/module-groups";
+import type { NavTint } from "@/lib/nav/tints";
 import { REPORTS, reportHref } from "@/lib/reports/catalog";
 
 /** A sub-module link nested under a module. Inherits the parent's `module` permission. */
@@ -37,6 +38,8 @@ export interface SubNavItem {
   label: string;
   /** A group's heading icon in the module menu (see `ModuleGroup.icon`). */
   icon?: LucideIcon;
+  /** The section's own colour tile (`ModuleGroup.tint`). */
+  tint?: NavTint;
   /** A group's own screens, for the sidebar's third level — see
    *  `NavChild` in lib/nav/module-groups.ts for why this exists at all. */
   children?: { href: string; label: string; newUntil?: string }[];
@@ -233,7 +236,7 @@ export const NAV: NavItem[] = [
     label: "Approvals",
     module: "approvals",
     icon: Stamp, // was BadgeCheck (user 2026-11-03): approving is signing off
-    children: [{ href: "/approvals/flows", label: "Approval Flows" }],
+    // Its Flows child MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
     // HIDDEN FOR NOW (user 2026-11-06): the queue is worked from Pulse ▸ My
     // Approvals (/comms/approvals). /approvals and /approvals/flows keep their URLs.
     hidden: true,

@@ -46,26 +46,28 @@ export function InstallPrompt() {
   if (!canPrompt && !ios) return null; // nothing to offer (e.g. desktop w/o event)
 
   return (
-    <div className="fixed inset-x-3 bottom-24 z-30 mx-auto max-w-sm rounded-2xl border border-border bg-surface p-3.5 shadow-2xl md:bottom-4 md:left-4 md:right-auto md:mx-0">
+    // Green to match the login page (user 2026-11-26, option A): white card,
+    // the login's light-green border, and Sign in's own green for R + Install.
+    <div className="fixed inset-x-3 bottom-24 z-30 mx-auto max-w-sm rounded-2xl border-[1.5px] border-[#cfe3b4] bg-white p-3.5 shadow-[0_14px_30px_rgba(20,30,10,0.22)] md:bottom-4 md:left-4 md:right-auto md:mx-0">
       <div className="flex items-start gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-sm font-bold text-primary-foreground">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#4a7a14] text-sm font-bold text-white">
           R
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-semibold text-foreground">Install Raagam ERP</p>
+          <p className="text-[13px] font-semibold text-[#1b2a12]">Install Raagam ERP</p>
           {ios && !canPrompt ? (
-            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+            <p className="mt-0.5 text-[12px] leading-snug text-[#556b40]">
               Tap the <span className="font-medium">Share</span> button, then
               <span className="font-medium"> Add to Home Screen</span>
               <Plus className="inline h-3.5 w-3.5 align-text-bottom" />.
             </p>
           ) : (
-            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+            <p className="mt-0.5 text-[12px] leading-snug text-[#556b40]">
               Add it to your home screen for quick, full-screen access.
             </p>
           )}
           {canPrompt && (
-            <Button type="button" size="sm" onClick={install} className="mt-2.5">
+            <Button type="button" size="sm" onClick={install} className="mt-2.5 bg-[#4a7a14] text-white hover:bg-[#3f6a10]">
               <Download className="h-4 w-4" />
               Install
             </Button>
@@ -75,7 +77,7 @@ export function InstallPrompt() {
           type="button"
           onClick={dismiss}
           aria-label="Dismiss"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-surface-muted"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#6b7f58] hover:text-[#1b2a12] active:bg-[#f1f8e6]"
         >
           <X className="h-4 w-4" />
         </button>

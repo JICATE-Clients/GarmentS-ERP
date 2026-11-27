@@ -29,6 +29,7 @@ import type { WorkspacePerson } from "@/lib/comms/workspace";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { Face } from "./person-photo";
 import { PeoplePicker } from "./people-picker";
+import { hitNames } from "@/lib/comms/format";
 
 export type SearchState = {
   q: string;
@@ -133,7 +134,7 @@ export function SearchView({
     ...(state.hasFile ? [{ label: "Has a file", clear: { hasFile: false } }] : []),
     ...(state.kind ? [{ label: KIND_LABEL[state.kind], clear: { kind: null } }] : []),
   ];
-  const names = new Map(hits.map((h) => [h.message.author_id ?? "", h.message.author_name] as const));
+  const names = hitNames(hits);
   const terms = outcome?.terms ?? [];
 
   return (

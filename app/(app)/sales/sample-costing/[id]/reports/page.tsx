@@ -4,6 +4,7 @@ import { revisionShort } from "@/lib/sales/sample-costing/types";
 import { getCostingLetterhead, getCostingApprovalFacts, getCostingRevisionSources, getSampleCostingFormData, getSampleCostingRecord, getSiblingCostingRecords } from "@/lib/sales/sample-costing/service";
 import { buildRevisionHistory } from "@/lib/sales/sample-costing/revision-history";
 import { buildCostSheetModel } from "@/lib/sales/sample-costing/cost-sheet";
+import { quoteCurrencyCodes } from "@/lib/sales/sample-costing/currency-codes";
 import { buildQuotationModel } from "@/lib/sales/sample-costing/quotation";
 import { PageHeader } from "@/components/ui/page-header";
 import { CostingReports, REVISE_SCREEN } from "./costing-reports";
@@ -81,6 +82,7 @@ export default async function CostingReportsPage({
       />
       <CostingReports
         cost={cost}
+        currencyCodes={quoteCurrencyCodes(data.currencies)}
         quote={quote}
         initial={sp.tab === "quotation" || sp.tab === "charts" ? sp.tab : "cost-sheet"}
         /* RAISE REVISE (user 2026-10-14): Costing's Under Progress "Raise Revise"

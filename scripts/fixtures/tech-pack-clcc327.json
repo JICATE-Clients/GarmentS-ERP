@@ -1,0 +1,55 @@
+{
+  "_about": "The answer a CORRECT read of the real tech pack 1000143743 CLCC327 RAMONE TS L (AARSAN AMERICAS LLC, a buyer PLM export, 14 pages) must give. Written by hand from the document on 2026-11-27 — doc/sample/ai-costing-implementation-plan.md, Part A. The PDF itself is the buyer's confidential document and is NOT in the repo. scripts/try-tech-pack.mts compares a live read against this file.",
+  "product": {
+    "number": "1000143743",
+    "name": "CLCC327 RAMONE TS L",
+    "description": "Men's Relaxed Drop Shoulder Tee",
+    "season": "Q3'27",
+    "colours": ["JET BLACK 19-0303 TCX"],
+    "buyer": "AARSAN AMERICAS LLC"
+  },
+  "style_name": "1000143743 CLCC327 RAMONE TS L",
+  "sizes": ["XS", "S", "M", "L", "XL", "XXL", "3XL"],
+  "components": [
+    { "name": "MAIN BODY", "role": "body", "fabric": "Q426M065 - PREM JERSEY 100% BCI COTTON JERSEY 250GSM W/ SILICONE WASH", "gsm": 250, "grams": null, "grams_by_size": [] },
+    { "name": "RIB 1X1", "role": "neck_rib", "fabric": "Q0CM041 – 1x1 RIB – 95% BCI COTTON, 5% ELASTANE, 310-320 GSM", "gsm": 315, "grams": null, "grams_by_size": [] },
+    { "name": "BNT AND HALF MOON", "role": "neck_tape", "fabric": "Q426M065 - PREM JERSEY 100% BCI COTTON JERSEY 250GSM W/ SILICONE WASH", "gsm": 250, "grams": null, "grams_by_size": [] }
+  ],
+  "measurements": {
+    "unit": "in",
+    "sample_size": "M",
+    "points": [
+      { "name": "FRONT BODY LENGTH FROM HPS AT NATURAL FOLD", "kind": "body_length", "half_measure": false,
+        "values": [{ "size": "XS", "value": 27.5 }, { "size": "S", "value": 28 }, { "size": "M", "value": 29 }, { "size": "L", "value": 30 }, { "size": "XL", "value": 31 }, { "size": "XXL", "value": 32 }, { "size": "3XL", "value": 33 }] },
+      { "name": "NECK WIDTH: SEAM TO SEAM", "kind": "other", "half_measure": false,
+        "values": [{ "size": "XS", "value": 7.375 }, { "size": "S", "value": 7.625 }, { "size": "M", "value": 7.875 }, { "size": "L", "value": 8.125 }, { "size": "XL", "value": 8.375 }, { "size": "XXL", "value": 8.625 }, { "size": "3XL", "value": 8.875 }] },
+      { "name": "NECK RIB/TRIM HEIGHT @ CB", "kind": "neck_rib_height", "half_measure": false,
+        "values": [{ "size": "XS", "value": 0.75 }, { "size": "S", "value": 0.75 }, { "size": "M", "value": 0.75 }, { "size": "L", "value": 0.75 }, { "size": "XL", "value": 0.75 }, { "size": "XXL", "value": 0.75 }, { "size": "3XL", "value": 0.75 }] },
+      { "name": "SLEEVE LENGTH FROM SHOULDER SEAM (S/S)", "kind": "sleeve_length", "half_measure": false,
+        "values": [{ "size": "XS", "value": 8 }, { "size": "S", "value": 8.25 }, { "size": "M", "value": 8.5 }, { "size": "L", "value": 8.75 }, { "size": "XL", "value": 9 }, { "size": "XXL", "value": 9.25 }, { "size": "3XL", "value": 9.5 }] },
+      { "name": "BICEP WIDTH: 1\" BELOW ARMHOLE", "kind": "bicep", "half_measure": true,
+        "values": [{ "size": "XS", "value": 7.625 }, { "size": "S", "value": 8.125 }, { "size": "M", "value": 8.75 }, { "size": "L", "value": 9.375 }, { "size": "XL", "value": 10 }, { "size": "XXL", "value": 10.625 }, { "size": "3XL", "value": 11.375 }] },
+      { "name": "CHEST: AT 1\" BELOW ARMHOLE", "kind": "chest", "half_measure": true,
+        "values": [{ "size": "XS", "value": 19.5 }, { "size": "S", "value": 20.5 }, { "size": "M", "value": 22.5 }, { "size": "L", "value": 24.5 }, { "size": "XL", "value": 26.5 }, { "size": "XXL", "value": 28.5 }, { "size": "3XL", "value": 30.5 }] },
+      { "name": "SWEEP: STRAIGHT", "kind": "sweep", "half_measure": true,
+        "values": [{ "size": "XS", "value": 19.5 }, { "size": "S", "value": 20.5 }, { "size": "M", "value": 22.5 }, { "size": "L", "value": 24.5 }, { "size": "XL", "value": 26.5 }, { "size": "XXL", "value": 28.5 }, { "size": "3XL", "value": 30.5 }] },
+      { "name": "MINIMUM NECK STRETCH/NECK OPENING", "kind": "neck_opening", "half_measure": false,
+        "values": [{ "size": "XS", "value": 24 }, { "size": "S", "value": 24 }, { "size": "M", "value": 24 }, { "size": "L", "value": 24 }, { "size": "XL", "value": 24 }, { "size": "XXL", "value": 24 }, { "size": "3XL", "value": 24 }] }
+    ]
+  },
+  "trims": [
+    { "name": "MAIN LABEL", "qty_per_garment": null, "unit": null },
+    { "name": "CARE LABEL", "qty_per_garment": null, "unit": null }
+  ],
+  "processes": [{ "name": "ARTWORK (technique not stated)", "kind": "embellishment" }],
+  "construction": [
+    "Sleeve opening: single fold hem, 2N coverstitch, 0.25\" gauge",
+    "Bottom opening: single fold hem, 2N coverstitch, 0.25\" gauge",
+    "Neck: rib collar band, close-seam at back neck 0.75\" from wearer's left shoulder; 0.375\" tape shoulder to shoulder with 2N chainstitch, 0.25\" gauge; SN edgestitch at front neck",
+    "Sleeve and side seam: sewn in one operation",
+    "Armholes: seams pressed towards body"
+  ],
+  "rates": [],
+  "uncertain": ["components.1.gsm", "processes.0.name"],
+  "notes": "The style number differs inside the document: the cover and every page header say CLCC327 RAMONE TS L, the artwork page says CLCC227 RAMONE TS L."
+}

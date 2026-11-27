@@ -1,0 +1,57 @@
+{
+  "_about": "The answer a CORRECT read of the real tech pack 1000143660 TSE327 WDY SS PRM T (youth boys classic SS tee, AARSAN AMERICAS LLC, a buyer PLM export, 19 pages) must give. Written by hand from the document on 2026-11-27. The PDF is the buyer's confidential document and is NOT in the repo. Sizes 2 and 3: their sleeve / armhole / across-shoulder columns are ambiguous in the PDF's text layer, so only the unambiguous points are given for them here.",
+  "product": {
+    "number": "1000143660",
+    "name": "TSE327 WDY SS PRM T",
+    "description": "Youth Boy Classic SS Tee",
+    "season": "Q3'27",
+    "colours": ["BROWN RICE 13-1105 TCX"],
+    "buyer": "AARSAN AMERICAS LLC"
+  },
+  "style_name": "1000143660 TSE327 WDY SS PRM T",
+  "sizes": ["2", "3", "4", "5/6", "7/8", "9/10", "11/12", "13/14"],
+  "components": [
+    { "name": "Main Body", "role": "body", "fabric": "Q0CM003 100% BCI Cotton Single Jersey 200 gsm", "gsm": 200, "grams": null, "grams_by_size": [] },
+    { "name": "BNT", "role": "neck_tape", "fabric": "Q0CM003 100% BCI Cotton Single Jersey 200 gsm", "gsm": 200, "grams": null, "grams_by_size": [] },
+    { "name": "Neck Band", "role": "neck_rib", "fabric": "Q0CM043 95% BCI Cotton 5% Spandex 1x1 Rib 260 gsm", "gsm": 260, "grams": null, "grams_by_size": [] }
+  ],
+  "measurements": {
+    "unit": "in",
+    "sample_size": "7/8",
+    "points": [
+      { "name": "BODY LENGTH - FROM HPS TO HIP - MEAS. FROM FRONT", "kind": "body_length", "half_measure": false,
+        "values": [{ "size": "2", "value": 14 }, { "size": "3", "value": 15 }, { "size": "4", "value": 16 }, { "size": "5/6", "value": 18 }, { "size": "7/8", "value": 20 }, { "size": "9/10", "value": 21 }, { "size": "11/12", "value": 22 }, { "size": "13/14", "value": 23 }] },
+      { "name": "NECK BAND HEIGHT", "kind": "neck_rib_height", "half_measure": false,
+        "values": [{ "size": "2", "value": 0.5 }, { "size": "3", "value": 0.5 }, { "size": "4", "value": 0.5 }, { "size": "5/6", "value": 0.625 }, { "size": "7/8", "value": 0.625 }, { "size": "9/10", "value": 0.625 }, { "size": "11/12", "value": 0.625 }, { "size": "13/14", "value": 0.625 }] },
+      { "name": "ACROSS SHOULDER - SEAM TO SEAM", "kind": "across_shoulder", "half_measure": false,
+        "values": [{ "size": "4", "value": 11.5 }, { "size": "5/6", "value": 12.25 }, { "size": "7/8", "value": 13 }, { "size": "9/10", "value": 13.375 }, { "size": "11/12", "value": 13.75 }, { "size": "13/14", "value": 14.25 }] },
+      { "name": "ARMHOLE - STRAIGHT", "kind": "armhole", "half_measure": false,
+        "values": [{ "size": "4", "value": 6 }, { "size": "5/6", "value": 6.5 }, { "size": "7/8", "value": 7 }, { "size": "9/10", "value": 7.25 }, { "size": "11/12", "value": 7.5 }, { "size": "13/14", "value": 8 }] },
+      { "name": "SLEEVE LENGTH - FROM CB NECK - 3PT MEAS - SHORT", "kind": "sleeve_length_cb", "half_measure": false,
+        "values": [{ "size": "4", "value": 11.75 }, { "size": "5/6", "value": 12.625 }, { "size": "7/8", "value": 13.5 }, { "size": "9/10", "value": 14.25 }, { "size": "11/12", "value": 14.625 }, { "size": "13/14", "value": 16 }] },
+      { "name": "CHEST WIDTH - AT 1\" BELOW ARMHOLE", "kind": "chest", "half_measure": true,
+        "values": [{ "size": "2", "value": 12 }, { "size": "3", "value": 12.5 }, { "size": "4", "value": 13 }, { "size": "5/6", "value": 14 }, { "size": "7/8", "value": 15.5 }, { "size": "9/10", "value": 16.25 }, { "size": "11/12", "value": 17 }, { "size": "13/14", "value": 18 }] },
+      { "name": "SWEEP - STRAIGHT", "kind": "sweep", "half_measure": true,
+        "values": [{ "size": "2", "value": 12 }, { "size": "3", "value": 12.5 }, { "size": "4", "value": 13 }, { "size": "5/6", "value": 14 }, { "size": "7/8", "value": 15.5 }, { "size": "9/10", "value": 16.25 }, { "size": "11/12", "value": 17 }, { "size": "13/14", "value": 18 }] },
+      { "name": "MINIMUM NECK STRETCH/NECK OPENING", "kind": "neck_opening", "half_measure": false,
+        "values": [{ "size": "2", "value": 21 }, { "size": "3", "value": 21 }, { "size": "4", "value": 22 }, { "size": "5/6", "value": 22 }, { "size": "7/8", "value": 23 }, { "size": "9/10", "value": 23 }, { "size": "11/12", "value": 23 }, { "size": "13/14", "value": 24 }] }
+    ]
+  },
+  "trims": [
+    { "name": "THREAD", "qty_per_garment": null, "unit": null },
+    { "name": "HEAT TRANSFER MAIN LABEL", "qty_per_garment": null, "unit": null },
+    { "name": "CARE LABEL", "qty_per_garment": null, "unit": null },
+    { "name": "PIXAR COPYRIGHT LABEL", "qty_per_garment": null, "unit": null }
+  ],
+  "processes": [{ "name": "ARTWORK (technique not stated)", "kind": "embellishment" }],
+  "construction": [
+    "Sleeve and hem openings: single fold hem, 2N coverstitch, 0.25\" gauge",
+    "Neck: rib collar band, close-seam at back neck 0.75\" from wearer's left shoulder seam; 0.375\" self tape cut on cross grain, shoulder to shoulder with 2N chainstitch, 0.25\" gauge; SN edge top chainstitch at front neck",
+    "Shoulders: 0.25\" tape under seam, seams pressed towards back",
+    "Armholes: seams pressed towards body",
+    "Sleeves and side seams: sewn in one operation before hemming"
+  ],
+  "rates": [],
+  "uncertain": ["processes.0.name"],
+  "notes": null
+}

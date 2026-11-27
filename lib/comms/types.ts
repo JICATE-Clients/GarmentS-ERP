@@ -345,6 +345,10 @@ export interface MessageHit {
   conversation_title: string;
   /** 0762: what kind of conversation the hit is in (the result's context line). */
   conversation_kind?: ConversationKind;
+  /** The names of the people the body @mentions, by id. A list of hits from
+   *  many chats has no member list to read them from, so without this every
+   *  mention printed "@someone" (user 2026-11-25). Read via `hitNames`. */
+  mention_names?: Record<string, string | null>;
 }
 
 /** What `sendMessage` answers. `created: false` = a retry of a send that already landed. */
@@ -390,6 +394,8 @@ export const sendMessageInput = z.object({
   /** 0876: the message this one quotes (swipe to reply). */
   quote_of_id: uuid.nullable().default(null),
   attachments: z.array(attachmentInput).max(ATTACHMENTS_PER_MESSAGE).default([]),
+  /** A forwarded copy: its @mentions are shown by name but alert nobody. */
+  forwarded: z.boolean().default(false),
 });
 export type SendMessageInput = z.input<typeof sendMessageInput>;
 

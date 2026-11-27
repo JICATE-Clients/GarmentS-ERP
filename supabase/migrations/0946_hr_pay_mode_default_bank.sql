@@ -1,4 +1,4 @@
--- 0939 — Pay Mode defaults to BANK (user 2026-11-27: "pay mode can be default in bank";
+-- 0946 — Pay Mode defaults to BANK (user 2026-11-27: "pay mode can be default in bank";
 -- then "still pay mode default shows cash").
 --
 -- WHY THE SCREEN ALONE COULD NOT DO IT. 0534 (staff) and 0553 (workers) declared

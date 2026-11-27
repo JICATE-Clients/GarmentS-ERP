@@ -22,7 +22,7 @@ export default async function BankDetailsPage() {
   const [rows, departments, banks] = await Promise.all([
     listPeopleCompleteness(),
     listDepartments(),
-    listHrBanks(), // HR's own bank names (0940), not the company banks master
+    listHrBanks(), // HR's own bank names (0947), not the company banks master
   ]);
 
   const named = <T extends { id: string }>(

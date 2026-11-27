@@ -64,7 +64,12 @@ export function DetailsSheet({
   // 0856 (user 2026-11-17, artifact "Pulse Group Add Access"): only a group's
   // owner (whoever made it) adds people; everyone else sees Add greyed out,
   // WhatsApp's way, and a tap says who can.
-  const canAdd = c.kind === "group" ? isOwner : c.can_manage;
+  // A CHANNEL only lands here when its abilities did not load, so it follows
+  // the channel rule itself (0939, user 2026-11-26 "apply", artifact
+  // https://claude.ai/artifact/DTCs7nxJSTwxCJBWuCoz8i): any member adds people
+  // to any channel, public included. It used to read `can_manage` and say
+  // "owners or admins", which is no rule any more.
+  const canAdd = c.kind === "group" ? isOwner : c.kind === "channel" ? !!c.me?.active : c.can_manage;
   const ownerName = active.find((m) => m.role === "owner")?.full_name ?? "the owner";
   const settingsDirty = (name.trim() || null) !== (c.name ?? null) || (topic.trim() || null) !== (c.topic ?? null);
 
@@ -97,7 +102,9 @@ export function DetailsSheet({
                   canAdd
                     ? setShowAdd(true)
                     : toast.toast(
-                        c.kind === "group" ? `Only ${ownerName}, who made this group, can add people.` : "Only the owners or admins can add people.",
+                        c.kind === "group"
+                          ? `Only ${ownerName}, who made this group, can add people.`
+                          : "You can't add people here.",
                         "info",
                       )
                 }

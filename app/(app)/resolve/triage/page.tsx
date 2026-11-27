@@ -1,21 +1,9 @@
-import { PageHeader } from "@/components/ui/page-header";
-import { TriageScreen } from "@/components/resolve/work/triage-screen";
-import { requestNow } from "@/components/resolve/work/queue-clock";
-import { requireRh } from "@/lib/resolve/auth";
-import { getTriageQueue, listPeople } from "@/lib/resolve/service";
+import { redirect } from "next/navigation";
 
-export default async function TriagePage() {
-  await requireRh("triage");
-  const [decide, open, all, people] = await Promise.all([
-    getTriageQueue("decide"),
-    getTriageQueue("open"),
-    getTriageQueue("all"),
-    listPeople(),
-  ]);
-  return (
-    <div className="space-y-4">
-      <PageHeader title="Sort New Jobs" description="Most urgent first — tap a score to see why" />
-      <TriageScreen lists={{ decide, open, all }} people={people} nowMs={requestNow()} />
-    </div>
-  );
+// "Give Out Jobs" merged into Help & Repairs ▸ My Jobs as its "Give out" tab
+// (user 2026-11-26). Old links open that tab, keeping a sent Repair / IT side.
+export default async function GiveOutJobsPage({ searchParams }: { searchParams: Promise<{ type?: string }> }) {
+  const { type } = await searchParams;
+  if (type === "repair" || type === "it") redirect(`/resolve/inbox?view=give&type=${type}`);
+  redirect("/resolve/inbox?view=give");
 }

@@ -48,6 +48,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Module } from "@/lib/auth/types";
+import type { NavTint } from "./tints";
 
 /**
  * Module → sub-module grouping for the sidebar, and the source the group hub
@@ -201,6 +202,8 @@ export interface ModuleGroup {
    * much icons".
    */
   icon: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   description: string;
   /**
    * NO SIDEBAR ROW, but everything else about the group stays live.
@@ -247,6 +250,8 @@ export interface ModuleLink {
    * as the groups beside it, such as a module's Dashboard.
    */
   icon?: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   /**
    * BUILT, BUT ITS TABLE IS NOT IN THIS DATABASE — the same flag a `GroupChild`
    * carries, and it is here because its absence let one screen lie.
@@ -622,6 +627,12 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // orders which are grouped together". doc/orders-six-step.md sketched
           // one order per budget and is superseded.
           { href: "/orders/budgets", label: "Budgeting", description: "Cost a group of orders from their BOMs — rates, expenses and the profit position" },
+          // T&A HUB (client T&A review, 2026-11-25): every milestone of an order in one
+          // place — office, order ladder, approvals, fabric 6–11, trims 12–17. Sits in
+          // the order's own flow ABOVE Approval (user 2026-11-25: "move the T&A hub to
+          // approval above") — the proposal's "after Order/BOM entry, before final
+          // approval", and budget submit refuses an order with no T&A.
+          { href: "/orders/ta-hub", label: "T&A Hub", description: "Every order's milestones in one place — mark Done or Delayed with a revised date, see capacity alerts" },
           { href: "/orders/budget-approval", label: "Approval", description: "Approve or reject a submitted order budget — the last gate before purchase may act on it" },
           // (TA Followup and TA Worklist were children here from 2026-09-12
           // until 2026-09-24 — they are now the "Time & Action" sub-module
@@ -696,6 +707,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         icon: CalendarClock,
         description: "Follow up T&A approvals and work your department's due activities",
         children: [
+          // (T&A Hub moved to Order Management, above Approval — 2026-11-25.)
           { href: "/orders/ta-followup", label: "TA Followup", description: "Mark PP and other T&A approvals Sent / Approved / Rework, and chase what is overdue" },
           { href: "/orders/ta-worklist", label: "TA Worklist", description: "Your department's activities due today, and what is running late" },
         ],
@@ -1799,44 +1811,42 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "reporting",
         label: "Ask for Help",
         icon: LifeBuoy,
+        tint: "blue",
         description: "Tell us a problem and see what happened to it",
         children: [
-          { href: "/resolve/report", label: "Tell a Problem", description: "Something broken, IT help, something to buy, or a complaint — tell us in one chat" },
+          { href: "/resolve/report", label: "Tell a Problem", description: "Something broken, IT help, something to buy, or a complaint — tell us in one chat, or note it for someone who called" },
           { href: "/resolve/my-reports", label: "My Problems", description: "Everything you told us — say it is fixed, open it again, or give stars" },
-          // Redirects to the PUBLIC /p/track (no login — an anonymous concern
-          // is followed by its link alone). The row is an in-module hop because
-          // check:nav resolves every leaf under app/(app); see that page.
-          { href: "/resolve/track", label: "Check My Complaint", description: "Check a secret complaint with its private link" },
+          // "Check My Complaint" (/resolve/track → the PUBLIC /p/track) left the
+          // sidebar 2026-11-25 (user: "remove check my complaint"). The URL is
+          // kept: the anonymous receipt and the help chat still link to /p/track,
+          // and that is the way in — a secret complaint is followed by its link.
         ],
       },
-      {
-        kind: "group",
-        slug: "work",
-        label: "Do the Work",
-        icon: Wrench,
-        description: "Your jobs, new jobs to sort, and phone calls to note",
-        children: [
-          // One inbox for every lane (2026-10-26) — it replaced My Work,
-          // Requirements and Complaints, whose URLs redirect here.
-          { href: "/resolve/inbox", label: "My Jobs", description: "Every job given to you — repair, IT, buying and complaints — in one list" },
-          { href: "/resolve/triage", label: "Sort New Jobs", description: "New repair jobs — decide, give to someone, and check — most urgent first" },
-          // The hub was `desk-hub` until 2026-10-26: `/resolve/desk` is the queue itself.
-          { href: "/resolve/desk", label: "Give Out IT Jobs", description: "IT requests to give to someone — urgent first, then oldest first" },
-          { href: "/resolve/desk/log", label: "Note a Phone Call", description: "Write down a problem for someone who called, emailed or sent a WhatsApp" },
-          { href: "/resolve/kb", label: "How to Fix", description: "Easy fix steps written from old jobs — search them" },
-        ],
-      },
+      // MY JOBS IS A PLAIN ROW (user 2026-11-26, 10 rows → 6,
+      // https://claude.ai/artifact/E6TGwZCSMGtzeA6w5gAPJ3). The "Do the Work"
+      // group held three rows; Give Out Jobs became My Jobs' "Give out" tab
+      // (`/resolve/triage` redirects there) and Note a Phone Call became Tell a
+      // Problem's "For someone who called" tab (`/resolve/desk/log`), so the
+      // group's hub `/resolve/work` redirects to My Jobs. One inbox for every
+      // lane (2026-10-26) — it replaced My Work, Requirements and Complaints.
+      // "How to Fix" (/resolve/kb) left the sidebar 2026-11-25; its screen is
+      // kept for the ticket's "save as fix steps" and the help chat.
+      { kind: "link", href: "/resolve/inbox", label: "My Jobs", icon: Wrench, tint: "amber" },
       {
         kind: "group",
         slug: "insights",
         label: "See Progress",
         icon: Activity,
+        tint: "violet",
         description: "How the work is going — counts, who has what, and every job",
         children: [
-          { href: "/resolve/analytics", label: "Problem Summary", description: "What breaks most, and how fast it gets fixed" },
-          { href: "/resolve/desk/dashboard", label: "IT Summary", description: "Live IT counts, who has which job, and late jobs" },
-          { href: "/resolve/workload", label: "Work per Person", description: "Open, stuck and late jobs for each team and person" },
-          { href: "/resolve/desk/performance", label: "IT Staff Scores", description: "How fast each IT person replies and fixes, and their stars" },
+          // 5 rows → 3 (user 2026-11-25): Problem Summary + IT Summary are one
+          // Summary row, Work per Person + IT Staff Scores one People row, each
+          // with a Repair / IT switch. `/resolve/desk/dashboard` and
+          // `/resolve/desk/performance` redirect to the IT side.
+          // Summary + People are one Reports row with two tabs (user 2026-11-26);
+          // `/resolve/workload` redirects to the People tab.
+          { href: "/resolve/analytics", label: "Reports", description: "Summary and People tabs, each Repair or IT — what breaks most, how fast it gets fixed, and jobs per person" },
           { href: "/resolve/jobs", label: "All Jobs", description: "Every job in this unit — filter it and download it" },
         ],
       },
@@ -1845,17 +1855,16 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "setup",
         label: "Settings",
         icon: Settings,
-        description: "Repair types, places and QR stickers, teams, and who gets which job",
+        tint: "teal",
+        description: "Places and QR stickers, job types and teams, the Assist problem list and unit rules",
+        // 9 rows → 6 (user 2026-11-25), then 6 → 3 (user 2026-11-26). Job Types & Teams has a
+        // Repair / IT / Complaint switch (Repair Setup, IT Desk Setup and Complaint Types were
+        // three rows answering "who handles it"). Assist & Unit Rules was removed the same day
+        // (option A): Problem List and Unit Rules are Job Types & Teams' fourth side,
+        // "Assist & Rules". Every old address redirects onto its side and tab.
         children: [
-          { href: "/resolve/setup/trades", label: "Repair Types", description: "Electrical, plumbing, carpentry … the kinds of repair" },
           { href: "/resolve/setup/places", label: "Places & QR Stickers", description: "Rooms, machines and things, and their QR stickers" },
-          { href: "/resolve/setup/teams", label: "Repair Teams", description: "Each repair team, its leader and its people" },
-          { href: "/resolve/setup/routing", label: "Who Gets Which Job", description: "Send a repair type or a place to one person" },
-          { href: "/resolve/setup/complaint-categories", label: "Complaint Types", description: "Kinds of complaint, who looks into each, and who may see the private ones" },
-          { href: "/resolve/setup/service-categories", label: "IT Help Types", description: "Kinds of IT request, the team for each, and how urgent it starts" },
-          { href: "/resolve/setup/service-sla", label: "IT Reply Time", description: "How many minutes IT has to reply and to fix, for each urgency" },
-          { href: "/resolve/setup/problem-catalog", label: "Problem List", description: "The problems Raagam Assist shows people, and where each one goes" },
-          { href: "/resolve/setup/unit-settings", label: "Unit Rules", description: "Who hears about late jobs, days allowed per job, and how new jobs are sorted" },
+          { href: "/resolve/setup/job-types", label: "Job Types & Teams", description: "Repair, IT and complaint types, the team for each, IT reply time, the Assist problem list and unit rules" },
         ],
       },
     ],
@@ -1945,7 +1954,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "system",
         label: "System",
         icon: Server,
-        description: "Notifications, scheduled jobs, the audit log, Home tiles and the design reference",
+        description: "Notifications, scheduled jobs, the audit log, approval settings, Home tiles and the design reference",
         // doc/admin/notification-management-plan.md §5. Scheduled Jobs is its
         // own row, not a Notifications tab: the jobs advance approvals and
         // raise order alerts, not only notifications.
@@ -1961,11 +1970,19 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
             description: "The automatic jobs — when each last ran, whether it is late, and Run now",
           },
           { href: "/admin/audit", label: "Audit Log", description: "Who changed what, and when" },
+          // 2026-11-24 (doc/admin/approval-settings-plan.md): every module's approval chain —
+          // replaces /approvals/flows, which redirects here.
+          { href: "/admin/approval-settings", label: "Approval Settings", description: "Who approves what in every module — rules, tiers, time limits" },
           // 0881 (client 2026-11-19): app-wide limits — the knitting Max Allowed Fabric Gain %.
           { href: "/admin/master-rules", label: "Master Rules", description: "App-wide limits the screens enforce — fabric gain % on knitting receipts" },
           // 0812 (user 2026-11-05): the tiles each role starts with on Home — "Everyone"
           // first, because self-service staff sign in with no role at all.
           { href: "/admin/home-favourites", label: "Home Favourites", description: "The tiles each role starts with on Home" },
+          // 0942 · 0945: the software provider's AI pages. Drawn for the provider login
+          // ONLY (screenVisible / canViewHref ▸ lib/ai/provider-email.ts) and 404 for
+          // everyone else, the client's Super Admin included (user 2026-11-27).
+          { href: "/admin/ai-usage", label: "AI Usage", description: "AI tokens used each month and the amount payable" },
+          { href: "/admin/ai-billing", label: "AI Billing", description: "AI cost and billing by feature and date — input/output tokens, USD and ₹" },
           {
             href: "/admin/design-reference",
             label: "Design Reference",
@@ -1983,6 +2000,8 @@ export interface NavChild {
   label: string;
   /** The group's heading icon (`ModuleGroup.icon`); absent on a plain link. */
   icon?: LucideIcon;
+  /** The section's own colour tile in the sidebar (lib/nav/tints.ts); absent = grey. */
+  tint?: NavTint;
   /**
    * A group's OWN children, one level further in — the sidebar's THIRD
    * level (client override, 2026-09-05: Sidebar normally stops at two, per
@@ -2007,11 +2026,12 @@ export function moduleNavChildren(moduleHref: string): NavChild[] | undefined {
             href: `${moduleHref}/${e.slug}`,
             label: e.label,
             icon: e.icon,
+            tint: e.tint,
             children: e.children
               .filter((c) => !c.cardOnly && c.status !== "todo")
               .map((c) => ({ href: c.href, label: c.label, newUntil: c.newUntil })),
           }
-        : { href: e.href, label: e.label, icon: e.icon },
+        : { href: e.href, label: e.label, icon: e.icon, tint: e.tint },
     );
 }
 

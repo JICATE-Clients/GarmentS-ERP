@@ -6,7 +6,7 @@ import { can } from "@/lib/auth/server";
 import { createClient } from "@/lib/supabase/server";
 
 /**
- * HR'S BANK NAMES (0940, user 2026-11-27: "when we click the drop down there should be +
+ * HR'S BANK NAMES (0947, user 2026-11-27: "when we click the drop down there should be +
  * button, they can add themselves the bank names, if they want delete also"). Maintained from
  * the Bank dropdown on Bank Details — add, rename, delete — under hr_payroll:edit, never the
  * Master Data permissions the company's own `banks` master asks for.
@@ -23,7 +23,7 @@ export async function listHrBanks(): Promise<HrBank[]> {
   const s = await createClient();
   // unbounded-read: exempt -- a short list of bank names HR types in; never near 1000 rows.
   const { data, error } = await s.from("hr_banks").select("id, name, inactive").order("name");
-  // Before 0940 runs the table does not exist; the dropdown is then simply empty.
+  // Before 0947 runs the table does not exist; the dropdown is then simply empty.
   if (error) return [];
   return (data ?? []) as HrBank[];
 }

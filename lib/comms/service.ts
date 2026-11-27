@@ -1,7 +1,6 @@
 import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { getAppUser } from "@/lib/auth/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { foldReactions } from "./reactions";
 import { cardKind, type EventData, type PollData, type RsvpAnswer } from "./cards";
@@ -99,6 +98,17 @@ export function isCommsMissing(e: unknown): boolean {
  * an embed resolves to null for every message anybody else wrote — the reason
  * lib/orders/community/service.ts records at length.
  */
+/**
+ * Names for people a message @mentions who are NOT in the chat it is shown in —
+ * a forwarded mention, or someone since removed (user 2026-11-26, screenshot
+ * 144903 "@Someone"; artifact https://claude.ai/artifact/K4Jq8Q6745X876UycgHZ3k,
+ * option A). Through creator_names(): id + name only, nothing else of theirs.
+ */
+export async function mentionNames(ids: string[]): Promise<Map<string, string | null>> {
+  const s = await createClient();
+  return resolveNames(s, ids.slice(0, 200));
+}
+
 async function resolveNames(s: Sb, ids: (string | null | undefined)[]): Promise<Map<string, string | null>> {
   const unique = Array.from(new Set(ids.filter((v): v is string => typeof v === "string" && UUID_RE.test(v))));
   if (unique.length === 0) return new Map();
@@ -115,9 +125,19 @@ async function departmentNames(s: Sb, ids: (string | null)[]): Promise<Map<strin
   return new Map(((data ?? []) as { id: string; name: string }[]).map((d) => [d.id, d.name]));
 }
 
-async function myId(): Promise<string | null> {
-  return (await getAppUser())?.id ?? null;
-}
+/* THE ID FROM THE TOKEN, NOT THE WHOLE USER (2026-11-25, artifact "Pulse at
+   chat speed", change 1). Every read here needs only who is asking — and
+   getAppUser() is a database round trip (profile, permissions, roles, screen
+   permissions) that React's cache() does not dedupe inside a server action, so
+   every new message paid it again before its own query could start. The JWT is
+   verified locally (getClaims, as in lib/auth/server.ts), so this costs no
+   trip; RLS still decides every row. */
+const myId = cache(async function myId(): Promise<string | null> {
+  const s = await createClient();
+  const { data } = await s.auth.getClaims();
+  const sub = data?.claims?.sub;
+  return typeof sub === "string" ? sub : null;
+});
 
 /**
  * Titles for a set of conversations, as the caller should see them: a DM is
@@ -941,13 +961,23 @@ async function withTitles(s: Sb, messages: CommMessage[], me: string | null): Pr
   const { data, error } = await s.from("comm_conversations").select("id, kind, name").in("id", convIds);
   if (error) fail("conversations", error);
   const convs = (data ?? []) as { id: string; kind: ConversationKind; name: string | null }[];
-  const titles = await titlesFor(s, convs, me);
+  // The people the bodies @mention, in ONE call, so a list of hits from many
+  // chats prints their names instead of "@someone" (see `hitNames`). A failed
+  // lookup degrades to "@someone" rather than losing the whole list.
+  const [titles, mentioned] = await Promise.all([
+    titlesFor(s, convs, me),
+    resolveNames(s, messages.flatMap((m) => mentionIds(m.body))).catch(() => new Map<string, string | null>()),
+  ]);
   const kinds = new Map(convs.map((c) => [c.id, c.kind]));
-  return messages.map((m) => ({
-    message: m,
-    conversation_title: titles.get(m.conversation_id) ?? "Conversation",
-    conversation_kind: kinds.get(m.conversation_id),
-  }));
+  return messages.map((m) => {
+    const ids = mentionIds(m.body);
+    return {
+      message: m,
+      conversation_title: titles.get(m.conversation_id) ?? "Conversation",
+      conversation_kind: kinds.get(m.conversation_id),
+      ...(ids.length ? { mention_names: Object.fromEntries(ids.map((id) => [id, mentioned.get(id) ?? null])) } : {}),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

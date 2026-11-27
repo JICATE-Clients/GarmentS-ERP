@@ -1,4 +1,4 @@
--- 0940 — HR's own list of BANK NAMES for staff and worker salary accounts
+-- 0947 — HR's own list of BANK NAMES for staff and worker salary accounts
 -- (user 2026-11-27, Bank Details: "it is bringing something from master, not needed here
 -- … when we click the drop down there should be + button, they can add themselves the bank
 -- names, if they want delete also").

@@ -61,7 +61,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
       .order("code"),
     supabase
       .from("hr_bank_accounts")
-      .select("*"), // "*" so this reads whether or not 0940 (hr_bank_id) has run
+      .select("*"), // "*" so this reads whether or not 0947 (hr_bank_id) has run
   ]);
 
   if (staffRes.error) throw new Error(staffRes.error.message);

@@ -1,0 +1,44 @@
+diff --git a/node_modules/next/dist/compiled/react-server-dom-turbopack-experimental/cjs/react-server-dom-turbopack-client.browser.development.js b/node_modules/next/dist/compiled/react-server-dom-turbopack-experimental/cjs/react-server-dom-turbopack-client.browser.development.js
+index e7612dd..d737b9e 100644
+--- a/node_modules/next/dist/compiled/react-server-dom-turbopack-experimental/cjs/react-server-dom-turbopack-client.browser.development.js
++++ b/node_modules/next/dist/compiled/react-server-dom-turbopack-experimental/cjs/react-server-dom-turbopack-client.browser.development.js
+@@ -3845,7 +3845,7 @@
+                         );
+                       performance.measure(measureName, {
+                         start: 0 > startTime$jscomp$2 ? 0 : startTime$jscomp$2,
+-                        end: childrenEndTime$jscomp$1,
++                        end: 0 > childrenEndTime$jscomp$1 ? 0 : childrenEndTime$jscomp$1,
+                         detail: {
+                           devtools: {
+                             color: "error",
+@@ -4103,7 +4103,7 @@
+                       );
+                     performance.measure(measureName$jscomp$1, {
+                       start: 0 > startTime$jscomp$5 ? 0 : startTime$jscomp$5,
+-                      end: childrenEndTime$jscomp$3,
++                      end: 0 > childrenEndTime$jscomp$3 ? 0 : childrenEndTime$jscomp$3,
+                       detail: {
+                         devtools: {
+                           color: "warning",
+diff --git a/node_modules/next/dist/compiled/react-server-dom-turbopack/cjs/react-server-dom-turbopack-client.browser.development.js b/node_modules/next/dist/compiled/react-server-dom-turbopack/cjs/react-server-dom-turbopack-client.browser.development.js
+index e7612dd..d737b9e 100644
+--- a/node_modules/next/dist/compiled/react-server-dom-turbopack/cjs/react-server-dom-turbopack-client.browser.development.js
++++ b/node_modules/next/dist/compiled/react-server-dom-turbopack/cjs/react-server-dom-turbopack-client.browser.development.js
+@@ -3845,7 +3845,7 @@
+                         );
+                       performance.measure(measureName, {
+                         start: 0 > startTime$jscomp$2 ? 0 : startTime$jscomp$2,
+-                        end: childrenEndTime$jscomp$1,
++                        end: 0 > childrenEndTime$jscomp$1 ? 0 : childrenEndTime$jscomp$1,
+                         detail: {
+                           devtools: {
+                             color: "error",
+@@ -4103,7 +4103,7 @@
+                       );
+                     performance.measure(measureName$jscomp$1, {
+                       start: 0 > startTime$jscomp$5 ? 0 : startTime$jscomp$5,
+-                      end: childrenEndTime$jscomp$3,
++                      end: 0 > childrenEndTime$jscomp$3 ? 0 : childrenEndTime$jscomp$3,
+                       detail: {
+                         devtools: {
+                           color: "warning",

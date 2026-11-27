@@ -1,29 +1,7 @@
-import { PageHeader } from "@/components/ui/page-header";
-import { UnitSettingsScreen } from "@/components/resolve/admin/unit-settings-screen";
-import { requireRh } from "@/lib/resolve/auth";
-import { getDeskUnitSettings, listDeskApproverIds } from "@/lib/resolve/desk-service";
-import { getUnitSettings, listPeople } from "@/lib/resolve/service";
+import { redirect } from "next/navigation";
 
-export default async function UnitSettingsPage() {
-  await requireRh("admin");
-  const [settings, people, desk, deskApproverIds] = await Promise.all([
-    getUnitSettings(),
-    listPeople(),
-    getDeskUnitSettings(),
-    // Only feeds an advisory warning — a failed read hides the warning, never the page.
-    listDeskApproverIds().catch(() => null),
-  ]);
-  return (
-    <div className="space-y-4">
-      <PageHeader title="Unit Rules" description="Who hears about late jobs, how long each job has, and how new jobs are sorted" />
-      {/* Keyed by unit so switching units in the topbar reopens the form on that unit's values. */}
-      <UnitSettingsScreen
-        key={settings.location_id}
-        settings={settings}
-        desk={desk}
-        deskApproverIds={deskApproverIds}
-        people={people}
-      />
-    </div>
-  );
+// Unit Rules is a tab of the Assist & Rules side of Settings > Job Types & Teams (user 2026-11-26).
+// Old links and bookmarks open that tab.
+export default function Page() {
+  redirect("/resolve/setup/job-types?type=rules&tab=unit");
 }

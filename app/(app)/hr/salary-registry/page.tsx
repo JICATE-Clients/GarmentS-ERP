@@ -25,7 +25,7 @@ export default async function SalaryRegistryPage() {
   const [rows, departments, banks, allowances, adjustments] = await Promise.all([
     listPeopleCompleteness(),
     listDepartments(),
-    listHrBanks(), // HR's own bank names (0940), not the company banks master
+    listHrBanks(), // HR's own bank names (0947), not the company banks master
     listAllowances(),
     listAdjustments(),
   ]);

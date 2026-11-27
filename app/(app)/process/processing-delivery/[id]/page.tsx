@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FileText } from "lucide-react";
 import { notFound } from "next/navigation";
 import { requirePermission, can } from "@/lib/auth/server";
 import { PageHeader } from "@/components/ui/page-header";
@@ -52,7 +53,7 @@ export default async function ProcessingDeliveryPage({ params }: { params: Promi
     {
       header: "Fabric",
       cell: (l) => (
-        <span className="text-sm">
+        <span className="block min-w-[14rem] max-w-[22rem] whitespace-normal text-sm">
           <span className="font-medium">{l.description}</span>
           {l.re_no ? <span className="block font-mono text-xs text-muted-foreground">{l.re_no}</span> : null}
         </span>
@@ -73,7 +74,7 @@ export default async function ProcessingDeliveryPage({ params }: { params: Promi
     { header: "Sent kg", align: "right", cell: (l) => <span className="tabular-nums text-sm">{fmtNumber(l.sent_kg)}</span> },
     { header: "Received kg", align: "right", cell: (l) => <span className="tabular-nums text-sm">{fmtNumber(l.received_kg)}</span> },
     {
-      header: "At processor kg",
+      header: "At Processor kg",
       align: "right",
       cell: (l) => <span className={`tabular-nums text-sm ${l.at_vendor_kg > 0.0005 ? "font-semibold text-warning" : "text-muted-foreground"}`}>{fmtNumber(l.at_vendor_kg)}</span>,
     },
@@ -137,7 +138,8 @@ export default async function ProcessingDeliveryPage({ params }: { params: Promi
                 Edit draft
               </Link>
             ) : null}
-            <Link href={`/process/processing-analysis/${sheet.id}`} className="text-sm text-primary hover:underline">
+            <Link href={`/process/processing-analysis/${sheet.id}`} className={buttonClasses({ size: "md", variant: "outline" })}>
+              <FileText className="h-4 w-4" aria-hidden />
               Report
             </Link>
             <BackLink target={{ href: "/process/processing-delivery", label: "Processing Delivery" }} />
@@ -155,7 +157,9 @@ export default async function ProcessingDeliveryPage({ params }: { params: Promi
       </dl>
 
       {/* THE ACTIONS — Delivery Now · Close delivery… · Cancel, and the MD's answer on its rates. */}
-      <div className="rounded-xl border border-[#dde4eb] bg-white px-4 py-3">
+      {/* The box shows only when the actions render something — a closed or cancelled delivery, or a
+          viewer without edit, used to get an empty bordered strip here. */}
+      <div className="hidden rounded-xl border border-[#dde4eb] bg-white px-4 py-3 has-[button]:block has-[p]:block">
         <ProcessOrderActions
           orderId={sheet.id}
           status={sheet.status}
@@ -175,15 +179,25 @@ export default async function ProcessingDeliveryPage({ params }: { params: Promi
         <DataTable columns={lineColumns} rows={sheet.lines} getKey={(l) => l.id} paginate={false} empty="No lines." />
       </section>
 
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold">Delivery challans</h2>
-        <DataTable columns={dcColumns} rows={sheet.dcs} getKey={(d) => `${d.id}-${d.line}-${d.lot ?? ""}`} paginate={false} empty="Nothing has gone out yet." />
-      </section>
+      {/* A DRAFT HAS SENT NOTHING (user 2026-11-24): two empty tables under it were half the page saying
+          "nothing yet". Each section appears once it has a row. */}
+      {sheet.dcs.length ? (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold">Delivery challans</h2>
+          <DataTable columns={dcColumns} rows={sheet.dcs} getKey={(d) => `${d.id}-${d.line}-${d.lot ?? ""}`} paginate={false} />
+        </section>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {sheet.status === "draft" ? "No DC has gone out yet — Delivery Now sends the fabric and prints the DC." : "No DC went out on this delivery."}
+        </p>
+      )}
 
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold">Fabric receipts (GRN)</h2>
-        <DataTable columns={rcColumns} rows={sheet.receipts} getKey={(r) => `${r.id}-${r.line}`} paginate={false} empty="Nothing received yet." />
-      </section>
+      {sheet.receipts.length ? (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold">Fabric receipts (GRN)</h2>
+          <DataTable columns={rcColumns} rows={sheet.receipts} getKey={(r) => `${r.id}-${r.line}`} paginate={false} />
+        </section>
+      ) : null}
     </div>
   );
 }

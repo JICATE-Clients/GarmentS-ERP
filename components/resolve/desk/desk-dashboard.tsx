@@ -138,7 +138,7 @@ export function DeskDashboard({ data }: { data: DeskDashboardData }) {
         <InsightCard
           title="Escalations"
           aside={
-            <Link href="/resolve/desk" className="text-xs font-medium text-primary hover:underline">
+            <Link href="/resolve/inbox?view=give&type=it" className="text-xs font-medium text-primary hover:underline">
               Desk Queue ▸ Breaching
             </Link>
           }

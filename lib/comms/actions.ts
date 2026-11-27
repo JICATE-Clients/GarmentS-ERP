@@ -20,6 +20,8 @@ import {
   type SavedQuery,
   getPinned,
   getThread,
+  listMyConversations,
+  mentionNames,
   searchDirectory,
   searchMessages,
 } from "./service";
@@ -38,6 +40,7 @@ import {
   updateConversationInput,
   type CommMessage,
   type CommReaction,
+  type ConversationSummary,
   type CreateGroupInput,
   type DirectoryPerson,
   type MessageHit,
@@ -377,13 +380,19 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
   const body = d.body && d.body.trim() ? d.body : null;
   if (!body && d.attachments.length === 0) return fail("Type a message or attach a file.");
 
-  const me = await getAppUser();
-  if (!me) return fail("You are signed out.");
+  // THE ID FROM THE TOKEN (2026-11-25, artifact "Pulse at chat speed", change
+  // 2): the full user — a database round trip — was loaded before the message
+  // could go, only for the sender's name in the alert. The JWT is verified
+  // locally; the name is read in after(), once the reply has gone back.
+  // comm_send_message's comm_actor() is still the guard.
+  const s = await createClient();
+  const { data: claims } = await s.auth.getClaims();
+  const meId = typeof claims?.claims?.sub === "string" ? claims.claims.sub : null;
+  if (!meId) return fail("You are signed out.");
   // Per-instance only (lib/rate-limit.ts says so); it stops a stuck key or a
   // script, it is not the guard. 30 sends in 10 s is far past any typist.
-  if (!allow(`comm-send:${me.id}`, 30, 10_000)) return fail("You are sending too fast. Wait a moment.");
+  if (!allow(`comm-send:${meId}`, 30, 10_000)) return fail("You are sending too fast. Wait a moment.");
 
-  const s = await createClient();
   const { data, error } = await s.rpc("comm_send_message", {
     p_conv: d.conversation_id,
     p_client_id: d.client_id,
@@ -419,16 +428,19 @@ export async function sendMessage(input: SendMessageInput): Promise<SendResult> 
     await s.rpc("comm_mark_quote", { p_message: r.id, p_quoted: d.quote_of_id });
   }
   if (r.created && !isThreadCopy) {
-    after(() =>
-      notifyForMessage({
+    after(async () => {
+      const me = await getAppUser().catch(() => null);
+      await notifyForMessage({
         conversationId: d.conversation_id,
         messageId: r.id,
-        mentioned: r.mentioned ?? [],
-        senderId: me.id,
-        senderName: me.fullName,
+        // A FORWARDED copy alerts nobody it names (artifact K4Jq8Q6745X876UycgHZ3k):
+        // the mention was for the chat it was first written in.
+        mentioned: d.forwarded ? [] : (r.mentioned ?? []),
+        senderId: meId,
+        senderName: me?.fullName ?? null,
         isNewMessage: true,
-      }).catch(() => {}),
-    );
+      }).catch(() => {});
+    });
   }
   return { ok: true, id: r.id, created_at: r.created_at, created: r.created };
 }
@@ -647,6 +659,23 @@ export async function attachmentUrl(storagePath: string): Promise<{ ok: true; ur
 // Reads the screen calls after first paint (older pages, threads, pickers)
 // ---------------------------------------------------------------------------
 
+/**
+ * THE CHAT LIST ALONE (2026-11-24, artifact "Make Pulse fast", change 1). A new
+ * message used to `router.refresh()` the whole Pulse layout and the open page —
+ * the list, workspace, communities, both photo maps, favourites, the open chat
+ * and its messages — on every open Pulse, for every message. The list is the
+ * only thing a new message changes, so this re-reads exactly that. Unread
+ * counts still come from the database, never counted in the browser. Read
+ * through RLS as the caller, like the layout's own read.
+ */
+export async function loadMyChats(): Promise<{ ok: true; chats: ConversationSummary[] } | Fail> {
+  try {
+    return { ok: true, chats: await listMyConversations() };
+  } catch {
+    return fail("The chat list could not be loaded.");
+  }
+}
+
 export async function loadMessages(
   conversationId: string,
   before: string | null,
@@ -703,6 +732,18 @@ export async function findPeople(query: string, limit = 20): Promise<{ ok: true;
     return { ok: true, people: await searchDirectory(query, n) };
   } catch {
     return fail("People could not be searched. Try again.");
+  }
+}
+
+/** Names for @mentioned people outside this chat (see `mentionNames`). Empty on any failure: "@someone" stays. */
+export async function loadMentionNames(ids: string[]): Promise<Record<string, string | null>> {
+  if (!Array.isArray(ids)) return {};
+  const clean = Array.from(new Set(ids.filter((v) => typeof v === "string" && UUID_RE.test(v)).map((v) => v.toLowerCase())));
+  if (clean.length === 0) return {};
+  try {
+    return Object.fromEntries(await mentionNames(clean));
+  } catch {
+    return {};
   }
 }
 

@@ -27,7 +27,7 @@ export type PersonCompleteness = {
   /** Bank Account */
   payMode: string | null;
   bankAccounts: number;
-  /** HR's bank-name id (0940) — the page resolves the name, for the reason below. */
+  /** HR's bank-name id (0947) — the page resolves the name, for the reason below. */
   bankId: string | null;
   branch: string | null;
   acNo: string | null;
@@ -79,7 +79,7 @@ export type SalaryValues = {
 export type AccountValues = {
   bank_type: string | null;
   bank_id: string | null;
-  /** HR's own bank-name list (0940) — what the Bank Details dropdown sets. */
+  /** HR's own bank-name list (0947) — what the Bank Details dropdown sets. */
   hr_bank_id?: string | null;
   ac_type: string | null;
   ac_no: string | null;

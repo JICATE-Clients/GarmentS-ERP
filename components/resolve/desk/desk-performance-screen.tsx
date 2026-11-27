@@ -139,7 +139,7 @@ export function DeskPerformanceScreen({
   const technicians = rows.filter((r) => !isTotal(r));
 
   function go(range: { from: string; to: string }) {
-    router.push(`/resolve/desk/performance?from=${range.from}&to=${range.to}`);
+    router.push(`/resolve/analytics?view=people&type=it&from=${range.from}&to=${range.to}`);
   }
 
   function pick(next: PerformancePreset) {

@@ -83,16 +83,18 @@ export function ProcessingDeliveryList({ rows, canDelete = false }: { rows: Proc
     {
       header: "Process",
       cell: (r) => (
-        <span className="text-sm">
+        // Long process / processor names WRAP, so the register fits the pane and Created User, Status and
+        // the bin are never behind a sideways scroll (user 2026-11-24).
+        <span className="block max-w-[14rem] whitespace-normal text-sm">
           {r.chain.length ? r.chain.join(" → ") : (r.process_name ?? "—")}
           {r.chain.length ? <span className="block text-xs text-muted-foreground">Multiple Process</span> : null}
         </span>
       ),
     },
-    { header: "Processor", cell: (r) => <span className="text-sm">{r.vendor_name ?? "—"}</span> },
+    { header: "Processor", cell: (r) => <span className="block max-w-[14rem] whitespace-normal text-sm">{r.vendor_name ?? "—"}</span> },
     { header: "RE No", cell: (r) => <span className="font-mono text-xs">{r.re_nos.join(", ") || "—"}</span> },
-    { header: "Sent (kg)", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.sent_kg)}</span> },
-    { header: "Received (kg)", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.received_kg)}</span> },
+    { header: "Sent kg", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.sent_kg)}</span> },
+    { header: "Received kg", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.received_kg)}</span> },
     {
       header: "DC",
       cell: (r) =>

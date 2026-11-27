@@ -1,5 +1,6 @@
 "use client";
 
+import { refreshChatList } from "@/lib/comms/list-refresh";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
@@ -8,6 +9,7 @@ import { cardKind } from "@/lib/comms/cards";
 import { ArrowLeft, BellPlus, Bookmark, Check, Copy, FileText, Forward, Hash, Info, Loader2, Lock, Megaphone, MessageCircle, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Share2, Star, Trash2, Users, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
+import { useRubberBand } from "./use-rubber-band";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/components/ui/toast";
 import { Truncated } from "@/components/ui/truncated";
@@ -23,25 +25,26 @@ import {
   editMessage,
   hideMessage,
   joinChannel,
-  loadMessages,
   markRead,
   sendMessage,
   setPinned,
   setSaved,
   setReaction,
-  loadMessagesById,
   leaveConversation,
   setChatFlags,
   setMuted,
   clearChatForMe,
+  loadMentionNames,
 } from "@/lib/comms/actions";
+import { loadMessages, loadMessagesById } from "@/lib/comms/live-reads";
 import { attachmentDownloadUrl } from "@/lib/comms/attachment-actions";
 import { shareMessage, useCanShare } from "@/lib/comms/share-file";
-import { plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
+import { mentionIds, plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
 import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
 import { DetailsSheet } from "./details-sheet";
 import { ChannelDetailsSheet } from "./channel-details-sheet";
+import { ChannelNotifyMenu } from "./channel-notify-menu";
 import { announceChannelsChanged } from "./sidebar-channels";
 import type { ChannelAbilities } from "@/lib/comms/channels";
 import { applyReaction } from "@/lib/comms/reactions";
@@ -86,6 +89,44 @@ function merge(a: CommMessage[], b: CommMessage[]): CommMessage[] {
   return [...byId.values()].sort((x, y) =>
     x.created_at === y.created_at ? (x.id < y.id ? -1 : 1) : x.created_at < y.created_at ? -1 : 1,
   );
+}
+
+/**
+ * A NEW MESSAGE ON SCREEN THE MOMENT IT ARRIVES (2026-11-25, artifact "Pulse at
+ * chat speed", change 3). Realtime already carries the row — and delivers it
+ * only to someone its SELECT policy lets read it — so a plain text message from
+ * someone else is drawn from it at once, the way WhatsApp does, instead of after
+ * a server re-read of the whole page. The re-read still follows and replaces it
+ * (same id, `merge`) with the hydrated copy. Anything that needs that re-read to
+ * draw correctly — files, a card, a quote, a thread copy, a reply, a system
+ * line, my own message (its pending bubble is already there) — waits for it.
+ */
+function instantMessage(row: Record<string, unknown> | undefined, meId: string, names: Map<string, string | null>): CommMessage | null {
+  if (!row || typeof row.id !== "string" || typeof row.created_at !== "string") return null;
+  if (row.kind !== "message" || row.parent_id || row.deleted_at) return null;
+  if (row.quote_of_id || row.thread_reply_id || row.forwarded) return null;
+  const body = typeof row.body === "string" ? row.body : null;
+  if (!body || !body.trim() || cardKind(body)) return null;
+  const author = typeof row.author_id === "string" ? row.author_id : null;
+  if (!author || author === meId) return null;
+  return {
+    id: row.id,
+    conversation_id: String(row.conversation_id),
+    author_id: author,
+    author_name: names.get(author) ?? null,
+    kind: "message",
+    body,
+    parent_id: null,
+    reply_count: 0,
+    last_reply_at: null,
+    edited_at: null,
+    deleted_at: null,
+    created_at: row.created_at,
+    pinned: false,
+    saved: false,
+    attachments: [],
+    reactions: [],
+  };
 }
 
 /** The message under a long press, and how far below the list's top it sat. */
@@ -162,6 +203,14 @@ export function ConversationView({
   const [pending, setPending] = useState<Pending[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  // WhatsApp's light bounce past the last message (use-rubber-band.ts). The band is
+  // the list's inner wrapper: only the messages move, never the page or the box.
+  const bandRef = useRef<HTMLDivElement>(null);
+  // The end-of-chat signal the pull reveals ("No more messages" / "Start of the chat").
+  const endHintRef = useRef<HTMLSpanElement>(null);
+  const startHintRef = useRef<HTMLSpanElement>(null);
+  const bandHints = useMemo(() => ({ bottom: endHintRef, top: startHintRef }), []);
+  useRubberBand(listRef, bandRef, { top: !cursor, hints: bandHints });
   const [liveError, setLiveError] = useState<string | null>(null);
   const [connected, setConnected] = useState(true);
   const [threadOf, setThreadOf] = useState<CommMessage | null>(null);
@@ -238,11 +287,38 @@ export function ConversationView({
   // it still reacts, saves and reads as in any chat.
   const announcement = !!conversation.is_announcement;
   const canWrite = canPost && (!announcement || !!conversation.community?.is_admin);
-  const names = useMemo(
-    () => new Map(conversation.members.map((m) => [m.user_id, m.full_name] as const)),
-    [conversation.members],
-  );
+  // @MENTIONS OF PEOPLE NOT IN THIS CHAT (user 2026-11-26, screenshot 144903:
+  // a forwarded "@Someone"; artifact https://claude.ai/artifact/K4Jq8Q6745X876UycgHZ3k,
+  // option A). The members name most mentions; anyone else a loaded message
+  // names is looked up once from the company list and kept here. Members win.
+  const [outsideNames, setOutsideNames] = useState<Record<string, string | null>>({});
+  const askedNames = useRef(new Set<string>());
+  useEffect(() => {
+    const known = new Set(conversation.members.map((m) => m.user_id.toLowerCase()));
+    const missing = Array.from(new Set(messages.flatMap((m) => mentionIds(m.body)))).filter(
+      (x) => !known.has(x) && !askedNames.current.has(x),
+    );
+    if (missing.length === 0) return;
+    for (const x of missing) askedNames.current.add(x);
+    // Not cancelled on a re-run: the ids are already marked asked, so a dropped
+    // answer would never be asked for again.
+    void loadMentionNames(missing).then((found) => {
+      if (Object.keys(found).length) setOutsideNames((prev) => ({ ...prev, ...found }));
+    });
+  }, [messages, conversation.members]);
+  const names = useMemo(() => {
+    const map = new Map<string, string | null>(Object.entries(outsideNames));
+    for (const m of conversation.members) map.set(m.user_id, m.full_name);
+    return map;
+  }, [conversation.members, outsideNames]);
   const memberIds = useMemo(() => conversation.members.filter((m) => !m.removed_at).map((m) => m.user_id), [conversation.members]);
+  // Read by the Realtime handlers without re-subscribing when they change.
+  const namesRef = useRef(names);
+  const realtimeUp = useRef(true);
+  useEffect(() => {
+    namesRef.current = names;
+    realtimeUp.current = connected;
+  }, [names, connected]);
 
   const refreshLatest = useCallback(async () => {
     const r = await loadMessages(id, null);
@@ -283,10 +359,15 @@ export function ConversationView({
       if (typeof payload.new?.id === "string") changed.add(payload.new.id);
       ring();
     };
+    const onInsert = (payload: { new?: Record<string, unknown> }) => {
+      const m = instantMessage(payload.new, meId, namesRef.current);
+      if (m) setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : merge(prev, [m])));
+      ring();
+    };
     const filter = `conversation_id=eq.${id}`;
     const channel = supabase
       .channel(`comm:${id}:${instance}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages", filter }, ring)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages", filter }, onInsert)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "comm_messages", filter }, onUpdate)
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
@@ -309,7 +390,7 @@ export function ConversationView({
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
-  }, [id, instance, refreshLatest]);
+  }, [id, instance, refreshLatest, meId]);
 
   // ---- Read marker: move it when the newest message changes and we can see it --
   const newest = messages[messages.length - 1]?.created_at ?? null;
@@ -319,10 +400,11 @@ export function ConversationView({
     const first = lastMarked.current === null;
     lastMarked.current = newest;
     void markRead(id).then((r) => {
-      // Once on opening, so the sidebar's badge for this conversation clears.
-      if (r.ok && first) router.refresh();
+      // Once on opening, so the list's badge for this conversation clears — the
+      // list alone, not the whole route (lib/comms/list-refresh.ts).
+      if (r.ok && first) refreshChatList();
     });
-  }, [id, me?.active, newest, router]);
+  }, [id, me?.active, newest]);
 
   // ---- Scroll: hold the bottom, and hold the reading position on a prepend ----
   const holdPin = useRef<HeldPin | null>(null);
@@ -515,7 +597,10 @@ export function ConversationView({
     });
     if (r.ok) {
       setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "sent", server_id: r.id } : y)));
-      void refreshLatest();
+      // ONE RE-READ PER SEND, NOT TWO (artifact "Pulse at chat speed", change
+      // 4): the message's own Realtime INSERT already rings the re-read above.
+      // Only while Realtime is down does the send fetch it itself.
+      if (!realtimeUp.current) void refreshLatest();
     } else {
       setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "failed", error: r.error } : y)));
     }
@@ -890,17 +975,22 @@ export function ConversationView({
     { label: "Reminders", onClick: () => router.push("/comms/reminders") },
     ...(me?.active
       ? [
-          {
-            label: mutedNow ? "Unmute notifications" : "Mute notifications",
-            disabled: menuBusy,
-            onClick: () =>
-              startMenu(async () => {
-                const next = !mutedNow;
-                const r = await setMuted(id, next);
-                if (!r.ok) return toastError(r.error);
-                setMutedNow(next);
-              }),
-          },
+          // A channel's notifications are the header 🔔 (user 2026-11-26): one job, one control.
+          ...(conversation.kind === "channel" && !announcement
+            ? []
+            : [
+                {
+                  label: mutedNow ? "Unmute notifications" : "Mute notifications",
+                  disabled: menuBusy,
+                  onClick: () =>
+                    startMenu(async () => {
+                      const next = !mutedNow;
+                      const r = await setMuted(id, next);
+                      if (!r.ok) return toastError(r.error);
+                      setMutedNow(next);
+                    }),
+                },
+              ]),
           {
             // The list rows no longer carry an archive button, so this menu is
             // the one way in AND out of Archived.
@@ -1172,10 +1262,17 @@ export function ConversationView({
             conversationId={conversation.id}
             channelName={conversation.title.replace(/^#/, "")}
             members={conversation.members}
-            // No Add in a PUBLIC channel (user 2026-11-17, artifact "Public Channel Add"):
-            // everyone is in it or joins from Browse channels.
-            canAdd={!!abilities?.add_members && !conversation.is_archived && conversation.visibility !== "public"}
+            // Every member adds, public channels too (0939, user 2026-11-26).
+            canAdd={!!abilities?.add_members && !conversation.is_archived}
             onOpenInfo={() => setDetailsOpen(true)}
+          />
+        )}
+        {/* 🔔 NOTIFY YOU ABOUT… (user 2026-11-26, artifact "Pulse Channel Notify
+            Menu"): All new posts · Just mentions · Mute and hide, for a member. */}
+        {conversation.kind === "channel" && !announcement && me?.active && (
+          <ChannelNotifyMenu
+            conversationId={conversation.id}
+            level={me.notify_level}
           />
         )}
         {/* 🔍 BESIDE THE ⋮ (user 2026-11-13, screenshots 100059 / 100441 and the
@@ -1274,6 +1371,11 @@ export function ConversationView({
         style={wall ? ({ "--pulse-wall": CHAT_WALL_MASK } as CSSProperties) : undefined}
       >
 
+      {/* The pull's signal at either end (use-rubber-band.ts). Zero-height and
+          outside the scroller, so it adds nothing to the list's scroll height. */}
+      <div className="relative h-0" aria-hidden>
+        <span ref={startHintRef} className={cn("pointer-events-none absolute inset-x-0 z-10 mx-auto w-fit rounded-full border border-border bg-surface px-3 py-1 text-[12px] font-semibold text-muted-foreground opacity-0 shadow-sm", "top-2")}>Start of the chat</span>
+      </div>
       <div
         ref={listRef}
         onScroll={onScroll}
@@ -1282,6 +1384,7 @@ export function ConversationView({
         aria-live="polite"
         aria-label={`Messages in ${conversation.title}`}
       >
+      <div ref={bandRef}>
         {cursor ? (
           <div className="flex justify-center py-2">
             {olderError ? (
@@ -1593,6 +1696,10 @@ export function ConversationView({
             </button>
           </p>
         )}
+      </div>
+      </div>
+      <div className="relative h-0" aria-hidden>
+        <span ref={endHintRef} className={cn("pointer-events-none absolute inset-x-0 z-10 mx-auto w-fit rounded-full border border-border bg-surface px-3 py-1 text-[12px] font-semibold text-muted-foreground opacity-0 shadow-sm", "bottom-2")}>No more messages</span>
       </div>
 
       {selecting && !holdSelect && (

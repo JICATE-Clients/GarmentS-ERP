@@ -185,7 +185,7 @@ export function Combobox({
     const el = inputRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    setRect({ top: r.bottom + 4, left: r.left, width: r.width, vw: window.innerWidth, fit: fitsItsLine(el) });
+    setRect({ top: r.bottom + 4, left: r.left, width: r.width, vw: window.innerWidth, above: r.top, vh: window.innerHeight, fit: fitsItsLine(el) });
   }, []);
 
   /*

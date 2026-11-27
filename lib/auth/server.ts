@@ -3,6 +3,7 @@ import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { isProviderEmail, isProviderOnlyHref } from "@/lib/ai/provider-email";
 import { fetchAll } from "@/lib/supabase/fetch-all";
 import { resolveMyStaffId } from "./self-service";
 import { getPreviewedRoleIds, getRolesPreview } from "./role-simulation";
@@ -115,6 +116,7 @@ async function loadAppUser(): Promise<AppUser | null> {
       permissions,
       roleIds: ((roles ?? []) as { id: string }[]).map((r) => r.id),
     }),
+    isAiProvider: isProviderEmail(profile?.email ?? user.email ?? null),
     isSuperAdmin: realIsSuperAdmin,
     realIsSuperAdmin,
     simulatedRoleIds: [],
@@ -228,6 +230,9 @@ export async function can(module: Module, action: Action): Promise<boolean> {
  * An href that is not a screen (a hub) answers true.
  */
 export async function canViewHref(href: string): Promise<boolean> {
+  // The provider's AI pages — same rule as the sidebar's `screenVisible`, so no hub card
+  // offers them to anyone else (lib/ai/provider-email.ts).
+  if (isProviderOnlyHref(href)) return !!(await getAppUser())?.isAiProvider;
   const screen = screenOfPath(href);
   if (!screen) return true;
   return hasPermission(await getAppUser(), screen.module, "view", screen);

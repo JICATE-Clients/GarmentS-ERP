@@ -74,6 +74,9 @@ export const isRevisableStatus = (s: CostingStatus) => s === "submitted" || s ==
 // The editor's state
 // ---------------------------------------------------------------------------
 export type CostingHeaderDraft = {
+  /** Which screen the sheet is costed on (0941): the one-screen Direct costing, or the
+   *  Calculated tabs with the yarn + process build-up. */
+  costing_mode: "direct" | "calculated";
   opportunity_id: string | null;
   style_id: string | null;
   costing_date: string;
@@ -511,6 +514,7 @@ export const costingDraftSchema = z.object({
     overhead_pct: numStr,
     discount_pct: numStr,
     ship_mode: z.union([z.literal(""), z.literal("sea"), z.literal("air")]),
+    costing_mode: z.enum(["direct", "calculated"]),
     freight_per_pc: numStr,
     insurance_per_pc: numStr,
     buyer_target_price: numStr,

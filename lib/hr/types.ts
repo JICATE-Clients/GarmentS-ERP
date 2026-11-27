@@ -890,7 +890,7 @@ export type StaffInternalRefInput = z.infer<typeof staffInternalRefInput>;
 export const staffBankAccountInput = z.object({
   bank_type: optText,
   bank_id: optUuid,
-  hr_bank_id: optUuid, // 0940 — HR's own bank names
+  hr_bank_id: optUuid, // 0947 — HR's own bank names
   ac_type: optText,
   ac_no: optText,
   /**

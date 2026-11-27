@@ -68,7 +68,7 @@ export default function CompletenessSheet({
 }: {
   kind: CompletenessKind;
   row: PersonCompleteness;
-  /** HR's own bank names (0940), maintained from the Bank dropdown itself. */
+  /** HR's own bank names (0947), maintained from the Bank dropdown itself. */
   banks: { id: string; name: string; inactive?: boolean }[];
   allowanceTypes?: { id: string; name: string; inactive: boolean }[];
   allowances?: { allowance_id: string; amount: number; rate_basis: "day" | "month" }[];
@@ -80,7 +80,7 @@ export default function CompletenessSheet({
   const [salary, setSalary] = useState<SalaryValues>(row.salary);
   // A/c Type starts as Salary (user 2026-11-27: "account type can be salary account default");
   // a type already saved stays. The save does not count it as an account on its own.
-  /* THE BANK LIST IS HR'S OWN (0940, user 2026-11-27: "it is bringing something from master,
+  /* THE BANK LIST IS HR'S OWN (0947, user 2026-11-27: "it is bringing something from master,
      not needed here … + button, they can add themselves the bank names, if they want delete
      also"). Kept locally so an added / renamed / deleted name shows at once; router.refresh()
      reconciles. A name switched off stays on the account already holding it, greyed. */

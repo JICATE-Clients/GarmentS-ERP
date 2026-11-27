@@ -42,8 +42,19 @@ import { usePagination } from "@/lib/use-pagination";
  * page size is the app-wide one (`lib/page-size.ts`); the operator changes it
  * from the bar of any list, or from the topbar "T" menu.
  */
+/** A page the SERVER chose (see `DataTable`'s `serverPage`). */
+export type ServerPage = {
+  page: number;
+  pageCount: number;
+  total: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+};
+
 export function DataTableFrame({
   paginate,
+  serverPage,
   bare = false,
   wrapperClassName,
   tableClassName,
@@ -59,6 +70,7 @@ export function DataTableFrame({
    *  to shrink its icon buttons. See `COMPACT_ICON` in row-actions.tsx. */
   density?: "compact";
   paginate: boolean;
+  serverPage?: ServerPage;
   /** A frameless table (a dashboard card) — never the page's main listing. */
   bare?: boolean;
   wrapperClassName: string;
@@ -71,17 +83,30 @@ export function DataTableFrame({
 }) {
   /* Always called — hooks above every branch. When not paginating the slice
      is simply the whole array. */
-  const pg = usePagination(rows);
+  const local = usePagination(rows);
+  /* A server page is never sliced again here — `rows` IS the page — but its
+     footer is the same bar, so the operator cannot tell the two apart. */
+  const pg = serverPage
+    ? {
+        page: serverPage.page,
+        pageCount: serverPage.pageCount,
+        total: serverPage.total,
+        pageSize: serverPage.pageSize,
+        setPage: serverPage.onPageChange,
+        setPageSize: serverPage.onPageSizeChange,
+      }
+    : local;
   const paging = paginate && pg.pageCount > 1;
   const cardRef = useRef<HTMLDivElement>(null);
-  const listing = useIsListing(cardRef, paginate && !bare && rows.length > 0);
+  const listing = useIsListing(cardRef, paginate && !bare && (rows.length > 0 || !!serverPage));
   // The footer pager shows on every page of a paged list, and on a main listing
   // that fits one page too; slicing still happens only past one page.
   const showBar = paging || listing;
-  const start = paging ? (pg.page - 1) * pg.pageSize : 0;
-  const end = paging ? start + pg.pageSize : rows.length;
-  const visibleRows = paging ? rows.slice(start, end) : rows;
-  const visibleCards = paging ? cards.slice(start, end) : cards;
+  const slicing = paging && !serverPage;
+  const start = slicing ? (pg.page - 1) * pg.pageSize : 0;
+  const end = slicing ? start + pg.pageSize : rows.length;
+  const visibleRows = slicing ? rows.slice(start, end) : rows;
+  const visibleCards = slicing ? cards.slice(start, end) : cards;
 
   /* THE PAGER IS THE CARD'S FOOTER, PINNED TO THE BOTTOM OF THE PANE (user
      2026-10-16, screenshots 3560 / 3562: "keep pagination inside the table
@@ -271,7 +296,17 @@ function useFillHeight(ref: RefObject<HTMLElement | null>, on: boolean): Fill | 
       // overflows too, and that is not something trailing us; at the floor,
       // overflow is the floor doing its job.
       const over = pane.scrollHeight - pane.clientHeight;
-      if (applied !== null && applied === fit(extra) && applied > FILL_FLOOR_PX && over > 0) extra += over;
+      /* …AND ONLY ONCE THAT HEIGHT IS ACTUALLY DRAWN (user 2026-11-27, screenshot
+         4377: still a gap at the bottom, ~70px — the height Chrome's "is being
+         debugged" bar took when it appeared). A shrinking window fires this
+         several times in a row: the first pass sets the new height, and a second
+         one before React has painted it saw `applied` already matching, read
+         the OLD, taller frame's overflow as "something trails us", and learned
+         it for good — a floating card for the life of the screen. `extra` only
+         grows, so a wrong lesson is permanent; it is learned only from a frame
+         standing at the height this pass asks for. */
+      const drawn = Math.abs(el.getBoundingClientRect().height - (applied ?? -1)) <= 1;
+      if (applied !== null && drawn && applied === fit(extra) && applied > FILL_FLOOR_PX && over > 0) extra += over;
       const height = fit(extra);
       applied = height;
       setFill((f) => (f && Math.abs(f.height - height) <= 1 && f.bleed === bleed ? f : { height, bleed }));
@@ -282,6 +317,17 @@ function useFillHeight(ref: RefObject<HTMLElement | null>, on: boolean): Fill | 
     // The pane's CONTENT — it grows when something above us does (the Filters
     // panel opening), which moves our top without resizing the pane itself.
     if (pane.firstElementChild) ro.observe(pane.firstElementChild);
+    /* AND EVERY BOX BETWEEN US AND THE PANE (user 2026-11-27, screenshot 4376:
+       "see the bottom, why it's in floating state"). The pane's first child is
+       often a `display: contents` wrapper — a module skin, a layout marker —
+       which has NO box, so the observer above never fires on it. Opening
+       Filters still re-measured (something else happened to fire), closing it
+       did not, and the card kept the shorter height with ~57px of blank pane
+       under it. Our own ancestors do have boxes and DO grow and shrink with
+       what sits above us, so they are watched as well. */
+    for (let a = el.parentElement; a && a !== pane; a = a.parentElement) {
+      if (getComputedStyle(a).display !== "contents") ro.observe(a);
+    }
     desk.addEventListener("change", measure);
     window.addEventListener("resize", measure);
     return () => {

@@ -31,6 +31,13 @@ import type { SamplePickerRow } from "@/lib/orders/styles/service";
 import type { MixingShare } from "./combo-rules";
 import { listCompositionsForPicker, type CompositionPickerRow } from "@/lib/masters/composition-service";
 import { withCreators } from "@/lib/created-by";
+import { fetchAll } from "@/lib/supabase/fetch-all";
+import {
+  ORDER_DOCUMENT_SELECT,
+  ORDER_LIST_SELECT,
+  normalizeOrderDocument,
+  type GarmentOrderListRow,
+} from "./order-document";
 import { listSeasonNames } from "@/lib/masters/season-service";
 
 /** A row normalized to {id, code, name} for a RecordPicker. */
@@ -274,77 +281,37 @@ export async function getAmendmentStatusCounts(): Promise<Record<OrderQuickWord,
  */
 export async function getAmendments(
   status?: OrderQuickWord | null,
-): Promise<GarmentOrderAmendment[]> {
+): Promise<GarmentOrderListRow[]> {
   const s = await createClient();
   const where = status ? ORDER_QUICK_WHERE[status] : null;
-  let q = s
-    .from("garment_order_amendments")
-    .select(
-      "*, sales_order:sales_orders(id,order_number,location_id), " +
-        "customer:customers(id,code,name), " +
-        "charges:garment_order_amendment_charges(*), " +
-        "style_prices:garment_order_amendment_style_prices(*), " +
-        "styles:garment_order_amendment_styles(*), " +
-        "style_sizes:garment_order_amendment_style_sizes(*), " +
-        // The coordinates a component is filed under (0461), and the
-        // Style master's component list (0457), both merged into Order Info.
-        "style_coordinates:garment_order_amendment_style_coordinates(*), " +
-        // Retail SET pack members (0467), the fifth of the style-keyed family.
-        "pack_components:garment_order_amendment_pack_components(*), " +
-        // The Style master's component list, merged into Order Info (0457).
-        "style_components:garment_order_amendment_style_components(*), " +
-        "style_processes:garment_order_amendment_style_processes(*), " +
-        "dyeings:garment_order_amendment_dyeings(*), " +
-        "prints:garment_order_amendment_prints(*), " +
-        "structures:garment_order_amendment_structures(*), " +
-        // The combo TREE (0408). Two levels of embed, so PostgREST resolves
-        // structures under each combo and components under each structure —
-        // and, like every other name here, ONE unresolvable relationship fails
-        // the whole query rather than this branch of it.
-        "combos:garment_order_amendment_combos(*, structures:garment_order_amendment_combo_structures(*, components:garment_order_amendment_combo_components(*))), " +
-        "price_details:garment_order_amendment_price_details(*), " +
-        "approval_qtys:garment_order_amendment_approval_qtys(*), " +
-        "pack_types:garment_order_amendment_pack_types(*), " +
-        // What each pack type PACKS (0472) — a flat sibling, not an embed
-        // under `pack_types`, because it is keyed to its parent by
-        // `pack_type` TEXT and PostgREST can only nest across a real FK.
-        // The screen re-nests it; `style_sizes` above is the same shape.
-        "pack_type_lines:garment_order_amendment_pack_type_lines(*), " +
-        // The order's Time & Action ladder (0481). `*` on purpose: the screen
-        // needs `row_uid` to round-trip the anchor — without it every save
-        // re-mints the row and loses the completion it carried — and the three
-        // dashboard-owned columns (`actual_date`, `status`, `notes`) are
-        // read-only here but must be SHOWN, since the tab is where an operator
-        // sees how far the order has actually got.
-        "ta_activities:garment_order_amendment_ta_activities(*), " +
-        // The order's approval tracker. `*` for the same reason as
-        // `ta_activities` above: the screen needs `row_uid` to round-trip
-        // the anchor, and the merchandiser-board-owned columns
-        // (`actual_sent_date`, `actual_received_date`, `proof_path`,
-        // `status`) are read-only here but must be SHOWN.
-        "ta_approvals:garment_order_amendment_ta_approvals(*), " +
-        // The Assort tree (0414). Two levels of embed under the quantity row —
-        // and, like every other name here, ONE unresolvable relationship
-        // fails the WHOLE query rather than this branch of it, which is why
-        // this lands in the same edit as the migration.
-        "quantities:garment_order_amendment_quantities(*, assort_lines:garment_order_amendment_assort_lines(*, sizes:garment_order_amendment_assort_line_sizes(*))), " +
-        "country_sizes:garment_order_amendment_country_sizes(*), " +
-        // The attached documents (0416) — the style JPG, the buyer's PDF order
-        // sheet, shade cards. Metadata only; the bytes live in the private
-        // `garment-order-docs` bucket and `storage_path` is the key.
-        "files:garment_order_amendment_files(*)",
-    )
-    // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22: "in every module the listing … I need like 1,2,3 order wise"). Newest-first was the default before; queues, pickers, logs and "latest" lookups keep their own order.
-    .order("created_at", { ascending: true });
+  /* THE LIST CARRIES ITS HEADER AND THREE NARROW EMBEDS, NOT THE DOCUMENT
+     (2026-11-25). Opening an order reads it through `getAmendmentDocument`;
+     see `order-document.ts` for why the two share one declaration.
 
-  /* THE WHERE. Applied after the select/order so the builder above stays the
-     one thing every reader of this function already knows by sight. */
-  if (where) {
-    q = q.eq("is_draft", where.is_draft);
-    if (where.approval_status) q = q.in("approval_status", [...where.approval_status]);
-  }
+     EVERY ROW, IN PAGES OF 1,000 (`fetchAll`). A single read stops at
+     PostgREST's 1,000-row cap without a word (AGENTS.md "A WHOLE-TABLE READ
+     STOPS AT 1000 ROWS"), and this list is read unfiltered whenever no word is
+     chosen. Paging needs a stable order, hence `id` after `created_at`. */
+  const { data, error } = await fetchAll<GarmentOrderListRow>((from, to) => {
+    // unbounded-read: exempt -- paged: fetchAll calls this per 1,000 and it ends in .range(from, to)
+    let q = s
+      .from("garment_order_amendments")
+      .select(ORDER_LIST_SELECT)
+      // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22: "in every module the listing … I need like 1,2,3 order wise"). Newest-first was the default before; queues, pickers, logs and "latest" lookups keep their own order.
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true });
 
-  const { data, error } = await q;
+    /* THE WHERE. Applied after the select/order so the builder above stays
+       the one thing every reader of this function already knows by sight. */
+    if (where) {
+      q = q.eq("is_draft", where.is_draft);
+      if (where.approval_status) q = q.in("approval_status", [...where.approval_status]);
+    }
+    return q.range(from, to) as unknown as PromiseLike<{
+      data: GarmentOrderListRow[] | null;
+      error: { message: string; code?: string } | null;
+    }>;
+  });
 
   /**
    * A FAILED QUERY IS AN ERROR, NOT AN EMPTY LIST — the same rule `getStyleRows`
@@ -363,47 +330,27 @@ export async function getAmendments(
     throw new Error(`Could not load garment orders: ${error.message}`);
   }
 
-  const bySno = <T extends { sno: number }>(rows: T[] | undefined): T[] =>
-    [...(rows ?? [])].sort((a, b) => a.sno - b.sno);
+  return withCreators(data ?? []);
+}
 
-  return withCreators(((data ?? []) as unknown as GarmentOrderAmendment[]).map((r) => ({
-    ...r,
-    charges: bySno(r.charges),
-    style_prices: bySno(r.style_prices),
-    styles: bySno(r.styles),
-    style_sizes: bySno(r.style_sizes),
-    style_coordinates: bySno(r.style_coordinates),
-    pack_components: bySno(r.pack_components),
-    style_components: bySno(r.style_components),
-    style_processes: bySno(r.style_processes),
-    dyeings: bySno(r.dyeings),
-    prints: bySno(r.prints),
-    structures: bySno(r.structures),
-    combos: bySno(r.combos).map((c) => ({
-      ...c,
-      structures: bySno(c.structures).map((st) => ({ ...st, components: bySno(st.components) })),
-    })),
-    price_details: bySno(r.price_details),
-    approval_qtys: bySno(r.approval_qtys),
-    pack_types: bySno(r.pack_types),
-    pack_type_lines: bySno(r.pack_type_lines),
-    /* EXECUTION ORDER, and `sno` is the only thing that states it. The ladder
-       is Fabric Plan → … → Shipment; `target_date` runs the other way and would
-       sort a refused (undated) row to the front, so sorting on the date would
-       be a second, disagreeing answer to "what order is this ladder in?". */
-    ta_activities: bySno(r.ta_activities),
-    // No `sno` here — approvals carry no execution order (same note as
-    // `AmendmentTaApproval` in types.ts), so there is nothing to sort by.
-    ta_approvals: r.ta_approvals ?? [],
-    quantities: bySno(r.quantities).map((q) => ({
-      ...q,
-      // Size cells have no `sno` — the ORDER of a ratio is the column order,
-      // which the screen derives from the style's sizes, so they are left as
-      // they come and looked up by `size_id`.
-      assort_lines: bySno(q.assort_lines).map((l) => ({ ...l, sizes: l.sizes ?? [] })),
-    })),
-    country_sizes: bySno(r.country_sizes),
-  })));
+/**
+ * ONE GARMENT ORDER, WHOLE — what the editor opens (2026-11-25). Every child
+ * grid, sorted as the editor shows it (`normalizeOrderDocument`). `null` when
+ * the order does not exist or RLS does not let this caller see it; a failed
+ * query THROWS, for the reason the list's own note above gives — an order
+ * that opens with empty grids and saves them back is the worst way to fail.
+ */
+export async function getAmendmentDocument(id: string): Promise<GarmentOrderAmendment | null> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("garment_order_amendments")
+    .select(ORDER_DOCUMENT_SELECT)
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(`Could not load this garment order: ${error.message}`);
+  if (!data) return null;
+  const [doc] = await withCreators([normalizeOrderDocument(data as unknown as GarmentOrderAmendment)]);
+  return doc;
 }
 
 /** Confirmed sales orders for the SCNo picker (+ context for auto-load). */

@@ -49,8 +49,23 @@ export const PANEL_MIN = 260;
 /** How wide a LIST may grow to fit its longest option. See above for why capped. */
 export const MAX_LIST_W = 560;
 
-/** Measured off the trigger. `vw` travels with it so the ceiling is not read during render. */
-export type PanelAnchor = { top: number; left: number; width: number; vw: number; fit?: boolean };
+/** Measured off the trigger. `vw` travels with it so the ceiling is not read during render.
+ *  `above` (the trigger's top edge) and `vh` let the panel open UPWARD — see `FLIP_BELOW`. */
+export type PanelAnchor = { top: number; left: number; width: number; vw: number; above?: number; vh?: number; fit?: boolean };
+
+/**
+ * OPENS UPWARD WHEN THERE IS NO ROOM BELOW (user 2026-11-27, screenshot 4366:
+ * "the row 30 not while selecting not visible"). Every paged listing pins its
+ * pager to the window's bottom edge (data-table-frame.tsx, `useFillHeight`), so
+ * the "Rows" picker there opened its list straight off the screen — and the
+ * same was true of any picker in the last few rows of a long form.
+ *
+ * The rule a native <select> follows: below if it fits, otherwise whichever
+ * side has more room. "Fits" is this many pixels — a 240px list (`max-h-60`)
+ * plus its gap and border, about what a short list needs. Anchored by `bottom`,
+ * so the panel grows up from the field whatever its own height turns out to be.
+ */
+export const FLIP_BELOW = 260;
 
 /**
  * HR'S UNDERLINE FORMS TAKE THE FIELD'S WIDTH (user 2026-11-27: "the drop down open upto
@@ -69,9 +84,11 @@ export function dropdownPanelStyle(
   mode: "list" | "form" = "list",
 ): CSSProperties {
   const min = Math.max(anchor.width, PANEL_MIN);
+  const below = anchor.vh != null ? anchor.vh - anchor.top : Infinity;
+  const up = anchor.above != null && anchor.vh != null && below < FLIP_BELOW && anchor.above > below;
   const base: CSSProperties = {
     position: "fixed",
-    top: anchor.top,
+    ...(up ? { bottom: anchor.vh! - anchor.above! + 4 } : { top: anchor.top }),
     left: anchor.left,
     zIndex: 150,
   };

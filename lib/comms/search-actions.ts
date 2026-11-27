@@ -3,7 +3,7 @@
 import { getAppUser } from "@/lib/auth/server";
 import { allow } from "@/lib/rate-limit";
 import { searchInput, type SearchInput } from "./search";
-import { searchHuddle, type SearchOutcome } from "./service";
+import { isCommsMissing, searchHuddle, type SearchOutcome } from "./service";
 
 /**
  * The next page of a search (0762). The first page is read by the Search page
@@ -19,7 +19,10 @@ export async function searchMore(input: SearchInput): Promise<({ ok: true } & Se
   if (!allow(`comm-search:${me.id}`, 30, 10_000)) return { ok: false, error: "You are searching too fast. Wait a moment." };
   try {
     return { ok: true, ...(await searchHuddle(parsed.data)) };
-  } catch {
+  } catch (e) {
+    // "Try again" is the wrong advice when the database has no search function
+    // (0762 unapplied): no retry can succeed. Say what is missing instead.
+    if (isCommsMissing(e)) return { ok: false, error: "Message search is not set up on this database yet (migration 0762)." };
     return { ok: false, error: "Search failed. Try again." };
   }
 }

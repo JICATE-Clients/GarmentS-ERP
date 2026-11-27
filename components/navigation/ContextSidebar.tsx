@@ -8,6 +8,7 @@ import { useOpenWorkspaceTab } from "@/lib/workspace-tabs";
 import { useAppUser } from "@/lib/auth/permission-context";
 import type { StoreNavLink } from "@/components/shell/sidebar-types";
 import { cn } from "@/lib/utils";
+import { NAV_TINT, type NavTint } from "@/lib/nav/tints";
 import { useRecent } from "@/lib/use-recent";
 import { useAccordion } from "@/lib/ui/use-accordion";
 import {
@@ -24,7 +25,7 @@ import { SidebarItem } from "./SidebarItem";
 import { SidebarSection } from "./SidebarSection";
 
 /** One screen row. `newUntil` is the registry's "New" tag date (GroupChild). */
-type SidebarRow = { href: string; label: string; newUntil?: string; icon?: LucideIcon };
+type SidebarRow = { href: string; label: string; newUntil?: string; icon?: LucideIcon; tint?: NavTint };
 
 /** A run of rows under one caption — a registry group, or the loose rows
  *  between groups (no caption). */
@@ -33,6 +34,8 @@ interface SidebarBlock {
   label?: string;
   /** The group's heading icon — every registry group has one. */
   icon?: LucideIcon;
+  /** The group's own colour tile (lib/nav/tints.ts). */
+  tint?: NavTint;
   rows: SidebarRow[];
   /** Live content drawn INSTEAD of `rows` — the comms Channels list (0751),
    *  which is data, not registry. Still one fold of the same accordion. */
@@ -51,10 +54,10 @@ function toBlocks(children: SubNavItem[]): SidebarBlock[] {
   const blocks: SidebarBlock[] = [];
   for (const c of children) {
     if (c.children?.length) {
-      blocks.push({ key: c.href, label: c.label, icon: c.icon, rows: c.children });
+      blocks.push({ key: c.href, label: c.label, icon: c.icon, tint: c.tint, rows: c.children });
     } else {
       const last = blocks[blocks.length - 1];
-      const row = { href: c.href, label: c.label, icon: c.icon };
+      const row = { href: c.href, label: c.label, icon: c.icon, tint: c.tint };
       if (last && !last.label) last.rows.push(row);
       else blocks.push({ key: c.href, rows: [row] });
     }
@@ -268,9 +271,18 @@ export function ContextSidebar({ stores = [] }: { stores?: StoreNavLink[] }) {
               )}
               icon={
                 row.icon ? (
-                  <span aria-hidden className="grid h-[26px] w-[26px] shrink-0 place-items-center">
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "grid h-[26px] w-[26px] shrink-0 place-items-center",
+                      // A tinted heading-link wears its colour tile (lib/nav/tints.ts);
+                      // on its own screen SidebarItem's solid pill already lights the row.
+                      row.tint && "rounded-[7px]",
+                      row.tint && row.href !== activeHref && NAV_TINT[row.tint].soft,
+                    )}
+                  >
                     <row.icon
-                      className={cn("h-[15px] w-[15px]", row.href !== activeHref && "text-muted-foreground")}
+                      className={cn("h-[15px] w-[15px]", row.href !== activeHref && !row.tint && "text-muted-foreground")}
                       strokeWidth={2}
                     />
                   </span>
@@ -342,6 +354,7 @@ function FoldingGroups({
           key={block.key}
           label={block.label}
           icon={block.icon}
+          tint={block.tint}
           actions={block.actions}
           current={!!activeHref && block.rows.some((r) => r.href === activeHref)}
           fold={

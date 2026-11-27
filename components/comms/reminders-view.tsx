@@ -10,6 +10,7 @@ import { messageHref } from "@/lib/comms/search";
 import type { ReminderItem } from "@/lib/comms/service";
 import { fmtDateTime } from "@/lib/format";
 import { MessageBody } from "./message-body";
+import { hitNames } from "@/lib/comms/format";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -51,7 +52,7 @@ export function RemindersView({ initial, meId }: { initial: ReminderItem[]; meId
   const due = items.filter((x) => !x.done_at && x.fired_at);
   const upcoming = items.filter((x) => !x.done_at && !x.fired_at);
   const finished = items.filter((x) => x.done_at);
-  const names = new Map(items.flatMap((x) => (x.hit ? [[x.hit.message.author_id ?? "", x.hit.message.author_name] as const] : [])));
+  const names = hitNames(items.flatMap((x) => (x.hit ? [x.hit] : [])));
 
   function section(title: string, list: ReminderItem[]) {
     if (list.length === 0) return null;

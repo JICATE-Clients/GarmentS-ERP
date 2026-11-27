@@ -1,27 +1,7 @@
-import { PageHeader } from "@/components/ui/page-header";
-import { RoutingScreen } from "@/components/resolve/admin/routing-screen";
-import { requireRh } from "@/lib/resolve/auth";
-import { listPeople, listPlaces, listRoutingOverrides, listTrades } from "@/lib/resolve/service";
+import { redirect } from "next/navigation";
 
-export default async function RoutingPage() {
-  await requireRh("admin");
-  const [rows, people, trades, places] = await Promise.all([
-    listRoutingOverrides(),
-    listPeople(),
-    listTrades({ includeInactive: true }),
-    listPlaces(),
-  ]);
-  const perms = { canCreate: true, canEdit: true, canDelete: true };
-  return (
-    <div className="space-y-4">
-      <PageHeader title="Who Gets Which Job" description="Send a trade, a place, or both to a named owner — these rules win over every other" />
-      <RoutingScreen
-        rows={rows}
-        perms={perms}
-        people={people}
-        trades={trades.map((t) => ({ id: t.id, name: t.name, inactive: t.inactive }))}
-        places={places.map((p) => ({ id: p.id, name: p.name, inactive: p.inactive }))}
-      />
-    </div>
-  );
+// Who Gets Which Job is a tab of Settings > Job Types & Teams > Repair (user 2026-11-26, Settings cut from 6 rows to 3).
+// Old links and bookmarks open that screen.
+export default function Page() {
+  redirect("/resolve/setup/job-types?type=repair&tab=rules");
 }

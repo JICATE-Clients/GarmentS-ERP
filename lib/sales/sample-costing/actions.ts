@@ -8,6 +8,8 @@
  * live in ./types.
  */
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import type { RateBenchmarks, RateKind } from "./benchmarks";
 import { createClient } from "@/lib/supabase/server";
 import { can, getAppUser } from "@/lib/auth/server";
 import { writeAudit } from "@/lib/audit";
@@ -26,6 +28,7 @@ import {
   type RevisionRow,
 } from "./types";
 import { getCostingRevisionSources, getQuoteExchangeRate, getSampleCostingRecord } from "./service";
+import { quoteCurrencyCodes } from "./currency-codes";
 import { revisionForCosting } from "@/lib/sales/sample-revisions/service";
 
 type SaveResult = { ok: true; id: string; code: string | null; version: number } | { ok: false; error: string };
@@ -93,7 +96,11 @@ export async function saveSampleCosting(
   const out = data as { id: string; code: string | null; version: number } | null;
   if (!out?.id) return { ok: false, error: "The costing was not saved." };
   // 0695: the Overheads / Price & quote "+ Add" rows ride beside the RPC, not inside it.
-  const { error: extrasError } = await supabase.from("cost_sheets").update({ extra_charges: payload.extras }).eq("id", out.id);
+  // 0941: the sheet's screen, Direct or Calculated — beside the RPC too, like the extras.
+  const { error: extrasError } = await supabase
+    .from("cost_sheets")
+    .update({ extra_charges: payload.extras, costing_mode: parsed.data.header.costing_mode })
+    .eq("id", out.id);
   if (extrasError) return { ok: false, error: `The costing was saved but its extra charges were not: ${extrasError.message}` };
 
   await writeAudit({
@@ -331,8 +338,7 @@ export async function listQuoteCurrencies(): Promise<{ ok: true; codes: string[]
   const s = await createClient();
   const { data, error } = await s.from("currencies").select("code").order("code");
   if (error) return { ok: false, error: `Could not load currencies: ${error.message}` };
-  const codes = ((data ?? []) as { code: string | null }[]).map((r) => (r.code ?? "").trim().toUpperCase()).filter((c) => /^[A-Z]{3}$/.test(c));
-  return { ok: true, codes: [...new Set(codes)] };
+  return { ok: true, codes: quoteCurrencyCodes((data ?? []) as { code: string | null }[]) };
 }
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
@@ -386,4 +392,98 @@ async function marketRateToInr(
     // neither answered
   }
   return null;
+}
+
+/**
+ * THE STYLE'S FILES, EDITED FROM THE COSTING (user 2026-11-27: "it's replacing — see
+ * Order Entry's file upload"). The costing's Files cell is the same control as Sample
+ * Entry's and Order Entry's: any number of files, ★ the cover, "Print on reports" for
+ * what this sheet, its Quotation and its reports show. The costing has no Save of its
+ * own for these rows, so each change is written as it is made.
+ *
+ * DIFFED BY STORAGE PATH, NOT DELETED AND RE-INSERTED: a removed file loses its row
+ * (the object stays in the bucket, as `FileAttachments` records), a kept file has its
+ * order and flags updated, a new one is inserted. A delete-then-insert that failed
+ * half-way would leave the style with no files at all.
+ */
+const styleFilesInput = z.array(
+  z.object({
+    doc_kind: z.enum(["sketch", "order_sheet", ""]),
+    file_name: z.string().max(300),
+    storage_path: z.string().regex(/^sample\/[\w-]+\/[\w-]+\.\w+$/, "A file outside the sample folders."),
+    mime_type: z.string().max(120),
+    size_bytes: z.number().nonnegative(),
+    is_primary: z.boolean().optional(),
+    print_on_report: z.boolean().optional(),
+  }),
+).max(40);
+
+export async function saveStyleFiles(styleId: string, rows: z.input<typeof styleFilesInput>): Promise<ActionResult> {
+  if (!(await can("sales", "edit"))) return { ok: false, error: "You do not have permission to change sample files." };
+  const p = styleFilesInput.safeParse(rows);
+  if (!p.success) return { ok: false, error: p.error.issues[0]?.message ?? "Those files could not be read." };
+  const s = await createClient();
+  const { data: held, error: readErr } = await s.from("sample_style_files").select("id, storage_path").eq("style_id", styleId);
+  if (readErr) return { ok: false, error: `Could not read the style's files: ${readErr.message}` };
+  const byPath = new Map((held ?? []).map((f) => [f.storage_path as string, f.id as string]));
+  const wanted = new Set(p.data.map((f) => f.storage_path));
+  const gone = (held ?? []).filter((f) => !wanted.has(f.storage_path as string)).map((f) => f.id as string);
+  if (gone.length) {
+    const { error } = await s.from("sample_style_files").delete().in("id", gone);
+    if (error) return { ok: false, error: `Could not remove a file: ${error.message}` };
+  }
+  for (const [i, f] of p.data.entries()) {
+    const row = {
+      sno: i + 1,
+      // The control's `order_sheet` slot is stored `tech_pack` (Sample Entry's mapping).
+      doc_kind: f.doc_kind === "order_sheet" ? "tech_pack" : f.doc_kind || null,
+      file_name: f.file_name,
+      mime_type: f.mime_type || null,
+      size_bytes: f.size_bytes,
+      is_primary: !!f.is_primary,
+      print_on_report: !!f.print_on_report,
+    };
+    const id = byPath.get(f.storage_path);
+    const { error } = id
+      ? await s.from("sample_style_files").update(row).eq("id", id)
+      : await s.from("sample_style_files").insert({ ...row, style_id: styleId, storage_path: f.storage_path });
+    if (error) return { ok: false, error: `Could not save ${f.file_name}: ${error.message}` };
+  }
+  await writeAudit({ action: "sample_style_files.saved_from_costing", entityType: "sample_style", entityId: styleId, metadata: { files: p.data.length } });
+  revalidatePath("/sales/sample-costing");
+  revalidatePath("/sales/sample-entry");
+  return { ok: true };
+}
+
+/**
+ * PAST RATES FOR THE RATE ALERTS (plan Part C, 0944). One `costing_rate_benchmarks`
+ * call per kind, for the ids the sheet on screen uses, leaving that sheet itself
+ * out. Read through the caller's own RLS (the function is security invoker). A
+ * failure returns no benchmarks — the alerts are advice, never a reason a costing
+ * cannot be typed.
+ */
+export async function getRateBenchmarks(
+  ids: { fabric: string[]; trim: string[]; process: string[] },
+  exclude: string | null,
+): Promise<RateBenchmarks> {
+  const out: RateBenchmarks = { fabric: {}, trim: {}, process: {} };
+  if (!(await can("sales", "view"))) return out;
+  const supabase = await createClient();
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  await Promise.all(
+    (Object.keys(out) as RateKind[]).map(async (kind) => {
+      const list = [...new Set(ids[kind].filter((x) => uuid.test(x)))].slice(0, 200);
+      if (!list.length) return;
+      const { data, error } = await supabase.rpc("costing_rate_benchmarks", {
+        p_kind: kind,
+        p_ids: list,
+        p_exclude: exclude && uuid.test(exclude) ? exclude : null,
+      });
+      if (error) return;
+      for (const r of (data ?? []) as { ref_id: string; n: number; median: number; lo: number; hi: number; last_rate: number; last_code: string | null }[]) {
+        out[kind][r.ref_id] = { n: Number(r.n), median: Number(r.median), lo: Number(r.lo), hi: Number(r.hi), last: Number(r.last_rate), lastCode: r.last_code };
+      }
+    }),
+  );
+  return out;
 }

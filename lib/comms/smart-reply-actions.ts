@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { getAppUser } from "@/lib/auth/server";
 import { allow } from "@/lib/rate-limit";
 import { getMessages } from "./service";
+import { recordAiUsage } from "@/lib/ai/usage";
 
 /**
  * SMART REPLIES (user 2026-11-02, the Pulse mockup): up to three short replies
@@ -50,6 +51,8 @@ export async function suggestReplies(conversationId: string): Promise<{ ok: true
         "You suggest replies for a garment exporter's internal team chat. Given a conversation, return ONLY a JSON array of 3 short replies (max 8 words each) that I could send to the last message, in the same language as the conversation. Make them relevant and different from each other; where it fits, include a plain acknowledgement such as 'Okay' or 'Done'. Never invent facts, numbers or commitments beyond a simple yes / no / will-check.",
       messages: [{ role: "user", content: transcript }],
     });
+    // 0942 — the client is billed from this log (tokens × the provider's multiplier).
+    await recordAiUsage("smart_reply", res.model, res.usage, me.id);
     const text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
     const arr = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as unknown;
     if (!Array.isArray(arr)) return none;

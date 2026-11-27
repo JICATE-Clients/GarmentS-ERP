@@ -141,18 +141,23 @@ export function AssistHeader({
   status,
   step,
   mood = "idle",
+  back,
 }: {
   status: ReactNode;
   step?: string | null;
   mood?: BuddyMood;
+  /** The screen's Back, first in the bar (the module's own Back line stands
+   *  down while the chat is on screen — `ResolveBackBar`). */
+  back?: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-2.5 rounded-t-none border-b border-border bg-gradient-to-r from-sky-50 via-cyan-50 to-emerald-50 px-3.5 py-2 md:rounded-t-2xl dark:from-sky-500/10 dark:via-cyan-500/10 dark:to-emerald-500/10">
+    <div className="flex items-center gap-2.5 border-b border-border bg-gradient-to-r from-sky-50 via-cyan-50 to-emerald-50 px-3.5 py-1.5 dark:from-sky-500/10 dark:via-cyan-500/10 dark:to-emerald-500/10">
+      {back && <div className="flex flex-none items-center border-r border-border pr-2.5">{back}</div>}
       {/* The chat's own rules ride with its header, which every chat draws. */}
       <style href="assist-chat" precedence="medium">
         {CHAT_CSS}
       </style>
-      <AssistBuddy size={40} mood={mood} live label={AGENT_NAME} />
+      <AssistBuddy size={34} mood={mood} live label={AGENT_NAME} />
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="text-sm font-semibold leading-5">{AGENT_NAME}</span>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -179,7 +184,8 @@ export function AssistHeader({
  *  under the chat on a phone, where the sidebar is out of reach. */
 export function AssistLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-4">
+    // Full width (user 2026-11-26): the chat fills the pane beside the menu.
+    <div className="flex w-full min-w-0 flex-col gap-4 md:min-h-0 md:flex-1">
       {children}
       <FollowUp className="justify-center gap-x-6 gap-y-2 md:hidden" />
     </div>
@@ -297,6 +303,7 @@ export function Chip({
   ring,
   danger = false,
   disabled = false,
+  selected,
 }: {
   label: ReactNode;
   sub?: string | null;
@@ -307,6 +314,8 @@ export function Chip({
   ring?: string;
   danger?: boolean;
   disabled?: boolean;
+  /** One half of a two-part answer, picked but not yet sent. Undefined = an ordinary tap answer. */
+  selected?: boolean;
 }) {
   const Glyph = danger ? TriangleAlert : Icon;
   return (
@@ -316,8 +325,9 @@ export function Chip({
       data-assist-chip
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={selected}
       className={cn(
-        "inline-flex min-w-0 items-center gap-2 rounded-full border-[1.5px] border-border bg-surface py-1 text-left text-[13.5px] font-medium leading-4 shadow-sm",
+        "inline-flex min-w-0 items-center gap-2 rounded-full border-[1.5px] border-border bg-surface py-1 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground text-left text-[13.5px] font-medium leading-4 shadow-sm",
         "transition duration-150 hover:-translate-y-px hover:shadow-md active:translate-y-0 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
         sub ? "min-h-11 pr-4" : "min-h-9 pr-3.5",
         Glyph ? "pl-1" : "pl-3.5",

@@ -26,11 +26,11 @@ import { cn } from "@/lib/utils";
  */
 
 export type ClipKind = "audio" | "video";
-type Facing = "user" | "environment";
+export type Facing = "user" | "environment";
 
-const FACING_KEY = "pulse.clip.camera";
+export const FACING_KEY = "pulse.clip.camera";
 
-function savedFacing(): Facing {
+export function savedFacing(): Facing {
   try {
     return window.localStorage.getItem(FACING_KEY) === "environment" ? "environment" : "user";
   } catch {
@@ -38,31 +38,33 @@ function savedFacing(): Facing {
   }
 }
 
-const LIMIT_SEC: Record<ClipKind, number> = { audio: 300, video: 120 };
+export const LIMIT_SEC: Record<ClipKind, number> = { audio: 300, video: 120 };
 
 const CANDIDATES: Record<ClipKind, string[]> = {
   audio: ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"],
   video: ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"],
 };
 
-function pickMime(kind: ClipKind): string {
+export function pickMime(kind: ClipKind): string {
   if (typeof MediaRecorder === "undefined") return "";
   return CANDIDATES[kind].find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
 }
 
-function clock(sec: number): string {
+export function clock(sec: number): string {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }
 
-function deviceProblem(kind: ClipKind, err: unknown): string {
+export function deviceProblem(kind: ClipKind | "photo", err: unknown): string {
   const name = err instanceof DOMException ? err.name : "";
-  const what = kind === "video" ? "camera and microphone" : "microphone";
+  const what = kind === "video" ? "camera and microphone" : kind === "photo" ? "camera" : "microphone";
   if (name === "NotAllowedError" || name === "SecurityError")
     return `Pulse could not use your ${what} — allow it in the browser's site settings and try again.`;
   // A desk PC with speakers only is the usual case (2026-11-20: the client's
   // own PC had no mic or camera, and the clip "did not work").
   if (name === "NotFoundError" || name === "OverconstrainedError")
-    return kind === "video"
+    return kind === "photo"
+      ? "No camera is connected to this computer. Plug in a webcam, or use your phone."
+      : kind === "video"
       ? "No camera or microphone is connected to this computer. Plug in a webcam, or record from your phone."
       : "No microphone is connected to this computer. Plug in a headset or webcam, or record from your phone.";
   if (name === "NotReadableError") return `Your ${what} is being used by another app.`;
