@@ -7,7 +7,7 @@ import type { CostingDraft } from "../lib/sales/sample-costing/types";
 
 const base = (): CostingDraft => ({
   header: {
-    opportunity_id: "o1", style_id: "s1", costing_date: "2026-10-12", currency_code: "USD", exchange_rate: "84",
+    costing_mode: "calculated", opportunity_id: "o1", style_id: "s1", costing_date: "2026-10-12", currency_code: "USD", exchange_rate: "84",
     margin_pct: "20", garment_waste_pct: "3", overhead_pct: "5", discount_pct: "", ship_mode: "SEA",
     freight_per_pc: "", insurance_per_pc: "", buyer_target_price: "", commission_pct: "", notes: "",
   },

@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { DataTableFrame } from "@/components/ui/data-table-frame";
+import { DataTableFrame, type ServerPage } from "@/components/ui/data-table-frame";
 
 /** Columns a phone card moves to its foot line — `createdColumns`' two headers
  *  (components/ui/created-columns.tsx), spelled there and nowhere else. */
@@ -47,6 +47,7 @@ export function DataTable<T>({
   compact = false,
   gridLines = false,
   paginate = true,
+  serverPage,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -141,6 +142,16 @@ export function DataTable<T>({
    * its pager, and this one would only ever see a single page anyway.
    */
   paginate?: boolean;
+  /**
+   * THE SERVER ALREADY PAGED THESE ROWS (Sample Entry, user 2026-11-27: "if the
+   * page having 10000 records it should load lightly"). `rows` is then ONE page,
+   * fetched with `.range()`, and this says which page of how many — the frame
+   * shows them all, draws the same footer pager from these figures, and hands
+   * Prev / Next / Rows back to the screen, which navigates. Client components
+   * only (it carries callbacks). Without it, a list is sliced in the browser as
+   * before.
+   */
+  serverPage?: ServerPage;
 }) {
   const align = { left: "text-left", right: "text-right", center: "text-center" };
   /* One padding token for th and td both, so the header can never sit on a
@@ -477,6 +488,7 @@ export function DataTable<T>({
   return (
     <DataTableFrame
       paginate={paginate}
+      serverPage={serverPage}
       bare={bare}
       wrapperClassName={wrapperClassName}
       tableClassName={tableClassName}

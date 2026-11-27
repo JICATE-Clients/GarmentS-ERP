@@ -39,6 +39,8 @@ import {
   ClipboardList,
   ListTodo,
   ChevronRight,
+  Plus,
+  Upload,
   type LucideIcon,
 } from "lucide-react";
 import { BackLink } from "@/components/ui/back-link";
@@ -185,6 +187,7 @@ import { FileAttachments, type AttachmentRow } from "@/components/ui/file-attach
 import { SketchThumbnail } from "@/components/ui/sketch-thumbnail";
 import { StyleThumbnailCell } from "@/components/orders/style-thumbnail-cell";
 import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { currencySymbol, fmtDate, fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
 import { addDays } from "@/lib/calendar";
 import { seasonChoice } from "@/lib/masters/season-options";
@@ -6233,72 +6236,59 @@ export function GarmentOrderScreen({
     ];
 
     return (
-      <div className="space-y-4">
-        {/* NAMED FOR WHAT THIS SCREEN IS (client 2026-08-11), and since
-            2026-08-13 for which DOOR it was opened by. It is the garment order
-            screen — the legacy header and the ten-section rail — reached from
-            Order Entry ▸ Garment Order to raise one, and from Amendments ▸
-            Order Amendment to change one.
+      /* THE BRAND BAND (user 2026-11-26, list-header option 2, piloted here
+         before every list): the name, the status switch and the actions in a
+         blue band; search, Filters and the table on one card overlapping it.
+         See components/ui/list-band.tsx. */
+      <ListBand
+        /* NAMED FOR WHAT THIS SCREEN IS (client 2026-08-11), and since
+           2026-08-13 for which DOOR it was opened by — Order Entry to raise one,
+           Amendments to change one. The band shows it, so it is the sidebar's
+           word ("Order Entry"), not the old screen-reader-only "Garment Orders".
 
-            THE AMEND DOOR OFFERS NO CREATE, and that is a data rule rather than
-            a wording one: `createAmendment` mints a fresh `sales_orders` row, so
-            a "New" button under a heading that says amendment would raise a
-            second order every time an operator meant to correct the first. */}
-        <PageHeader
-          title={amending ? "Order Amendments" : "Garment Orders"}
-          description={
-            amending
-              ? "Amend a saved garment order — styles, colours, prices, packing, quantities & logistics."
-              : "Garment orders — styles, colours, prices, packing, quantities & logistics."
-          }
-          actions={
-            !amending ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {/* SEASON REPORT (client 2026-10-09: "I could not find the option
-                    to download the season-wise report"). The report lives under
-                    Order Management, but the person looking for it is on this
-                    list, so the door is here too. Open to anyone who can see
-                    orders — it needs no create right. */}
-                <Button variant="outline" onClick={() => router.push("/orders/season-report")}>
-                  Season Report
-                </Button>
-                {perms.canCreate && (
-                  <>
-                    {/* Upload Buyer PO (doc/order/digitalisation-plan.md §2): read
-                        the buyer's PO into a draft, review it, then come back here
-                        with `?draft=` — see `useDraftIntent` above. */}
-                    <Button variant="outline" onClick={() => router.push("/orders/po-import")}>
-                      Upload Buyer PO
-                    </Button>
-                    <Button onClick={openAdd}>New Garment Order</Button>
-                  </>
-                )}
-              </div>
-            ) : undefined
-          }
-        />
-        {/* The Filters panel shape every list screen shares (`BomQueue`,
-            `master-list-shell.tsx`): search stays visible, the facets fold
-            behind "Filters", and each option carries its count. */}
-        <FilterBar
-          search={listQuery}
-          onSearch={setListQuery}
-          searchPlaceholder="Search RE No, PO, customer or merchandiser…"
-          activeCount={listFacets.activeCount}
-          onReset={listFacets.activeCount ? listFacets.reset : undefined}
-          /* NAMES THE WORD WHILE ONE IS CHOSEN. `rows` is now the SLICE, so a
-             bare "3 of 3" beside a lit Pending reads as "this business has
-             three orders". Saying "3 of 3 Pending" is the same two numbers
-             telling the truth; the figures on the box say what the other two
-             words hold. */
-          right={
-            status
-              ? `${visibleRows.length} of ${rows.length} ${QUICK_LABEL[status]}`
-              : `${visibleRows.length} of ${rows.length}`
-          }
-          panel={listFacets.panel}
-          leading={listQuick.segment}
-        />
+           THE AMEND DOOR OFFERS NO CREATE, and that is a data rule rather than
+           a wording one: `createAmendment` mints a fresh `sales_orders` row, so
+           a "New" button under a heading that says amendment would raise a
+           second order every time an operator meant to correct the first. */
+        title={amending ? "Order Amendments" : "Order Entry"}
+        status={listQuick.segment}
+        actions={
+          /* NO SEASON REPORT BUTTON (user 2026-11-27: "remove the season report
+             too"). It was added here on 2026-10-09 because the client could not
+             find the report; it is still on the menu, Orders ▸ Order Management
+             ▸ Season Report, which is now its only door. */
+          !amending && perms.canCreate ? (
+            <>
+              {/* Upload Buyer PO (doc/order/digitalisation-plan.md §2): read
+                  the buyer's PO into a draft, review it, then come back here
+                  with `?draft=` — see `useDraftIntent` above. */}
+              <Button variant="outline" onClick={() => router.push("/orders/po-import")}>
+                <Upload />
+                Upload Buyer PO
+              </Button>
+              <Button onClick={openAdd}>
+                <Plus />
+                New Garment Order
+              </Button>
+            </>
+          ) : undefined
+        }
+        toolbar={
+          /* The Filters panel shape every list screen shares (`BomQueue`,
+             `master-list-shell.tsx`): search stays visible, the facets fold
+             behind "Filters", and each option carries its count. The status
+             switch moved up into the band. */
+          <FilterBar
+            search={listQuery}
+            onSearch={setListQuery}
+            searchPlaceholder="Search RE No, PO, customer or merchandiser…"
+            searchWide
+            activeCount={listFacets.activeCount}
+            onReset={listFacets.activeCount ? listFacets.reset : undefined}
+            panel={listFacets.panel}
+          />
+        }
+      >
         {/* DIMMED WHILE THE SERVER ANSWERS. Choosing a word is a round trip
             now (`useServerQuickStatus`), not an array filter, so without this
             the table sits showing the OLD word's rows with the new word
@@ -6334,7 +6324,7 @@ export function GarmentOrderScreen({
           }
         />
         </div>
-      </div>
+      </ListBand>
     );
   }
 

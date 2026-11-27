@@ -77,8 +77,17 @@ export type SampleFabric = {
   structure_id: string | null;
   structure_name: string | null;
   quality: string;
-  /** A finished roll bought from a mill (Direct rate) — no knitting. */
+  /** A finished roll bought from a mill (Direct rate) — no knitting. Only ever true
+   *  for a CALCULATED costing: there the flag is the operator saying "bought in". */
   is_direct: boolean;
+  /**
+   * The costing was DIRECT (0941): every fabric is one typed ₹ / kg, and the flag
+   * above says nothing about how the cloth is made — a Direct sheet sets it on every
+   * fabric to price by the typed rate (doc/sample/ai-costing-implementation-plan.md,
+   * Part D: the fill told the planner such a fabric was "bought as a finished roll").
+   * Its route is simply not on the sample.
+   */
+  priced_all_in?: boolean;
   process_loss_pct: number | null;
   /** Priced as a rate on the costing (no process line of its own). */
   knitting_rated: boolean;
@@ -267,7 +276,8 @@ export function sampleFabricBomFill(
       if (!f.is_direct && f.knitting_rated && !ids.some((id) => ctx.isKnitting(id)) && ctx.knittingProcessId) {
         ids.unshift(ctx.knittingProcessId);
       }
-      if (f.is_direct) note(`${what}: bought as a finished roll; add its purchase step on Fabric Process`);
+      if (f.priced_all_in) note(`${what}: priced as one ₹ / kg on a Direct costing, so the sample has no route for it; set its steps on Fabric Process`);
+      else if (f.is_direct) note(`${what}: bought as a finished roll; add its purchase step on Fabric Process`);
       if (ids.length) {
         const stages = stepStages(ids, ctx.stagesOf);
         for (const item of items) {
