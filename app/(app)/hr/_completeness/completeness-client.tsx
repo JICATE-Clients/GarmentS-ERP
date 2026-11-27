@@ -4,6 +4,7 @@ import { PersonCell } from "@/components/ui/person-avatar";
 
 import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
+import { ToggleGroup } from "@/components/ui/segmented";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DataTable, type Column } from "@/components/ui/data-table";
@@ -56,7 +57,6 @@ export default function CompletenessClient({
   allowanceTypes?: (Named & { inactive: boolean })[];
   personAllowances?: Record<string, { allowance_id: string; amount: number; rate_basis: "day" | "month" }[]>;
 }) {
-  const [q, setQ] = useState("");
   /**
    * ALL, not Pending, is the opening view (client 2026-09-12: "not only pending
    * i can filter them so i want every staff and workers salary and bank details
@@ -69,7 +69,13 @@ export default function CompletenessClient({
    * count above the table still answers the original question, and it counts
    * the whole population rather than what the filter is showing.
    */
-  const [state, setState] = useState<"pending" | "done" | "all">("all");
+  // TWO LISTS, PENDING AND COMPLETED (user 2026-11-27: "remove the back line and filter line,
+  // instead there should be 2 things Pending and Completed, so respective people show in
+  // there"). The search box, the All / Pending / Complete pick and the Staff / Workers pick
+  // went; the search and Staff / Workers pick came back on the RIGHT of the tabs (same day:
+  // "right side of it, there can be those filters").
+  const [state, setState] = useState<"pending" | "done">("pending");
+  const [q, setQ] = useState("");
   const [who, setWho] = useState<"all" | "staff" | "worker">("all");
   /** The row whose sheet is open, or null. */
   const [editing, setEditing] = useState<PersonCompleteness | null>(null);
@@ -95,17 +101,15 @@ export default function CompletenessClient({
 
   const pending = useMemo(() => live.filter((r) => !done(r)), [live, done]);
 
+  // The tab counts answer "how many are outstanding" for everyone; the filters narrow the
+  // table only.
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return live.filter((r) => {
-      if (state === "pending" && done(r)) return false;
-      if (state === "done" && !done(r)) return false;
+      if (state === "pending" ? done(r) : !done(r)) return false;
       if (who !== "all" && r.kind !== who) return false;
       if (!needle) return true;
-      return (
-        r.name.toLowerCase().includes(needle) ||
-        (r.code ?? "").toLowerCase().includes(needle)
-      );
+      return r.name.toLowerCase().includes(needle) || (r.code ?? "").toLowerCase().includes(needle);
     });
   }, [live, q, state, who, done]);
 
@@ -174,6 +178,7 @@ export default function CompletenessClient({
   return (
     <div className="space-y-4">
       <PageHeader
+        back={false}
         title={title}
         description={
           isSalary
@@ -182,48 +187,39 @@ export default function CompletenessClient({
         }
       />
 
-      {/*
-        THE COUNT IS THE POINT OF THE SCREEN, so it is stated in words above the
-        table rather than left to be inferred from the row count — the table is
-        filtered, and a filtered row count answers a different question from
-        "how many are outstanding".
-      */}
-      <p className="text-sm text-muted-foreground">
-        <span className="font-semibold text-foreground">{pending.length}</span>{" "}
-        of {live.length} active {live.length === 1 ? "person" : "people"} still
-        to fill in.
-      </p>
-
+      {/* The count is the point of the screen, so each list says how many it holds. */}
       <div className="flex flex-wrap items-center gap-2">
-        {/* `type="search"`: a query is not a stored value, so the CAPITALS
-            primitive exempts this type by construction (AGENTS.md). */}
-        <Input
-          type="search"
-          className="h-9 w-full sm:w-56"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          aria-label={`Search ${title}`}
-        />
-        <Select
-          className="h-9 w-36"
-          value={state}
-          onChange={(e) => setState(e.target.value as typeof state)}
-          aria-label="Completion"
-        >
-          <option value="pending">Pending</option>
-          <option value="done">Complete</option>
-          <option value="all">All</option>
-        </Select>
-        <Select
-          className="h-9 w-36"
-          value={who}
-          onChange={(e) => setWho(e.target.value as typeof who)}
-          aria-label="Staff or workers"
-        >
-          <option value="all">Staff &amp; Workers</option>
-          <option value="staff">Staff only</option>
-          <option value="worker">Workers only</option>
-        </Select>
+      <ToggleGroup<"pending" | "done">
+        label="Pending or completed"
+        role="tablist"
+        value={state}
+        onChange={setState}
+        options={[
+          { value: "pending", label: `Pending (${pending.length})` },
+          { value: "done", label: `Completed (${live.length - pending.length})` },
+        ]}
+      />
+        <div className="flex flex-wrap items-center gap-2 sm:ml-2">
+          {/* `type="search"`: a query is not a stored value, so CAPITALS exempts it. */}
+          <Input
+            type="search"
+            className="h-9 w-full sm:w-56"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            aria-label={`Search ${title}`}
+            placeholder="Search name or ID"
+          />
+          <Select
+            className="h-9 w-40"
+            value={who}
+            onChange={(e) => setWho(e.target.value as typeof who)}
+            aria-label="Staff or workers"
+          >
+            <option value="all">Staff &amp; Workers</option>
+            <option value="staff">Staff only</option>
+            <option value="worker">Workers only</option>
+          </Select>
+        </div>
       </div>
 
       {/* The row's own button opens the sheet — see the last column. */}
@@ -232,6 +228,9 @@ export default function CompletenessClient({
         columns={withCreatedColumns(columns, shown)}
         rows={shown}
         getKey={(r) => `${r.kind}:${r.id}`}
+        // Spacing only, never smaller type: the first page's 10 people fit the screen without
+        // the card scrolling (user 2026-11-27: "make them fit to that screen, it is lil bit scrolling").
+        dense="spacing"
         // "Nothing pending" is only a claim when there is someone to be
         // pending. With nobody on file it would be vacuously true and read as
         // a real result — the trap an empty REPORT sets (AGENTS.md).
@@ -240,7 +239,7 @@ export default function CompletenessClient({
             ? "No active staff or workers yet."
             : state === "pending"
               ? "Nothing pending - every active person has this filled in."
-              : "No records."
+              : "Nobody completed yet."
         }
       />
 

@@ -1,7 +1,7 @@
 import { requirePermission } from "@/lib/auth/server";
 import { listPeopleCompleteness } from "@/lib/hr/completeness-service";
 import { listDepartments } from "@/lib/masters/department-service";
-import { listBanks } from "@/lib/masters/bank-service";
+import { listHrBanks } from "@/lib/hr/hr-bank-actions";
 import CompletenessClient from "../_completeness/completeness-client";
 
 /**
@@ -22,7 +22,7 @@ export default async function BankDetailsPage() {
   const [rows, departments, banks] = await Promise.all([
     listPeopleCompleteness(),
     listDepartments(),
-    listBanks(),
+    listHrBanks(), // HR's own bank names (0940), not the company banks master
   ]);
 
   const named = <T extends { id: string }>(
@@ -35,7 +35,7 @@ export default async function BankDetailsPage() {
       kind="bank"
       rows={rows}
       departments={named(departments, (d) => d.name ?? d.short_name)}
-      banks={named(banks, (b) => b.name)}
+      banks={banks}
     />
   );
 }

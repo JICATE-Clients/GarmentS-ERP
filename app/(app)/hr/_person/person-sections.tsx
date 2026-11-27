@@ -180,7 +180,7 @@ const ALL_SECTIONS: {
   { key: "addresses", label: "Address", icon: Home },
   // MANAGEMENT STAFF ONLY (user 2026-11-21: "for these people only we can get the bank and
   // salary details here itself, not in a separate field like other"). Everyone else's pay and
-  // bank are entered on Pay ▸ Salary Registry / Bank Details; an owner's are on the record.
+  // bank are entered on People ▸ Salary Registry / Bank Details; an owner's are on the record.
   // Filtered out by `personSections` unless asked for.
   { key: "mgmt-salary", label: "Salary", icon: Wallet },
   { key: "mgmt-bank", label: "Bank", icon: Landmark },
@@ -278,7 +278,6 @@ export const FULL_PAGES: { key: PersonSectionKey; label: string; icon: LucideIco
     // Languages Known sits here (user 2026-11-24: "languages can go inside Personal Info").
     parts: ["detail-person", "personal-basics", "languages", "personal-physical", "personal-medical"],
   },
-  { key: "addresses", label: "Address", icon: Home, parts: ["addresses"] },
   {
     key: "documents",
     label: "ID Documents", // user 2026-11-24: "instead of Identity & Documents make it ID Documents"
@@ -289,6 +288,8 @@ export const FULL_PAGES: { key: PersonSectionKey; label: string; icon: LucideIco
     // declared (My Profile and the legacy rail still name them) — only this page drops them.
     parts: ["documents-document-numbers"],
   },
+  // ID Documents second, Address third (user 2026-11-27: "id doc should be in 2nd place and address in 3rd").
+  { key: "addresses", label: "Address", icon: Home, parts: ["addresses"] },
   {
     key: "education",
     label: "Education & Training",

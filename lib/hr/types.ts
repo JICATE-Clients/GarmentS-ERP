@@ -503,8 +503,18 @@ export const PAY_MODES = ["Cash", "Bank"] as const;
  *  give a type"). `hr_bank_accounts.ac_type` is plain text with no check, so a value saved
  *  before this list stays on its record and is still shown (see the pickers). */
 export const AC_TYPES = ["Savings", "Current", "Salary"] as const;
+/** An account's Bank Type — the company's OWN bank or another (user 2026-11-27). Plain text
+ *  column, so a value saved before this list stays on its record and is still shown. */
+export const BANK_ACCOUNT_TYPES = ["Own Bank", "Other Bank"] as const;
 /** Legacy offers L / H / V / No — "No" is the ABSENCE of a type, i.e. null. */
 export const DISABILITY_TYPES = ["L", "H", "V"] as const;
+/** What each code means, spelled out in the dropdown (user 2026-11-27: "what is the full form
+ *  of those, mention them fully"). The STORED value stays the one-letter code. */
+export const DISABILITY_LABELS: Record<(typeof DISABILITY_TYPES)[number], string> = {
+  L: "Locomotor (L) - movement / limbs",
+  H: "Hearing (H)",
+  V: "Visual (V)",
+};
 export const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
 export const GENDERS = ["Male", "Female", "Trans Gender"] as const;
 export const MARITAL_STATUSES = ["Single", "Married", "Divorced", "Widow"] as const;
@@ -880,6 +890,7 @@ export type StaffInternalRefInput = z.infer<typeof staffInternalRefInput>;
 export const staffBankAccountInput = z.object({
   bank_type: optText,
   bank_id: optUuid,
+  hr_bank_id: optUuid, // 0940 — HR's own bank names
   ac_type: optText,
   ac_no: optText,
   /**

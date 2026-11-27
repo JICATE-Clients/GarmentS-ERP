@@ -13,6 +13,7 @@ import { useCreateIntent } from "@/lib/use-create-intent";
 import { usePathname, useRouter } from "next/navigation";
 import {
   DISABILITY_TYPES,
+  DISABILITY_LABELS,
   GUARDIAN_RELATIONS,
   BLOOD_GROUPS,
   MARITAL_STATUSES,
@@ -2512,18 +2513,45 @@ export default function PersonClient({
 
   const nominationColumns: ChildGridColumn<NominationRow>[] = [
     {
-      // Legacy's single unlabelled column, headed "For".
-      header: "For",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.nomination_for}
-          onChange={(e) =>
-            setNominationAt(r.key, { nomination_for: e.target.value })
-          }
-          aria-label="What this nomination is for"
-        />
-      ),
+      /* THE NOMINEE IS PICKED FROM FAMILY MEMBERS (user 2026-11-27: "family members should
+         show drop down for nominee"). The column always held a person's name in practice
+         (RANJUDEVI, JADUMANI …), so it still stores the NAME, as typed on Family Background —
+         no migration, and every saved row reads back. A name no longer on the family list
+         stays on its row, so reopening a record never blanks a nominee. One person once.
+         ADULTS ONLY (same day: "only above 18 can be applicable"): 18 or over, by Date of Birth
+         or else the typed Age, and alive. A member with no age given is not offered — the
+         placeholder says to fill the age on Family Members. */
+      header: "Nominee",
+      unique: (r) => r.nomination_for,
+      cell: (r) => {
+        const named = family.filter((m) => {
+          if (!m.name.trim() || m.alive === false) return false;
+          const age = ageFrom(m.date_of_birth) ?? (m.stated_age.trim() ? Number(m.stated_age) : null);
+          return age !== null && age >= 18;
+        });
+        const held = r.nomination_for.trim();
+        const taken = new Set(
+          nominations.filter((x) => x.key !== r.key).map((x) => x.nomination_for.trim()).filter(Boolean),
+        );
+        return (
+          <Select
+            aria-label="Nominee"
+            typeable={false}
+            value={r.nomination_for}
+            onChange={(e) => setNominationAt(r.key, { nomination_for: e.target.value })}
+          >
+            <option value="">{named.length ? "" : "No family member aged 18 or over — fill Age on Family Members"}</option>
+            {held && !named.some((m) => m.name.trim() === held) && <option value={held}>{held}</option>}
+            {named.map((m) => (
+              <option key={m.key} value={m.name.trim()} disabled={taken.has(m.name.trim())}>
+                {m.name.trim()}
+                {m.relation ? ` (${m.relation})` : ""}
+                {taken.has(m.name.trim()) ? " (already added)" : ""}
+              </option>
+            ))}
+          </Select>
+        );
+      },
     },
   ];
 
@@ -3480,7 +3508,7 @@ export default function PersonClient({
                     <option value="">No</option>
                     {DISABILITY_TYPES.map((d) => (
                       <option key={d} value={d}>
-                        {d}
+                        {DISABILITY_LABELS[d]}
                       </option>
                     ))}
                   </Select>

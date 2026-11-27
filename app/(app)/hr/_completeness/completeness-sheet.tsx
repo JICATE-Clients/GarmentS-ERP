@@ -6,6 +6,8 @@ import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { DataPicker, type ManageConfig } from "@/components/ui/data-picker";
+import { createHrBank, deleteHrBank, updateHrBank } from "@/lib/hr/hr-bank-actions";
 import { Field, FieldGrid } from "@/components/ui/field";
 import { Tabs } from "@/components/ui/tabs";
 import { DetailSection } from "@/components/masters/detail-section";
@@ -18,6 +20,7 @@ import {
 import {
   PAY_MODES,
   AC_TYPES,
+  BANK_ACCOUNT_TYPES,
   STATUTORY_STATUSES,
   type StatutoryStatus,
 } from "@/lib/hr/types";
@@ -65,7 +68,8 @@ export default function CompletenessSheet({
 }: {
   kind: CompletenessKind;
   row: PersonCompleteness;
-  banks: { id: string; name: string }[];
+  /** HR's own bank names (0940), maintained from the Bank dropdown itself. */
+  banks: { id: string; name: string; inactive?: boolean }[];
   allowanceTypes?: { id: string; name: string; inactive: boolean }[];
   allowances?: { allowance_id: string; amount: number; rate_basis: "day" | "month" }[];
   onClose: () => void;
@@ -74,8 +78,42 @@ export default function CompletenessSheet({
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
   const [salary, setSalary] = useState<SalaryValues>(row.salary);
-  const [account, setAccount] = useState<AccountValues>(row.account);
-  const [payMode, setPayMode] = useState<string>(row.payMode ?? "Cash");
+  // A/c Type starts as Salary (user 2026-11-27: "account type can be salary account default");
+  // a type already saved stays. The save does not count it as an account on its own.
+  /* THE BANK LIST IS HR'S OWN (0940, user 2026-11-27: "it is bringing something from master,
+     not needed here … + button, they can add themselves the bank names, if they want delete
+     also"). Kept locally so an added / renamed / deleted name shows at once; router.refresh()
+     reconciles. A name switched off stays on the account already holding it, greyed. */
+  const [bankList, setBankList] = useState(banks);
+  const bankRows = bankList.map((b) => ({ id: b.id, label: b.name, inactive: !!b.inactive }));
+  const bankManage: ManageConfig = {
+    canCreate: true,
+    canEdit: true,
+    canDelete: true,
+    dupCheck: { table: "hr_banks" },
+    onCreate: (d) => createHrBank(d.name),
+    onUpdate: (id, d) => updateHrBank(id, d.name),
+    onDelete: (id) => deleteHrBank(id),
+    onCreated: (id, d) => {
+      setBankList((xs) => [...xs, { id, name: d.name.trim().toUpperCase(), inactive: false }]);
+      router.refresh();
+    },
+    onUpdated: (id, d) => {
+      setBankList((xs) => xs.map((b) => (b.id === id ? { ...b, name: d.name.trim().toUpperCase() } : b)));
+      router.refresh();
+    },
+    onDeleted: (id, inactive) => {
+      setBankList((xs) => (inactive ? xs.map((b) => (b.id === id ? { ...b, inactive: true } : b)) : xs.filter((b) => b.id !== id)));
+      router.refresh();
+    },
+    draftOf: (r) => ({ code: "", name: bankList.find((b) => b.id === r.id)?.name ?? "" }),
+  };
+  const [account, setAccount] = useState<AccountValues>(() => ({
+    ...row.account,
+    ac_type: row.account.ac_type || "Salary",
+    bank_type: row.account.bank_type || "Own Bank", // user 2026-11-27: "default bank could be own bank"
+  }));
+  const [payMode, setPayMode] = useState<string>(row.payMode ?? "Bank"); // Bank by default (user 2026-11-27); a saved Cash stays
 
   /* THE ALLOWANCES TAB (user 2026-11-26): one line per allowance this person draws, the
      type picked from Pay Setup's Allowance Types. Opens with a blank line ready to type
@@ -424,81 +462,103 @@ export default function CompletenessSheet({
           /* One DetailSection, per the surface table: 7 fields, no child grid.
            Rows: 3+6+3 = 12, then 3+3+3+3 = 12 — every row closes, which is what
            keeps mixed widths from reading as ragged whitespace. */
-          <div data-field-style="lines" data-compact-lines>
-          <DetailSection label="Bank Account" cols={12} frameless className="[--sec-on:#0d9488]">
-            <Field label="Pay Mode" size="sm" htmlFor="bd-pay-mode">
-              <Select
-                id="bd-pay-mode"
-                value={payMode}
-                onChange={(e) => setPayMode(e.target.value)}
-              >
-                {PAY_MODES.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Bank" size="lg" htmlFor="bd-bank">
-              <Select
-                id="bd-bank"
-                value={account.bank_id ?? ""}
-                onChange={(e) => setA({ bank_id: e.target.value || null })}
-              >
-                <option value=""></option>
-                {banks.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Branch" size="sm" htmlFor="bd-branch">
-              <Input
-                id="bd-branch"
-                value={account.branch ?? ""}
-                onChange={(e) => setA({ branch: e.target.value })}
-              />
-            </Field>
-            <Field label="Bank Type" size="sm" htmlFor="bd-bank-type">
-              <Input
-                id="bd-bank-type"
-                value={account.bank_type ?? ""}
-                onChange={(e) => setA({ bank_type: e.target.value })}
-              />
-            </Field>
-            <Field label="A/c Type" size="sm" htmlFor="bd-ac-type">
-              <Select
-                id="bd-ac-type"
-                value={account.ac_type ?? ""}
-                onChange={(e) => setA({ ac_type: e.target.value })}
-              >
-                <option value=""></option>
-                {/* A value saved before the list keeps its place on the record. */}
-                {[
-                  ...AC_TYPES,
-                  ...(account.ac_type && !(AC_TYPES as readonly string[]).includes(account.ac_type) ? [account.ac_type] : []),
-                ].map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="A/c No" size="sm" htmlFor="bd-ac-no">
-              <Input
-                id="bd-ac-no"
-                value={account.ac_no ?? ""}
-                onChange={(e) => setA({ ac_no: e.target.value })}
-              />
-            </Field>
-            <Field label="IFSC Code" size="sm" htmlFor="bd-ifsc">
-              <Input
-                id="bd-ifsc"
-                value={account.ifsc_code ?? ""}
-                onChange={(e) => setA({ ifsc_code: e.target.value })}
-              />
-            </Field>
+          <div data-field-style="lines" data-compact-lines className={TIGHT_PANE}>
+          <DetailSection label="Bank Account" frameless className="[--sec-on:#0d9488]">
+            {/* TWO COLUMNS, EVEN LINES (user 2026-11-27, screenshot 155339: "this alignment is
+                not looking so good"): one column of lines each ending somewhere different read
+                as ragged. Now the salary tabs' shape — pairs side by side, every line one
+                length. Left: Pay Mode, Bank, Branch, Bank Type; right: the last three — A/c Type,
+                A/c No, IFSC (same day: "last 3 can be in right side"). */}
+            {/* TWO REAL COLUMNS. A single FieldGrid stayed one column at this width, so the
+                columns are built explicitly; they stack on a phone. */}
+            <div className="grid gap-x-10 gap-y-3 md:grid-cols-2">
+              <FieldGrid>
+                <Field label="Pay Mode" htmlFor="bd-pay-mode">
+                  <Select
+                    id="bd-pay-mode"
+                    value={payMode}
+                    onChange={(e) => setPayMode(e.target.value)}
+                  >
+                    {PAY_MODES.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Bank" htmlFor="bd-bank">
+                  <DataPicker
+                    compact
+                    id="bd-bank"
+                    label="Bank"
+                    rows={bankRows}
+                    value={account.hr_bank_id ?? null}
+                    onChange={(id) => setA({ hr_bank_id: id })}
+                    manage={bankManage}
+                  />
+                </Field>
+                <Field label="Branch" htmlFor="bd-branch">
+                  <Input
+                    id="bd-branch"
+                    value={account.branch ?? ""}
+                    onChange={(e) => setA({ branch: e.target.value })}
+                  />
+                </Field>
+                <Field label="Bank Type" htmlFor="bd-bank-type">
+                  <Select
+                    id="bd-bank-type"
+                    value={account.bank_type ?? ""}
+                    onChange={(e) => setA({ bank_type: e.target.value || null })}
+                  >
+                    <option value=""></option>
+                    {[
+                      ...BANK_ACCOUNT_TYPES,
+                      ...(account.bank_type && !(BANK_ACCOUNT_TYPES as readonly string[]).includes(account.bank_type)
+                        ? [account.bank_type]
+                        : []),
+                    ].map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </FieldGrid>
+              <FieldGrid>
+                <Field label="A/c Type" htmlFor="bd-ac-type">
+                  <Select
+                    id="bd-ac-type"
+                    value={account.ac_type ?? ""}
+                    onChange={(e) => setA({ ac_type: e.target.value })}
+                  >
+                    <option value=""></option>
+                    {/* A value saved before the list keeps its place on the record. */}
+                    {[
+                      ...AC_TYPES,
+                      ...(account.ac_type && !(AC_TYPES as readonly string[]).includes(account.ac_type) ? [account.ac_type] : []),
+                    ].map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="A/c No" htmlFor="bd-ac-no">
+                  <Input
+                    id="bd-ac-no"
+                    value={account.ac_no ?? ""}
+                    onChange={(e) => setA({ ac_no: e.target.value })}
+                  />
+                </Field>
+                <Field label="IFSC Code" htmlFor="bd-ifsc">
+                  <Input
+                    id="bd-ifsc"
+                    value={account.ifsc_code ?? ""}
+                    onChange={(e) => setA({ ifsc_code: e.target.value })}
+                  />
+                </Field>
+              </FieldGrid>
+            </div>
           </DetailSection>
           </div>
         )}

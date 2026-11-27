@@ -50,7 +50,19 @@ export const PANEL_MIN = 260;
 export const MAX_LIST_W = 560;
 
 /** Measured off the trigger. `vw` travels with it so the ceiling is not read during render. */
-export type PanelAnchor = { top: number; left: number; width: number; vw: number };
+export type PanelAnchor = { top: number; left: number; width: number; vw: number; fit?: boolean };
+
+/**
+ * HR'S UNDERLINE FORMS TAKE THE FIELD'S WIDTH (user 2026-11-27: "the drop down open upto
+ * right side, make the drop down fit the line"). There a field is drawn as one underline, and
+ * a list running past the end of that line reads as detached from it. So inside
+ * `[data-field-style="lines"]` (HR only) the panel is exactly the line's width — no 260px
+ * floor, no growing to the longest option; a long option WRAPS onto a second line instead.
+ * Everywhere else keeps the rule above, unchanged.
+ */
+export function fitsItsLine(el: Element): boolean {
+  return !!el.closest('[data-field-style="lines"]');
+}
 
 export function dropdownPanelStyle(
   anchor: PanelAnchor,
@@ -64,6 +76,7 @@ export function dropdownPanelStyle(
     zIndex: 150,
   };
   if (mode === "form") return { ...base, width: min };
+  if (anchor.fit) return { ...base, width: anchor.width };
   return {
     ...base,
     width: "max-content",
