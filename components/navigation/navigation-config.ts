@@ -12,6 +12,7 @@ import { hasPermission, type AppUser } from "@/lib/auth/types";
 import { menuCatalog, screenOfPath, type CatalogModule } from "@/lib/permissions/screen-catalog";
 import { SUBMODULES } from "@/lib/masters/submodules";
 import { mastersEntityLinks } from "@/lib/masters/masters-nav";
+import { isProviderOnlyHref } from "@/lib/ai/provider-email";
 
 export { NAV };
 export type { NavItem, SubNavItem };
@@ -95,7 +96,7 @@ export function activeChildFor(
   return owningNavHref(moduleHref, pathname) ?? activeChildHref(pathname, children);
 }
 
-type NavUser = Pick<AppUser, "isSuperAdmin" | "permissions" | "moduleMode" | "screenGrants" | "screenBlocks" | "myStaffId"> | null;
+type NavUser = Pick<AppUser, "isSuperAdmin" | "permissions" | "moduleMode" | "screenGrants" | "screenBlocks" | "myStaffId" | "isAiProvider"> | null;
 
 /**
  * THE HR "STAFF" ROW IS "MY PROFILE" FOR A REGULAR STAFF MEMBER (user
@@ -132,6 +133,9 @@ export function screenVisible(user: NavUser, href: string): boolean {
   // People ▸ Management Staff is the owners, with their pay and bank — SUPER ADMINS ONLY
   // (user 2026-11-23: "it should only be for high people"). Not HR, not a HOD, not staff.
   if (href === MANAGEMENT_LIST || href.startsWith(`${MANAGEMENT_LIST}/`)) return !!user?.isSuperAdmin;
+  // AI Usage / AI Billing are the SOFTWARE PROVIDER's (user 2026-11-27, "give access only for
+  // me") — not a role, not even a Super Admin: only the PROVIDER_ADMIN_EMAILS login sees them.
+  if (isProviderOnlyHref(href)) return !!user?.isAiProvider;
   const screen = screenOfPath(href);
   if (!screen) {
     // A Master Data sub-module row (/masters/geo) is a hub, not a screen, and

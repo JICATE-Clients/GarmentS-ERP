@@ -1,5 +1,8 @@
 import "server-only";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { addDays } from "@/lib/calendar";
+import { resolveDateWindow } from "@/lib/date-filter";
+import type { SampleListPage, SampleListQuery, SampleListStatus } from "./list-query";
 import { listCountries } from "@/lib/masters/country-service";
 import { listCurrencies } from "@/lib/masters/service";
 import { listConfigLookups } from "@/lib/masters/extras-service";
@@ -363,8 +366,10 @@ export async function sampleLocks(
   if (!opps.length) return out;
   const s = await createClient();
   const ids = opps.map((o) => o.id);
-  // One sample's lookup filters by id; the whole list reads every row of the
-  // kind (a few hundred ids would not fit an `in` filter's URL).
+  // SCOPED TO THE IDS ASKED ABOUT. The list now asks for one page (≤100 ids,
+  // user 2026-11-27), which fits an `in` filter's URL easily; it used to ask
+  // for every sample, and read every costing of the kind to answer — a read
+  // that stops at 1,000 rows. Past 200 ids it still reads the whole kind.
   let sheetQ = s
     .from("cost_sheets")
     .select("id, opportunity_id, status, approved_at, created_at")
@@ -377,6 +382,9 @@ export async function sampleLocks(
   if (ids.length === 1) {
     sheetQ = sheetQ.eq("opportunity_id", ids[0]);
     revQ = revQ.eq("opportunity_id", ids[0]);
+  } else if (ids.length <= 200) {
+    sheetQ = sheetQ.in("opportunity_id", ids);
+    revQ = revQ.in("opportunity_id", ids);
   }
   const [sheets, revs] = await Promise.all([sheetQ, revQ]);
   if (sheets.error) throw new Error(`Could not load sample costings: ${sheets.error.message}`);
@@ -415,21 +423,107 @@ export async function sampleLocks(
   return out;
 }
 
+const LIST_SELECT =
+  "id, code, received_date, customer_id, enquiry_against, enquiry_action, season, season_year, is_draft, " +
+  "created_at, created_by, title, customer:customers!customer_id(name), styles(sample_qty, billable)";
+
+/** A PostgREST `or()` value is comma- and paren-delimited; a search term may hold neither. */
+const searchTerm = (q: string) => q.replace(/[,()*%\\]/g, " ").replace(/\s+/g, " ").trim();
+
+/** `YYYY-MM-DD` at the factory's midnight, as a timestamptz bound. */
+const istMidnight = (day: string) => `${day}T00:00:00+05:30`;
+
 /**
- * Every enquiry, newest last — "Listings in ENTRY order" (oldest first).
+ * ONE PAGE OF ENQUIRIES (user 2026-11-27: "if the page having 10000 records it
+ * should load lightly"). Replaces `listSampleEntries`, which read every enquiry
+ * — stopping silently at 1,000 — and left the browser to search, count and
+ * page them all. Every narrowing the screen offers is a WHERE here:
+ *
+ * - Search: Enquiry No, the legacy title, or a customer whose name matches.
+ *   The customer half is a first query for their ids, because PostgREST's
+ *   `or()` cannot reach into an embedded table.
+ * - Updated / Draft: `is_draft`. Its two figures are `count` queries over the
+ *   same filters minus the status, so they are right at any size.
+ * - The Filters panel: dates, Against, Action, Billable (a style with
+ *   `billable`, through an inner / anti join), Created Date, Created By.
+ *
+ * Still "Listings in ENTRY order" — oldest first, `id` breaking ties so a
+ * page boundary never shuffles. Costing locks and creator names are looked up
+ * for the page's rows only.
+ *
  * A FAILED QUERY IS AN ERROR, NOT AN EMPTY LIST.
  */
-export async function listSampleEntries(): Promise<SampleEntryListRow[]> {
+export async function listSampleEntriesPage(query: SampleListQuery): Promise<SampleListPage> {
   const s = await createClient();
-  const { data, error } = await s
-    .from("opportunities")
-    .select(
-      "id, code, received_date, customer_id, enquiry_against, enquiry_action, season, season_year, is_draft, " +
-        "created_at, created_by, title, customer:customers!customer_id(name), styles(sample_qty, billable)",
-    )
-    .order("created_at", { ascending: true });
-  if (error) throw new Error(`Could not load sample entries: ${error.message}`);
-  const rows = ((data ?? []) as unknown as ListDbRow[]).map((r) => {
+
+  const term = searchTerm(query.q);
+  let customerIds: string[] = [];
+  if (term) {
+    const { data, error } = await s.from("customers").select("id").ilike("name", `%${term}%`).limit(200);
+    if (error) throw new Error(`Could not search customers: ${error.message}`);
+    customerIds = (data ?? []).map((c) => c.id as string);
+  }
+
+  const f = query.filters;
+  const billable = f.billable === "yes" || f.billable === "no" ? f.billable : null;
+  const select = (base: string) =>
+    billable === "yes" ? `${base}, bill:styles!inner(id)` : billable === "no" ? `${base}, bill:styles(id)` : base;
+
+  // Typed loosely on purpose: one builder narrows two different selects.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const narrow = (q: any, status: SampleListStatus | null) => {
+    if (status) q = q.eq("is_draft", status === "draft");
+    if (term) {
+      const ors = [`code.ilike.%${term}%`, `title.ilike.%${term}%`];
+      if (customerIds.length) ors.push(`customer_id.in.(${customerIds.join(",")})`);
+      q = q.or(ors.join(","));
+    }
+    if (f.against) q = q.eq("enquiry_against", f.against);
+    if (f.action) q = q.eq("enquiry_action", f.action);
+    if (billable) {
+      q = q.eq("bill.billable", true);
+      if (billable === "no") q = q.is("bill", null);
+    }
+    const received = resolveDateWindow(f.date);
+    if (received?.from) q = q.gte("received_date", received.from);
+    if (received?.to) q = q.lte("received_date", received.to);
+    const created = resolveDateWindow(f.createdDate);
+    if (created?.from) q = q.gte("created_at", istMidnight(created.from));
+    if (created?.to) q = q.lt("created_at", istMidnight(addDays(created.to, 1)));
+    if (f.createdBy) q = q.eq("created_by", f.createdBy);
+    return q;
+  };
+
+  const countOf = async (status: SampleListStatus): Promise<number> => {
+    const { count, error } = await narrow(
+      s.from("opportunities").select(select("id"), { count: "exact", head: true }),
+      status,
+    );
+    if (error) throw new Error(`Could not count sample entries: ${error.message}`);
+    return (count as number | null) ?? 0;
+  };
+  const pageOf = async (page: number): Promise<ListDbRow[]> => {
+    const from = (page - 1) * query.size;
+    const { data, error } = await narrow(
+      s
+        .from("opportunities")
+        .select(select(LIST_SELECT))
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true }),
+      query.status,
+    ).range(from, from + query.size - 1);
+    if (error) throw new Error(`Could not load sample entries: ${error.message}`);
+    return (data ?? []) as unknown as ListDbRow[];
+  };
+
+  const [updated, draft, first] = await Promise.all([countOf("updated"), countOf("draft"), pageOf(query.page)]);
+  const total = query.status === "draft" ? draft : updated;
+  // A filter that leaves fewer pages than the one asked for lands on the last.
+  const lastPage = Math.max(1, Math.ceil(total / query.size));
+  const page = Math.min(query.page, lastPage);
+  const dbRows = page === query.page ? first : await pageOf(page);
+
+  const rows = dbRows.map((r) => {
     const cust = Array.isArray(r.customer) ? r.customer[0] : r.customer;
     const styles = r.styles ?? [];
     return {
@@ -455,9 +549,29 @@ export async function listSampleEntries(): Promise<SampleEntryListRow[]> {
     } satisfies SampleEntryListRow;
   });
   const locks = await sampleLocks(rows);
-  return withCreators(
+  const finished = await withCreators(
     rows.map((r) => ({ ...r, locked_reason: locks.get(r.id)?.reason ?? null, costing_stage: locks.get(r.id)?.stage ?? null })),
   );
+  return { rows: finished, total, counts: { updated, draft }, page, size: query.size };
+}
+
+/**
+ * The Created By filter's options — every app user with a name. It used to be
+ * the creators found in the rows on hand; with one page on hand that would
+ * offer only this page's people. `profiles` is a few dozen people, and
+ * `profiles_read_own` lets a user read only their own row, so this reads
+ * through the service role and returns nothing but id + name — what
+ * `creator_names()` already tells any signed-in user about a creator.
+ */
+export async function listSampleCreatorOptions(): Promise<{ id: string; name: string }[]> {
+  const { data, error } = await createAdminClient()
+    .from("profiles")
+    // unbounded-read: exempt -- the app's users, a few dozen people; never grows with orders
+    .select("id, full_name")
+    .not("full_name", "is", null)
+    .order("full_name", { ascending: true });
+  if (error) return [];
+  return (data ?? []).map((p) => ({ id: p.id as string, name: String(p.full_name) }));
 }
 
 // ---------------------------------------------------------------------------

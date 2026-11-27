@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { today as todayAtFactory } from "@/lib/calendar";
@@ -223,8 +223,18 @@ export function useFacetFilter<R>(
    * Pass a module constant.
    */
   initial: FacetValues = NO_VALUES,
+  /**
+   * THE VALUES LIVE SOMEWHERE ELSE — the page address, when the SERVER does the
+   * filtering (Sample Entry, user 2026-11-27: one page at a time). The panel then
+   * draws and badges from `values` and reports picks through `set` / `reset`;
+   * its own `matches` is not used, since the rows it is handed are already the
+   * filtered page. Declare such facets without `counted` — a count over one page
+   * is not the count of what a pick would show.
+   */
+  control?: { values: FacetValues; set: (key: string, v: string) => void; reset: () => void },
 ) {
-  const [values, setValues] = useState<FacetValues>(initial);
+  const [own, setValues] = useState<FacetValues>(initial);
+  const values = control?.values ?? own;
 
   const facets = useMemo(() => groups.flatMap((g) => g.facets), [groups]);
 
@@ -273,8 +283,10 @@ export function useFacetFilter<R>(
     [facets, values],
   );
 
-  const set = useCallback((key: string, v: string) => setValues((prev) => ({ ...prev, [key]: v })), []);
-  const reset = useCallback(() => setValues(initial), [initial]);
+  const ownSet = useCallback((key: string, v: string) => setValues((prev) => ({ ...prev, [key]: v })), []);
+  const ownReset = useCallback(() => setValues(initial), [initial]);
+  const set = control?.set ?? ownSet;
+  const reset = control?.reset ?? ownReset;
 
   const panel = drawn.length > 0 ? <FilterDrawer groups={drawn} values={values} onChange={set} /> : undefined;
 
@@ -282,6 +294,17 @@ export function useFacetFilter<R>(
 }
 
 /* ─────────────────────────────── the panel ─────────────────────────────── */
+
+/**
+ * ONE ROW INSTEAD OF THREE BOXES, inside the brand band's card (user 2026-11-26,
+ * screenshot 4359: "see the filter look occupied half page"). The grouped panel
+ * stood three boxed groups two rows deep — ~190px — between the search and the
+ * table, pushing the first order below the fold. `ListBand` provides "strip",
+ * so every list moved onto the band gets the slim row without a call-site
+ * change; everywhere else keeps the grouped panel. The facets, their order and
+ * their matching are unchanged — only the drawing is.
+ */
+export const FilterDrawerLayout = createContext<"groups" | "strip">("groups");
 
 const COLS: Record<number, string> = { 1: "", 2: "lg:grid-cols-2", 3: "lg:grid-cols-3" };
 const CAP: Record<number, string> = { 1: "max-w-[20rem]", 2: "max-w-[40rem]", 3: "max-w-[60rem]" };
@@ -295,6 +318,23 @@ function FilterDrawer({
   values: FacetValues;
   onChange: (key: string, v: string) => void;
 }) {
+  const layout = useContext(FilterDrawerLayout);
+  if (layout === "strip") {
+    /* Each facet a fixed 10rem: seven fit one row of a 1280px pane's card; more
+       wrap to a second row rather than squeezing. The group a facet belongs to
+       rides in its tooltip, so the grouping is not lost, only not drawn. */
+    return (
+      <section aria-label="Filters" className="flex flex-wrap items-start gap-x-3 gap-y-2 pt-1">
+        {groups.flatMap((g) =>
+          g.fields.map((f) => (
+            <div key={f.key} title={g.title} className="w-40 shrink-0">
+              <FilterField def={{ ...f, wide: false }} value={values[f.key] ?? ""} onChange={(v) => onChange(f.key, v)} />
+            </div>
+          )),
+        )}
+      </section>
+    );
+  }
   /* THREE GROUPS AT MOST is the width the panel was measured at — a screen
      with more to say folds it into three questions, as Material BOM did. */
   const across = Math.min(groups.length, 3);

@@ -1,5 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
+import { getAppUser } from "@/lib/auth/server";
+import { recordAiUsage } from "@/lib/ai/usage";
 import { poReadRequest, type PoReadInput } from "./request";
 import { poDraftSchema, type PoDraft } from "./types";
 
@@ -36,6 +38,9 @@ export async function readBuyerPo(input: PoReadInput): Promise<PoReadResult> {
   });
   try {
     const res = await client.beta.messages.parse(poReadRequest(input));
+    // 0942 — every answered call is paid for, refused or too long included, so it is logged
+    // before any of the outcomes below.
+    await recordAiUsage("po_import", res.model, res.usage, (await getAppUser())?.id ?? null);
     // The whole fallback chain declined: a refusal is a sentence, not an exception.
     if (res.stop_reason === "refusal") {
       return { ok: false, reason: "refused", detail: "The document could not be read (the request was declined)." };

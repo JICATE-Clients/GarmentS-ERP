@@ -197,7 +197,7 @@ export function TaHubScreen({
         </p>
       ))}
 
-      <div className="w-fit max-w-full">
+      <div>
         <DataTable
           compact
           columns={hugCreated(withCreatedColumns(columns, rows))}

@@ -148,6 +148,14 @@ const p6b = sampleFabricBomFill(
 eq("6c an operator's route stands, silently", [p6b.routes.length, p6b.notes.length], [0, 0]);
 eq("6d an unclassified first step has no Stage to inherit", stepStages(["wash", "dye"], ctx().stagesOf), [null, "dyed"]);
 eq("6e a bought roll gets no knitting step", sampleFabricBomFill([entry({ key: "e1" })], sample([fabric({ is_direct: true, knitting_rated: true, processes: [proc("dye")] })]), ctx()).routes[0]?.steps.map((s) => s.process_id), ["dye"]);
+{
+  // 0941 (Part D): a DIRECT costing marks every fabric direct to price it by its typed
+  // ₹/kg — that is not "bought in", so the planner is told the route is not on the sample.
+  const pa = sampleFabricBomFill([entry({ key: "e1" })], sample([fabric({ is_direct: false, priced_all_in: true, knitting_rated: false, processes: [] })]), ctx());
+  eq("6i a Direct costing's fabric is not called a bought roll", pa.notes.some((n) => n.includes("bought as a finished roll")), false);
+  eq("6j it says the route is not on the sample", pa.notes.some((n) => n.includes("priced as one ₹ / kg on a Direct costing")), true);
+  eq("6k and no knitting step is assumed", pa.routes.length, 0);
+}
 
 eq("6f a yarn mix needs nothing doing, so it is not said", sampleFabricBomFill([entry({ key: "e1" })], sample([fabric({ yarns: [{ item_id: "y", name: "30S", mix_pct: 100 }] })]), ctx()).notes, []);
 eq("6g the sample is named once, for the heading", p5.sampleLabels, ["SMP/1"]);

@@ -1,4 +1,5 @@
 import "server-only";
+import type { AttachmentRow } from "@/components/ui/file-attachments";
 import { createClient } from "@/lib/supabase/server";
 import { listCurrencies } from "@/lib/masters/service";
 import { sortBySize } from "@/lib/masters/size-order";
@@ -42,6 +43,9 @@ export type CostingStyleOption = {
   unit_kind: string | null;
   /** The coordinates, in order — a SET's pieces (Top, Pants …). */
   coordinates: { id: string | null; name: string }[];
+  /** The style's Sample Entry files, as the shared Files control draws them — the
+   *  costing's own Files cell edits this list (user 2026-11-27, Order Entry's shape). */
+  files: AttachmentRow[];
   /** A signed URL to the style's COVER (Sample Entry ▸ Files: the ★, else the
    *  first sketch, else the first picture — `coverOf`), or null. Screen only. */
   thumb_url: string | null;
@@ -186,7 +190,7 @@ type EnquiryDb = {
         description: string | null;
         unit_kind: string | null;
         coordinates: { sno: number; coordinate_id: string | null; item: { name: string | null } | { name: string | null }[] | null }[] | null;
-        files: { sno: number; storage_path: string; mime_type: string | null; doc_kind: string | null; is_primary: boolean | null; print_on_report: boolean | null }[] | null;
+        files: { sno: number; storage_path: string; mime_type: string | null; doc_kind: string | null; is_primary: boolean | null; print_on_report: boolean | null; file_name: string | null; size_bytes: number | null }[] | null;
         sizes: { sno: number; garment_size: string | null }[] | null;
         structures: {
           sno: number;
@@ -214,7 +218,7 @@ async function getEnquiries(): Promise<{ enquiries: CostingEnquiryOption[]; styl
         "id, code, customer_id, title, season, season_year, is_draft, customer:customers!customer_id(name), " +
           "styles(id, sno, sample_no, name, description, unit_kind, " +
           "coordinates:sample_style_coordinates(sno, coordinate_id, item:items!coordinate_id(name)), " +
-          "files:sample_style_files(sno, storage_path, mime_type, doc_kind, is_primary, print_on_report), " +
+          "files:sample_style_files(sno, storage_path, mime_type, doc_kind, is_primary, print_on_report, file_name, size_bytes), " +
           "sizes:style_sizes(sno, garment_size), " +
           "structures:sample_style_fabric_structures(sno, structure_id, gsm, structure:categories!structure_id(name), " +
           "composition:compositions(lines:composition_lines(sno, description, mixing_pct))))",
@@ -287,6 +291,20 @@ async function getEnquiries(): Promise<{ enquiries: CostingEnquiryOption[]; styl
           .sort((a, b) => a.sno - b.sno)
           .map((c) => ({ id: c.coordinate_id, name: one(c.item)?.name ?? "" }))
           .filter((c) => c.name),
+        files: [...(st.files ?? [])]
+          .sort((a, b) => a.sno - b.sno)
+          .map((f, i) => ({
+            key: `${st.id}:${i}`,
+            // Stored `tech_pack` shows in the control's `order_sheet` slot (Sample Entry's mapping).
+            doc_kind: f.doc_kind === "sketch" ? "sketch" : f.doc_kind === "tech_pack" ? "order_sheet" : "",
+            file_name: f.file_name ?? "",
+            storage_path: f.storage_path,
+            mime_type: f.mime_type ?? "",
+            size_bytes: Number(f.size_bytes) || 0,
+            style_ref_no: null,
+            is_primary: !!f.is_primary,
+            print_on_report: !!f.print_on_report,
+          })),
         thumb_url: imagePath.has(st.id) ? (signed.get(imagePath.get(st.id)!) ?? null) : null,
         report_image_url: reportPath.has(st.id) ? (signed.get(reportPath.get(st.id)!) ?? null) : null,
         sizes: [...(st.sizes ?? [])]
@@ -655,7 +673,7 @@ export async function getSampleCostingRecordsByIds(ids: readonly string[]): Prom
     .from("cost_sheets")
     .select(
       "id, code, version, status, is_draft, parent_cost_sheet_id, decision_remark, opportunity_id, style_id, costing_date, " +
-        "currency_code, exchange_rate, margin_pct, garment_waste_pct, overhead_pct, discount_pct, ship_mode, freight_per_pc, insurance_per_pc, buyer_target_price, commission_pct, notes, extra_charges, " +
+        "currency_code, exchange_rate, margin_pct, garment_waste_pct, overhead_pct, discount_pct, ship_mode, costing_mode, freight_per_pc, insurance_per_pc, buyer_target_price, commission_pct, notes, extra_charges, " +
         "pieces:sample_costing_pieces(*, lines:sample_costing_piece_processes(sno, kind, process_id, cmt_process_id, process_name, rate)), " +
         "fabrics:sample_costing_fabrics(*, processes:sample_costing_fabric_processes(sno, process_id, process_name, rate), " +
         "yarns:sample_costing_fabric_yarns(sno, item_id, yarn_name, mix_pct, rate)), " +
@@ -793,6 +811,8 @@ function costingRecordOfRow(r: RecordDb): CostingRecord {
         overhead_pct: gnum("overhead_pct"),
         discount_pct: gnum("discount_pct"),
         ship_mode: g("ship_mode"),
+        // 0941: every sheet saved before the column is 'calculated'.
+        costing_mode: g("costing_mode") === "direct" ? "direct" : "calculated",
         freight_per_pc: gnum("freight_per_pc"),
         insurance_per_pc: gnum("insurance_per_pc"),
         buyer_target_price: gnum("buyer_target_price"),

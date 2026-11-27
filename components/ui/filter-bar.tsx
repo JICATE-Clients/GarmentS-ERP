@@ -5,6 +5,7 @@ import { SlidersHorizontal, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { DateRangeFilter } from "@/components/ui/date-range-filter";
+import { cn } from "@/lib/utils";
 
 /**
  * Compact filter toolbar for every list screen — masters, assign grids and the
@@ -40,6 +41,7 @@ export function FilterBar({
   panel,
   searchRef,
   dateFilter,
+  searchWide = false,
 }: {
   search: string;
   onSearch: (v: string) => void;
@@ -78,6 +80,9 @@ export function FilterBar({
   panel?: ReactNode;
   /** Ref to the search input, so a parent can focus it (Ctrl+F shortcut). */
   searchRef?: RefObject<HTMLInputElement | null>;
+  /** The search takes the whole row instead of stopping at 16rem — inside a
+   *  `ListBand` card, where the row holds only search and Filters. */
+  searchWide?: boolean;
 }) {
   void right; // not rendered — see "NO COUNT ABOVE THE TABLE" below
   const [open, setOpen] = useState(false);
@@ -104,7 +109,7 @@ export function FilterBar({
              tabs, Filters, the view toggle and the floated header actions, the LAST
              control wrapped onto a line of its own. Now it grows to 16rem when there
              is room and shrinks to 9rem before anything is pushed off the row. */
-          className="h-9 min-w-36 flex-1 text-base sm:max-w-64 md:text-sm"
+          className={cn("h-9 min-w-36 flex-1 text-base md:text-sm", !searchWide && "sm:max-w-64")}
         />
 
         {hasFilters && (

@@ -568,16 +568,21 @@ export type TargetSolve = {
  *   net that clears = target INR ÷ (1 + wastage% + overhead% + LC discount% + floor%)
  *   cost cut        = net − net that clears
  */
-export function solveTarget(
-  total: { net: number },
+/**
+ * THE TARGET IN RUPEES, AND WHAT RIDES ON NET (shared by `solveTarget` and
+ * `targetLevers`, so the two can never price a target differently). A price P in the
+ * quoted currency covers:  net × (load + margin%)  =  P × rate − pass-throughs,
+ * where `load` is 1 + wastage% + overhead% + LC discount% + the percent extras, and
+ * the pass-throughs are freight, insurance and the flat extras.
+ */
+export function targetBasis(
   terms: TermsInput,
   target: number,
   pieces: number,
-  fabricKg: number,
   extras?: readonly ExtraChargeInput[],
-): TargetSolve | null {
+): { targetInr: number; load: number; rate: number } | null {
   const rate = num(terms.exchange_rate);
-  if (rate == null || rate <= 0 || total.net <= 0 || !(target > 0)) return null;
+  if (rate == null || rate <= 0 || !(target > 0)) return null;
   const n = Math.max(1, pieces);
   // Extra charges: a flat row is ₹ per piece (n of them), a percent row rides on net.
   // Overheads rows are costs; Price rows pass through the margin like freight does.
@@ -594,7 +599,20 @@ export function solveTarget(
   const w = z(terms.garment_waste_pct) / 100;
   const o = z(terms.overhead_pct) / 100;
   const d = z(terms.discount_pct) / 100;
-  const load = 1 + w + o + ohPct + pricePct + d;
+  return { targetInr, load: 1 + w + o + ohPct + pricePct + d, rate };
+}
+
+export function solveTarget(
+  total: { net: number },
+  terms: TermsInput,
+  target: number,
+  pieces: number,
+  fabricKg: number,
+  extras?: readonly ExtraChargeInput[],
+): TargetSolve | null {
+  const basis = targetBasis(terms, target, pieces, extras);
+  if (!basis || total.net <= 0) return null;
+  const { targetInr, load } = basis;
   const marginPct = round(((targetInr - total.net * load) / total.net) * 100, 2);
   const netThatClears = targetInr / (load + MARGIN_FLOOR_PCT / 100);
   const costCut = round(Math.max(0, total.net - netThatClears), 2);

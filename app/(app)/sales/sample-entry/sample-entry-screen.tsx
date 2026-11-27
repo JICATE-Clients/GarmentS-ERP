@@ -34,8 +34,8 @@
  */
 
 import { RowHoverRemove } from "@/components/ui/row-hover-remove";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTabResume } from "@/lib/workspace-tabs";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { Boxes, Calculator, ClipboardList, Package, Palette, Plus, Shirt, Users, CalendarRange, Layers } from "lucide-react";
@@ -54,7 +54,7 @@ import { StyleProcessGrid } from "@/components/orders/style-process-grid";
 import type { ProcessKind, StyleProcessRow } from "@/lib/orders/amendments/style-processes";
 import { Tooltip } from "@/components/ui/tooltip";
 import { StyleIdentityBand } from "@/components/orders/style-identity-band";
-import { useQuickStatus, type QuickWord } from "@/components/orders/bom-queue";
+import { StatusSegment, type QuickWord } from "@/components/orders/bom-queue";
 import { MATRIX_SIZE_TOKEN, sizeColPx } from "@/components/orders/matrix-grid";
 import {
   MasterFullScreen,
@@ -70,13 +70,20 @@ import { FileAttachments } from "@/components/ui/file-attachments";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { PageHeader } from "@/components/ui/page-header";
 import { BackLink } from "@/components/ui/back-link";
 import { useToast } from "@/components/ui/toast";
 import { StatusPill } from "@/components/ui/status-pill";
 import { HUG, hugCreated, withCreatedColumns } from "@/components/ui/created-columns";
 import { FilterBar } from "@/components/ui/filter-bar";
-import { createdByFacet, createdDateFacet, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
+import { ListBand } from "@/components/ui/list-band";
+import { createdDateFacet, useFacetFilter, type FacetGroup, type FacetValues } from "@/components/ui/filter-drawer";
+import { usePageSize } from "@/lib/page-size";
+import {
+  FILTER_PARAM,
+  SAMPLE_FILTER_KEYS,
+  type SampleListPage,
+  type SampleListStatus,
+} from "@/lib/sales/sample-entry/list-query";
 import { TypeOrPick } from "@/app/(app)/orders/_garment-order/type-or-pick";
 import { fmtDate, fmtMoney, fmtNumber } from "@/lib/format";
 import { today } from "@/lib/calendar";
@@ -219,60 +226,68 @@ const blankHeader = (): SampleHeaderDraft => ({
 /** Style Name → Article No (client spec 2026-10-12 §1). */
 const articleKey = (name: string) => name.trim().toUpperCase();
 
-const SAMPLE_FACETS: FacetGroup<SampleEntryListRow>[] = [
-  {
-    title: "Status & dates",
-    icon: <CalendarRange />,
-    facets: [
-      {
-        key: "status",
-        label: "Status",
-        all: "All",
-        counted: true,
-        options: [
-          { value: "updated", label: "Updated" },
-          { value: "draft", label: "Draft" },
-        ],
-        match: (r, v) => (r.is_draft ? "draft" : "updated") === v,
-      },
-      { key: "date", label: "Date", all: "Any date", date: (r) => r.received_date },
-    ],
-  },
-  {
-    title: "Enquiry",
-    icon: <Layers />,
-    facets: [
-      {
-        key: "against",
-        label: "Against",
-        all: "Any",
-        counted: true,
-        options: ENQUIRY_AGAINST.map((o) => ({ value: o.value, label: o.label })),
-        match: (r, v) => r.enquiry_against === v,
-      },
-      {
-        key: "action",
-        label: "Action",
-        all: "Any",
-        counted: true,
-        options: ENQUIRY_ACTIONS.map((o) => ({ value: o.value, label: o.label })),
-        match: (r, v) => r.enquiry_action === v,
-      },
-      {
-        key: "billable",
-        label: "Billable",
-        all: "Any",
-        counted: true,
-        options: [
-          { value: "yes", label: "Has a billable style" },
-          { value: "no", label: "Free of cost only" },
-        ],
-        match: (r, v) => (r.billable_count > 0 ? "yes" : "no") === v,
-      },
-    ],
-  },
-  { title: "Created", icon: <Users />, facets: [createdDateFacet(), createdByFacet()] },
-];
+/**
+ * THE FILTERS PANEL, ANSWERED BY THE DATABASE (user 2026-11-27: one page at a
+ * time). Every key here is a WHERE in `listSampleEntriesPage`, so a facet added
+ * here without one there filters nothing — add both, and the key to
+ * `SAMPLE_FILTER_KEYS`. No `counted`: the panel sees one page, and a count over
+ * one page is not what a pick would show. The Status facet that repeated the
+ * Updated / Draft box is gone; the box is the one place that word is chosen.
+ * Created By offers every app user, since the rows on hand are only one page's.
+ */
+function sampleFacets(creators: { id: string; name: string }[]): FacetGroup<SampleEntryListRow>[] {
+  return [
+    {
+      title: "Dates",
+      icon: <CalendarRange />,
+      facets: [{ key: "date", label: "Date", all: "Any date", date: (r) => r.received_date }],
+    },
+    {
+      title: "Enquiry",
+      icon: <Layers />,
+      facets: [
+        {
+          key: "against",
+          label: "Against",
+          all: "Any",
+          options: ENQUIRY_AGAINST.map((o) => ({ value: o.value, label: o.label })),
+          match: (r, v) => r.enquiry_against === v,
+        },
+        {
+          key: "action",
+          label: "Action",
+          all: "Any",
+          options: ENQUIRY_ACTIONS.map((o) => ({ value: o.value, label: o.label })),
+          match: (r, v) => r.enquiry_action === v,
+        },
+        {
+          key: "billable",
+          label: "Billable",
+          all: "Any",
+          options: [
+            { value: "yes", label: "Has a billable style" },
+            { value: "no", label: "Free of cost only" },
+          ],
+          match: (r, v) => (r.billable_count > 0 ? "yes" : "no") === v,
+        },
+      ],
+    },
+    {
+      title: "Created",
+      icon: <Users />,
+      facets: [
+        createdDateFacet(),
+        {
+          key: "createdBy",
+          label: "Created By",
+          all: "Anyone",
+          options: creators.map((c) => ({ value: c.id, label: c.name })),
+          match: (r, v) => r.created_by === v,
+        },
+      ],
+    },
+  ];
+}
 
 /**
  * THE TWO-WORD BOX — Updated · Draft (user 2026-10-16: "updated, Draft —
@@ -284,7 +299,6 @@ const SAMPLE_FACETS: FacetGroup<SampleEntryListRow>[] = [
  * so its identity is stable (the hook memoises on it).
  */
 const SAMPLE_WORDS: readonly QuickWord[] = ["updated", "draft"];
-const sampleWordOf = (r: SampleEntryListRow): QuickWord => (r.is_draft ? "draft" : "updated");
 const QUICK_LABEL: Record<QuickWord, string> = {
   pending: "Pending",
   updated: "Updated",
@@ -294,13 +308,17 @@ const QUICK_LABEL: Record<QuickWord, string> = {
 };
 
 export function SampleEntryScreen({
-  rows,
+  list,
+  creators,
   data,
   perms,
   masterPerms,
   nextEnquiryNo,
 }: {
-  rows: SampleEntryListRow[];
+  /** ONE page of the list, already searched and filtered by the server. */
+  list: SampleListPage;
+  /** The Created By filter's options — every app user. */
+  creators: { id: string; name: string }[];
   data: SampleEntryFormData;
   perms: Perms;
   masterPerms: MasterPerms;
@@ -378,20 +396,57 @@ export function SampleEntryScreen({
   const [assortSheet, setAssortSheet] = useState<{ styleKey: string; qtyKey: string } | null>(null);
 
   // ---- the list's filters ------------------------------------------------
-  const [query, setQuery] = useState("");
-  const facets = useFacetFilter(rows, SAMPLE_FACETS);
-  const facetMatches = facets.matches;
-  const searched = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return rows.filter((r) => {
-      if (!facetMatches(r)) return false;
-      if (!needle) return true;
-      return [r.code, r.customer_name].some((v) => (v ?? "").toLowerCase().includes(needle));
-    });
-  }, [rows, query, facetMatches]);
-  // Counted over every OTHER filter, so a word's figure is what clicking it shows.
-  const quick = useQuickStatus(sampleWordOf, { words: SAMPLE_WORDS, updatedFirst: true, countRows: searched });
-  const filtered = searched.filter(quick.matches);
+  /* THE LIST IS THE ADDRESS (user 2026-11-27: one page at a time). Search,
+     the Updated / Draft box, the Filters panel and the pager each rewrite the
+     URL; the page component re-runs and sends back one page. `replace`, so Back
+     leaves the screen rather than walking every keystroke; `scroll: false`, so
+     the list does not jump; every other param kept (`?open=` and friends). A
+     new search or filter returns to page 1 — page 7 of the old answer is not a
+     place in the new one. `listPending` dims the rows until the page arrives. */
+  const searchParams = useSearchParams();
+  const [listPending, startList] = useTransition();
+  const navigate = useCallback(
+    (patch: Record<string, string | null>, keepPage = false) => {
+      const params = new URLSearchParams(window.location.search);
+      for (const [k, v] of Object.entries(patch)) {
+        if (v) params.set(k, v);
+        else params.delete(k);
+      }
+      if (!keepPage) params.delete("page");
+      const qs = params.toString();
+      startList(() => router.replace(qs ? `${window.location.pathname}?${qs}` : window.location.pathname, { scroll: false }));
+    },
+    [router],
+  );
+  const urlQuery = searchParams.get("q") ?? "";
+  const [query, setQuery] = useState(urlQuery);
+  /* Typed into, then sent 350ms after the last key — a query per keystroke
+     would race itself. Only when it differs from what the URL already says,
+     so arriving on a page with `?q=` never navigates by itself. */
+  useEffect(() => {
+    if (query.trim() === urlQuery) return;
+    const t = setTimeout(() => navigate({ q: query.trim() || null }), 350);
+    return () => clearTimeout(t);
+  }, [query, urlQuery, navigate]);
+  const facetValues = useMemo<FacetValues>(
+    () => Object.fromEntries(SAMPLE_FILTER_KEYS.map((k) => [k, searchParams.get(FILTER_PARAM(k)) ?? ""])),
+    [searchParams],
+  );
+  const facetGroups = useMemo(() => sampleFacets(creators), [creators]);
+  const facets = useFacetFilter(list.rows, facetGroups, undefined, {
+    values: facetValues,
+    set: (key, v) => navigate({ [FILTER_PARAM(key as (typeof SAMPLE_FILTER_KEYS)[number])]: v || null }),
+    reset: () => navigate(Object.fromEntries(SAMPLE_FILTER_KEYS.map((k) => [FILTER_PARAM(k), null]))),
+  });
+  const status: SampleListStatus = searchParams.get("status") === "draft" ? "draft" : "updated";
+  /* The operator's app-wide "Rows" choice lives in the browser
+     (lib/page-size.ts), which the server cannot read — so the first visit asks
+     for the default page and, if the choice differs, swaps to it once. */
+  const [pageSize, setPageSize] = usePageSize();
+  useEffect(() => {
+    if (pageSize !== list.size && !searchParams.get("size")) navigate({ size: String(pageSize) });
+  }, [pageSize, list.size, searchParams, navigate]);
+  const anyFilter = !!urlQuery || SAMPLE_FILTER_KEYS.some((k) => !!searchParams.get(FILTER_PARAM(k)));
 
   // ---- option lists (derived; cheap passes over props) --------------------
   const lookupsOf = (kind: string) => data.lookups.filter((l) => l.kind === kind);
@@ -2543,26 +2598,40 @@ export function SampleEntryScreen({
   }
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Sample Entry"
-        description="Buyer sample enquiries — styles, product details, combos and billable quantities in one entry."
-        actions={perms.canCreate ? <Button onClick={openAdd}>New Sample Entry</Button> : undefined}
-      />
-      <FilterBar
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search Enquiry No or customer…"
-        activeCount={facets.activeCount}
-        onReset={facets.activeCount ? facets.reset : undefined}
-        panel={facets.panel}
-        leading={quick.segment}
-        right={
-          quick.value
-            ? `${filtered.length} of ${rows.length} ${QUICK_LABEL[quick.value]}`
-            : `${filtered.length} of ${rows.length}`
-        }
-      />
+    /* THE BRAND BAND (user 2026-11-27, "apply this header style" — the second
+       list after Order Entry): Back, the Updated / Draft switch and New in the
+       blue band; search, Filters and the table on the card beneath. See
+       components/ui/list-band.tsx. */
+    <ListBand
+      title="Sample Entry"
+      status={
+        <StatusSegment
+          value={status}
+          onChange={(v) => navigate({ status: v === "draft" ? "draft" : null })}
+          counts={list.counts}
+          words={SAMPLE_WORDS}
+        />
+      }
+      actions={
+        perms.canCreate ? (
+          <Button onClick={openAdd}>
+            <Plus />
+            New Sample Entry
+          </Button>
+        ) : undefined
+      }
+      toolbar={
+        <FilterBar
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search Enquiry No or customer…"
+          searchWide
+          activeCount={facets.activeCount}
+          onReset={facets.activeCount ? facets.reset : undefined}
+          panel={facets.panel}
+        />
+      }
+    >
       {/* erp-table-fit (user 2026-10-08): short columns hug, the frame is w-fit, Customer stays unsized. */}
       {/* ONE LINE PER CELL (user 2026-10-08: "one line la iruntha pothum, 2 line
           aa split aagirukku"). The wrapping override that kept the table inside
@@ -2583,14 +2652,40 @@ export function SampleEntryScreen({
           pane's side as it meets its bottom). Was `w-fit` (10-08, erp-table-fit);
           the short columns still hug through `HUG`, so the extra width goes to the
           unsized Customer column rather than spreading every column apart. */}
-      <div className="[&_td:nth-last-child(2)]:max-w-[8rem] [&_td:nth-last-child(2)]:truncate">
+      <div
+        aria-busy={listPending || undefined}
+        className={cn(
+          "transition-opacity [&_td:nth-last-child(2)]:max-w-[8rem] [&_td:nth-last-child(2)]:truncate",
+          listPending && "opacity-60",
+        )}
+      >
         <DataTable
-          columns={hugCreated(withCreatedColumns(listColumns, filtered)).map((c) =>
+          columns={hugCreated(withCreatedColumns(listColumns, list.rows)).map((c) =>
             c.header === "Created Date" || c.header === "Created User"
               ? { ...c, className: [c.className, "max-[1899px]:hidden"].filter(Boolean).join(" ") }
               : c,
           )}
-          rows={filtered}
+          rows={list.rows}
+          /* ONE PAGE FROM THE SERVER — the pager is the same bar, its figures
+             are the database's, and Prev / Next / Rows navigate. */
+          serverPage={{
+            page: list.page,
+            pageCount: Math.max(1, Math.ceil(list.total / list.size)),
+            total: list.total,
+            pageSize: list.size,
+            onPageChange: (p) => navigate({ page: p > 1 ? String(p) : null }, true),
+            onPageSizeChange: (n) => {
+              setPageSize(n);
+              navigate({ size: String(n) });
+            },
+          }}
+          /* COMPACT AGAIN, AND ON ONE PAGE WIDTH (user 2026-11-27, screenshot
+             4369: "compact the field space, make it in single page without
+             left scrolling"). The same high-density list Order Entry uses:
+             the 12px column gaps of 10-16 stay (`compact` keeps px-3), the
+             type and header drop a step, which is what takes the sideways
+             scrollbar away at desk width. */
+          compact
           // DEFAULT SPACING AGAIN (user 2026-10-16, screenshot 3564: the cells
           // too tight — "spaces between cell"). `dense` (px-2 py-1) came in on
           // 10-08 only to dodge a sideways scrollbar that cut the row icons
@@ -2599,14 +2694,14 @@ export function SampleEntryScreen({
           // them instead, and the list can have its 12px column gaps back.
           getKey={(r) => r.id}
           empty={
-            !rows.length
-              ? "No sample entries yet. Use 'New Sample Entry' to create the first."
-              : quick.value && !searched.some(quick.matches)
-                ? `No sample entries are ${QUICK_LABEL[quick.value]} — the counts above show which word they are in.`
-                : "No sample entries match the search or filters."
+            anyFilter
+              ? "No sample entries match the search or filters."
+              : list.counts.updated + list.counts.draft === 0
+                ? "No sample entries yet. Use 'New Sample Entry' to create the first."
+                : `No sample entries are ${QUICK_LABEL[status]} — the counts above show which word they are in.`
           }
         />
       </div>
-    </div>
+    </ListBand>
   );
 }

@@ -1979,6 +1979,11 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // 0812 (user 2026-11-05): the tiles each role starts with on Home — "Everyone"
           // first, because self-service staff sign in with no role at all.
           { href: "/admin/home-favourites", label: "Home Favourites", description: "The tiles each role starts with on Home" },
+          // 0942 · 0945: the software provider's AI pages. Drawn for the provider login
+          // ONLY (screenVisible / canViewHref ▸ lib/ai/provider-email.ts) and 404 for
+          // everyone else, the client's Super Admin included (user 2026-11-27).
+          { href: "/admin/ai-usage", label: "AI Usage", description: "AI tokens used each month and the amount payable" },
+          { href: "/admin/ai-billing", label: "AI Billing", description: "AI cost and billing by feature and date — input/output tokens, USD and ₹" },
           {
             href: "/admin/design-reference",
             label: "Design Reference",

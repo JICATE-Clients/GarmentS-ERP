@@ -44,6 +44,9 @@ export async function loadOrderSampleFabrics(
 
   const samples: StyleSampleFabrics[] = links.map((l) => {
     const draft = records[l.cost_sheet_id]?.draft;
+    // 0941: a Direct costing marks every fabric direct to price it by its typed ₹/kg —
+    // that is not "bought in", so the fill is told which it was (Part D).
+    const allIn = draft?.header.costing_mode === "direct";
     const coordinateOf = new Map((draft?.pieces ?? []).map((p) => [p.key, p.coordinate_id] as const));
     return {
       style_ref_no: l.style_ref_no,
@@ -52,7 +55,8 @@ export async function loadOrderSampleFabrics(
         structure_id: f.fabric_id,
         structure_name: f.fabric_id ? (names.get(f.fabric_id) ?? null) : null,
         quality: f.quality ?? "",
-        is_direct: !!f.is_direct,
+        is_direct: !!f.is_direct && !allIn,
+        priced_all_in: allIn,
         process_loss_pct: num(f.process_loss_pct),
         knitting_rated: (num(f.knitting_rate) ?? 0) > 0,
         processes: f.processes

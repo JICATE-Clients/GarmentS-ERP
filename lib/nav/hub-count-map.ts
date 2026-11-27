@@ -269,7 +269,9 @@ export const HUB_COUNT_TABLES: Record<string, string | null> = {
   // One row of settings — nothing to count.
   "/admin/master-rules": null,
   "/admin/approval-settings": null,
-  // A reference page, not a list — there is nothing to count.
+  // The provider's AI bill and report (0942 · 0945) — nothing to count.
+  "/admin/ai-usage": null,
+  "/admin/ai-billing": null,  // A reference page, not a list — there is nothing to count.
   "/admin/design-reference": null,
 };
 
