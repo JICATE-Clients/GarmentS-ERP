@@ -289,8 +289,13 @@ export function SidebarDock({
 
   return (
     <div
+      // `w-0 min-w-full` (user 2026-11-27, screenshot 122115: "there is space in between"): the
+      // card takes the column's width and never SETS it. Sized by its own text, a long unit
+      // + name + role ("Raagam HO · THIRUGNANAM P · Super Admin") widened the whole sidebar
+      // column ~85px past the 224px menu, leaving an empty strip beside it; now a long line
+      // truncates inside the card instead.
       className={cn(
-        "relative z-40 flex shrink-0 items-center",
+        "relative z-40 flex w-0 min-w-full shrink-0 items-center",
         compact ? "h-[60px] justify-center" : "h-[68px] px-2.5",
       )}
     >
