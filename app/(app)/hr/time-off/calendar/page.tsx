@@ -140,10 +140,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         description={myId ? "Your attendance, holidays (HL) and week offs (WO)." : "The company's holidays (HL) and week offs (WO), for everyone."}
       />
 
-      {/* Month on the left, "My time" in the CENTRE of the row (user 2026-11-27: "make it in
-          center of top"); on a phone it takes its own centred line above the month. */}
-      <div className="flex flex-col items-center gap-2 md:grid md:grid-cols-[1fr_auto_1fr]">
-      <div className="flex flex-wrap items-center gap-2 md:col-start-1 md:row-start-1 md:justify-self-start">
+      {/* ONE ROW, LEFT TO RIGHT, NO GAPS (user 2026-11-27: "there is space in between left and
+          right side"): month · This month · My time, each straight after the last. Centring My
+          time left an empty stretch either side of it. On a phone the row wraps. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Link
           href={`?month=${shiftMonth(ym, -1)}`}
           aria-label="Previous month"
@@ -166,7 +167,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         )}
       </div>
         {myTime && (
-          <p className="order-first rounded-lg border border-primary/30 bg-primary-soft px-4 py-1.5 text-base md:order-none md:col-start-2 md:row-start-1">
+          <p className="rounded-lg border border-primary/30 bg-primary-soft px-4 py-1.5 text-base">
             <span className="font-semibold text-muted-foreground">My time : </span>
             <span className="font-bold tabular-nums text-primary">
               {myTime.in} to {myTime.out}
