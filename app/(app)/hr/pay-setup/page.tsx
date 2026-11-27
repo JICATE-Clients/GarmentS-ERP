@@ -29,12 +29,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
     <div className="space-y-4">
       <PageHeader
         title="Pay Setup"
-        description="Allowance, deduction and advance / loan types, and who approves advance requests."
+        description="Allowance, deduction and advance / loan types."
       />
       <PaySetupScreen
         tab={tab}
-        allowances={<AllowanceMasterScreen rows={allowances} perms={perms} />}
-        deductions={<DeductionMasterScreen rows={deductions} perms={perms} />}
+        allowances={<AllowanceMasterScreen rows={allowances} perms={perms} kind="Allowance" />}
+        deductions={<DeductionMasterScreen rows={deductions} perms={perms} paySetup />}
         advanceTypes={<AdvanceLoanTypeMasterScreen rows={advanceTypes} perms={perms} />}
       />
     </div>

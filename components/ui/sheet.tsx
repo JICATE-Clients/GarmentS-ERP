@@ -483,7 +483,11 @@ export function Sheet({
   // it (user 2026-10-12) — scrim and panel both, so the strip stays clickable.
   const fullPage = fullScreen && size === "lg";
   const scrimRef = useRef<HTMLDivElement>(null);
-  useBelowTabStrip([scrimRef, containerRef], open && fullPage);
+  // `mounted` too (user 2026-11-26, Pay Setup ▸ New Deduction covered the whole window): a
+  // sheet MOUNTED already open — `{editing && <Sheet open …>}`, as SimpleMasterScreen does —
+  // ran this before its portal existed, found no element to place, and never measured
+  // again; only a sheet toggled open after mounting (Allowance) was ever placed.
+  useBelowTabStrip([scrimRef, containerRef], open && fullPage && mounted);
 
   // Ctrl/⌘+S saves the open editor by activating the primary footer button.
   // Only the full-screen entity editors (size="lg") opt in — nested pickers /

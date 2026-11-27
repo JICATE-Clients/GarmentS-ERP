@@ -34,10 +34,10 @@ import { ALLOWANCE_NAMES } from "@/lib/masters/name-vocabularies";
 
 type Perms = { canCreate: boolean; canEdit: boolean; canDelete: boolean };
 
-const blankForm = () => ({
+const blankForm = (kind: AllowanceType = "Allowance") => ({
   name: "",
   sequence: "0",
-  allowance_type: "Allowance" as AllowanceType,
+  allowance_type: kind,
   inactive: false,
   base_head: false,
   pf_eligible: false,
@@ -61,14 +61,31 @@ function flagLabel(r: Allowance): string {
  * Type (Allowance / Other Allowance), the Base Head / PF / ESI eligibility
  * flags, and — only for "Other Allowance" — a Fixed/Variable calculation band.
  */
-export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perms: Perms }) {
+/**
+ * `kind` — ONE TYPE PER TAB (user 2026-11-26, Pay Setup: "allowance … separately … like
+ * Time Off Setup", which splits Leave Types from Other Types). Given, the list shows only
+ * that type, the Type box is gone and a new row is born that type. Omitted (Master Data ▸
+ * HR), the screen is exactly as before. The duplicate-name check still reads EVERY row:
+ * the name is unique across the table, not per tab.
+ */
+export function AllowanceMasterScreen({
+  rows,
+  perms,
+  kind,
+}: {
+  rows: Allowance[];
+  perms: Perms;
+  kind?: AllowanceType;
+}) {
+  const noun = kind ?? "Allowance";
+  const shown = kind ? rows.filter((r) => r.allowance_type === kind) : rows;
   const router = useRouter();
   const { success, error } = useToast();
   const [isPending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [editEntryNo, setEditEntryNo] = useState<number | null>(null);
-  const [form, setForm] = useState(blankForm());
+  const [form, setForm] = useState(blankForm(kind));
 
   const set = (patch: Partial<ReturnType<typeof blankForm>>) => setForm((f) => ({ ...f, ...patch }));
 
@@ -102,7 +119,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
   function openAdd() {
     setEditId(null);
     setEditEntryNo(null);
-    setForm(blankForm());
+    setForm(blankForm(kind));
     setOpen(true);
   }
   function openEdit(r: Allowance) {
@@ -139,7 +156,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
       };
       const res = editId ? await updateAllowance(editId, payload) : await createAllowance(payload);
       if (res.ok) {
-        success(editId ? "Allowance updated." : "Allowance added.");
+        success(editId ? `${noun} updated.` : `${noun} added.`);
         setOpen(false);
         router.refresh();
       } else {
@@ -152,7 +169,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
     startTransition(async () => {
       const res = await deleteAllowance(r.id);
       if (res.ok) {
-        success(deletedToast("Allowance", res));
+        success(deletedToast(noun, res));
         router.refresh();
       } else {
         error(res.error);
@@ -160,12 +177,21 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
     });
   }
 
+  /* PAY SETUP SHOWS NO ID AND NO SEQUENCE (user 2026-11-26: "id and sequence not needed").
+     The sequence still round-trips — `form.sequence` is loaded from the row and saved back —
+     so hiding the box never reorders a pay head. Master Data (no `kind`) keeps both. */
   const columns: Column<Allowance>[] = [
-    { header: "ID", cell: (r) => <span className="font-mono text-xs">{r.entry_no}</span> },
+    ...(kind ? [] : [{ header: "ID", cell: (r: Allowance) => <span className="font-mono text-xs">{r.entry_no}</span> }]),
     { header: "Name", cell: (r) => <span className="text-sm font-medium text-foreground">{r.name}</span> },
-    { header: "Type", cell: (r) => <span className="text-sm text-muted-foreground">{r.allowance_type}</span> },
-    { header: "Eligibility", cell: (r) => <span className="text-sm text-muted-foreground">{flagLabel(r)}</span> },
-    { header: "Seq", align: "right", cell: (r) => <span className="tabular-nums text-sm">{r.sequence}</span> },
+    ...(kind
+      ? []
+      : [{ header: "Type", cell: (r: Allowance) => <span className="text-sm text-muted-foreground">{r.allowance_type}</span> }]),
+    ...(kind
+      ? []
+      : [{ header: "Eligibility", cell: (r: Allowance) => <span className="text-sm text-muted-foreground">{flagLabel(r)}</span> }]),
+    ...(kind
+      ? []
+      : [{ header: "Seq", align: "right" as const, cell: (r: Allowance) => <span className="tabular-nums text-sm">{r.sequence}</span> }]),
     {
       header: "Status",
       cell: (r) => (
@@ -177,20 +203,20 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
   return (
     <div className="space-y-4">
       <MasterListShell
-        rows={rows}
+        rows={shown}
         getKey={(r) => r.id}
         perms={perms}
-        searchText={(r) => [String(r.entry_no), r.name, r.allowance_type].filter(Boolean).join(" ")}
-        searchPlaceholder="Search allowance…"
+        searchText={(r) => (kind ? [r.name] : [String(r.entry_no), r.name, r.allowance_type]).filter(Boolean).join(" ")}
+        searchPlaceholder={`Search ${noun.toLowerCase()}…`}
         statusOf={(r) => (r.inactive ? "inactive" : "active")}
-        addLabel="+ Add Allowance"
+        addLabel={`+ Add ${noun}`}
         onAdd={openAdd}
         columns={columns}
         actions={{ onEdit: openEdit, onDelete: remove }}
-        empty="No allowances yet."
+        empty={kind === "Other Allowance" ? "No other allowances yet." : "No allowances yet."}
         mobile={{
           title: (r) => r.name,
-          meta: (r) => `${r.allowance_type} · ${flagLabel(r)}`,
+          meta: (r) => (kind ? flagLabel(r) : `${r.allowance_type} · ${flagLabel(r)}`),
           pill: (r) => (
             <StatusPill tone={r.inactive ? "danger" : "success"}>
               {r.inactive ? "Inactive" : "Active"}
@@ -206,7 +232,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
       <Sheet
         open={open}
         onClose={() => setOpen(false)}
-        title={editId ? `Edit Allowance #${editEntryNo}` : "New Allowance"}
+        title={editId ? (kind ? `Edit ${noun}` : `Edit ${noun} #${editEntryNo}`) : `New ${noun}`}
         footer={
           <>
             <Button variant="outline" size="md" onClick={() => setOpen(false)}>
@@ -268,6 +294,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
             onChange={(on) => set({ inactive: !on })}
           />
           {/* Row 1 — ID · Name */}
+          {!kind && (
           <Field label="ID" size="lg" htmlFor="al-id" skipTab>
             {/*
               `readOnly`, not `disabled`: a disabled input cannot be reached at
@@ -279,6 +306,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
             */}
             <Input id="al-id" value={editEntryNo ?? ""} readOnly />
           </Field>
+          )}
 
           <Field label="Name" size="lg" required htmlFor="al-name">
             <Input
@@ -307,6 +335,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
 
 
           {/* Row 2 — Sequence · Type */}
+          {!kind && (
           <Field label="Sequence" size="lg" htmlFor="al-seq">
             <Input
               id="al-seq"
@@ -316,7 +345,9 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
               onChange={(e) => set({ sequence: e.target.value })}
             />
           </Field>
+          )}
 
+          {!kind && (
           <Field label="Type" size="lg" htmlFor="al-type">
             <Select
               id="al-type"
@@ -330,6 +361,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
               ))}
             </Select>
           </Field>
+          )}
 
           {/*
             THE CALCULATION PAIR JOINS ROW 2 — it does not open a band of its
@@ -383,6 +415,10 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
             bare checkboxes because that is what Orders uses (`Toggle`, in
             Material BOM and Garment Order), and matching Orders is the ask.
           */}
+          {/* Not on Pay Setup (user 2026-11-26, screenshot 145104: "remove this in pay setup").
+              The flags still round-trip — loaded from the row, saved back — so an edit there
+              never clears what Master Data set. */}
+          {!kind && (
           <Field label="Eligibility" size="full">
             <div className="flex h-8 flex-wrap items-center gap-x-8 gap-y-2">
               {(
@@ -401,6 +437,7 @@ export function AllowanceMasterScreen({ rows, perms }: { rows: Allowance[]; perm
               ))}
             </div>
           </Field>
+          )}
         </FieldGrid>
       </Sheet>
     </div>

@@ -45,11 +45,16 @@ export default function CompletenessClient({
   rows,
   departments,
   banks,
+  allowanceTypes = [],
+  personAllowances = {},
 }: {
   kind: CompletenessKind;
   rows: PersonCompleteness[];
   departments: Named[];
   banks: Named[];
+  /** Salary Registry only: Pay Setup's Allowance Types, and each person's standing lines. */
+  allowanceTypes?: (Named & { inactive: boolean })[];
+  personAllowances?: Record<string, { allowance_id: string; amount: number; rate_basis: "day" | "month" }[]>;
 }) {
   const [q, setQ] = useState("");
   /**
@@ -244,6 +249,8 @@ export default function CompletenessClient({
           kind={kind}
           row={editing}
           banks={banks}
+          allowanceTypes={allowanceTypes}
+          allowances={personAllowances[`${editing.kind}:${editing.id}`] ?? []}
           onClose={() => setEditing(null)}
         />
       )}

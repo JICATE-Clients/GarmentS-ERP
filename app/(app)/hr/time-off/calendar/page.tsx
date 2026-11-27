@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { can, getAppUser, requirePermission } from "@/lib/auth/server";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { timingOn, type CategoryTiming } from "@/lib/masters/category-timing-types";
 import { PageHeader } from "@/components/ui/page-header";
 import { buttonClasses } from "@/components/ui/button";
 import { today } from "@/lib/calendar";
@@ -38,6 +39,48 @@ export const metadata = { title: "Calendar" };
 function iso(y: number, m: number, d: number): string {
   return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
+/** "09:00:00" → "9:00 AM". */
+function clock(t: string): string {
+  const [h, mi] = t.split(":").map(Number);
+  return `${h % 12 || 12}:${String(mi).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/**
+ * "MY TIME : 9:00 AM TO 7:00 PM" (user 2026-11-27: "in up for everyone, their own punch in and
+ * punch out time shown"). The Punch In / Punch Out of the person's Employee Category on Work
+ * Timing — the same timing Attendance Correction judges late / early against — as it stands
+ * today. Shown to EVERYONE who is on the staff master, HR included (unlike the per-day codes,
+ * which stand down for the Calendar's editors). The id comes from the session, so it is only
+ * ever their own; read past RLS because a self-service login may not read the timings table,
+ * and nothing but this one row is read.
+ */
+async function myTiming(
+  staffId: string | null,
+  email: string | null,
+  day: string,
+): Promise<{ in: string; out: string } | null> {
+  const a = createAdminClient();
+  /* FOR EVERY LOGIN, NOT ONLY SELF-SERVICE (user 2026-11-27: "it is still not showing").
+     `myStaffId` is deliberately null for a Super Admin or an HR-role holder — that is what
+     sends them to the Staff LIST instead of My Profile — so the banner never reached HR. Its
+     own lookup: the session's staff id when there is one, else the staff row with this
+     login's e-mail (case only; %, _ and  escaped, the same match self-service.ts makes). */
+  const mail = email?.trim().toLowerCase();
+  let q = a.from("staff").select("category_id");
+  if (staffId) q = q.eq("id", staffId);
+  else if (mail) q = q.ilike("email", mail.replace(/[\\%_]/g, (c) => "\\" + c));
+  else return null;
+  const { data: rows } = await q.order("created_at").limit(1);
+  const cat = ((rows ?? [])[0] as { category_id: string | null } | undefined)?.category_id ?? null;
+  if (!cat) return null;
+  const { data } = await a
+    .from("hr_category_timings")
+    .select("id, category_id, in_time, out_time, effective_from")
+    .eq("category_id", cat);
+  const t = timingOn((data ?? []) as CategoryTiming[], cat, day);
+  return t ? { in: clock(t.in_time), out: clock(t.out_time) } : null;
+}
+
 function shiftMonth(ym: string, by: number): string {
   const [y, m] = ym.split("-").map(Number);
   const d = new Date(Date.UTC(y, m - 1 + by, 1));
@@ -62,6 +105,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   if (hol.error) throw new Error(hol.error.message);
 
   const me = await getAppUser();
+  const myTime = me ? await myTiming(me.myStaffId ?? null, me.email ?? null, t0) : null;
   const myId = !canEdit ? (me?.myStaffId ?? null) : null;
   const mine =
     myId && ym >= ATTENDANCE_START.slice(0, 7) ? ((await getAttendanceSheet(ym, "staff", myId)).people[0] ?? null) : null;
@@ -80,13 +124,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   });
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PageHeader
         title="Calendar"
+        // No "← Back" (user 2026-11-27: "remove it and bring all of it up"): the sidebar is the
+        // way out, and without it the header row takes no height, so the month sits at the top.
+        back={false}
         description={myId ? "Your attendance, holidays (HL) and week offs (WO)." : "The company's holidays (HL) and week offs (WO), for everyone."}
       />
 
-      <div className="flex items-center gap-2">
+      {/* Month on the left, "My time" in the CENTRE of the row (user 2026-11-27: "make it in
+          center of top"); on a phone it takes its own centred line above the month. */}
+      <div className="flex flex-col items-center gap-2 md:grid md:grid-cols-[1fr_auto_1fr]">
+      <div className="flex flex-wrap items-center gap-2 md:col-start-1 md:row-start-1 md:justify-self-start">
         <Link
           href={`?month=${shiftMonth(ym, -1)}`}
           aria-label="Previous month"
@@ -106,6 +156,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           <Link href="?" className="ml-2 text-sm text-primary hover:underline">
             This month
           </Link>
+        )}
+      </div>
+        {myTime && (
+          <p className="order-first rounded-lg border border-primary/30 bg-primary-soft px-4 py-1.5 text-base md:order-none md:col-start-2 md:row-start-1">
+            <span className="font-semibold text-muted-foreground">My time : </span>
+            <span className="font-bold tabular-nums text-primary">
+              {myTime.in} to {myTime.out}
+            </span>
+          </p>
         )}
       </div>
 

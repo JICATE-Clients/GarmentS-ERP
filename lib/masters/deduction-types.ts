@@ -23,7 +23,10 @@ export interface Deduction {
 
 export const deductionInput = z.object({
   name: z.string().min(1, "Name is required"),
-  sequence: z.coerce.number().int().min(0).default(0),
+  // OPTIONAL, NOT DEFAULT 0 (2026-11-26): Pay Setup's Deduction tab has no Seq box, and a
+  // default would reset an edited row's order to 0. Left out, an update keeps the stored
+  // value and an insert takes the column default (0). Master Data still sends it.
+  sequence: z.coerce.number().int().min(0).optional(),
   calc_type: z.enum(CALC_TYPES).nullable().default(null),
   base_head: z.boolean().default(false),
   inactive: z.boolean().default(false),

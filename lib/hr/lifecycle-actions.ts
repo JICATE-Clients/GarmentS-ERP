@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
 import { getRunForSubject } from "@/lib/approvals/service";
 import { notifyCurrentApprovers } from "@/lib/approvals/notify";
@@ -498,6 +498,20 @@ const NAMED_SLOTS: Partial<Record<IdProofSlot, string>> = {
   PASSBOOK: "BANK PASSBOOK",
   PASSPORT: "PASSPORT",
 };
+/**
+ * A DOCUMENT TYPE'S ID BY ITS CODE — read past RLS (2026-11-27, a staff member on My
+ * Profile: "That document type is not set up" on Aadhaar). `lc_required_documents` is
+ * readable only with hr_payroll:view (0771), so for an employee editing their OWN profile the
+ * lookup came back empty: Aadhaar / PAN / DL refused to attach, and a copy HR had filed did
+ * not show on their card. The catalog is a list of document names, not anyone's data, and
+ * only the id is read; the upload itself still goes through lc_register_document as the
+ * caller, which is where who-may-file-for-whom is decided.
+ */
+async function requiredDocIds(codes: string[]): Promise<{ id: string; code: string }[]> {
+  const { data } = await createAdminClient().from("lc_required_documents").select("id, code").in("code", codes);
+  return (data ?? []) as { id: string; code: string }[];
+}
+
 const slotOfName = (name: string): IdProofSlot | null =>
   (Object.entries(NAMED_SLOTS).find(([, n]) => n === name)?.[0] as IdProofSlot | undefined) ?? null;
 
@@ -507,7 +521,7 @@ export async function loadIdProofs(person: string): Promise<IdProofState> {
   const who = splitPersonKey(person);
   const s = await createClient();
   const [types, docs] = await Promise.all([
-    s.from("lc_required_documents").select("id, code").in("code", ["AADHAAR", "PAN", "DL"]),
+    requiredDocIds(["AADHAAR", "PAN", "DL"]).then((data) => ({ data })),
     (who.staff_id
       ? s.from("lc_documents").select("required_doc_id, doc_name, file_name, storage_path, status, expires_on, created_at").eq("staff_id", who.staff_id)
       : s.from("lc_documents").select("required_doc_id, doc_name, file_name, storage_path, status, expires_on, created_at").eq("worker_id", who.worker_id as string)
@@ -515,7 +529,7 @@ export async function loadIdProofs(person: string): Promise<IdProofState> {
       .eq("superseded", false)
       .order("created_at", { ascending: false }),
   ]);
-  if (types.error || docs.error) return empty;
+  if (docs.error) return empty;
   const out: IdProofState = { types: {}, docs: {}, others: [] };
   for (const t of (types.data ?? []) as { id: string; code: string }[]) out.types[t.code as IdProofSlot] = t.id;
   type Row = { required_doc_id: string | null; doc_name: string; file_name: string; storage_path: string; status: string; expires_on: string | null };
@@ -572,12 +586,10 @@ export async function registerIdProof(payload: {
   file_name: string;
   expires_on: string;
 }): Promise<R> {
-  const s = await createClient();
   let required: string | null = null;
   const named = NAMED_SLOTS[payload.slot];
   if (!named) {
-    const { data } = await s.from("lc_required_documents").select("id").eq("code", payload.slot).maybeSingle();
-    required = (data as { id: string } | null)?.id ?? null;
+    required = (await requiredDocIds([payload.slot]))[0]?.id ?? null;
     if (!required) return bad("That document type is not set up - ask HR to add it under People Documents");
   }
   return registerDocument({
