@@ -179,10 +179,16 @@ export function DataTable<T>({
      translucent wash looks like over a white row — both themes, every preset. */
   const last = columns.length - 1;
   const pinActions = last >= 0 && !columns.at(last)?.header;
+  /* ONLY THE ICONS ARE OPAQUE, NOT THE WHOLE PINNED CELL (user 2026-11-26, screenshot
+     102800: Status read "Act" on Staff). The actions column keeps its fixed width (room
+     for the delete-confirm strip, so a click never reflows the table) — but two icons use
+     ~100px of its 160, and an opaque cell painted the other 60 over whatever column sat
+     beneath it. The cell is now see-through and the CLUSTER carries the background, so a
+     column under the pinned edge shows wherever there is no icon on top of it. */
   const pinCell = (i: number) =>
-    pinActions && i === last
-      ? "sticky right-0 z-[1] bg-surface group-hover/row:bg-[color-mix(in_srgb,var(--surface-muted)_60%,var(--surface))] group-data-[selected=true]/row:bg-[color-mix(in_srgb,var(--primary)_5%,var(--surface))]"
-      : undefined;
+    pinActions && i === last ? "pointer-events-none sticky right-0 z-[1]" : undefined;
+  const pinFill =
+    "bg-surface group-hover/row:bg-[color-mix(in_srgb,var(--surface-muted)_60%,var(--surface))] group-data-[selected=true]/row:bg-[color-mix(in_srgb,var(--primary)_5%,var(--surface))]";
 
   // The card's chrome only — `DataTableFrame` owns the scroll region inside it.
   const wrapperClassName = cn(!bare && "rounded-control border border-border bg-surface");
@@ -225,12 +231,18 @@ export function DataTable<T>({
               // that keeps this bold at 12px rather than clotting).
               headPad,
               vRule,
-              "whitespace-nowrap",
+              /* A HEADER WRAPS BEFORE THE TABLE SCROLLS (user 2026-11-26, screenshots
+                 102800 / 103328: "GROSS (STATUTORY)", "MONTHLY SALARY" made Staff and
+                 Pay Setup a few dozen px too wide, so Status / Created User slid under
+                 the pinned actions). Rows stay one line (2026-10-01, below); only the
+                 HEADER may break, between words, and only when the table would
+                 otherwise overflow — a table that fits looks exactly as before. */
+              "whitespace-normal break-normal",
               tight
                 ? "text-[10px] font-bold uppercase tracking-wider text-[var(--table-head-fg)]"
                 : "text-xs font-bold uppercase tracking-[0.06em] text-[var(--table-head-fg)]",
               align[c.align ?? "left"],
-              pinActions && i === last && "sticky right-0 z-[2] bg-[var(--table-head-bg)]",
+              pinActions && i === last && "sticky right-0 z-[2]",
               c.className,
             )}
           >
@@ -327,7 +339,11 @@ export function DataTable<T>({
               c.className,
             )}
           >
-            {c.cell(row)}
+            {pinActions && ci === last ? (
+              <span className={cn("pointer-events-auto inline-flex rounded-l-md pl-1", pinFill)}>{c.cell(row)}</span>
+            ) : (
+              c.cell(row)
+            )}
           </td>
         ))}
       </tr>

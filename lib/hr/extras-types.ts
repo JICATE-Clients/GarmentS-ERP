@@ -79,6 +79,8 @@ export interface HrAdjustment {
   allowance_id?: string | null;
   deduction_id?: string | null;
   amount: number;
+  /** 0938 — what the amount is per. Absent before that migration runs: read as "month". */
+  rate_basis?: "day" | "month";
   effective_month: string | null;
   recurring: boolean;
   status: "active" | "ended";

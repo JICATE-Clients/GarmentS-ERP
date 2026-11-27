@@ -148,3 +148,102 @@ export async function saveBankDetails(
   revalidatePath("/hr/bank-details");
   return { ok: true };
 }
+
+/**
+ * A PERSON'S STANDING ALLOWANCES, FROM SALARY REGISTRY (user 2026-11-26: "add allowance in
+ * the salary registry … what in the pay setup allowances will show the dropdown here").
+ *
+ * Not a new table: they are the person's RECURRING, ACTIVE allowance rows in `hr_adjustments`,
+ * the same rows HR ▸ Pay ▸ Allowances & Deductions lists, so the two screens can never
+ * disagree. A line whose type was already there has its amount updated; a new type is
+ * inserted; a type taken OFF the grid is ENDED (status "ended"), never deleted — the row
+ * stays as history. One-off and deduction rows are never touched here.
+ */
+export async function saveSalaryAllowances(
+  kind: PersonKind,
+  id: string,
+  name: string,
+  lines: { allowance_id: string; amount: number; rate_basis: "day" | "month" }[],
+): Promise<Result> {
+  if (!(await can("hr_payroll", "edit")) || (await isOwnProfileOnly())) return { ok: false, error: "Forbidden" };
+  type Want = { amount: number; basis: "day" | "month" };
+  const wanted = new Map<string, Want>();
+  for (const l of lines) {
+    if (!l.allowance_id) continue;
+    const amt = Number(l.amount);
+    if (!Number.isFinite(amt) || amt < 0) return { ok: false, error: "An allowance amount is not a valid figure." };
+    wanted.set(l.allowance_id, { amount: amt, basis: l.rate_basis === "day" ? "day" : "month" });
+  }
+  const s = await createClient();
+  // Per Day / Per Month lives in 0938's `rate_basis`. Until that migration has run the
+  // column is absent (42703 / PGRST204), so the amounts still save, read as per month.
+  let hasBasis = true;
+  const read = (cols: string) =>
+    s
+      .from("hr_adjustments")
+      .select(cols)
+      .eq("employee_type", kind)
+      .eq("employee_id", id)
+      .eq("kind", "allowance")
+      .eq("recurring", true)
+      .eq("status", "active");
+  let res = await read("id, allowance_id, amount, rate_basis");
+  if (res.error && (res.error.code === "42703" || res.error.code === "PGRST204")) {
+    hasBasis = false;
+    res = await read("id, allowance_id, amount");
+  }
+  if (res.error) return { ok: false, error: res.error.message };
+  const current = (res.data ?? []) as unknown as {
+    id: string;
+    allowance_id: string | null;
+    amount: number;
+    rate_basis?: string | null;
+  }[];
+  const basisCol = (b: "day" | "month") => (hasBasis ? { rate_basis: b } : {});
+
+  const have = new Map<string, { id: string; amount: number; basis: string }>();
+  for (const r of current)
+    if (r.allowance_id) have.set(r.allowance_id, { id: r.id, amount: Number(r.amount), basis: r.rate_basis ?? "month" });
+
+  const newIds = [...wanted.keys()].filter((x) => !have.has(x));
+  let names = new Map<string, string>();
+  if (newIds.length) {
+    const { data: types, error } = await s.from("allowances").select("id, name").in("id", newIds);
+    if (error) return { ok: false, error: error.message };
+    names = new Map((types ?? []).map((t) => [t.id as string, t.name as string]));
+  }
+  for (const [aid, w] of wanted) {
+    const h = have.get(aid);
+    if (h) {
+      if (h.amount !== w.amount || (hasBasis && h.basis !== w.basis)) {
+        const { error } = await s
+          .from("hr_adjustments")
+          .update({ amount: w.amount, ...basisCol(w.basis) })
+          .eq("id", h.id);
+        if (error) return { ok: false, error: error.message };
+      }
+    } else {
+      const { error } = await s.from("hr_adjustments").insert({
+        employee_type: kind,
+        employee_id: id,
+        employee_name: name,
+        kind: "allowance",
+        label: names.get(aid) ?? "Allowance",
+        allowance_id: aid,
+        amount: w.amount,
+        ...basisCol(w.basis),
+        recurring: true,
+        status: "active",
+      });
+      if (error) return { ok: false, error: error.message };
+    }
+  }
+  const gone = [...have.entries()].filter(([aid]) => !wanted.has(aid)).map(([, h]) => h.id);
+  if (gone.length) {
+    const { error } = await s.from("hr_adjustments").update({ status: "ended" }).in("id", gone);
+    if (error) return { ok: false, error: error.message };
+  }
+  revalidatePath("/hr/salary-registry");
+  revalidatePath("/hr/adjustments");
+  return { ok: true };
+}

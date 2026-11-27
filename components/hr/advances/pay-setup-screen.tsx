@@ -2,7 +2,6 @@
 
 import type { ReactNode } from "react";
 import { Tabs } from "@/components/ui/tabs";
-import Link from "next/link";
 
 /**
  * HR ▸ Pay ▸ Pay Setup (0936, user 2026-11-24: "like Time Off Setup there can be a
@@ -10,6 +9,9 @@ import Link from "next/link";
  * is the SAME master screen Master Data ▸ HR draws — one editor per master, never
  * a copy — so a type added here is the type payroll, Allowances & Deductions and
  * Advance Requests pick from.
+ *
+ * No Approval Flow tab (user 2026-11-26: "paysetup approval flow remove it"): advance
+ * approvers are the HR request ladder, named once on Time Off Setup.
  */
 export function PaySetupScreen({
   tab,
@@ -18,6 +20,8 @@ export function PaySetupScreen({
   advanceTypes,
 }: {
   tab?: string;
+  /** Allowance Types only — "Other Allowance" is not offered here (user 2026-11-26:
+   *  "remove the other allowance"); a new pay head is always an Allowance. */
   allowances: ReactNode;
   deductions: ReactNode;
   advanceTypes: ReactNode;
@@ -29,24 +33,6 @@ export function PaySetupScreen({
         { key: "allowances", label: "Allowance Types", content: allowances },
         { key: "deductions", label: "Deduction Types", content: deductions },
         { key: "advances", label: "Advance & Loan Types", content: advanceTypes },
-        {
-          key: "flow",
-          label: "Approval Flow",
-          content: (
-            <div className="max-w-[40rem] space-y-3 rounded-xl border border-border bg-surface p-4 text-sm">
-              <p>
-                An advance request walks the same ladder as a leave: the <b>Department HOD</b> approves or rejects it, or
-                sends it to the <b>HR Manager</b>, who may send it on to the <b>ED</b>. Whoever approves closes it.
-              </p>
-              <p className="text-muted-foreground">
-                The HODs, HR Managers and EDs are named once, for every HR request, on Time Off Setup.
-              </p>
-              <Link href="/hr/time-off/setup?tab=flow" className="font-medium text-primary hover:underline">
-                Set the approvers on Time Off Setup →
-              </Link>
-            </div>
-          ),
-        },
       ]}
     />
   );

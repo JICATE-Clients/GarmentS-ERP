@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { BookOpen, CarFront, CreditCard, ExternalLink, FileText, IdCard, Paperclip, Plane, ShoppingBasket, Vote, X, type LucideIcon } from "lucide-react";
+import { BookOpen, CarFront, CreditCard, ExternalLink, FileText, IdCard, Paperclip, Vote, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -54,13 +54,14 @@ const SLOTS: { slot: IdProofSlot; title: string; icon: LucideIcon }[] = [
   { slot: "AADHAAR", title: "Aadhaar Card", icon: IdCard },
   // PAN joined 2026-11-24 (user: "for PAN card also we need attachment").
   { slot: "PAN", title: "PAN Card", icon: CreditCard },
-  { slot: "RATION", title: "Ration Card", icon: ShoppingBasket },
+  // Ration Card and Passport taken off (user 2026-11-27: "remove the ration card and
+  // passport"). Copies already filed stay on HR ▸ People Documents; their slots stay in
+  // IdProofSlot so those rows still resolve.
   // 2026-11-25 (user: "add voter id, passbook, passport").
   { slot: "VOTER", title: "Voter ID", icon: Vote },
   { slot: "PASSBOOK", title: "Bank Passbook", icon: BookOpen },
-  { slot: "PASSPORT", title: "Passport", icon: Plane },
   // LAST (user 2026-11-25): the one card with two lines (number + Valid Upto) sits in the
-  // last row beside Additional Documents, so the six above are all the same height.
+  // last row beside Additional Documents, so the four above are all the same height.
   { slot: "DL", title: "Driving Licence", icon: CarFront },
 ];
 

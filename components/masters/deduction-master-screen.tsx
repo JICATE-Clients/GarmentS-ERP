@@ -64,6 +64,34 @@ const descriptor: SimpleMasterDescriptor<Deduction> = {
   actions: { create: createDeduction, update: updateDeduction, remove: deleteDeduction },
 };
 
-export function DeductionMasterScreen({ rows, perms }: { rows: Deduction[]; perms: Perms }) {
-  return <SimpleMasterScreen rows={rows} perms={perms} descriptor={descriptor} />;
+/**
+ * PAY SETUP'S DEDUCTION TAB HAS NO ID AND NO SEQ (user 2026-11-26: "id and sequence not
+ * needed"). The save then leaves `sequence` out entirely, so an edited deduction keeps the
+ * order it had and a new one takes the column default; Master Data ▸ HR is unchanged.
+ */
+const payDescriptor: SimpleMasterDescriptor<Deduction> = {
+  ...descriptor,
+  fields: descriptor.fields.filter((f) => f.key !== "sequence"),
+  extraColumns: [],
+  autoId: undefined,
+  sheetStacked: true,
+  searchText: (r) => [r.name, r.calc_type].filter(Boolean).join(" "),
+  toPayload: (v, s) => ({
+    name: String(v.name),
+    calc_type: String(v.calc_type) || null,
+    base_head: !!v.base_head,
+    inactive: !s.active,
+  }),
+};
+
+export function DeductionMasterScreen({
+  rows,
+  perms,
+  paySetup,
+}: {
+  rows: Deduction[];
+  perms: Perms;
+  paySetup?: boolean;
+}) {
+  return <SimpleMasterScreen rows={rows} perms={perms} descriptor={paySetup ? payDescriptor : descriptor} />;
 }

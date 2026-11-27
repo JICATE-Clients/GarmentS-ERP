@@ -2,7 +2,7 @@
 import { deletedToast } from "@/lib/masters/delete-message";
 import { isInactive, type Deactivatable } from "@/lib/masters/inactive";
 
-import { useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -103,6 +103,12 @@ export type SimpleMasterDescriptor<Row> = {
   ioEntityKey?: string;
   /** Fields WITHOUT status — status is handled by `status` below. */
   fields: SimpleField[];
+  /**
+   * ONE FIELD A LINE in the sheet, a switch with its label beside it — the Allowance
+   * editor's shape (Pay Setup's Deduction, user 2026-11-26: "same like this … for
+   * deduction"). Omitted: two fields a line, as before.
+   */
+  sheetStacked?: boolean;
 
   /**
    * THE RECORD'S OWN AUTO NUMBER, shown read-only at the head of the sheet.
@@ -1297,7 +1303,26 @@ export function SimpleMasterScreen<Row>({
                 />
               </Field>
             )}
-            {d.fields.map((f) => (
+            {d.fields.map((f) =>
+              d.sheetStacked ? (
+                <Fragment key={f.key}>
+                  {f.kind === "checkbox" ? (
+                    <Field size="lg">
+                      <Toggle
+                        label={f.label}
+                        checked={!!editing.values[f.key]}
+                        onChange={(nv) => setFieldValue(f.key, nv)}
+                      />
+                    </Field>
+                  ) : (
+                    <Field label={f.label} size="lg" required={f.required}>
+                      {editCell(f, false)}
+                    </Field>
+                  )}
+                  {/* the rest of the line stays empty, so the next field starts a new one */}
+                  <div aria-hidden className="hidden @lg/section:col-span-6 @lg/section:block" />
+                </Fragment>
+              ) : (
               <Field
                 key={f.key}
                 label={f.label}
@@ -1308,7 +1333,8 @@ export function SimpleMasterScreen<Row>({
               >
                 {editCell(f, false)}
               </Field>
-            ))}
+              ),
+            )}
             {/*
               STATUS IS A SWITCH, AND IT IS ALWAYS ON THE FORM — including when
               adding (client 2026-09-04: "i want them but like this ... like a
