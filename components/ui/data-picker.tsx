@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Field, RequiredScope, useLocked, useRequiredHold } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { dropdownPanelStyle, type PanelAnchor } from "@/components/ui/dropdown-panel";
+import { dropdownPanelStyle, fitsItsLine, type PanelAnchor } from "@/components/ui/dropdown-panel";
 import { Sheet } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Truncated, useOverflow } from "@/components/ui/truncated";
@@ -520,7 +520,7 @@ export function DataPicker({
     // `vw` travels with the rest: the panel's ceiling is "how much room is there
     // to the right of this field", which is a fact about the same measurement
     // and would otherwise be read during render.
-    setRect({ top: r.bottom + 4, left: r.left, width: r.width, vw: window.innerWidth, above: r.top, vh: window.innerHeight });
+    setRect({ top: r.bottom + 4, left: r.left, width: r.width, vw: window.innerWidth, above: r.top, vh: window.innerHeight, fit: fitsItsLine(el) });
   }, []);
 
   // Track the field while open — an editor Sheet scrolls its own body, so a

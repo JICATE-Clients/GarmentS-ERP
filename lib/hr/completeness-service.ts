@@ -61,7 +61,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
       .order("code"),
     supabase
       .from("hr_bank_accounts")
-      .select("staff_id, worker_id, bank_id, branch, ac_no, ifsc_code, bank_type, ac_type"),
+      .select("*"), // "*" so this reads whether or not 0947 (hr_bank_id) has run
   ]);
 
   if (staffRes.error) throw new Error(staffRes.error.message);
@@ -77,6 +77,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
    */
   type Acc = {
     bank_id: string | null;
+    hr_bank_id: string | null;
     branch: string | null;
     ac_no: string | null;
     ifsc_code: string | null;
@@ -88,6 +89,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
   for (const b of bankRes.data ?? []) {
     const acc = {
       bank_id: b.bank_id,
+      hr_bank_id: (b as { hr_bank_id?: string | null }).hr_bank_id ?? null,
       branch: b.branch,
       ac_no: b.ac_no,
       ifsc_code: b.ifsc_code,
@@ -119,7 +121,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
       pfStatus: (row.pf_status as string | null) ?? null,
       payMode: (row.pay_mode as string | null) ?? null,
       bankAccounts: accounts.length,
-      bankId: filled?.bank_id ?? null,
+      bankId: filled?.hr_bank_id ?? null,
       branch: filled?.branch ?? null,
       acNo: filled?.ac_no ?? null,
       ifsc: filled?.ifsc_code ?? null,
@@ -147,6 +149,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
       account: {
         bank_type: filled?.bank_type ?? null,
         bank_id: filled?.bank_id ?? null,
+        hr_bank_id: filled?.hr_bank_id ?? null,
         ac_type: filled?.ac_type ?? null,
         ac_no: filled?.ac_no ?? null,
         ifsc_code: filled?.ifsc_code ?? null,

@@ -4,7 +4,7 @@ import { usePickOnce } from "@/components/ui/pick-once";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocked, useRequiredHold } from "@/components/ui/field";
-import { dropdownPanelStyle, type PanelAnchor } from "@/components/ui/dropdown-panel";
+import { dropdownPanelStyle, fitsItsLine, type PanelAnchor } from "@/components/ui/dropdown-panel";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useOverflow } from "@/components/ui/truncated";
 import { cn } from "@/lib/utils";
@@ -185,7 +185,7 @@ export function Combobox({
     const el = inputRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    setRect({ top: r.bottom + 4, left: r.left, width: r.width, vw: window.innerWidth, above: r.top, vh: window.innerHeight });
+    setRect({ top: r.bottom + 4, left: r.left, width: r.width, vw: window.innerWidth, above: r.top, vh: window.innerHeight, fit: fitsItsLine(el) });
   }, []);
 
   /*
