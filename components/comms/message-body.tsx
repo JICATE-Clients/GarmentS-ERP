@@ -119,6 +119,18 @@ function inline(nodes: Inline[], ctx: Ctx): ReactNode[] {
       case "s":
         return <s key={i}>{inline(n.children, ctx)}</s>;
       case "link":
+        // A MENTION PASTED FROM SLACK (user 2026-11-28, artifact "Pulse Mixed
+        // Mentions"): Slack copies "@NOOR" as a link to that person's Slack
+        // profile, and Pulse kept it as a dark underlined link. Drawn in the
+        // mention band instead — it never alerted anyone, so it is not made a
+        // Pulse mention; it only stops looking like a different thing.
+        if (isSlackMention(n)) {
+          return (
+            <span key={i} className={MENTION_CHIP}>
+              {labelText(n.label).trim()}
+            </span>
+          );
+        }
         // `links` is false only INSIDE a link's own label, where a second <a>
         // would be invalid HTML.
         return ctx.links ? (
@@ -140,6 +152,35 @@ function inline(nodes: Inline[], ctx: Ctx): ReactNode[] {
     }
   });
 }
+
+/** A link's visible words, whatever formatting is inside it. */
+function labelText(nodes: Inline[]): string {
+  return nodes.map((n) => ("text" in n ? n.text : "children" in n ? labelText(n.children) : labelText(n.label))).join("");
+}
+
+/** "@Name" linked to a Slack page: a mention copied out of Slack. */
+function isSlackMention(n: { label: Inline[]; url: string }): boolean {
+  if (!/^\s*@\S/.test(labelText(n.label))) return false;
+  try {
+    const host = new URL(n.url).hostname.toLowerCase();
+    return host === "slack.com" || host.endsWith(".slack.com");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * SLACK'S MENTION (user 2026-11-28, artifact "Pulse Mention Look", option A:
+ * "mention panna bold aa theriya kudathu"): the weight of the text around it,
+ * Slack's blue on a pale band with 3px corners and a 2px pad. Fixed colours
+ * (--mention-* in globals.css), not the theme's. `inline-block` is what keeps
+ * an author's Bold or Underline from reaching it (artifact "Pulse Mixed
+ * Mentions"): a text decoration cannot be undone by a child, only stopped at an
+ * inline-block; `font-normal` undoes the bold.
+ */
+const MENTION_BAND = "inline-block rounded-[3px] px-0.5 font-normal no-underline";
+const MENTION_CHIP = `${MENTION_BAND} bg-[var(--mention-bg)] text-[var(--mention-fg)]`;
+const MENTION_ME = `${MENTION_BAND} bg-[var(--mention-me-bg)] text-[var(--mention-me-fg)]`;
 
 /** Plain text → mention chips, record chips and bare http(s) links. */
 function tokens(text: string, ctx: Ctx): ReactNode[] {
@@ -170,17 +211,8 @@ function tokens(text: string, ctx: Ctx): ReactNode[] {
       // Title Case — display only, the stored name and the token are untouched.
       <span
         key={i}
-        className={cn(
-          // SLACK'S MENTION (user 2026-11-28, artifact "Pulse Mention Look",
-          // option A: "mention panna bold aa theriya kudathu"): the weight of
-          // the text around it, Slack's blue on a pale band with 3px corners and
-          // a 2px pad; a mention of YOU on Slack's yellow. Fixed colours
-          // (--mention-* in globals.css), not the theme's.
-          "rounded-[3px] px-0.5 font-normal",
-          p.mention === ctx.meId
-            ? "bg-[var(--mention-me-bg)] text-[var(--mention-me-fg)]"
-            : "bg-[var(--mention-bg)] text-[var(--mention-fg)]",
-        )}
+        // A mention of YOU on Slack's yellow (MENTION_BAND, above).
+        className={p.mention === ctx.meId ? MENTION_ME : MENTION_CHIP}
       >
         @{nameCase(ctx.names.get(p.mention) ?? "someone")}
       </span>
