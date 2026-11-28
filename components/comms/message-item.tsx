@@ -495,7 +495,7 @@ export function MessageItem({
           >
             <span className="shrink-0">replied to a thread:</span>
             {/* truncate-reveal: exempt -- the click opens the whole thread beside the chat */}
-            <span className="min-w-0 truncate font-normal text-[var(--mention-fg)] group-hover/tr:underline">{threadSnippet}</span>
+            <span className="min-w-0 truncate font-normal text-[var(--mention-fg,#1264a3)] group-hover/tr:underline">{threadSnippet}</span>
           </button>
         ) : (
           <p className="text-[12.5px] leading-[18px] text-muted-foreground">replied to a thread</p>

@@ -179,8 +179,10 @@ function isSlackMention(n: { label: Inline[]; url: string }): boolean {
  * inline-block; `font-normal` undoes the bold.
  */
 const MENTION_BAND = "inline-block rounded-[3px] px-0.5 font-normal no-underline";
-const MENTION_CHIP = `${MENTION_BAND} bg-[var(--mention-bg)] text-[var(--mention-fg)]`;
-const MENTION_ME = `${MENTION_BAND} bg-[var(--mention-me-bg)] text-[var(--mention-me-fg)]`;
+// Slack's own colours as each token's fallback: the band stays blue (and yellow
+// for you) even where a stylesheet without the --mention-* tokens is served.
+const MENTION_CHIP = `${MENTION_BAND} bg-[var(--mention-bg,#e8f5fa)] text-[var(--mention-fg,#1264a3)]`;
+const MENTION_ME = `${MENTION_BAND} bg-[var(--mention-me-bg,#fdf3c7)] text-[var(--mention-me-fg,#1d1c1d)]`;
 
 /** Plain text → mention chips, record chips and bare http(s) links. */
 function tokens(text: string, ctx: Ctx): ReactNode[] {
