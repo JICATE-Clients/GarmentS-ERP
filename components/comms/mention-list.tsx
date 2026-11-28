@@ -1,7 +1,9 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { loadFrequentMentions } from "@/lib/comms/actions";
+import { Face } from "./person-photo";
+import { usePresence } from "./presence";
 import type { CommMember } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
 
@@ -104,11 +106,68 @@ export function mentionBest(candidates: CommMember[], query: string): number {
   return Math.max(0, candidates.findIndex((m) => mentionName(m).split(/\s+/).some((w) => w.startsWith(q))));
 }
 
+/**
+ * WHERE THE LIST HANGS: JUST ABOVE THE "@" JUST TYPED, AS SLACK DOES (user
+ * 2026-11-28, three screenshots of Slack's box). It used to be pinned to the
+ * box's top-left corner, so an @ at the end of a long line opened a list half a
+ * screen away ("entha place la vachi @ pottalum anga pakkathala members lam
+ * varanam"). Slack's own picture settles the height: the list's foot rests on the
+ * top of the @'s line, over the lines above it, never over the line being typed.
+ *
+ * `caret` is the "@" in viewport pixels; the result is relative to `host`, the
+ * positioned box the list renders in. Below the line only when the list would
+ * run off the top of the window. Clamped so it never leaves the box sideways.
+ */
+export type MentionAt = { left: number; top?: number; bottom?: number };
+const LIST_W = 352; // w-[22rem]
+const LIST_H = 330; // rows (max-h-72) + the key-hint footer
+export function mentionAnchor(
+  caret: { left: number; top: number; bottom: number },
+  host: HTMLElement,
+): MentionAt {
+  const box = host.getBoundingClientRect();
+  const width = Math.min(LIST_W, window.innerWidth - 32);
+  const left = Math.max(8, Math.min(caret.left - box.left, box.width - width - 8));
+  if (caret.top - LIST_H < 8) return { left, top: caret.bottom - box.top + 4 };
+  return { left, bottom: box.bottom - caret.top + 4 };
+}
+
+const ROLE_WORD: Partial<Record<CommMember["role"], string>> = { owner: "Owner", admin: "Moderator" };
+
+/** One person, drawn as Slack draws them: face, name, a green dot while online. */
+function MentionRow({ m, lit }: { m: CommMember; lit: boolean }) {
+  const online = usePresence(m.user_id) === "online";
+  const role = ROLE_WORD[m.role];
+  return (
+    <>
+      <span
+        className={cn(
+          "flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md text-[11px] font-semibold",
+          lit ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary-soft text-primary",
+        )}
+        aria-hidden
+      >
+        <Face userId={m.user_id} name={m.full_name} />
+      </span>
+      <span className="min-w-0 truncate font-semibold">{m.full_name ?? "someone"}</span>
+      {online && (
+        <span
+          className={cn("h-2 w-2 shrink-0 rounded-full", lit ? "bg-primary-foreground" : "bg-[#1e8e3e] dark:bg-[#4cc274]")}
+          role="img"
+          aria-label="Online"
+        />
+      )}
+      {role && <span className={cn("shrink-0 text-xs", lit ? "text-primary-foreground/80" : "text-muted-foreground")}>{role}</span>}
+    </>
+  );
+}
+
 export function MentionList({
   candidates,
   hi,
   onPick,
   className,
+  style,
   oftenCount = 0,
 }: {
   candidates: CommMember[];
@@ -119,6 +178,8 @@ export function MentionList({
   onPick: (m: CommMember) => void;
   /** Where it hangs (each box positions it over itself). */
   className?: string;
+  /** Beside the "@" (`mentionAnchor`), when the box knows where that is. */
+  style?: CSSProperties;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   // The highlight can now open mid-list. Only THIS box scrolls: scrollIntoView
@@ -135,42 +196,54 @@ export function MentionList({
   }, [hi, count]);
 
   return (
-    <div className={cn("w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border bg-surface shadow-lg", className)}>
-      <p className="border-b border-border px-3 py-1.5 text-[11px] text-muted-foreground">
-        {candidates.length} {candidates.length === 1 ? "member" : "members"}
-      </p>
+    <div
+      style={style}
+      className={cn(
+        "w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border bg-surface shadow-xl",
+        className,
+      )}
+    >
       <ul
         ref={listRef}
         role="listbox"
         aria-label="Mention someone"
-        className="max-h-64 overflow-y-auto overscroll-contain"
+        className="max-h-72 overflow-y-auto overscroll-contain py-1"
       >
         {candidates.map((m, i) => (
           <Fragment key={m.user_id}>
-          {oftenCount > 0 && (i === 0 || i === oftenCount) && (
-            <li role="presentation" className="bg-surface-muted px-3 py-1 text-[11px] font-semibold text-muted-foreground">
-              {i === 0 ? "You mention often" : "All members"}
-            </li>
-          )}
-          <li
-            data-i={i}
-            role="option"
-            aria-selected={i === hi}
-            // mousedown, not click: the box keeps focus and the caret stays put.
-            onMouseDown={(e) => {
-              e.preventDefault();
-              onPick(m);
-            }}
-            className={cn(
-              "cursor-pointer px-3 py-2 text-sm max-md:py-3",
-              i === hi ? "bg-primary-soft text-primary" : "text-foreground hover:bg-surface-muted",
+            {oftenCount > 0 && (i === 0 || i === oftenCount) && (
+              <li role="presentation" className="px-3 pb-0.5 pt-1.5 text-[11px] font-semibold text-muted-foreground">
+                {i === 0 ? "You mention often" : "All members"}
+              </li>
             )}
-          >
-            @{m.full_name ?? "someone"}
-          </li>
+            <li
+              data-i={i}
+              role="option"
+              aria-selected={i === hi}
+              // mousedown, not click: the box keeps focus and the caret stays put.
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onPick(m);
+              }}
+              className={cn(
+                "flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm max-md:py-2.5",
+                i === hi ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-surface-muted",
+              )}
+            >
+              <MentionRow m={m} lit={i === hi} />
+            </li>
           </Fragment>
         ))}
       </ul>
+      {/* Slack's key line. A phone has no arrows or Esc, so it shows the count only. */}
+      <p className="flex items-center gap-3 border-t border-border bg-surface-muted px-3 py-1.5 text-[11px] text-muted-foreground">
+        <span className="max-md:hidden"><b className="font-semibold text-foreground">↑↓</b> to navigate</span>
+        <span className="max-md:hidden"><b className="font-semibold text-foreground">↵</b> to select</span>
+        <span className="max-md:hidden"><b className="font-semibold text-foreground">esc</b> to dismiss</span>
+        <span className="ml-auto">
+          {candidates.length} {candidates.length === 1 ? "member" : "members"}
+        </span>
+      </p>
     </div>
   );
 }
