@@ -232,7 +232,7 @@ import { LookupDialogPicker } from "@/components/masters/lookup-dialog-picker";
 import { createLookupValue } from "@/lib/masters/lookup-quick";
 import { TypeOrPick } from "./type-or-pick";
 import { lookupLabel } from "@/lib/masters/extras-types";
-import { loadGarmentOrderEditorOptions } from "./editor-options-actions";
+import { lastOrderMerchandiserFor, loadGarmentOrderEditorOptions } from "./editor-options-actions";
 import { sharedCall } from "@/lib/shared-call";
 import type { GarmentOrderListRow } from "@/lib/orders/amendments/order-document";
 import { forgetOrderDocument, prefetchOrderDocument, readOrderDocument } from "@/lib/orders/order-document-read";
@@ -7711,6 +7711,18 @@ export function GarmentOrderScreen({
          change. */
       if (!editId) {
         void fetchDefaultTaskOwners(id).then(applyDefaultTaskOwners);
+        /* THE CUSTOMER'S USUAL MERCHANDISER (client 2026-11-28) — from this
+           buyer's last order, NEW orders only (the same guard as the task
+           owners), and only into a blank box, checked again when the answer
+           lands: a merchandiser picked meanwhile, or filled from a sample,
+           is never replaced. Still an ordinary editable field. */
+        if (!form.merchandiser_id) {
+          void lastOrderMerchandiserFor(id).then((m) => {
+            if (m && data.merchandisers.some((x) => x.id === m)) {
+              setForm((f) => (f.customer_id === id && !f.merchandiser_id ? { ...f, merchandiser_id: m } : f));
+            }
+          });
+        }
       }
     }
   };

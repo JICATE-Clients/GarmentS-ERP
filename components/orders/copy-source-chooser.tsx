@@ -26,6 +26,12 @@ import { cn } from "@/lib/utils";
  *   row) copies. Sample Costing used to copy on the FIRST click, overwriting the
  *   figures on screen with nothing to stop a slip; a click now only selects.
  *
+ * TWO PANES (user 2026-11-28, artifact "Copy From Redesign": "neat, clean and better").
+ * With a `renderPreview`, the sheet opens 1000px wide: the list stays still on the
+ * left and the preview answers "what will this do to my sheet" on the right. It used
+ * to open INSIDE the picked row, so the list jumped taller at every ↓ and the answer
+ * was squeezed into 448px. Below `md` the two stack, preview under the list.
+ *
  * NO HIDDEN CAP. Sample Costing's list was `.slice(0, 30)` with nothing saying
  * so, which made every older costing uncopyable. The list scrolls instead.
  *
@@ -211,6 +217,17 @@ export function CopySourceChooser<T, P = undefined>({
   }
 
   const counts = (f: CopyFilter<T>) => matched.filter(f.test).length;
+  const twoPane = !!renderPreview;
+
+  const previewPane = !twoPane ? null : !selected || !preview ? (
+    <p className="m-auto px-4 py-10 text-center text-sm text-muted-foreground">Pick one on the left to see what comes across.</p>
+  ) : preview.state === "loading" ? (
+    <p className="m-auto px-4 py-10 text-center text-sm text-muted-foreground">Loading what&apos;s inside…</p>
+  ) : preview.state === "error" ? (
+    <p className="m-auto px-4 py-10 text-center text-sm text-danger">{preview.error}</p>
+  ) : (
+    <div className="p-4">{renderPreview(selected, preview.data)}</div>
+  );
 
   return (
     <SubDetailSheet
@@ -218,6 +235,8 @@ export function CopySourceChooser<T, P = undefined>({
       onClose={onClose}
       title={title}
       origin={origin}
+      grid={twoPane}
+      maxWidthClass={twoPane ? "max-w-[62.5rem]" : undefined}
       footer={
         <>
           <Button variant="outline" size="md" onClick={onClose}>
@@ -230,6 +249,7 @@ export function CopySourceChooser<T, P = undefined>({
         </>
       }
     >
+      <div className={twoPane ? "grid gap-4 md:grid-cols-[22rem_minmax(0,1fr)]" : undefined}>
       <div className="space-y-3">
         {intro ? <p className="text-xs text-muted-foreground">{intro}</p> : null}
 
@@ -290,20 +310,24 @@ export function CopySourceChooser<T, P = undefined>({
                           onKeyDown={(e) => onRowKey(e, index, id)}
                           className={cn(
                             "block w-full rounded-control border px-3 py-2 text-left transition-colors disabled:opacity-60",
+                            /* `bg-[var(--primary-soft)]`, NOT `bg-primary-soft` (user 2026-11-28,
+                               screenshot 4424): the Raagam skin paints every <button> whose class
+                               CONTAINS "bg-primary" (`[class*="bg-primary"]`, globals.css) as the
+                               filled primary button — so the picked row turned into the deep
+                               button gradient under its grey and amber text, unreadable. The
+                               arbitrary value draws the same light tint and does not match. */
                             on
-                              ? "border-primary bg-primary-soft shadow-[inset_3px_0_0_var(--primary)]"
+                              ? "border-primary bg-[var(--primary-soft)] shadow-[inset_3px_0_0_var(--primary)]"
                               : "border-border hover:border-primary/50 hover:bg-surface-muted",
                           )}
                         >
                           {renderRow(it)}
-                          {on && preview ? (
+                          {on && preview && !twoPane ? (
                             <span className="mt-2 block border-t border-dashed border-border pt-2">
                               {preview.state === "loading" ? (
                                 <span className="text-xs text-muted-foreground">Loading what&apos;s inside…</span>
                               ) : preview.state === "error" ? (
                                 <span className="text-xs text-danger">{preview.error}</span>
-                              ) : renderPreview ? (
-                                renderPreview(it, preview.data)
                               ) : null}
                             </span>
                           ) : null}
@@ -318,6 +342,16 @@ export function CopySourceChooser<T, P = undefined>({
         )}
 
         <p className="text-[11px] text-muted-foreground">↓ to choose · Enter or Copy to copy · Esc to close</p>
+      </div>
+      {twoPane ? (
+        <section
+          aria-label="What comes across"
+          aria-live="polite"
+          className="flex min-h-[16rem] flex-col rounded-lg border border-border bg-surface md:max-h-[64vh] md:overflow-y-auto"
+        >
+          {previewPane}
+        </section>
+      ) : null}
       </div>
     </SubDetailSheet>
   );

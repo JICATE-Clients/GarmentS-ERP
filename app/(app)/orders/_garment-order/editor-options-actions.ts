@@ -1,5 +1,7 @@
 "use server";
 
+import { createClient } from "@/lib/supabase/server";
+import { can } from "@/lib/auth/server";
 import { loadSqOptions } from "@/lib/orders/amendments/sq-copy";
 import { listApprovedSampleCostings } from "@/lib/orders/sample-link/service";
 
@@ -27,4 +29,24 @@ export async function loadGarmentOrderEditorOptions() {
     listApprovedSampleCostings().catch(fail),
   ]);
   return { sq, sampleCostings };
+}
+
+/**
+ * THE CUSTOMER'S USUAL MERCHANDISER (client 2026-11-28): the merchandiser on
+ * that customer's most recent order, offered when the customer is picked on a
+ * new order. One row, narrowed to the customer — never a whole-table read.
+ */
+export async function lastOrderMerchandiserFor(customerId: string): Promise<string | null> {
+  if (!(await can("orders", "view"))) return null;
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("garment_order_amendments")
+    .select("merchandiser_id")
+    .eq("customer_id", customerId)
+    .not("merchandiser_id", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  return (data as { merchandiser_id: string | null }).merchandiser_id;
 }

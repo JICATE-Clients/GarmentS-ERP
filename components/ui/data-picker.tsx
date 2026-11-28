@@ -256,6 +256,7 @@ export function DataPicker({
   compact = false,
   disabled: ownDisabled = false,
   id,
+  focusLand = false,
   manage,
   onAddOverride,
   onEditOverride,
@@ -320,6 +321,9 @@ export function DataPicker({
   compact?: boolean;
   disabled?: boolean;
   id?: string;
+  /** Stamps `data-focus-land` on the trigger: the field an editor opens on
+   *  (`focusFirstField`, lib/focus.ts). A landing preference only. */
+  focusLand?: boolean;
   /** Omit for a select-only picker (no Add / Modify / Delete). */
   manage?: ManageConfig;
   /**
@@ -342,7 +346,11 @@ export function DataPicker({
    * where there is no field to fill, only a row to append. Same list, same keys;
    * only the closed state differs.
    */
-  triggerVariant?: "field" | "add";
+  /** `"text"` (2026-11-28): the value drawn as bold TEXT — no box, ▼ or ✕ — for a
+   *  title band where a field reads as a document's identity, like its number.
+   *  Still the same input: ↓ / click opens the list, typing filters, `required`
+   *  holds. An outline shows on hover and focus so it is visibly choosable. */
+  triggerVariant?: "field" | "add" | "text";
   /** Caption for the `"add"` pill. */
   addLabel?: string;
   className?: string;
@@ -350,6 +358,7 @@ export function DataPicker({
   // A locked record cannot be changed (`LockScope`, field.tsx) — disabled with it.
   const locked = useLocked();
   const disabled = ownDisabled || locked;
+  const asText = triggerVariant === "text";
   const noun = title || label;
   const { success, error } = useToast();
   const [isPending, start] = useTransition();
@@ -1301,6 +1310,8 @@ export function DataPicker({
       >
         <input
           data-input=""
+          data-focus-land={focusLand ? "" : undefined}
+          data-plain-trigger={asText ? "" : undefined}
           id={id}
           ref={(el) => {
             triggerRef.current = el;
@@ -1454,11 +1465,13 @@ export function DataPicker({
             // a row with them. `@2xl/editor:h-8` is the compact density; it is a
             // CONTAINER query, so a picker inside a ~440px nested panel or on a
             // phone keeps the full 36px touch target.
-            "h-9 @2xl/editor:h-8 w-full rounded-md border bg-surface px-2.5 text-base md:text-sm",
-            fit && "w-auto min-w-[5.5rem] max-w-[18rem] field-sizing-content max-sm:w-full max-sm:max-w-none",
+            asText
+              ? "h-7 w-auto min-w-[7rem] max-w-[16rem] field-sizing-content rounded-sm border bg-transparent px-1 text-sm font-semibold text-foreground"
+              : "h-9 @2xl/editor:h-8 w-full rounded-md border bg-surface px-2.5 text-base md:text-sm",
+            !asText && fit && "w-auto min-w-[5.5rem] max-w-[18rem] field-sizing-content max-sm:w-full max-sm:max-w-none",
             // Reserves the trailing slot; stated beside its width, not here.
             // A dense grid cell reserves less: see AFFORDANCE_PAD_COMPACT.
-            compact ? AFFORDANCE_PAD_COMPACT : AFFORDANCE_PAD,
+            !asText && (compact ? AFFORDANCE_PAD_COMPACT : AFFORDANCE_PAD),
             // An unfocused input honours `text-overflow`, so a clipped value
             // now ends in an ellipsis instead of stopping mid-word as if that
             // were all of it.
@@ -1479,7 +1492,7 @@ export function DataPicker({
             "cursor-pointer",
             "disabled:cursor-not-allowed disabled:opacity-50",
             locked && "cursor-not-allowed opacity-50",
-            invalid ? "border-danger" : "border-border hover:border-primary",
+            invalid ? "border-danger" : asText ? "border-transparent hover:border-border" : "border-border hover:border-primary",
             !selected && !open && "text-muted-foreground",
           )}
         />
@@ -1487,12 +1500,14 @@ export function DataPicker({
             right edge, drawn by `field-affordance.tsx` for this and Combobox
             both. It used to be two hand-drawn branches here and two more there,
             which is how the pair drifted apart. */}
+        {asText ? null : (
         <FieldAffordance
           compact={compact}
           onClear={clearable && selected && !open ? () => onChange(null) : undefined}
           clearLabel={`Clear ${noun}`}
           disabled={disabled}
         />
+        )}
       </Tooltip>
       )}
 
