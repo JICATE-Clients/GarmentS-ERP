@@ -47,6 +47,8 @@ import { ChannelDetailsSheet } from "./channel-details-sheet";
 import { ChannelNotifyMenu } from "./channel-notify-menu";
 import { announceChannelsChanged } from "./sidebar-channels";
 import type { ChannelAbilities } from "@/lib/comms/channels";
+import { useQueryClient } from "@tanstack/react-query";
+import { freshen, readChat, writeChat } from "@/lib/comms/chat-cache";
 import { applyReaction } from "@/lib/comms/reactions";
 import { MessageItem, QUICK_REACTIONS, type MessageActions } from "./message-item";
 import { EmojiPicker } from "./emoji-picker";
@@ -194,12 +196,23 @@ export function ConversationView({
   // On a phone the shell follows the on-screen keyboard (use-phone-keyboard.ts).
   usePhoneKeyboardViewport();
 
-  const [messages, setMessages] = useState<CommMessage[]>(initialPage.messages);
+  /* FROM MEMORY FIRST (2026-11-28, lib/comms/chat-cache.ts). A chat opened before in
+     this tab starts from what was loaded then — every older page included — with the
+     server's fresh latest page laid over its newest window, so going back to a chat
+     keeps its history and its place in it. A first visit starts from the server page
+     alone, as before. */
+  const qc = useQueryClient();
+  const [start] = useState(() => freshen(readChat(qc, conversation.id), initialPage));
+  const [messages, setMessages] = useState<CommMessage[]>(start.messages);
   // The other person's HR photo in a direct chat's header (lib/comms/photos.ts).
   const otherId = conversation.kind === "direct" ? (conversation.members.find((x) => x.user_id !== meId && !x.removed_at)?.user_id ?? null) : null;
   const headerPhoto = useUserPhoto(otherId);
   const otherPresence = usePresence(otherId);
-  const [cursor, setCursor] = useState<string | null>(initialPage.next_cursor);
+  const [cursor, setCursor] = useState<string | null>(start.cursor);
+  // …and back into memory as it changes (new messages, edits, older pages loaded).
+  useEffect(() => {
+    writeChat(qc, conversation.id, { conversation, meId, abilities, messages, cursor });
+  }, [qc, conversation, meId, abilities, messages, cursor]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
