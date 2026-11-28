@@ -177,7 +177,11 @@ export function ConversationView({
   meId,
   abilities = null,
   focus = null,
+  syncOnMount = false,
 }: {
+  /** Drawn from memory with no server page behind it (the shell's in-browser switch,
+   *  comms-shell.tsx): read the latest page once on mount and lay it over. */
+  syncOnMount?: boolean;
   conversation: ConversationDetail;
   initialPage: MessagePage;
   meId: string;
@@ -213,6 +217,32 @@ export function ConversationView({
   useEffect(() => {
     writeChat(qc, conversation.id, { conversation, meId, abilities, messages, cursor });
   }, [qc, conversation, meId, abilities, messages, cursor]);
+  /* THE BACKGROUND SYNC OF A CHAT OPENED FROM MEMORY. The shell's in-browser switch
+     draws the cached chat at once and asks the server for nothing; this reads the
+     latest page once and lays it over the newest window (`freshen`), keeping older
+     history and its cursor. A failed read leaves what is on screen. */
+  const cursorNow = useRef(cursor);
+  useEffect(() => {
+    cursorNow.current = cursor;
+  }, [cursor]);
+  useEffect(() => {
+    if (!syncOnMount) return;
+    let live = true;
+    void loadMessages(conversation.id, null).then((r) => {
+      if (!live || !r.ok) return;
+      let nextCursor: string | null = cursorNow.current;
+      setMessages((prev) => {
+        const f = freshen({ conversation, meId, abilities, messages: prev, cursor: cursorNow.current }, r.page);
+        nextCursor = f.cursor;
+        return f.messages;
+      });
+      setCursor(() => nextCursor);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount: the view is keyed by chat
+  }, []);
   const [pending, setPending] = useState<Pending[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);

@@ -1,4 +1,5 @@
-import type { CommMessage, ConversationSummary, MessagePage } from "./types";
+import type { ChannelAbilities } from "./channels";
+import type { CommMessage, ConversationDetail, ConversationSummary, MessagePage } from "./types";
 
 /**
  * Pulse's reads over `/api/comms/live` instead of server actions, so they run
@@ -31,5 +32,14 @@ export function loadMessagesById(conversationId: string, ids: string[]) {
   return read<{ ok: true; messages: CommMessage[] }>(
     { op: "byId", c: conversationId, ids: ids.slice(0, 100).join(",") },
     "Messages could not be refreshed.",
+  );
+}
+
+/** One chat ready to draw — the conversation, its latest page, the caller's channel
+ *  abilities and their id (the chat page's own reads). For the in-memory chat cache. */
+export function loadChatOpen(conversationId: string) {
+  return read<{ ok: true; conversation: ConversationDetail; page: MessagePage; abilities: ChannelAbilities | null; meId: string }>(
+    { op: "open", c: conversationId },
+    "The chat could not be loaded.",
   );
 }

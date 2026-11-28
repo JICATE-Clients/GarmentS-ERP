@@ -1,5 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getMessages, getMessagesByIds, listMyConversations } from "@/lib/comms/service";
+import { getConversation, getMessages, getMessagesByIds, listMyConversations } from "@/lib/comms/service";
+import { channelAbilities } from "@/lib/comms/channel-service";
+import { getAppUser } from "@/lib/auth/server";
+import { hasPermission } from "@/lib/auth/types";
 
 /**
  * PULSE'S READS RUN SIDE BY SIDE (2026-11-25, artifact "Pulse at chat speed",
@@ -17,6 +20,7 @@ import { getMessages, getMessagesByIds, listMyConversations } from "@/lib/comms/
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "cache-control": "no-store" };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams;
@@ -28,6 +32,22 @@ export async function GET(req: NextRequest) {
     const conv = q.get("c") ?? "";
     if (op === "messages") {
       return NextResponse.json({ ok: true, page: await getMessages(conv, q.get("before")) }, { headers: NO_STORE });
+    }
+    /* ONE CHAT, READY TO DRAW (2026-11-28, "Pulse as fast as Slack"): exactly what the
+       chat page reads — the conversation, its latest page and, on a channel, what the
+       caller may do there — so Pulse can keep chats in memory ahead of the click
+       (lib/comms/chat-cache.ts). Same RLS as the page: a chat the caller may not read
+       answers not-found, never "it exists". */
+    if (op === "open") {
+      if (!UUID.test(conv)) return NextResponse.json({ ok: false, error: "Unknown chat." }, { status: 400, headers: NO_STORE });
+      const user = await getAppUser();
+      if (!user || !hasPermission(user, "communication", "view")) {
+        return NextResponse.json({ ok: false, error: "Not allowed." }, { status: 403, headers: NO_STORE });
+      }
+      const [conversation, page] = await Promise.all([getConversation(conv), getMessages(conv, null)]);
+      if (!conversation) return NextResponse.json({ ok: false, error: "Not found." }, { status: 404, headers: NO_STORE });
+      const abilities = conversation.kind === "channel" ? await channelAbilities(conv).catch(() => null) : null;
+      return NextResponse.json({ ok: true, conversation, page, abilities, meId: user.id }, { headers: NO_STORE });
     }
     if (op === "byId") {
       const ids = (q.get("ids") ?? "").split(",").filter(Boolean);

@@ -16,7 +16,10 @@ import { NewConversationSheet } from "./new-conversation-sheet";
 import { PhotosProvider } from "./person-photo";
 import { ShareSetupStrip } from "@/components/pwa/share-setup-strip";
 import { READ_SYNC_EVENT } from "./read-sync";
-import { loadMyChats } from "@/lib/comms/live-reads";
+import { loadChatOpen, loadMyChats } from "@/lib/comms/live-reads";
+import { useQueryClient } from "@tanstack/react-query";
+import { readChat, writeChat } from "@/lib/comms/chat-cache";
+import { ConversationView } from "./conversation-view";
 import { LIST_REFRESH_EVENT } from "@/lib/comms/list-refresh";
 import type { MyFavorite } from "@/lib/favorites/service";
 
@@ -196,7 +199,104 @@ export function CommsShell({
     };
   }, [router, user.id, instance]);
 
+  /* ═══ SLACK-SPEED SWITCHING (2026-11-28, "make Pulse as fast as Slack") ═══
+     1. WARM AHEAD OF THE CLICK. A moment after Pulse opens, the first eight chats of
+        the list are read into memory (lib/comms/chat-cache.ts) two at a time, and
+        any chat row the pointer or keyboard reaches is read too. Each read is the
+        chat page's own (`/api/comms/live?op=open`, RLS as on the page).
+     2. SWITCH IN THE BROWSER. A plain click on a chat that is in memory does not
+        navigate: the address bar moves (`history.pushState`, which Next follows —
+        usePathname updates) and this pane draws the chat from memory at once, then
+        reads its latest page behind it (`syncOnMount`). A chat not in memory, a
+        click with a modifier key, or any link with more than the chat's address
+        (?m= to a message) navigates exactly as before.
+     3. ONLY ADDRESSES SWITCHED HERE ARE DRAWN FROM MEMORY (`inBrowser`). Back /
+        Forward over such an entry restore the server page that was showing when it
+        was pushed (Next copies that tree into the entry), so those addresses must
+        keep coming from memory; every other address is the server page, as before.
+        If memory has since dropped one, the page is re-read for that address. */
+  const qc = useQueryClient();
+  const [inBrowser, setInBrowser] = useState<ReadonlySet<string>>(() => new Set());
+  const warming = useRef(new Set<string>());
+  const warm = (id: string) => {
+    if (readChat(qc, id) || warming.current.has(id)) return Promise.resolve();
+    warming.current.add(id);
+    return loadChatOpen(id).then((r) => {
+      warming.current.delete(id);
+      if (r.ok && !readChat(qc, id)) {
+        writeChat(qc, id, { conversation: r.conversation, meId: r.meId, abilities: r.abilities, messages: r.page.messages, cursor: r.page.next_cursor });
+      }
+    });
+  };
+  // Opened chats outlive TanStack's 5-minute default: a Pulse tab is open all day.
+  useEffect(() => {
+    qc.setQueryDefaults(["pulse", "chat"], { gcTime: 30 * 60_000 });
+  }, [qc]);
+  const firstChats = (liveChats ?? chats ?? []).slice(0, 8).map((c) => c.id).join(",");
+  useEffect(() => {
+    if (!firstChats) return;
+    let stop = false;
+    const t = setTimeout(() => {
+      const ids = firstChats.split(",");
+      const next = (): Promise<void> => {
+        const id = ids.shift();
+        return stop || !id ? Promise.resolve() : warm(id).then(next);
+      };
+      void Promise.all([next(), next()]);
+    }, 1500);
+    return () => {
+      stop = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `warm` reads refs and the query client only
+  }, [firstChats]);
+  const CHAT_HREF = /^\/comms\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  const chatLinkOf = (target: EventTarget | null) => {
+    const a = (target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a || (a.target && a.target !== "_self")) return null;
+    const m = CHAT_HREF.exec(a.getAttribute("href") ?? "");
+    return m ? { a, id: m[1].toLowerCase() } : null;
+  };
+  const warmFrom = (target: EventTarget | null) => {
+    const hit = chatLinkOf(target);
+    if (hit) void warm(hit.id);
+  };
+  const switchInBrowser = (e: React.MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const hit = chatLinkOf(e.target);
+    if (!hit || !readChat(qc, hit.id)) return;
+    e.preventDefault(); // `Link` stands down for a click already handled
+    window.history.pushState(null, "", `/comms/c/${hit.id}`);
+    setInBrowser((s) => (s.has(hit.id) ? s : new Set(s).add(hit.id)));
+  };
+
   const openId = /^\/comms\/c\/([0-9a-f-]{36})/i.exec(pathname)?.[1]?.toLowerCase() ?? null;
+  const fromMemory = openId && inBrowser.has(openId) ? readChat(qc, openId) : null;
+  const memoryLost = !!openId && inBrowser.has(openId) && !fromMemory;
+  // Memory dropped a chat this pane must draw (30 idle minutes): read it back in, then
+  // draw it. Only if that read fails does the address go back to the server page.
+  const [, setRefilled] = useState(0);
+  useEffect(() => {
+    if (!memoryLost || !openId) return;
+    let live = true;
+    void warm(openId).then(() => {
+      if (!live) return;
+      if (readChat(qc, openId)) {
+        setRefilled((n) => n + 1);
+        return;
+      }
+      setInBrowser((s) => {
+        const next = new Set(s);
+        next.delete(openId);
+        return next;
+      });
+      router.refresh();
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `warm` reads refs and the query client only
+  }, [memoryLost, openId, router, qc]);
   const isHome = pathname === "/comms" || pathname === "/comms/home";
   // /comms/new: the New message screen (moved off /comms on 2026-11-05, when
   // /comms became the Home feed). A pane like a conversation.
@@ -225,6 +325,9 @@ export function CommsShell({
     <div
       data-focus-scope="off"
       data-comms-frame=""
+      onClickCapture={switchInBrowser}
+      onPointerOverCapture={(e) => warmFrom(e.target)}
+      onFocusCapture={(e) => warmFrom(e.target)}
       className="@container/comms flex min-h-[22rem] flex-1 flex-col overflow-hidden bg-surface md:min-h-[30rem]"
     >
       {top}
@@ -296,7 +399,20 @@ export function CommsShell({
           {/* `data-pulse`: a conversation shown here has the sidebar beside it
               when wide, so it hides its own back arrow (conversation-view.tsx). */}
           <div data-pulse="" className={cn(PANE, "group/pulse flex-1 bg-surface", isHome && phoneList ? "hidden @3xl/comms:flex" : "flex")}>
-            {children}
+            {fromMemory && openId ? (
+              <ConversationView
+                key={openId}
+                conversation={fromMemory.conversation}
+                initialPage={{ messages: fromMemory.messages, next_cursor: fromMemory.cursor }}
+                meId={fromMemory.meId}
+                abilities={fromMemory.abilities}
+                syncOnMount
+              />
+            ) : memoryLost ? (
+              <p className="m-auto text-sm text-muted-foreground" aria-busy="true">Loading…</p>
+            ) : (
+              children
+            )}
           </div>
           {/* The phone's + on the Home feed: it opens New chat over the list pane. */}
           {pathname === "/comms/home" && newChat === null && (
