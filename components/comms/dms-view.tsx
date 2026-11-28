@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Truncated } from "@/components/ui/truncated";
 import { fmtDate } from "@/lib/format";
 import { nameCase } from "@/lib/comms/name-case";
-import type { ConversationSummary } from "@/lib/comms/types";
+import { chatIsMuted, type ConversationSummary } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
 import { ChatAvatar, preview } from "./conversation-list";
 import { clockTime } from "./message-body";
@@ -91,7 +91,7 @@ export function DmsView({ dms }: { dms: ConversationSummary[] }) {
         ) : (
           <ul aria-label="Direct messages">
             {shown.map((c) => {
-              const unread = c.muted ? 0 : c.unread_count;
+              const unread = chatIsMuted(c) ? 0 : c.unread_count;
               const name = nameCase(c.title);
               return (
                 <li key={c.id}>
@@ -100,7 +100,7 @@ export function DmsView({ dms }: { dms: ConversationSummary[] }) {
                     aria-label={`${name}${unread ? `, ${unread} unread` : ""}`}
                     className={cn(
                       "flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      c.muted && "opacity-60",
+                      chatIsMuted(c) && "opacity-60",
                     )}
                   >
                     <ChatAvatar c={c} size="sm" />
