@@ -1182,12 +1182,12 @@ export function ConversationList({
                               type="button"
                               aria-expanded={open}
                               onClick={() => setExpanded((m) => ({ ...m, [s.key]: !open }))}
-                              className="flex h-8 w-full items-center gap-2.5 rounded-full px-3 text-left text-[15px] text-foreground max-md:h-9 max-md:rounded-none max-md:px-4 max-md:text-[15px] max-md:text-muted-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="flex h-8 w-full items-center gap-2.5 rounded-full px-3 text-left text-[15px] text-foreground md:h-[34px] md:gap-3.5 max-md:h-10 max-md:gap-5 max-md:rounded-none max-md:px-4 max-md:text-[15px] max-md:text-muted-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               {open ? (
-                                <ChevronsDownUp className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                                <ChevronsDownUp className="h-4 w-4 shrink-0 text-muted-foreground max-md:mx-1" aria-hidden />
                               ) : (
-                                <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                                <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground max-md:mx-1" aria-hidden />
                               )}
                               {open ? "Show fewer" : `Show all (${hidden} more)`}
                             </button>
@@ -1322,10 +1322,10 @@ function FoldToggle({ title, folded, onToggle, disabled = false }: { title: stri
       disabled={disabled}
       aria-expanded={!folded}
       title={folded ? `Show ${title}` : `Hide ${title}`}
-      // The ⌄ in a 20px column 12px in and the words 42px in, so a heading
-      // lines up with the icons and names of the rows under it (user
-      // 2026-11-14, artifact "Pulse Laptop Sidebar"); 26px / 18px on a phone.
-      className="-my-0.5 flex min-w-0 items-center gap-2.5 rounded-md px-2 py-0.5 text-left max-md:gap-[18px] max-md:px-1 hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:hover:bg-transparent"
+      // The ⌄ in a 20px column 12px in and the words 46px in (14px gap since
+      // 2026-11-28, Slack's spacing), so a heading lines up with the icons and
+      // names of the rows under it; 26px / 18px on a phone (words 60px in).
+      className="-my-0.5 flex min-w-0 items-center gap-2.5 rounded-md px-2 py-0.5 md:gap-3.5 text-left max-md:gap-[18px] max-md:px-1 hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:hover:bg-transparent"
     >
       <span aria-hidden className="flex w-5 shrink-0 justify-center max-md:w-[26px]">
         <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", folded && "-rotate-90")} strokeWidth={2.4} />
@@ -1681,7 +1681,7 @@ function Shortcut({
     // screenshot: "white background remove, mouse hover panna thaan white").
     // The phone chip's border and fill are written max-md: only, so on a
     // laptop there is nothing for an md: override to lose against.
-    "flex h-[30px] w-full items-center gap-1.5 rounded-md px-2 text-left text-[13px] transition-colors md:gap-2.5 md:text-[15px] max-md:h-9 max-md:gap-1.5 max-md:rounded-lg max-md:border max-md:px-2.5 max-md:text-[14px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    "flex h-[30px] w-full items-center gap-1.5 rounded-md px-2 text-left text-[13px] transition-colors md:h-[34px] md:gap-3.5 md:text-[15px] max-md:h-9 max-md:gap-1.5 max-md:rounded-lg max-md:border max-md:px-2.5 max-md:text-[14px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
     on
       ? "font-bold max-md:border-primary max-md:bg-primary-soft max-md:text-primary md:bg-primary md:text-primary-foreground"
       : "bg-transparent text-foreground max-md:border-border max-md:bg-surface max-md:hover:bg-surface-muted md:hover:bg-white dark:md:hover:bg-surface-muted",
@@ -1764,7 +1764,7 @@ export function ChatAvatar({ c, size }: { c: ConversationSummary; size: "row" | 
             : "bg-[var(--chan-pub-bg)] text-[var(--chan-pub-fg)]"
           : AVATAR_TINT,
         size === "row"
-          ? "h-5 w-5 text-[9px] max-md:h-[22px] max-md:w-[22px] max-md:rounded-[6px] max-md:text-[10px]"
+          ? "h-5 w-5 text-[9px] max-md:h-6 max-md:w-6 max-md:rounded-[6px] max-md:text-[10px]"
           : size === "compact" ? "h-[38px] w-[38px] text-[13px] max-md:h-10 max-md:w-10 max-md:text-sm" : size === "sm" ? "h-9 w-9 text-sm" : size === "lg" ? "h-11 w-11 text-sm" : "h-[50px] w-[50px] text-[17px]",
         size === "row"
           ? "rounded-md"
@@ -1890,9 +1890,15 @@ function Row({
           // name 42px in; the open chat a filled theme-colour row.
           // Phone: no iOS link preview or text selection on a held row — the hold is ours.
           "max-md:select-none max-md:[-webkit-touch-callout:none]",
-          "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2 pr-2 transition-colors md:rounded-md max-md:gap-3.5 max-md:rounded-none max-md:px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2 pr-2 transition-colors md:gap-3.5 md:rounded-md max-md:gap-5 max-md:rounded-none max-md:px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           // A row with a draft grows to two lines (the "Draft: …" line below); every other row keeps its height.
-          draft ? "py-1" : "h-8 md:h-[30px] max-md:h-9",
+          // SLACK'S GAP (user 2026-11-28, screenshot of Slack's list: "chat list
+          // intha mari gap venum", then "apply mobile view and laptop view").
+          // Phone: 40px rows, the icon in a 24px column 16px in, the name 60px
+          // in. Laptop: 34px rows, 14px icon to name, the name 46px in. Each is
+          // the same as its section heading's words (FoldToggle), so names and
+          // headings line up. Reverses 2026-11-14's compact 36px / 30px rows.
+          draft ? "py-1" : "h-8 md:h-[34px] max-md:h-10",
           // The row stays lit while its ⌄ menu is open (artifact "row ⌄ on hover").
           active ? "bg-primary-soft md:bg-primary" : "hover:bg-surface-muted group-has-[[aria-expanded=true]]/row:bg-surface-muted",
           c.muted && !active && "opacity-60",
@@ -1903,7 +1909,7 @@ function Row({
             avatar of 2026-11-04 in the list. An announcement channel keeps
             its megaphone avatar. */}
         {c.kind === "channel" && !c.is_announcement ? (
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center max-md:h-[22px] max-md:w-[22px]">
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center max-md:h-6 max-md:w-6">
             {c.visibility === "private" ? (
               <Lock className={cn("h-4 w-4 max-md:h-5 max-md:w-5", active ? "text-foreground md:text-primary-foreground" : (unread > 0 || mentions > 0) ? "text-foreground [&>rect]:fill-current" : "text-muted-foreground")} strokeWidth={(unread > 0 || mentions > 0) && !active ? 2.4 : 2} aria-label="Private" />
             ) : (
