@@ -124,12 +124,58 @@ const LIST_H = 330; // rows (max-h-72) + the key-hint footer
 export function mentionAnchor(
   caret: { left: number; top: number; bottom: number },
   host: HTMLElement,
+  /** The highest the list may reach, in viewport pixels — a scrolling chat's own
+   *  top, so the list never slides under its header. Default: the window's top. */
+  ceiling = 0,
 ): MentionAt {
   const box = host.getBoundingClientRect();
   const width = Math.min(LIST_W, window.innerWidth - 32);
   const left = Math.max(8, Math.min(caret.left - box.left, box.width - width - 8));
-  if (caret.top - LIST_H < 8) return { left, top: caret.bottom - box.top + 4 };
+  if (caret.top - LIST_H < ceiling + 8) return { left, top: caret.bottom - box.top + 4 };
   return { left, bottom: box.bottom - caret.top + 4 };
+}
+
+/** The textarea styles that decide where a character lands. */
+const MIRRORED = [
+  "boxSizing", "width", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+  "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+  "fontFamily", "fontSize", "fontWeight", "fontStyle", "fontVariant", "lineHeight",
+  "letterSpacing", "wordSpacing", "textTransform", "textIndent", "tabSize", "direction",
+] as const;
+
+/**
+ * Where character `pos` of a <textarea> sits on screen (viewport pixels). A
+ * textarea has no API for this, so the text up to `pos` is laid out in an
+ * invisible copy of the box with the same width, font and wrapping, and the spot
+ * is read off a marker at its end — the usual "mirror" technique. Used by the
+ * edit box (message-item.tsx), whose list must open beside its "@" too
+ * (user 2026-11-28, artifact "Pulse Edit @ Placement", option A).
+ */
+export function textareaCaret(el: HTMLTextAreaElement, pos: number): { left: number; top: number; bottom: number } {
+  const css = getComputedStyle(el);
+  const rect = el.getBoundingClientRect();
+  const mirror = document.createElement("div");
+  for (const k of MIRRORED) mirror.style[k] = css[k];
+  Object.assign(mirror.style, {
+    position: "fixed",
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    visibility: "hidden",
+    overflow: "hidden",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "break-word",
+    pointerEvents: "none",
+  });
+  mirror.textContent = el.value.slice(0, pos);
+  const mark = document.createElement("span");
+  mark.textContent = el.value.slice(pos, pos + 1) || String.fromCharCode(0x200b); // zero-width: a spot to measure at the very end
+  mirror.appendChild(mark);
+  document.body.appendChild(mirror);
+  const at = mark.getBoundingClientRect();
+  document.body.removeChild(mirror);
+  const lineH = parseFloat(css.lineHeight) || at.height;
+  const top = at.top - el.scrollTop;
+  return { left: at.left - el.scrollLeft, top, bottom: top + lineH };
 }
 
 const ROLE_WORD: Partial<Record<CommMember["role"], string>> = { owner: "Owner", admin: "Moderator" };

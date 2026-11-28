@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type FormEvent } from "react";
-import { ArrowLeft, Hash, Loader2, Lock, MessageSquare, MessagesSquare, Paperclip, Search, User, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Clock, Files, Hash, Loader2, Lock, MessageSquare, MessagesSquare, Paperclip, Search, User, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -30,6 +30,8 @@ import { fmtDate, fmtDateTime } from "@/lib/format";
 import { Face } from "./person-photo";
 import { PeoplePicker } from "./people-picker";
 import { hitNames } from "@/lib/comms/format";
+import { forgetSearches, rememberSearch, useRecentPlaces, useRecentSearches } from "@/lib/comms/recent";
+import { PresenceDot } from "./presence";
 
 export type SearchState = {
   q: string;
@@ -98,6 +100,7 @@ export function SearchView({
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    rememberSearch(meId, q);
     go({ q });
   }
 
@@ -154,7 +157,7 @@ export function SearchView({
             uppercase={false}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder='Search messages, people and channels — try budget from:"Anbu" in:cutting-room has:file'
+            placeholder="Jump to or search…"
             aria-label="Search messages, people and channels"
             maxLength={200}
             autoFocus
@@ -247,13 +250,24 @@ export function SearchView({
         ) : null}
 
         {!searching ? (
-          <div className="space-y-2 p-6 text-center text-sm text-muted-foreground">
+          <>
+          <SearchStart
+            meId={meId}
+            onSearch={(term) => {
+              setQ(term);
+              rememberSearch(meId, term);
+              go({ q: term });
+            }}
+            onFiles={() => go({ q: "", hasFile: true, sort: "newest" })}
+          />
+          <div className="space-y-2 border-t border-border p-6 text-center text-sm text-muted-foreground">
             <p>Search every message you can read, and find people and channels.</p>
             <p className="text-xs">
               Narrow it with <code>from:name</code> · <code>in:channel</code> · <code>after:2026-01-01</code> · <code>before:2026-12-31</code> ·{" "}
               <code>on:2026-03-15</code> · <code>has:file</code> · <code>is:thread</code>
             </p>
           </div>
+          </>
         ) : (
           <>
             {(people.length > 0 || foundChannels.length > 0) && (
@@ -434,5 +448,86 @@ function SenderSheet({ open, onClose, onPick }: { open: boolean; onClose: () => 
         <PeoplePicker selected={picked} onChange={setPicked} single autoFocus />
       </div>
     </Sheet>
+  );
+}
+
+/**
+ * SLACK'S SEARCH START (user 2026-11-28, artifact "Pulse DMs and Search",
+ * option A): before anything is typed, the screen offers Recent files, the
+ * last searches and the chats opened lately — this device's own lists
+ * (lib/comms/recent.ts), so they are never another operator's.
+ */
+function SearchStart({ meId, onSearch, onFiles }: { meId: string; onSearch: (term: string) => void; onFiles: () => void }) {
+  const searches = useRecentSearches(meId);
+  const places = useRecentPlaces(meId);
+  const ROW =
+    "flex h-11 w-full items-center gap-4 px-4 text-left text-[15px] text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  return (
+    <div className="py-1">
+      {/* button-shape: exempt -- a list row ("Recent files"), not an action button */}
+      <button type="button" onClick={onFiles} className={ROW}>
+        <Files className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="flex-1">Recent files</span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+      </button>
+
+      {searches.length > 0 && (
+        <section aria-labelledby="pulse-recent-searches" className="mt-1 border-t border-border pt-1">
+          <h2 id="pulse-recent-searches" className="flex items-center px-4 pb-1 pt-2 text-sm font-bold text-heading">
+            <span className="flex-1">Recent searches</span>
+            {/* button-shape: exempt -- a small text link beside a list heading */}
+            <button
+              type="button"
+              onClick={() => forgetSearches(meId)}
+              className="rounded px-1.5 py-0.5 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Clear
+            </button>
+          </h2>
+          <ul>
+            {searches.map((term) => (
+              <li key={term}>
+                {/* button-shape: exempt -- a list row (a past search), not an action button */}
+                <button type="button" onClick={() => onSearch(term)} className={ROW}>
+                  <Clock className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="min-w-0 flex-1 break-words">{term}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {places.length > 0 && (
+        <section aria-labelledby="pulse-recent-places" className="mt-1 border-t border-border pt-1">
+          <h2 id="pulse-recent-places" className="px-4 pb-1 pt-2 text-sm font-bold text-heading">
+            Recently visited
+          </h2>
+          <ul>
+            {places.map((p) => (
+              <li key={p.id}>
+                <Link href={`/comms/c/${p.id}`} className={ROW}>
+                  {p.kind === "direct" ? (
+                    <span className="relative flex h-6 w-6 shrink-0">
+                      <span className="flex h-6 w-6 items-center justify-center overflow-hidden rounded-md bg-primary-soft text-[10px] font-bold text-primary">
+                        <Face userId={p.otherUserId} name={p.title} />
+                      </span>
+                      <PresenceDot userId={p.otherUserId} />
+                    </span>
+                  ) : p.kind === "group" ? (
+                    <Users className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                  ) : p.private ? (
+                    <Lock className="h-5 w-5 shrink-0 text-muted-foreground" aria-label="Private" />
+                  ) : (
+                    <Hash className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                  )}
+                  <span className="min-w-0 flex-1 break-words">{p.title.replace(/^#/, "")}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }

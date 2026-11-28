@@ -4,6 +4,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent, 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  AtSign,
+  House,
+  MessagesSquare,
   Search,
   X,
   ChevronLeft,
@@ -266,6 +269,8 @@ export function MobileNav({ stores = [] }: { stores?: StoreNavLink[] }) {
   }, [query]);
 
   if (modules.length === 0 || editorOpen) return null;
+  // Inside Pulse, Pulse's own five tabs replace the ERP's (below).
+  if (pathname === "/comms" || pathname.startsWith("/comms/")) return <PulseTabBar pathname={pathname} />;
 
   const storeLinks: SubNavItem[] = stores.map((s) => ({ href: `/stores/${s.id}`, label: s.name }));
   // The live stores go under the module's Overview (2026-11-06), which stays the first row.
@@ -717,5 +722,46 @@ function SectionLabel({ children, className }: { children: ReactNode; className?
     <div className={cn("mb-1.5 flex items-center text-[11px] font-semibold uppercase tracking-wide text-muted-foreground", className)}>
       {children}
     </div>
+  );
+}
+
+/**
+ * PULSE'S OWN BOTTOM BAR ON A PHONE (user 2026-11-28, artifact "Pulse DMs and
+ * Search", option A, Slack's phone app as the picture): inside /comms the ERP's
+ * module tabs give way to Home · DMs · Activity · Search · ERP. Outside Pulse
+ * the ERP bar is back unchanged, and ERP is the one tap out to it.
+ *
+ * Same frame as the ERP bar (`data-mobile-tabbar`, 56px, safe-area padding), so
+ * the open chat still hides it (globals.css "PHONE CHAT") and every page keeps
+ * the room it already leaves for it. Home is the chat list; a chat, a channel
+ * and the other Pulse pages light it too, as the list is where they open from.
+ */
+function PulseTabBar({ pathname }: { pathname: string }) {
+  const router = useRouter();
+  const on = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
+  const dms = on("/comms/dms");
+  const activity = on("/comms/mentions") || on("/comms/notifications");
+  const search = on("/comms/search");
+  const home = !dms && !activity && !search;
+  const go = (href: string) => (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!isPlainClick(e)) return;
+    e.preventDefault();
+    if (!confirmDiscard()) return;
+    if (href !== pathname) router.push(href);
+  };
+  return (
+    <nav
+      data-mobile-tabbar=""
+      aria-label="Pulse"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
+    >
+      <div className="mx-auto flex h-14 max-w-xl items-stretch">
+        <TabLink href="/comms" icon={House} label="Home" active={home} badge={<PulseTabCount />} onClick={go("/comms")} />
+        <TabLink href="/comms/dms" icon={MessagesSquare} label="DMs" active={dms} onClick={go("/comms/dms")} />
+        <TabLink href="/comms/mentions" icon={AtSign} label="Activity" active={activity} onClick={go("/comms/mentions")} />
+        <TabLink href="/comms/search" icon={Search} label="Search" active={search} onClick={go("/comms/search")} />
+        <TabLink href="/" icon={LayoutGrid} label="ERP" active={false} onClick={go("/")} />
+      </div>
+    </nav>
   );
 }

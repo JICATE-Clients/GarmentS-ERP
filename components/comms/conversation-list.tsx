@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import {
   Archive,
@@ -34,6 +34,7 @@ import {
   Heart,
   HeartOff,
   House,
+  MessagesSquare,
   ChartColumn,
   LogOut,
   Megaphone,
@@ -216,6 +217,8 @@ export function ConversationList({
   /** /comms/mentions — Pulse ▸ Mentions is open beside the list (lights its shortcut). */
   mentionsOpen?: boolean;
 }) {
+  // Lights the DMs / Search shortcuts while their page is open (2026-11-28).
+  const pathname = usePathname();
   const router = useRouter();
   const toast = useToast();
   const me = useAppUser();
@@ -1056,6 +1059,10 @@ export function ConversationList({
                 line; now one 36px line each, sharing the width. */}
             <ul hidden={!!folded.shortcuts} className="flex flex-col px-1 pb-1.5 pt-0.5 max-md:flex-row max-md:gap-2 max-md:px-4 max-md:pb-2 max-md:pt-0">
               <Shortcut href="/comms/home" icon={House} label="Home" on={home} />
+              {/* DMs and Search (user 2026-11-28, artifact "Pulse DMs and Search",
+                  option A). A phone has them on Pulse's bottom bar, so there they
+                  stay off the chip row. */}
+              <Shortcut href="/comms/dms" icon={MessagesSquare} label="DMs" on={pathname === "/comms/dms"} laptopOnly />
               {/* Pulse ▸ Mentions, not Notifications (user 2026-11-06): the badge
                   counts unread @mentions, so the page lists exactly those. */}
               <Shortcut href="/comms/mentions" icon={AtSign} label="Mentions" count={mentions} on={mentionsOpen} />
@@ -1066,6 +1073,7 @@ export function ConversationList({
               <Shortcut onClick={() => setFilter("favorites")} icon={Star} label="Starred" count={countOf("favorites")} />
               {/* Pulse ▸ Analytics (0857, user 2026-11-17): workspace owners and
                   admins only; the page and the database refuse everyone else. */}
+              <Shortcut href="/comms/search" icon={Search} label="Search" on={pathname === "/comms/search"} laptopOnly />
               {analytics && <Shortcut href="/comms/analytics" icon={ChartColumn} label="Analytics" />}
               {/* No "Channels" shortcut (user 2026-11-13, artifact "Shortcuts Without
                   Channels"): it was added the same day and removed on request. */}
@@ -1661,6 +1669,7 @@ function Shortcut({
   label,
   count = 0,
   on = false,
+  laptopOnly = false,
 }: {
   href?: string;
   onClick?: () => void;
@@ -1668,6 +1677,8 @@ function Shortcut({
   label: string;
   count?: number;
   on?: boolean;
+  /** Hidden on a phone, where Pulse's bottom bar already carries it. */
+  laptopOnly?: boolean;
 }) {
   // ONE LINE (user 2026-11-14, artifact "Compact Pulse Shortcuts"): a 30px
   // card, 16px icon beside the word, no "Caught up" — a count is a small badge
@@ -1699,7 +1710,7 @@ function Shortcut({
   );
   const name = count > 0 ? `${label}, ${count}` : label;
   return (
-    <li className="max-md:min-w-0 max-md:flex-1">
+    <li className={cn("max-md:min-w-0 max-md:flex-1", laptopOnly && "max-md:hidden")}>
       {href ? (
         <Link href={href} aria-current={on ? "page" : undefined} aria-label={name} className={cls}>
           {body}
