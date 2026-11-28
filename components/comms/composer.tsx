@@ -776,6 +776,16 @@ export function Composer({
   const [tall, setTall] = useState(false);
   if (tall && !hasText) setTall(false);
   const stacked = chat && stackTools && tall && hasText;
+  /* SLACK'S BOX FOR A LONG THREAD REPLY (user 2026-11-28, screenshots 142843 /
+     142854, artifact "Thread Long Reply", option A): once a thread reply wraps,
+     the pill gives way to the plain box a channel uses, which is Slack's —
+     formatting bar on top, the text growing to about three quarters of the
+     panel and scrolling inside, "Also send to #channel" and the icons with Send
+     underneath. It returns to the pill when the box is emptied (Send clears
+     it). Only the drawing switches: `chat` still decides the keys, the
+     placeholder and the draft, so nothing about sending changes. Replaces the
+     2026-11-25 "icons step below" strip, which stopped the box at six lines. */
+  const boxChat = chat && !stacked;
   useEffect(() => {
     if (!stackTools || !editor) return;
     let dom: HTMLElement;
@@ -936,7 +946,7 @@ export function Composer({
           and `order-*` puts them in WhatsApp's places; the formatting bar and
           the @ button stand down (Ctrl+B / I / U and typing @ still work).
           A channel keeps the box with its toolbar. */}
-      {chat && aaOn && (
+      {boxChat && aaOn && (
         <div
           role="toolbar"
           aria-label="Formatting"
@@ -948,14 +958,14 @@ export function Composer({
       )}
       <div
         className={cn(
-          chat
+          boxChat
             ? "relative flex items-end gap-2"
             : "rounded-lg border border-border bg-surface focus-within:border-primary focus-within:ring-1 focus-within:ring-primary",
         )}
       >
         {/* PULSE COMPACT (user 2026-10-31): in a chat the formatting buttons
             join the action row under the box instead of a bar of their own. */}
-        {format !== "off" && !chat && (
+        {format !== "off" && !boxChat && (
           <div
             role="toolbar"
             aria-label="Formatting"
@@ -992,7 +1002,7 @@ export function Composer({
           editor={editor}
           onClick={() => editor?.commands.focus()}
           className={
-            chat
+            boxChat
               ? cn(
                   "order-3 max-h-[calc(100dvh-210px)] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[156px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[50dvh] max-md:pr-[120px]",
                   // A phone gives the words the 📹 🎤 room back once typing starts.
@@ -1001,20 +1011,15 @@ export function Composer({
                   hasText && "max-md:pr-[48px]",
                   // `peer`: the icon strip below follows the pill's focus colour.
                   "peer",
-                  stacked && "pb-[46px] pl-4 pr-4 max-md:pr-4 max-h-[13rem] max-md:max-h-[13rem]",
                   clipKind && "hidden",
                 )
-              : "max-h-[calc(100dvh-210px)] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[50dvh] md:text-sm"
+              : cn(
+                  "max-h-[calc(100dvh-210px)] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[50dvh] md:text-sm",
+                  // The thread's Slack box: up to about three quarters of the panel.
+                  stacked && "max-h-[55dvh] max-md:max-h-[40dvh]",
+                )
           }
         />
-        {/* The strip the icons sit on under a long message (`stacked`): text
-            scrolled down passes beneath it, not under the icons. */}
-        {stacked && !clipKind && (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute bottom-[2px] left-[2px] right-[52px] z-[5] h-[42px] rounded-b-[22px] border-t border-border bg-[#f0f2f5] peer-focus-within:bg-surface dark:bg-surface-muted dark:peer-focus-within:bg-surface"
-          />
-        )}
         {clipKind && (
           <ClipRecorder
             key={clipKind}
@@ -1037,7 +1042,7 @@ export function Composer({
             }}
           />
         )}
-        <div className={cn(chat ? (clipKind ? "hidden" : "contents") : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1", !chat && clipKind && "hidden")}>
+        <div className={cn(boxChat ? (clipKind ? "hidden" : "contents") : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1", !boxChat && clipKind && "hidden")}>
           <input
             ref={fileRef}
             type="file"
@@ -1054,7 +1059,7 @@ export function Composer({
           <input ref={mediaRef} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mp4,.mov,.webm" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={audioRef} type="file" multiple accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/wav,audio/x-wav,audio/webm,.mp3,.m4a,.aac,.ogg,.wav" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={stickerRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => void sendSticker(e.target.files?.[0])} />
-          <span title={`Attach: ${ATTACHMENT_TYPES_LABEL}`} className={cn(chat && "absolute bottom-[5px] right-14 z-10")}>
+          <span title={`Attach: ${ATTACHMENT_TYPES_LABEL}`} className={cn(boxChat && "absolute bottom-[5px] right-14 z-10")}>
             <AttachMenu onPick={pickAttach} disabled={stickering} />
           </span>
           {/* button-shape: exempt -- in a chat, a 34px icon inside the message pill, the same box as the 😊 and 📎 beside it */}
@@ -1065,7 +1070,7 @@ export function Composer({
             // Keeps focus (and the phone keyboard) on the box.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              if (chat) {
+              if (boxChat) {
                 writeAa(!aaOn);
                 return;
               }
@@ -1075,12 +1080,12 @@ export function Composer({
               setFormat(shown ? "off" : "on");
             }}
             aria-label="Show or hide formatting"
-            aria-expanded={chat ? aaOn : format === "auto" ? undefined : format === "on"}
+            aria-expanded={boxChat ? aaOn : format === "auto" ? undefined : format === "on"}
             title="Show or hide formatting"
             className={cn(
               "text-[15px] font-bold underline underline-offset-[3px]",
-              chat && "absolute bottom-[5px] right-[92px] z-10 h-[34px] w-[34px] text-[#54656f] max-md:hidden dark:text-[#aebac1]",
-              chat && aaOn && "bg-primary-soft text-primary dark:text-primary",
+              boxChat && "absolute bottom-[5px] right-[92px] z-10 h-[34px] w-[34px] text-[#54656f] max-md:hidden dark:text-[#aebac1]",
+              boxChat && aaOn && "bg-primary-soft text-primary dark:text-primary",
             )}
           >
             <span aria-hidden>Aa</span>
@@ -1105,12 +1110,12 @@ export function Composer({
               aria-label={k === "video" ? "Record a video clip" : "Record a voice clip"}
               title={k === "video" ? "Record a video clip" : "Record a voice clip"}
               className={cn(
-                chat && "absolute bottom-[5px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
-                chat && (k === "video" ? "right-[164px] max-md:right-[128px]" : "right-[128px] max-md:right-[92px]"),
-                chat && hasText && "max-md:hidden",
+                boxChat && "absolute bottom-[5px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
+                boxChat && (k === "video" ? "right-[164px] max-md:right-[128px]" : "right-[128px] max-md:right-[92px]"),
+                boxChat && hasText && "max-md:hidden",
               )}
             >
-              {k === "video" ? <Video className={chat ? "h-5 w-5" : "h-4 w-4"} /> : <Mic className={chat ? "h-5 w-5" : "h-4 w-4"} />}
+              {k === "video" ? <Video className={boxChat ? "h-5 w-5" : "h-4 w-4"} /> : <Mic className={boxChat ? "h-5 w-5" : "h-4 w-4"} />}
             </Button>
           ))}
           {/* button-shape: exempt -- in a chat, the 34px 😊 inside the message pill (WhatsApp's row, 2026-10-31) */}
@@ -1125,9 +1130,9 @@ export function Composer({
             aria-label="Emoji"
             aria-expanded={!!emojiAt}
             title="Emoji"
-            className={cn(chat && "absolute bottom-[5px] left-1 z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]")}
+            className={cn(boxChat && "absolute bottom-[5px] left-1 z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]")}
           >
-            <Smile className={chat ? "h-5 w-5" : "h-4 w-4"} />
+            <Smile className={boxChat ? "h-5 w-5" : "h-4 w-4"} />
           </Button>
           <Button
             type="button"
@@ -1137,12 +1142,12 @@ export function Composer({
             onClick={startMention}
             aria-label="Mention someone"
             title="Mention someone (@)"
-            className={cn(chat && "hidden")}
+            className={cn(boxChat && "hidden")}
           >
             <AtSign className="h-4 w-4" />
           </Button>
-          {!chat && <span className="flex-1" />}
-          {chat ? (
+          {!boxChat && <span className="flex-1" />}
+          {boxChat ? (
             // button-shape: exempt -- Pulse's round Send (user 2026-10-29, the colourful redesign), a single glyph in a circle like every chat app's
             <button
               type="button"
@@ -1169,9 +1174,9 @@ export function Composer({
             <ComposerEmojiPanel anchor={emojiAt} onClose={() => setEmojiAt(null)} onPick={(emoji) => insertAtCaret(emoji)} />
           )}
         </div>
-        {footer && !chat && <div className="border-t border-border px-3 py-1.5">{footer}</div>}
+        {footer && !boxChat && <div className="border-t border-border px-3 py-1.5">{footer}</div>}
       </div>
-      {footer && chat && <div className="pl-4 pt-1.5">{footer}</div>}
+      {footer && boxChat && <div className="pl-4 pt-1.5">{footer}</div>}
       <div
         className={cn(
           "mt-1 items-center justify-between gap-2 text-[11px] text-muted-foreground",
