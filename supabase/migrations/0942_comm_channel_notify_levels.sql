@@ -30,6 +30,10 @@
 -- again from its 🔔 or Channel info.
 --
 -- ROLLBACK: drop the trigger; the level change is a choice each person can undo.
+--
+-- SUPERSEDED IN PART BY 0943: setting `muted = true` here greyed every channel
+-- in the app version then running. 0943 makes a channel's `muted` mean only
+-- 'none' (Mute and hide) — run it after this file.
 
 -- 1. Everyone's channels to "Just mentions" (what they actually received until now).
 update public.comm_members m

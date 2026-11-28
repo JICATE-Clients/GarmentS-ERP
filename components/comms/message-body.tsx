@@ -171,10 +171,15 @@ function tokens(text: string, ctx: Ctx): ReactNode[] {
       <span
         key={i}
         className={cn(
-          // Same size as the text around it on a soft tint (user 2026-11-14,
-          // artifact "Pulse Type and Spacing") — replaces the 12px pill.
-          "rounded px-1 font-medium",
-          p.mention === ctx.meId ? "bg-warning-soft text-warning" : "bg-primary-soft text-primary",
+          // SLACK'S MENTION (user 2026-11-28, artifact "Pulse Mention Look",
+          // option A: "mention panna bold aa theriya kudathu"): the weight of
+          // the text around it, Slack's blue on a pale band with 3px corners and
+          // a 2px pad; a mention of YOU on Slack's yellow. Fixed colours
+          // (--mention-* in globals.css), not the theme's.
+          "rounded-[3px] px-0.5 font-normal",
+          p.mention === ctx.meId
+            ? "bg-[var(--mention-me-bg)] text-[var(--mention-me-fg)]"
+            : "bg-[var(--mention-bg)] text-[var(--mention-fg)]",
         )}
       >
         @{nameCase(ctx.names.get(p.mention) ?? "someone")}
