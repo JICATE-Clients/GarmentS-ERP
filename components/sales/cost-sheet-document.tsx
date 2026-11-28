@@ -193,6 +193,9 @@ export function CostSheetDocument({
   direct = false,
   onePage = false,
   chartsOnly = false,
+  tabTools,
+  lineEnd,
+  thumbInHeader = false,
   tab,
   onTabChange,
 }: {
@@ -275,6 +278,17 @@ export function CostSheetDocument({
    * tables, Price build down the left. Off: the tabs as built. Needs `merged`.
    */
   direct?: boolean;
+  /** ONE ROW (user 2026-11-28, artifact "Costing One Row", option A): the page's own
+   *  sheet tools — Files, Read tech pack, Direct | Calculated — drawn in the tab strip
+   *  after the tabs, so they and the Quoted FOB card share the strip's single row. */
+  tabTools?: ReactNode;
+  /** The RIGHT end of the fact line (Buyer · SMP · … · photo), in the blank space above
+   *  the tab strip — the page's headline sheet action (Read tech pack, user 2026-11-28,
+   *  screenshot 4420). It rode the tab strip's end for an hour. */
+  lineEnd?: ReactNode;
+  /** The page draws the style photo itself (Sample Costing's title band, where the photo
+   *  IS the Files button — 2026-11-28, option A), so the sheet's fact line leaves it out. */
+  thumbInHeader?: boolean;
   /** THE REPORT ON ONE PAGE (user 2026-10-22, artifact "Cost Sheet One Page": "report in
    *  single page … fabric to quotation", then "report only — the costing entry and revision
    *  will remain the previous version"). Read-only: Details through Quotation stand one under
@@ -461,7 +475,7 @@ export function CostSheetDocument({
         </div>
       </div>
       ) : null}
-      <Sheet model={model} s={s} edit={edit} view={view} cur={cur} show={show} onSize={setIdx} letterhead={!entry} merged={merged} narrowValues={narrowValues} opsRow={opsRow} opsStack={opsStack} trimsByTick={trimsByTick} chargesTable={chargesTable} fabricFold={fabricFold} enterFlow={enterFlow} liveAmounts={liveAmounts} fabricAlign={fabricAlign} direct={direct} onePage={onePage} chartsOnly={chartsOnly} tab={tab} onTabChange={onTabChange} />
+      <Sheet model={model} s={s} edit={edit} view={view} cur={cur} show={show} onSize={setIdx} letterhead={!entry} merged={merged} narrowValues={narrowValues} opsRow={opsRow} opsStack={opsStack} trimsByTick={trimsByTick} chargesTable={chargesTable} fabricFold={fabricFold} enterFlow={enterFlow} liveAmounts={liveAmounts} fabricAlign={fabricAlign} direct={direct} onePage={onePage} chartsOnly={chartsOnly} tabTools={tabTools} lineEnd={lineEnd} thumbInHeader={thumbInHeader} tab={tab} onTabChange={onTabChange} />
     </div>
   );
 }
@@ -484,7 +498,7 @@ type ShowIn = {
   fob: { code: string; rate: number | null; today: TodayRate | null; waiting: boolean; onPick: (c: string) => void };
 };
 
-function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = true, merged = false, narrowValues = false, opsRow = false, opsStack = false, trimsByTick = false, chargesTable = false, fabricFold = false, enterFlow = false, liveAmounts = false, fabricAlign = false, direct: directIn = false, onePage: onePageIn = false, chartsOnly = false, tab: tabIn, onTabChange }: { model: CostSheetModel; s: SizeFigures; edit?: CostSheetEdit; view: SheetView; cur: ShownCurrency; show: ShowIn; /** The Charts tab's size rows drive the toolbar's size switch. */ onSize?: (i: number) => void; /** See `CostSheetDocument`'s `letterhead`. */ letterhead?: boolean; /** See `CostSheetDocument`'s `merged`. */ merged?: boolean; /** See `CostSheetDocument`'s `narrowValues`. */ narrowValues?: boolean; /** See `CostSheetDocument`'s `opsRow`. */ opsRow?: boolean; /** See `CostSheetDocument`'s `opsStack`. */ opsStack?: boolean; /** See `CostSheetDocument`'s `trimsByTick`. */ trimsByTick?: boolean; /** See `CostSheetDocument`'s `chargesTable`. */ chargesTable?: boolean; /** See `CostSheetDocument`'s `fabricFold`. */ fabricFold?: boolean; /** See `CostSheetDocument`'s `enterFlow`. */ enterFlow?: boolean; /** See `CostSheetDocument`'s `liveAmounts`. */ liveAmounts?: boolean; /** See `CostSheetDocument`'s `fabricAlign`. */ fabricAlign?: boolean; /** See `CostSheetDocument`'s `direct`. */ direct?: boolean; /** See `CostSheetDocument`'s `onePage`. */ onePage?: boolean; /** See `CostSheetDocument`'s `chartsOnly`. */ chartsOnly?: boolean; /** See `CostSheetDocument`'s `tab`. */ tab?: number; onTabChange?: (tab: number) => void }) {
+function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = true, merged = false, narrowValues = false, opsRow = false, opsStack = false, trimsByTick = false, chargesTable = false, fabricFold = false, enterFlow = false, liveAmounts = false, fabricAlign = false, direct: directIn = false, onePage: onePageIn = false, chartsOnly = false, tabTools, lineEnd, thumbInHeader = false, tab: tabIn, onTabChange }: { model: CostSheetModel; s: SizeFigures; edit?: CostSheetEdit; view: SheetView; cur: ShownCurrency; show: ShowIn; /** The Charts tab's size rows drive the toolbar's size switch. */ onSize?: (i: number) => void; /** See `CostSheetDocument`'s `letterhead`. */ letterhead?: boolean; /** See `CostSheetDocument`'s `merged`. */ merged?: boolean; /** See `CostSheetDocument`'s `narrowValues`. */ narrowValues?: boolean; /** See `CostSheetDocument`'s `opsRow`. */ opsRow?: boolean; /** See `CostSheetDocument`'s `opsStack`. */ opsStack?: boolean; /** See `CostSheetDocument`'s `trimsByTick`. */ trimsByTick?: boolean; /** See `CostSheetDocument`'s `chargesTable`. */ chargesTable?: boolean; /** See `CostSheetDocument`'s `fabricFold`. */ fabricFold?: boolean; /** See `CostSheetDocument`'s `enterFlow`. */ enterFlow?: boolean; /** See `CostSheetDocument`'s `liveAmounts`. */ liveAmounts?: boolean; /** See `CostSheetDocument`'s `fabricAlign`. */ fabricAlign?: boolean; /** See `CostSheetDocument`'s `direct`. */ direct?: boolean; /** See `CostSheetDocument`'s `onePage`. */ onePage?: boolean; /** See `CostSheetDocument`'s `chartsOnly`. */ chartsOnly?: boolean; /** See `CostSheetDocument`'s `tabTools`. */ tabTools?: ReactNode; /** See `CostSheetDocument`'s `lineEnd`. */ lineEnd?: ReactNode; /** See `CostSheetDocument`'s `thumbInHeader`. */ thumbInHeader?: boolean; /** See `CostSheetDocument`'s `tab`. */ tab?: number; onTabChange?: (tab: number) => void }) {
   /* enterFlow: the sheet draws (and every edit writes back) the draft with one blank row at
      the end of each table. Same draft in, same blanks out — the keys are deterministic. */
   const edit = enterFlow && editIn ? { ...editIn, draft: withTrailingRows(editIn.draft) } : editIn;
@@ -667,7 +681,21 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
   const cw = merged
     ? { piece: 6.5, comp: 9.5, fab: 10, size: sizeWise ? 4.5 : 5.5, avg: 5 }
     : { piece: 8, comp: 16, fab: 14, size: 5.5, avg: 6.5 };
-  const consumptionCols = (model.pieceCount > 1 ? 1 : 0) + 2 + (noWeightCol ? 0 : model.weights.sizeLabels.length) + (sizeWise ? 1 : 0) + (edit ? 1 : 0);
+  /* NO COMPONENT ON THE DIRECT SCREEN (client 2026-11-28): a Direct line is a
+     FABRIC and its grams — Body / Rib / Collar is not asked. The column stays on
+     the Calculated screen and the printout; a line saved with components keeps
+     them (nothing is cleared), it just does not ask for them here. */
+  const showComp = !direct;
+  /* ONE FABRIC TABLE ON DIRECT (user 2026-11-28: "merge this table, because fabric is
+     common — price and weight are two of these tables"). Fabric consumption and Fabric
+     price listed the same fabrics twice; on Direct each line now carries its grams AND
+     the fabric's typed Price / KG. The price belongs to the FABRIC, so a fabric on two
+     lines (a SET's pieces) shows the one price on each and editing either changes both.
+     Calculated keeps its two tables: there the price is built up, not typed. */
+  const priceInLine = direct;
+  /** The first line of each fabric owns the price box's id — what Save's "missing price" steers to. */
+  const firstLineOfFabric = new Set<string>();
+  const consumptionCols = (model.pieceCount > 1 ? 1 : 0) + (showComp ? 2 : 1) + (priceInLine ? 1 : 0) + (noWeightCol ? 0 : model.weights.sizeLabels.length) + (sizeWise ? 1 : 0) + (edit ? 1 : 0);
 
   /* NO LOSS % COLUMN AFTER THE SIZES (client 2026-10-17): the cutting-waste allowance is
      no longer shown or typed here, and since the same day it is not priced either —
@@ -676,7 +704,11 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
         <section className="blk cons" aria-label="Component consumption">
           <details open>
             <summary data-tone="fabric">
-              Component consumption
+              {showComp ? "Component consumption" : (
+                <>
+                  Fabric <span>grams · {SYM} per kg typed</span>
+                </>
+              )}
             </summary>
             <div className="scroll">
               {/* COMPACT (user 2026-10-17, screenshot 3602): Piece 8rem, Fabric 14rem, 5.5rem a
@@ -685,26 +717,30 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                   name like NECK TAPE, so the table is the sum of its columns. An explicit
                   width, because table-layout:fixed does nothing on a width:auto table and an
                   input's intrinsic width would widen the column again. */}
-              <table style={{ width: `${(model.pieceCount > 1 ? cw.piece : 0) + cw.comp + cw.fab + (noWeightCol ? 0 : model.weights.sizeLabels.length) * cw.size + (sizeWise ? cw.avg : 0) + (edit ? 2.5 : 0)}rem` }}>
+              <table style={showComp ? { width: `${(model.pieceCount > 1 ? cw.piece : 0) + cw.comp + cw.fab + (noWeightCol ? 0 : model.weights.sizeLabels.length) * cw.size + (sizeWise ? cw.avg : 0) + (edit ? 2.5 : 0)}rem` } : { width: "100%", tableLayout: "fixed" }}>
                 <colgroup>
                   {model.pieceCount > 1 ? <col style={{ width: `${cw.piece}rem` }} /> : null}
-                  <col style={{ width: `${cw.comp}rem` }} />
-                  <col style={{ width: `${cw.fab}rem` }} />
+                  {showComp ? <col style={{ width: `${cw.comp}rem` }} /> : null}
+                  {/* On Direct the table fills its box and the Fabric column takes the slack
+                      (alignment fix 4, 2026-11-28): no width of its own. */}
+                  <col style={showComp ? { width: `${cw.fab}rem` } : undefined} />
                   {(noWeightCol ? [] : model.weights.sizeLabels).map((l) => (
                     <col key={l} style={{ width: `${cw.size}rem` }} />
                   ))}
                   {sizeWise ? <col style={{ width: `${cw.avg}rem` }} /> : null}
+                  {priceInLine ? <col style={{ width: "8.5rem" }} /> : null}
                   {edit ? <col style={{ width: "2.5rem" }} /> : null}
                 </colgroup>
                 <thead>
                   <tr>
                     {model.pieceCount > 1 ? <th>Piece</th> : null}
-                    <th>Component</th>
+                    {showComp ? <th>Component</th> : null}
                     <th>Fabric</th>
                     {(noWeightCol ? [] : model.weights.sizeLabels).map((l) => (
                       <th key={l} className="r">{weightHead(l)}</th>
                     ))}
                     {sizeWise ? <th className="r" title="Avg PCS Wgt — the sizes' grams over the size count">Avg PCS Wgt</th> : null}
+                    {priceInLine ? <th className="r">Price / KG</th> : null}
                     {actHead}
                   </tr>
                 </thead>
@@ -716,6 +752,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                       {...tailIf(r.componentIds.length === 0 && !r.fabricKey && (edit?.draft.weights.filter((w) => r.wkeys.includes(w.key)) ?? []).every(isBlankWeight))}
                     >
                       {model.pieceCount > 1 ? <td>{edit?.options ? <CellPick label="Piece" options={edit.draft.pieces.map((p) => ({ id: p.key, name: p.piece_name || "GARMENT" }))} value={{ id: r.pieceKey, name: r.piece }} onPick={(v) => v.id && setLine(r, { piece_key: v.id })} /> : r.piece}</td> : null}
+                      {showComp ? (
                       <td>
                         {/* SEVERAL COMPONENTS ON ONE LINE (client 2026-10-17): Front, Back and
                             Sleeve cut from one fabric are ticked together, so the fabric and the
@@ -742,6 +779,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                           r.component
                         )}
                       </td>
+                      ) : null}
                       <td>
                         {edit?.options ? (
                           <CellPick
@@ -764,11 +802,41 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                         const w = edit && cell && !cell.dim ? edit.draft.weights.find((x) => x.key === cell.key) : null;
                         return (
                           <td key={j} className="r">
-                            {w && edit ? <Ed w="w-20" label={`${r.component} ${model.weights.sizeLabels[j]} — grams`} value={w.weight_g} onChange={(v) => edit.onChange({ ...edit.draft, weights: patchBy(edit.draft.weights, w.key, { weight_g: v }) })} /> : g == null ? "" : g}
+                            {w && edit ? <Ed w="w-20" label={`${(showComp ? r.component : r.fabric) || "Line"} ${model.weights.sizeLabels[j]} — grams`} value={w.weight_g} onChange={(v) => edit.onChange({ ...edit.draft, weights: patchBy(edit.draft.weights, w.key, { weight_g: v }) })} /> : g == null ? "" : g}
                           </td>
                         );
                       })}
                       {sizeWise ? <td className="r dim">{r.grams.some((g) => g != null) ? fx(avgOf(r.grams)) : ""}</td> : null}
+                      {priceInLine ? (
+                        <td className="r in">
+                          {(() => {
+                            const fab = edit?.draft.fabrics.find((x) => x.key === r.fabricKey);
+                            if (!edit) {
+                              const price = model.fabrics.find((f) => f.name === r.fabric)?.price;
+                              return price == null ? "" : `${SYM} ${money(price)}`;
+                            }
+                            if (!fab) return null;
+                            const owns = !firstLineOfFabric.has(fab.key);
+                            firstLineOfFabric.add(fab.key);
+                            return (
+                              <>
+                                <ShownAmount rate={rate} value={fab.direct_rate} onChange={(v) => setFabric(fab.key, { direct_rate: v, is_direct: true })}>
+                                  {(v, set) => (
+                                    <NumInput
+                                      id={owns ? costingFieldId.fabricDirect(fab.key) : undefined}
+                                      aria-label={`${fab.quality || "Fabric"} price per kg`}
+                                      aria-invalid={!(Number(fab.direct_rate) > 0) || undefined}
+                                      value={v}
+                                      onChange={(e) => set(e.target.value)}
+                                    />
+                                  )}
+                                </ShownAmount>
+                                {owns ? rateHint("fabric", fab.fabric_id, asRate(fab.direct_rate)) : null}
+                              </>
+                            );
+                          })()}
+                        </td>
+                      ) : null}
                       {edit ? (
                         <td className="act">
                           {r.wkeys.length && weightRows.length > 1 ? <RemoveX label={r.component || "weight line"} onClick={() => edit.onChange({ ...edit.draft, weights: edit.draft.weights.filter((x) => !r.wkeys.includes(x.key)) })} /> : null}
@@ -781,13 +849,13 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                       <td colSpan={consumptionCols}>
                         <Button type="button" variant="outline" size="sm" data-row-add onClick={addWeightLine}>
                           <Plus className="h-3.5 w-3.5" />
-                          Add row
+                          {showComp ? "Add row" : "Add fabric"}
                         </Button>
                       </td>
                     </tr>
                   ) : null}
                   <tr className="total">
-                    <td colSpan={(model.pieceCount > 1 ? 1 : 0) + 2}>Fabric cost {SYM} / {model.unitWord}</td>
+                    <td colSpan={(model.pieceCount > 1 ? 1 : 0) + (showComp ? 2 : 1)}>Fabric cost {SYM} / {model.unitWord}</td>
                     {/* Each size's own fabric cost lives HERE only; the Avg is the one figure
                         every later tab is costed on (calc.ts SIZES, client 2026-10-17). */}
                     {(noWeightCol ? [] : model.weights.fabricBySize).map((v, j) => (
@@ -798,6 +866,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                         {money(s.fabric)}
                       </td>
                     ) : null}
+                    {priceInLine ? <td /> : null}
                     {actGap}
                   </tr>
                 </tbody>
@@ -819,7 +888,10 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
      photo" box was the largest thing in the header and said nothing. A style with a
      photo still shows it; the printout keeps its placeholder frame. */
   // In the EDITOR the Files cell carries the pictures (user 2026-11-27), so no second copy.
-  const photoRail = (view === "tabs" && !onePage && !model.thumbUrl) || edit?.details ? null : (
+  /* IN THE TABS VIEW THE PHOTO IS IN THE TAB STRIP (user 2026-11-28: "move the image
+     into the costing revisions charts row"), then "photo into the row") — `lineThumb`, at the end of the fact line. The rail
+     stays for the printout and the one-page report. */
+  const photoRail = (view === "tabs" && !onePage) || edit?.details ? null : (
           <aside className="rail" aria-label="Style photo">
             <div className="photo">
               {model.thumbUrl ? (
@@ -1733,7 +1805,8 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
               </div>
             </details>
           ) : null}
-          {secTrims}
+          {/* On the Direct screen Trims sits under the Fabric price instead (`fabDirect`). */}
+          {direct ? null : secTrims}
         </section>
   );
 
@@ -2973,7 +3046,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
           ) : (
             <>
               {cqOps}
-              {secTrims}
+              {direct ? null : secTrims}
               {chargesTable ? (
                 cqOneTable
               ) : (
@@ -3005,68 +3078,15 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
      grams per size, one typed Price / Kg per fabric), then Garment processes · CMT ·
      Trims · Overheads exactly as on Cost & Quote. A Direct sheet's fabrics are all
      direct-rate (the screen saves them so), so there is no yarn + process build here. */
-  const directFabrics = edit
-    ? edit.draft.fabrics.filter((x) => x.fabric_id || x.quality.trim())
-    : [];
-  const fabricPriceDirect = (
-    <section className="blk cq-dprice" aria-label="Fabric price per kg">
-      <details open className="plain">
-        <summary data-tone="fabric">
-          Fabric price <span>{SYM} per kg · typed</span>
-        </summary>
-        <table className="cq-dprice-t">
-          <thead>
-            <tr>
-              <th>Fabric</th>
-              <th className="r">Price / KG</th>
-            </tr>
-          </thead>
-          <tbody>
-            {edit
-              ? directFabrics.map((d) => {
-                  const missing = !(Number(d.direct_rate) > 0);
-                  return (
-                    <tr key={d.key}>
-                      <td>{d.quality || "Fabric"}</td>
-                      <td className="in">
-                        <ShownAmount rate={rate} value={d.direct_rate} onChange={(v) => setFabric(d.key, { direct_rate: v, is_direct: true })}>
-                          {(v, set) => (
-                            <NumInput
-                              id={costingFieldId.fabricDirect(d.key)}
-                              aria-label={`${d.quality || "Fabric"} price per kg`}
-                              aria-invalid={missing || undefined}
-                              value={v}
-                              onChange={(e) => set(e.target.value)}
-                            />
-                          )}
-                        </ShownAmount>
-                        {rateHint("fabric", d.fabric_id, asRate(d.direct_rate))}
-                      </td>
-                    </tr>
-                  );
-                })
-              : model.fabrics.map((f) => (
-                  <tr key={f.name}>
-                    <td>{f.name}</td>
-                    <td className="r fig">{f.price == null ? "—" : `${SYM} ${money(f.price)}`}</td>
-                  </tr>
-                ))}
-            {edit && directFabrics.length === 0 ? (
-              <tr>
-                <td colSpan={2} className="dim">Pick a fabric in Component consumption and its Price / Kg is asked here.</td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </details>
-    </section>
-  );
   const fabDirect = (
     <div className="cq-dfab">
       {edit?.sizes ? <div className="cq-fabTop">{edit.sizes}</div> : null}
       <div className="cq-dfab-row">
         <div className="min-w-0">{secConsumption}</div>
-        <div className="min-w-0">{fabricPriceDirect}</div>
+        {/* TRIMS BESIDE THE FABRIC TABLE (client 2026-11-28): the two material costs
+            read together, then processes, CMT and overheads. The separate Fabric
+            price table is gone — its Price / KG is a column of the Fabric table. */}
+        <div className="min-w-0 space-y-3">{secTrims}</div>
       </div>
     </div>
   );
@@ -3228,9 +3248,13 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
   const inEditor = !!edit?.details;
   /** On screen with a tab strip — the editor AND a read-only view. Paper and onePage keep every row. */
   const onTabs = view === "tabs" && !onePage;
-  const specCol = (rows: readonly (readonly [string, string | null, (boolean | "tab")?])[]) => {
+  const specCol = (rows: readonly (readonly [string, string | null, (boolean | "tab" | "band")?])[]) => {
     // `true`: the editor's own fields say it. `"tab"`: the Fabric tab below says it.
-    const shown = rows.filter(([, v, has]) => v && !(inEditor && has === true) && !(onTabs && has === "tab"));
+    // `"band"`: not on the EDITOR's fact line (2026-11-28) — SMP Number and Style are in its
+    // title band; Buyer, Date, Season and Currency were removed by request.
+    const shown = rows.filter(
+      ([, v, has]) => v && !(inEditor && has === true) && !(onTabs && has === "tab") && !(edit && onTabs && has === "band"),
+    );
     return shown.length ? (
       <dl className="spec">
         {shown.map(([k, v]) => (
@@ -3250,28 +3274,47 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
      marks them "tab": gone wherever the tab strip is on screen — editor and view
      alike. Paper and onePage keep every row: neither has a Fabric tab to point at. */
   const specLeft = specCol([
-    ["Buyer / importer", model.customer, true],
-    ["SMP Number", model.enquiryNo, true],
-    ["Style", model.style && model.description && model.style !== model.description ? model.style : null, true],
+    /* OFF THE EDITOR'S FACT LINE (user 2026-11-28: SMP Number and Style are in the
+       title band; then "remove this" for Buyer, Date, Season and Currency). In the
+       editor the line keeps the photo, a SET's Unit and the AI pill. The read-only
+       view, the report and the printout keep every row. */
+    ["Buyer / importer", model.customer, "band"],
+    ["SMP Number", model.enquiryNo, "band"],
+    ["Style", model.style && model.description && model.style !== model.description ? model.style : null, "band"],
     ["Fabric", model.fabricFacts.structure, "tab"],
     ["GSM / counts", model.fabricFacts.gsm, "tab"],
     ["Composition", model.fabricFacts.composition, "tab"],
   ]);
   const specRight = specCol([
-    ["Date", model.date ? fmtDate(model.date) : null, true],
-    ["Season", model.season, true],
+    ["Date", model.date ? fmtDate(model.date) : null, "band"],
+    ["Season", model.season, "band"],
     // Not on the Details tab (user 2026-10-17): Ship Mode is set on the Quotation tab. Print keeps it.
     ["Ship", view === "report" ? model.shipMode : null],
-    ["Unit", model.isSet ? "SET" : null, true],
-    ["Currency", ccy ? `${ccy}${model.exchangeRate ? ` @ ₹ ${fx(model.exchangeRate)}` : ""}` : null, true],
+    ["Unit", model.isSet ? "SET" : null],
+    ["Currency", ccy ? `${ccy}${model.exchangeRate ? ` @ ₹ ${fx(model.exchangeRate)}` : ""}` : null, "band"],
     ["Size group", model.sizeGroup, "tab"],
     ["Pieces", model.pieceCount > 1 ? String(model.pieceCount) : null, "tab"],
   ]);
+  /** The style photo as a tab-strip thumbnail; a click opens it full size. */
+  const tabThumb = model.thumbUrl ? (
+    <a className="ctab-thumb" href={model.thumbUrl} target="_blank" rel="noreferrer" title="Style photo — click to enlarge">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={model.thumbUrl} alt="Style sketch or photo" />
+    </a>
+  ) : null;
+
+  /* THE PHOTO ENDS THE FACT LINE (user 2026-11-28: "photo into the row" — Buyer ·
+     SMP · Style · Date · Season · Currency, then the picture). It sat in the tab
+     strip for an hour; the report keeps its own photo rail. */
+  const lineThumb = view === "report" || onePage || thumbInHeader ? null : tabThumb;
+  const lineAction = view === "report" || onePage || !lineEnd ? null : <div className="line-end">{lineEnd}</div>;
   const specGrid =
-    specLeft || specRight ? (
+    specLeft || specRight || lineThumb || lineAction ? (
       <div className={view === "report" ? "hdr-grid" : "hdr-grid inline"}>
         {specLeft}
         {specRight}
+        {lineThumb}
+        {lineAction}
       </div>
     ) : null;
 
@@ -3424,7 +3467,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
   }, [tab]);
 
   return (
-    <article className={chargesTable ? "cs-sheet cs-qtlook" : "cs-sheet"}>
+    <article className={["cs-sheet", chargesTable && "cs-qtlook", direct && "cs-direct"].filter(Boolean).join(" ")}>
       <style>{CSS}</style>
       {/* THE LETTERHEAD — OPTION B of the "Costing Report Header" mock-ups (user
           2026-10-16: "Option B is okay"). A white letterhead under the four-colour
@@ -3607,6 +3650,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                   <span>{j.label}</span>
                 </button>
               ))}
+              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {/* The merged layout's FOB card; the report's letterhead already carries one. */}
               {tabFob}
             </nav>
@@ -3695,13 +3739,16 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
         {view === "tabs" && !onePage ? (
           <>
             {/* The Details body, above the strip on every tab (see `ownTab`). */}
-            <div className="tpanel">{detPane}</div>
+            {/* Only when it holds something (user 2026-11-28, screenshot 4422): an empty
+                Details panel still took the strip's gap, a blank band under the title. */}
+            {edit?.details || specGrid || photoRail ? <div className="tpanel">{detPane}</div> : null}
             <div className="ctabs" role="tablist" aria-label="Report sections" onKeyDown={onTabKey}>
               {tabDefs.map((t, i) => tabHidden(i) ? null : (
                 <button key={t.label} type="button" role="tab" id={`cs-tab-${i}`} aria-selected={tab === i} aria-controls="cs-tabpanel" tabIndex={tab === i ? 0 : -1} className="ctab" data-tone={t.tone} onClick={() => setTab(i)}>
                   <span>{t.label}</span>
                 </button>
               ))}
+              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {merged && tab === 2 ? tabFob : null}
             </div>
             <div ref={panelRef} className={merged && (tab === 1 || tab === 2) ? (direct && tab === 2 ? "tpanel cq-panel cq-directpanel" : "tpanel cq-panel") : "tpanel"} role="tabpanel" id="cs-tabpanel" aria-labelledby={`cs-tab-${tab}`}>
@@ -4208,7 +4255,13 @@ const CSS = `
 .cs-sheet.cs-qtlook { margin-top:-12px; }
 /* …only when nothing stands above it (user 2026-11-27, screenshots 4395 / 4396): under
    the "Copied from …" note the pull-up laid the field row 12px over the note's text. */
-.cs-sheet.cs-qtlook:not(:first-child) { margin-top:0.75rem; }
+.cs-sheet.cs-qtlook:not(:first-child):not(style + .cs-sheet) { margin-top:0.75rem; }
+/* …but the print <style> tag is ALWAYS the wrapper's first child, so ":not(:first-child)"
+   alone fired on every sheet and the pull-up never happened: ~24px of blank above the tab
+   strip (user 2026-11-28, screenshot 4423). After that tag the sheet rises as meant; it
+   stays put only when the page draws something above the whole document (the "Copied
+   from …" note is the wrapper's previous sibling). */
+:not(:first-child) > style:first-child + .cs-sheet.cs-qtlook { margin-top:0; }
 .cs-sheet.cs-qtlook > .pad { padding:0 0 12px; }
 .cs-sheet * { box-sizing:border-box; }
 .cs-sheet h2,.cs-sheet h3,.cs-sheet h4,.cs-sheet p { margin:0; }
@@ -5024,6 +5077,11 @@ const CSS = `
 /* COST & QUOTE — the merged split screen (Costing 3, 2026-10-21). Left: entry, one scroll.
    Right: values, pinned while the left scrolls; past a screen's height it scrolls itself. */
 .cs-sheet .tpanel.cq-panel { width:auto; }
+.cs-sheet .ctab-thumb { align-self:center; display:block; width:40px; height:40px; border:1px solid var(--cs-rule); border-radius:8px; overflow:hidden; background:#fff; }
+.cs-sheet .ctab-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.cs-sheet .ctab-thumb:focus-visible { outline:2px solid var(--ring, #037bb8); outline-offset:2px; }
+.cs-sheet .hdr-grid.inline .line-end { margin-left:auto; align-self:center; display:flex; align-items:center; }
+.cs-sheet .ctabs .ctab-tools { display:flex; align-items:center; gap:6px; align-self:center; margin-left:6px; padding-left:12px; border-left:1px solid var(--cs-rule); }
 .cs-sheet .ctabs .cq-fob { --tone:var(--cs-rule); margin-left:auto; display:flex; align-items:center; gap:14px; padding:4px 12px 5px; background:#fff; border:1px solid var(--cs-rule); border-top:3px solid var(--tone); border-radius:8px; white-space:nowrap; }
 .cs-sheet .cq-fob[data-tone="good"] { --tone:var(--cs-good); } .cs-sheet .cq-fob[data-tone="warn"] { --tone:var(--cs-warn); } .cs-sheet .cq-fob[data-tone="bad"] { --tone:var(--cs-bad); }
 .cs-sheet .cq-fob-main { display:flex; flex-direction:column; line-height:1.15; }
@@ -5585,5 +5643,13 @@ const CSS = `
   .cs-sheet .op-report .op-rail { position:static; }
   .cs-sheet .op-hd { flex-wrap:wrap; }
   .cs-sheet .op-facts { border-left:0; padding-left:0; flex-basis:100%; }
+}
+/* THE DIRECT SCREEN ON ONE GRID (user 2026-11-28, artifact "Costing Alignment Fix", fixes 3, 5, 6).
+   Desk width only; below 1100px everything stacks as before. Last in the sheet so it wins
+   over the equal-specificity Costing 5 rules above it. */
+@media (min-width:1101px){
+  .cs-sheet.cs-direct .cq-split.cq-narrow { grid-template-columns:max-content minmax(0,1fr); }
+  .cs-sheet.cs-direct .cq-withcharges { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); }
+  .cs-sheet.cs-direct .cq-row3.cq-opstack .tri { grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-areas:"proc cmt"; }
 }
 `;

@@ -2250,6 +2250,20 @@ body {
   border-color: #79b023;
 }
 
+/* A PICKER DRAWN AS TEXT (`DataPicker triggerVariant="text"`, 2026-11-28 — the
+   costing's SMP Number and Style in the title band, "same like the CST number …
+   not like this drop down"). The skin's green box above is unlayered and beats the
+   picker's own `border-transparent`, so the box came back; this is one attribute
+   more specific. A faint edge on hover and the ring on focus still say it opens. */
+[data-skin="raagam"] input[data-plain-trigger]:not([type="checkbox"]):not([type="radio"]):not(:focus-visible) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+[data-skin="raagam"] input[data-plain-trigger]:not([type="checkbox"]):not([type="radio"]):not(:focus-visible):hover {
+  border-color: var(--border);
+}
+
 /* "there is one box surrounding the item right remove that box" — the grid's
    own frame. The fields inside it now draw their own edges, so the frame was
    a second boundary around boxes that already had one.
@@ -4283,4 +4297,84 @@ table td.text-muted-foreground {
   ):is(:focus, :focus-visible, :focus-within):not([aria-invalid="true"]):not([data-dup-error]) {
   box-shadow: none !important;
   outline: none !important;
+}
+
+/* ===========================================================================
+ * THE AI PILL (user 2026-11-28, artifact "Read Tech Pack Button", option D) —
+ * the one control on a screen that hands work to the AI, drawn so it reads as
+ * that and not as one more outline button: a rounded pill, a blue → violet
+ * edge (a conic gradient behind a surface-coloured face), the label in the same
+ * gradient. While the AI works (`data-busy`) the edge turns. Never FILLED — the
+ * screen's one filled button stays Save. Its result chips sit beside it.
+ * First used by Sample Costing ▸ Read tech pack.
+ * ========================================================================= */
+@property --ai-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+.ai-pill {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.25rem;
+  padding: 0 1rem 0 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 0.875rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-pill::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  z-index: -2;
+  border-radius: 999px;
+  background: conic-gradient(from var(--ai-angle), var(--primary), #7c5cff, #22c1c3, var(--primary));
+}
+.ai-pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 999px;
+  background: var(--surface);
+}
+.ai-pill:hover::after { background: color-mix(in srgb, #7c5cff 7%, var(--surface)); }
+.ai-pill:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.ai-pill:disabled { cursor: progress; }
+.ai-pill[data-busy]::before { animation: ai-pill-turn 1.4s linear infinite; }
+.ai-pill .ai-pill-spark { width: 1rem; height: 1rem; color: #7c5cff; flex: none; }
+.ai-pill .ai-pill-text {
+  background: linear-gradient(90deg, var(--primary), #7c5cff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+@keyframes ai-pill-turn { to { --ai-angle: 360deg; } }
+.ai-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-chip svg { width: 0.875rem; height: 0.875rem; }
+.ai-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ai-chip-ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, var(--border)); }
+.ai-chip-warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
+@media (prefers-reduced-motion: reduce) {
+  .ai-pill[data-busy]::before { animation: none; }
 }

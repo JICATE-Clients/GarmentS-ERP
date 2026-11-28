@@ -65,7 +65,13 @@ export function RecordPicker({
   onAddOverride,
   fit,
   keepOrder = false,
+  focusLand,
+  plain,
 }: {
+  /** Bold text instead of a box — `DataPicker`'s `triggerVariant="text"`. */
+  plain?: boolean;
+  /** Where an editor opens its cursor — straight through to `DataPicker`. */
+  focusLand?: boolean;
   label: string;
   /**
    * List the rows in the order the SERVICE returned them instead of A→Z. For a
@@ -195,6 +201,8 @@ export function RecordPicker({
       clearable={clearable}
       onAddOverride={onAddOverride}
       fit={fit}
+      focusLand={focusLand}
+      triggerVariant={plain ? "text" : undefined}
     />
   );
 }
