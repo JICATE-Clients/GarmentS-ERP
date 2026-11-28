@@ -7,7 +7,7 @@ import { ArrowLeft, CheckCheck, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Truncated } from "@/components/ui/truncated";
 import { markRead } from "@/lib/comms/actions";
-import type { ConversationSummary } from "@/lib/comms/types";
+import { chatIsMuted, type ConversationSummary } from "@/lib/comms/types";
 import { fmtDate } from "@/lib/format";
 import { nameCase } from "@/lib/comms/name-case";
 import { cn } from "@/lib/utils";
@@ -44,7 +44,7 @@ export function HomeFeed({ conversations }: { conversations: ConversationSummary
   const all = conversations
     .filter((c) => !c.archived && c.last_message_at)
     .sort((a, b) => (b.last_message_at ?? "").localeCompare(a.last_message_at ?? ""));
-  const unread = (c: ConversationSummary) => !c.muted && c.unread_count > 0;
+  const unread = (c: ConversationSummary) => !chatIsMuted(c) && c.unread_count > 0;
   const isCleared = (c: ConversationSummary) => c.id in cleared && (c.last_message_at ?? "") <= (cleared[c.id] ?? "");
   const shown = all.filter((c) => unread(c) && !isCleared(c));
 

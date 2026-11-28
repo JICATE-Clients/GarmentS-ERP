@@ -39,7 +39,8 @@ import {
 import { loadMessages, loadMessagesById } from "@/lib/comms/live-reads";
 import { attachmentDownloadUrl } from "@/lib/comms/attachment-actions";
 import { shareMessage, useCanShare } from "@/lib/comms/share-file";
-import { mentionIds, plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
+import { setConversationPrefs } from "@/lib/comms/channel-actions";
+import { chatIsMuted, mentionIds, plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
 import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
 import { DetailsSheet } from "./details-sheet";
@@ -267,7 +268,11 @@ export function ConversationView({
   // Messages | Files under the header (user 2026-11-23, artifact "Pulse Messages
   // Files", option A). The view is keyed by chat, so each chat opens on Messages.
   const [chatTab, setChatTab] = useState<"messages" | "files">("messages");
-  const [mutedNow, setMutedNow] = useState<boolean>(!!conversation.me?.muted);
+  // An announcement channel's ⋮ Mute is its "Mute and hide" (0942): every
+  // channel now starts on "Just mentions", which sets the old `muted` flag too.
+  const [mutedNow, setMutedNow] = useState<boolean>(() =>
+    conversation.me ? chatIsMuted({ kind: conversation.kind, muted: !!conversation.me.muted, notify_level: conversation.me.notify_level }) : false,
+  );
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [menuBusy, startMenu] = useTransition();
@@ -985,7 +990,10 @@ export function ConversationView({
                   onClick: () =>
                     startMenu(async () => {
                       const next = !mutedNow;
-                      const r = await setMuted(id, next);
+                      const r =
+                        conversation.kind === "channel"
+                          ? await setConversationPrefs({ conversation_id: id, notify_level: next ? "none" : "mentions" })
+                          : await setMuted(id, next);
                       if (!r.ok) return toastError(r.error);
                       setMutedNow(next);
                     }),

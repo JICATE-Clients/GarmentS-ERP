@@ -292,7 +292,38 @@ export async function markRead(conversationId: string, until?: string | null): P
   const s = await createClient();
   const { error } = await s.rpc("comm_mark_read", { p_conv: conversationId, p_until: until ?? null });
   if (error) return fail(commErrorText(error, "The conversation could not be marked read."));
+  await clearChatAlerts(s, conversationId, until ?? null);
   return { ok: true };
+}
+
+/**
+ * READING A CHAT CLEARS ITS ALERTS — IN THE APP TOO (user 2026-11-28, artifact
+ * "Pulse Alerts Fix": "new notification varanum … mention … notification
+ * varanum"). Pulse sends ONE unread alert per chat (lib/comms/notify.ts), and
+ * the next one waits until that alert is read. Only 0871's trigger cleared it,
+ * so on a database without 0871 a chat went silent after its first alert until
+ * the person tapped it in the bell. This is the same update the trigger makes,
+ * on the caller's OWN rows (0746's column grant on read_at): harmless twice,
+ * and it works whether or not 0871 is there. A partial read (`until`) clears
+ * only the alerts it has reached, as the trigger does.
+ */
+const CHAT_ALERTS = ["comms.direct_message", "comms.mention", "comms.channel_post"];
+async function clearChatAlerts(
+  s: Awaited<ReturnType<typeof createClient>>,
+  conversationId: string,
+  until: string | null,
+): Promise<void> {
+  const me = await getAppUser().catch(() => null);
+  if (!me || !UUID_RE.test(conversationId)) return;
+  let q = s
+    .from("notifications")
+    .update({ read_at: new Date().toISOString() })
+    .eq("user_id", me.id)
+    .eq("href", `/comms/c/${conversationId}`)
+    .in("event_key", CHAT_ALERTS)
+    .is("read_at", null);
+  if (until) q = q.lte("created_at", until);
+  await q; // a refusal leaves the bell as it was; the chat itself is already read
 }
 
 /**

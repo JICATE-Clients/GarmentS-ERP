@@ -68,7 +68,7 @@ import { loadChannelsToFind, loadPulseFiles } from "@/lib/comms/pulse-actions";
 import type { FileKind, PulseFile } from "@/lib/comms/files-service";
 import { messageHref } from "@/lib/comms/search";
 import { searchMore } from "@/lib/comms/search-actions";
-import type { ChannelListing, CommunitySummary, ConversationSummary, MessageHit } from "@/lib/comms/types";
+import { chatIsMuted, type ChannelListing, type CommunitySummary, type ConversationSummary, type MessageHit } from "@/lib/comms/types";
 import { fmtDate } from "@/lib/format";
 import { glowVars } from "@/lib/ui/buyer-glow";
 import { cn } from "@/lib/utils";
@@ -421,13 +421,13 @@ export function ConversationList({
   const communityName = new Map(communityList.map((cm) => [cm.id, cm.name]));
   // WhatsApp's Communities number: communities with something unread in them.
   const unreadIn = (cm: CommunitySummary) =>
-    active.some((c) => (c.community_id === cm.id || c.id === cm.announcement_id) && c.id !== activeId && !c.muted && c.unread_count > 0);
+    active.some((c) => (c.community_id === cm.id || c.id === cm.announcement_id) && c.id !== activeId && !quiet(c) && c.unread_count > 0);
   const weekAgo = now - 7 * 86_400_000;
   const countOf = (f: Filter): number =>
     f === "communities"
       ? communityList.filter(unreadIn).length
       : f === "channels"
-        ? active.filter((c) => c.kind === "channel" && c.id !== activeId && !c.muted && c.unread_count > 0).length
+        ? active.filter((c) => c.kind === "channel" && c.id !== activeId && !quiet(c) && c.unread_count > 0).length
         : f === "files"
           ? (files ?? []).filter((x) => new Date(x.created_at).getTime() >= weekAgo).length
           : active.filter(tests[f]).length;
@@ -634,12 +634,25 @@ export function ConversationList({
           c.favorite ? "Chat unstarred" : "Chat starred",
         ),
     },
-    {
-      label: c.muted ? "Unmute notifications" : "Mute notifications",
-      icon: c.muted ? Bell : BellOff,
-      disabled: menuBusy,
-      onClick: () => runMenu(() => setMuted(c.id, !c.muted), c.muted ? "Notifications on" : "Notifications muted"),
-    },
+    // A channel's mute is its 🔔's "Mute and hide" (0942); undoing it returns
+    // to "Just mentions", where every channel starts.
+    c.kind === "channel"
+      ? {
+          label: quiet(c) ? "Unmute channel" : "Mute and hide",
+          icon: quiet(c) ? Bell : BellOff,
+          disabled: menuBusy,
+          onClick: () =>
+            runMenu(
+              () => setConversationPrefs({ conversation_id: c.id, notify_level: quiet(c) ? "mentions" : "none" }),
+              quiet(c) ? "Channel unmuted" : "Channel muted",
+            ),
+        }
+      : {
+          label: c.muted ? "Unmute notifications" : "Mute notifications",
+          icon: c.muted ? Bell : BellOff,
+          disabled: menuBusy,
+          onClick: () => runMenu(() => setMuted(c.id, !c.muted), c.muted ? "Notifications on" : "Notifications muted"),
+        },
     // Your own sections (this browser): move the chat in, or back out.
     ...mySections
       .filter((ms) => placed.get(c.id) !== ms.id)
@@ -1111,7 +1124,7 @@ export function ConversationList({
               // Unread chip or a search it has nothing to add, so it is not drawn.
               const canNarrow = !searching && filter !== "unread" && s.items.length > 0;
               const only = canNarrow && !!unreadOnly[s.key];
-              const items = only ? s.items.filter((c) => c.id === activeId || (!c.muted && c.unread_count > 0)) : s.items;
+              const items = only ? s.items.filter((c) => c.id === activeId || (!quiet(c) && c.unread_count > 0)) : s.items;
               // An empty section of your own still shows under All, so a section
               // just created is there to move chats into.
               const joinHere = s.key === "channel" && !folded[s.key] ? joinable : [];
@@ -1580,7 +1593,7 @@ function CommunityBlock({
   const lit = activeCommunityId === cm.id;
   const sub = (c: ConversationSummary, label: string, icon: ReactNode) => {
     const on = c.id === activeId;
-    const unread = on || c.muted ? 0 : c.unread_count;
+    const unread = on || quiet(c) ? 0 : c.unread_count;
     return (
       <li key={c.id}>
         <Link
@@ -1813,8 +1826,10 @@ function tagged(c: ConversationSummary, activeId: string | null | undefined): bo
 
 /** A channel with an unread message of any kind, while it is not the open one (a muted one never lifts). */
 function unreadChannel(c: ConversationSummary, activeId: string | null | undefined): boolean {
-  return c.kind === "channel" && c.id !== activeId && !c.muted && c.unread_count > 0;
+  return c.kind === "channel" && c.id !== activeId && !quiet(c) && c.unread_count > 0;
 }
+
+const quiet = chatIsMuted;
 
 /**
  * Pinned channels first (as they came), then channels that mention you, then
@@ -1837,10 +1852,12 @@ function liftMentioned(list: ConversationSummary[], activeId: string | null | un
   const loose = list.filter((c) => !c.pinned);
   const up = loose.filter((c) => rank(c) === "up").sort((a, b) => time(b) - time(a));
   const unread = loose.filter((c) => rank(c) === "unread").sort((a, b) => time(b) - time(a));
-  const rest = loose
-    .filter((c) => rank(c) === "rest")
-    .sort((a, b) => a.title.replace(/^#/, "").localeCompare(b.title.replace(/^#/, ""), undefined, { sensitivity: "base", numeric: true }));
-  return [...pinned, ...up, ...unread, ...rest];
+  const az = (a: ConversationSummary, b: ConversationSummary) =>
+    a.title.replace(/^#/, "").localeCompare(b.title.replace(/^#/, ""), undefined, { sensitivity: "base", numeric: true });
+  const rest = loose.filter((c) => rank(c) === "rest");
+  // "MUTE AND HIDE" SINKS (0942): a muted channel sits under every other read
+  // channel, greyed, still A to Z among the muted. An @mention still lifts it.
+  return [...pinned, ...up, ...unread, ...rest.filter((c) => !quiet(c)).sort(az), ...rest.filter(quiet).sort(az)];
 }
 
 function Row({
@@ -1866,7 +1883,7 @@ function Row({
 }) {
   // On a touch phone the ⌄ is hover-only, so a LONG-PRESS opens its actions (chat-row-sheet.tsx).
   const hold = useRowHold();
-  const unread = active || c.muted ? 0 : c.unread_count;
+  const unread = active || quiet(c) ? 0 : c.unread_count;
   // A channel's count says WHY it is lit (artifact "Channel Unread Rules"): a
   // red "@ n" for mentions of you, a grey count for plain unread messages.
   // Person and group chats keep the one theme-coloured count.
@@ -1912,7 +1929,7 @@ function Row({
           draft ? "py-1" : "h-8 md:h-[34px] max-md:h-10",
           // The row stays lit while its ⌄ menu is open (artifact "row ⌄ on hover").
           active ? "bg-primary-soft md:bg-primary" : "hover:bg-surface-muted group-has-[[aria-expanded=true]]/row:bg-surface-muted",
-          c.muted && !active && "opacity-60",
+          quiet(c) && !active && "opacity-60",
         )}
       >
         {/* A CHANNEL IS A # AGAIN, a private one a lock (user 2026-11-14,
@@ -1971,7 +1988,7 @@ function Row({
             @
           </span>
         )}
-        {c.muted && <BellOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Muted" />}
+        {quiet(c) && <BellOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Muted" />}
         {c.pinned && <Pin className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Pinned" />}
         {c.favorite && <Star className="h-3.5 w-3.5 shrink-0 fill-[#f2a541] text-[#f2a541]" aria-hidden />}
         {/* TIME ON TOP, COUNT BENEATH (user 2026-11-05, artifact "unread count
