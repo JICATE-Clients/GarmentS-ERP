@@ -105,6 +105,20 @@ const ACTIVE: Record<FormatKey, string> = {
   codeblock: "codeBlock",
 };
 
+/** Pasted HTML with every link whose words start with "@" replaced by those words. */
+function unwrapAtLinks(html: string): string {
+  if (!/<a/i.test(html) || typeof DOMParser === "undefined") return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  let changed = false;
+  for (const a of Array.from(doc.querySelectorAll("a"))) {
+    const words = (a.textContent ?? "").trim();
+    if (!/^@\S/.test(words)) continue;
+    a.replaceWith(doc.createTextNode(words));
+    changed = true;
+  }
+  return changed ? doc.body.innerHTML : html;
+}
+
 /** The text of the caret's own line, up to the caret (mentions read it). */
 function textBeforeCaret(ed: Editor): string {
   const { $from } = ed.state.selection;
@@ -329,6 +343,12 @@ export function Composer({
         },
         handleKeyDown: (_view, e) => keyRef.current(e),
         handlePaste: (_view, e) => pasteRef.current(e),
+        // A MENTION COPIED OUT OF SLACK (user 2026-11-28, artifact "Pulse Mixed
+        // Mentions"): Slack puts "@NOOR" on the clipboard as a link to their
+        // Slack profile. Pasted as a link it was a dark underlined word that
+        // alerted nobody; unwrapped to plain "@NOOR", the send turns it into a
+        // real mention when the name is a member here (withMemberMentions).
+        transformPastedHTML: (html) => unwrapAtLinks(html),
       },
       onUpdate: ({ editor: ed }) => {
         setText(docToMessage(ed.getJSON()));
