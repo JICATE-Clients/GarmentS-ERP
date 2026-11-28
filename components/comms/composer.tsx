@@ -1,6 +1,6 @@
 "use client";
 
-import { MentionList, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions } from "./mention-list";
+import { MentionList, mentionAnchor, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions, type MentionAt } from "./mention-list";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
@@ -272,8 +272,10 @@ export function Composer({
   // What the operator sees → the token sent: "@Name" → <@uuid>, "[PO PO-0012]" → <rec:…>.
   const [picked, setPicked] = useState<Map<string, string>>(new Map());
   const [linking, setLinking] = useState(false);
-  // `from` is the document position of the "@" being typed.
-  const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
+  // `from` is the document position of the "@" being typed; `at` is where the
+  // list hangs, just above it (null = the box's top-left, if it cannot be measured).
+  const [mention, setMention] = useState<{ query: string; from: number; at: MentionAt | null } | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [hi, setHi] = useState(0);
   // The Link button's address box: the URL being typed, or null while shut.
   const [linkAsk, setLinkAsk] = useState<string | null>(null);
@@ -416,8 +418,21 @@ export function Composer({
       return;
     }
     const m = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(textBeforeCaret(ed));
-    setMention(m ? { query: m[2], from: ed.state.selection.from - m[2].length - 1 } : null);
-    setHi(m ? mentionBest(mentionCandidates(members, m[2], meId, frequentMentions), m[2]) : 0);
+    if (!m) {
+      setMention(null);
+      setHi(0);
+      return;
+    }
+    const from = ed.state.selection.from - m[2].length - 1;
+    let at: MentionAt | null = null;
+    try {
+      // Measured here, in the editor's event, never in render: it reads the DOM.
+      if (rootRef.current) at = mentionAnchor(ed.view.coordsAtPos(from), rootRef.current);
+    } catch {
+      at = null; // A position the view cannot draw yet: the list keeps its old corner.
+    }
+    setMention({ query: m[2], from, at });
+    setHi(mentionBest(mentionCandidates(members, m[2], meId, frequentMentions), m[2]));
   }
 
   function pickMention(m: CommMember) {
@@ -781,6 +796,7 @@ export function Composer({
 
   return (
     <div
+      ref={rootRef}
       className={cn("relative bg-surface", chat ? "px-2 py-2" : "border-t border-border p-3", dragging && "bg-primary-soft/40 ring-2 ring-inset ring-primary")}
       onDragOver={onDragOver}
       onDragLeave={() => setDragging(false)}
@@ -837,7 +853,8 @@ export function Composer({
           oftenCount={mentionOftenCount(candidates, mention.query, frequentMentions)}
           hi={hi}
           onPick={pickMention}
-          className="absolute bottom-full left-3 z-20 mb-1"
+          style={mention.at ?? undefined}
+          className={mention.at ? "absolute z-20" : "absolute bottom-full left-3 z-20 mb-1"}
         />
       )}
 
