@@ -313,7 +313,7 @@ export function SettlementsScreen({ rows, exits, canEdit, gratuity }: Props) {
   const money = (k: keyof SettlementDraft, label: string, hint?: string) =>
     draft && (
       <Field label={label} w="num" hint={hint}>
-        <Input type="number" min="0" step="0.01" value={draft[k]} onChange={(e) => put({ [k]: e.target.value })} />
+        <Input type="number" min="0" step="0.01" decimals={2} value={draft[k]} onChange={(e) => put({ [k]: e.target.value })} />
       </Field>
     );
 

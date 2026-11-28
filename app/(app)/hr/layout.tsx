@@ -32,6 +32,26 @@ import { SkinProvider } from "@/components/ui/skin";
  * TO REVERT: delete this file. Every HR screen returns to the app's default
  * styling in one step, because nothing under `app/(app)/hr` names the skin.
  */
+/**
+ * HR IN CAPITALS (user 2026-11-28: "all the dropdown make them capital letters, in whole HR
+ * module, wherever letters typing happens only should be in capital letters"). Typed values
+ * are already STORED in capitals (the Input primitive, AGENTS.md "CAPITALS"); this makes every
+ * field, dropdown and list option READ in capitals too, including the word lists (Own Bank,
+ * Salary, Yes / No) whose stored values stay as they are.
+ *
+ * Display only — `text-transform` — so no enum or saved value changes. Scoped by
+ * `body:has([data-module="hr"])`: on while an HR screen is mounted and nowhere else; the
+ * portaled sheets and dropdown lists sit outside the wrapper, so they are named by role. An
+ * e-mail, password or URL keeps its case (case matters there, same carve-out as the
+ * primitive). Declared here, not in globals.css, so it lives and dies with the module.
+ */
+const HR_CAPS = `
+body:has([data-module="hr"]) :is([data-module="hr"], [role="dialog"], [role="listbox"], [data-skin])
+  :is(input:not([type="email"]):not([type="password"]):not([type="url"]), textarea, select, option, [data-field-trigger], [role="option"]) {
+  text-transform: uppercase;
+}
+`;
+
 export default function HrSkinLayout({ children }: { children: ReactNode }) {
   return (
     <SkinProvider skin="raagam">
@@ -39,6 +59,7 @@ export default function HrSkinLayout({ children }: { children: ReactNode }) {
           visible scrollbars, client 2026-10-28). display:contents, like the
           skin wrapper, so it adds no box and changes no layout. */}
       <div data-module="hr" style={{ display: "contents" }}>
+        <style>{HR_CAPS}</style>
         {children}
       </div>
     </SkinProvider>

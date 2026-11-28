@@ -286,7 +286,7 @@ export function AssetsScreen({ rows, people, canCreate, canEdit, canDelete }: Pr
               <Input value={d.issue_condition} onChange={(e) => put({ issue_condition: e.target.value })} />
             </Field>
             <Field label="Value (₹)" w="num">
-              <Input type="number" min="0" step="0.01" value={d.value} onChange={(e) => put({ value: e.target.value })} />
+              <Input type="number" min="0" step="0.01" decimals={2} value={d.value} onChange={(e) => put({ value: e.target.value })} />
             </Field>
           </FieldRow>
           <Field label="Note">
@@ -334,6 +334,7 @@ export function AssetsScreen({ rows, people, canCreate, canEdit, canDelete }: Pr
                   type="number"
                   min="0"
                   step="0.01"
+                  decimals={2}
                   value={back.recovery_amount}
                   onChange={(e) => setBack((b) => ({ ...b, recovery_amount: e.target.value }))}
                 />

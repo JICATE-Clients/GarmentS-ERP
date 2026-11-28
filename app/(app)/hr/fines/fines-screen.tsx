@@ -438,6 +438,7 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
                   type="number"
                   min="0.01"
                   step="0.01"
+                  decimals={2}
                   value={draft.fine_amount}
                   onChange={(e) => set("fine_amount", e.target.value)}
                 />

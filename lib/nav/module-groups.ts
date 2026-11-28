@@ -1562,6 +1562,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // recurring adjustment is not.
           { href: "/hr/fines", label: "Fines & Deductions", description: "Staff fines — draft, confirm, MD / HR Manager approval, then payroll" },
           { href: "/hr/comp-events", label: "Bonus & Increments", description: "Bonus, increment and compensation events" },
+          // Allowance and Increment registers, read-only (user 2026-11-28).
+          { href: "/hr/amendments", label: "Amendments", description: "Allowance and increment registers — every change, with what it replaced" },
           // 0936 — like Time Off Setup: the pay masters, edited by HR (user 2026-11-24).
           { href: "/hr/pay-setup", label: "Pay Setup", description: "Allowance, deduction and advance / loan types" },
         ],

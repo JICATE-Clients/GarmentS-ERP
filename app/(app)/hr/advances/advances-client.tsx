@@ -142,7 +142,7 @@ export function AdvancesClient({ rows, employees, canCreate, canEdit, canDelete 
                       {employees.map((x) => <option key={`${x.type}:${x.id}`} value={`${x.type}:${x.id}`} data-person={x.type === "contractor" ? undefined : `${x.type}:${x.id}`}>[{EMPLOYEE_TYPE_LABELS[x.type]}] {x.name}</option>)}
                     </Select>
                   </div>
-                  <div><Label htmlFor="ad-amt">Amount</Label><Input id="ad-amt" type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
+                  <div><Label htmlFor="ad-amt">Amount</Label><Input id="ad-amt" type="number" min="0" step="0.01" decimals={2} value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
                   <div><Label htmlFor="ad-date">Date</Label><Input id="ad-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
                   <div className="sm:col-span-2 lg:col-span-4"><Label htmlFor="ad-reason">Reason</Label><Input id="ad-reason" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
                 </div>

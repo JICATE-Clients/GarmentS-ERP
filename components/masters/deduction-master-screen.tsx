@@ -93,5 +93,5 @@ export function DeductionMasterScreen({
   perms: Perms;
   paySetup?: boolean;
 }) {
-  return <SimpleMasterScreen rows={rows} perms={perms} descriptor={paySetup ? payDescriptor : descriptor} />;
+  return <SimpleMasterScreen rows={rows} perms={perms} descriptor={paySetup ? payDescriptor : descriptor} noFilters={paySetup} />;
 }

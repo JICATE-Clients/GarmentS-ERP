@@ -163,7 +163,7 @@ export function AdjustmentsClient({ rows, employees, canCreate, canEdit, canDele
                       </p>
                     )}
                   </div>
-                  <div><Label htmlFor="aj-amt">Amount</Label><Input id="aj-amt" type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
+                  <div><Label htmlFor="aj-amt">Amount</Label><Input id="aj-amt" type="number" min="0" step="0.01" decimals={2} value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
                   <div><Label htmlFor="aj-month">Effective month</Label><Input id="aj-month" type="date" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
                   <div className="flex items-end">
                     <label className="flex items-center gap-2 text-sm">

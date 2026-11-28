@@ -276,7 +276,7 @@ export function PromotionsScreen({ rows, people, roles, designations, reviews, c
               <Input type="date" value={d.effective_date} onChange={(e) => put({ effective_date: e.target.value })} />
             </Field>
             <Field label="Proposed pay (₹)" w="num">
-              <Input type="number" min="0" value={d.proposed_salary} onChange={(e) => put({ proposed_salary: e.target.value })} />
+              <Input type="number" min="0" step="0.01" decimals={2} value={d.proposed_salary} onChange={(e) => put({ proposed_salary: e.target.value })} />
             </Field>
           </FieldRow>
           {personReviews.length > 0 && (

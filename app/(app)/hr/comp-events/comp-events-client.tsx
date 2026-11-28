@@ -148,9 +148,9 @@ export function CompEventsClient({ rows, employees, canCreate, canApprove, canDe
                     </Select>
                   </div>
                   {kind === "bonus" ? (
-                    <div><Label htmlFor="cm-amt">Bonus amount</Label><Input id="cm-amt" type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
+                    <div><Label htmlFor="cm-amt">Bonus amount</Label><Input id="cm-amt" type="number" min="0" step="0.01" decimals={2} value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
                   ) : (
-                    <div><Label htmlFor="cm-rate">New rate/salary</Label><Input id="cm-rate" type="number" min="0" step="0.01" value={newRate} onChange={(e) => setNewRate(e.target.value)} /></div>
+                    <div><Label htmlFor="cm-rate">New rate/salary</Label><Input id="cm-rate" type="number" min="0" step="0.01" decimals={2} value={newRate} onChange={(e) => setNewRate(e.target.value)} /></div>
                   )}
                   <div><Label htmlFor="cm-date">Effective date</Label><Input id="cm-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
                   <div className="sm:col-span-2 lg:col-span-3"><Label htmlFor="cm-reason">Reason</Label><Input id="cm-reason" value={reason} onChange={(e) => setReason(e.target.value)} /></div>

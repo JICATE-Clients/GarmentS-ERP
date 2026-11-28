@@ -367,10 +367,10 @@ export function JobsScreen({ rows, departments, designations, canCreate, canEdit
               />
             </Field>
             <Field label="From (₹)" w="num">
-              <Input type="number" min="0" value={d.salary_min} onChange={(e) => put({ salary_min: e.target.value })} />
+              <Input type="number" min="0" step="0.01" decimals={2} value={d.salary_min} onChange={(e) => put({ salary_min: e.target.value })} />
             </Field>
             <Field label="To (₹)" w="num">
-              <Input type="number" min="0" value={d.salary_max} onChange={(e) => put({ salary_max: e.target.value })} />
+              <Input type="number" min="0" step="0.01" decimals={2} value={d.salary_max} onChange={(e) => put({ salary_max: e.target.value })} />
             </Field>
           </FieldRow>
           <FieldRow>

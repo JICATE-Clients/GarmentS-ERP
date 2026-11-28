@@ -208,6 +208,7 @@ export function AllowanceMasterScreen({
         perms={perms}
         searchText={(r) => (kind ? [r.name] : [String(r.entry_no), r.name, r.allowance_type]).filter(Boolean).join(" ")}
         searchPlaceholder={`Search ${noun.toLowerCase()}…`}
+        noFilters={!!kind /* Pay Setup opens it with a kind; Master Data does not */}
         statusOf={(r) => (r.inactive ? "inactive" : "active")}
         addLabel={`+ Add ${noun}`}
         onAdd={openAdd}

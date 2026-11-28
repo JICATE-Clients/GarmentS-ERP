@@ -639,10 +639,10 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
           </FieldRow>
           <FieldRow>
             <Field label={`Current pay (₹${job ? basisWord(job.salary_basis) : ""})`} w="num">
-              <Input type="number" min="0" value={d.current_salary} onChange={(e) => put({ current_salary: e.target.value })} />
+              <Input type="number" min="0" step="0.01" decimals={2} value={d.current_salary} onChange={(e) => put({ current_salary: e.target.value })} />
             </Field>
             <Field label={`Expected (₹${job ? basisWord(job.salary_basis) : ""})`} w="num">
-              <Input type="number" min="0" value={d.expected_salary} onChange={(e) => put({ expected_salary: e.target.value })} />
+              <Input type="number" min="0" step="0.01" decimals={2} value={d.expected_salary} onChange={(e) => put({ expected_salary: e.target.value })} />
             </Field>
             <Field label="Can join in (days)" w="num">
               <Input type="number" min="0" value={d.notice_days} onChange={(e) => put({ notice_days: e.target.value })} />
@@ -916,7 +916,7 @@ export function CandidatesScreen({ rows, jobs, designations, people, templates, 
           </Field>
           <FieldRow>
             <Field label="Salary (₹)" w="num" required>
-              <Input type="number" min="1" value={sel.salary} onChange={(e) => setSel((x) => ({ ...x, salary: e.target.value }))} />
+              <Input type="number" min="1" step="0.01" decimals={2} value={sel.salary} onChange={(e) => setSel((x) => ({ ...x, salary: e.target.value }))} />
             </Field>
             <Field label="Per">
               <Segmented

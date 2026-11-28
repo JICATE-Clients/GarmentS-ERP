@@ -145,6 +145,9 @@ export interface Staff {
   date_of_probation: string | null;
   date_of_confirmation: string | null;
   date_of_leaving: string | null;
+  /** CUG — the company-issued mobile (0948): Yes / No, and its 10-digit number while Yes. */
+  has_cug: boolean;
+  cug_number: string | null;
 
   // pay mode, tax, identifiers
   pay_mode: PayMode;
@@ -692,9 +695,13 @@ export const personInput = z.object({
   date_of_probation: optDate,
   date_of_confirmation: optDate,
   date_of_leaving: optDate,
+  // CUG (0948, user 2026-11-28). The number is required while Yes — see the refine below.
+  has_cug: z.boolean().default(false),
+  cug_number: optText.refine((v) => v == null || /^d{10}$/.test(v), "CUG number must be 10 digits."),
 
   // pay mode, tax, identifiers
-  pay_mode: z.enum(PAY_MODES).default("Cash"),
+  // Bank by default (0946, user 2026-11-27) — a "Cash" here re-wrote every New Staff as Cash.
+  pay_mode: z.enum(PAY_MODES).default("Bank"),
   tds_applicable: z.boolean().default(false),
   police_station: optText,
   /**

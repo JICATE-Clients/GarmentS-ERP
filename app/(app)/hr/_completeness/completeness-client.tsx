@@ -99,19 +99,23 @@ export default function CompletenessClient({
    */
   const live = useMemo(() => rows.filter((r) => r.isActive), [rows]);
 
-  const pending = useMemo(() => live.filter((r) => !done(r)), [live, done]);
 
-  // The tab counts answer "how many are outstanding" for everyone; the filters narrow the
-  // table only.
-  const shown = useMemo(() => {
+  // THE TAB COUNTS FOLLOW THE FILTERS (user 2026-11-28: "staff / worker filter all 3 shows
+  // same 271 pending"). They counted everyone whatever was picked, so Staff only still read
+  // 271. Now Staff / Workers and the search narrow the counts and the table alike.
+  const matched = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return live.filter((r) => {
-      if (state === "pending" ? done(r) : !done(r)) return false;
       if (who !== "all" && r.kind !== who) return false;
       if (!needle) return true;
       return r.name.toLowerCase().includes(needle) || (r.code ?? "").toLowerCase().includes(needle);
     });
-  }, [live, q, state, who, done]);
+  }, [live, q, who]);
+  const pendingCount = useMemo(() => matched.filter((r) => !done(r)).length, [matched, done]);
+  const shown = useMemo(
+    () => matched.filter((r) => (state === "pending" ? !done(r) : done(r))),
+    [matched, state, done],
+  );
 
   const money = (n: number) =>
     n > 0 ? n.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "—";
@@ -195,8 +199,8 @@ export default function CompletenessClient({
         value={state}
         onChange={setState}
         options={[
-          { value: "pending", label: `Pending (${pending.length})` },
-          { value: "done", label: `Completed (${live.length - pending.length})` },
+          { value: "pending", label: `Pending (${pendingCount})` },
+          { value: "done", label: `Completed (${matched.length - pendingCount})` },
         ]}
       />
         <div className="flex flex-wrap items-center gap-2 sm:ml-2">
