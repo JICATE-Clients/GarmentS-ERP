@@ -827,7 +827,17 @@ export function Composer({
   return (
     <div
       ref={rootRef}
-      className={cn("relative bg-surface", chat ? "px-2 py-2" : "border-t border-border p-3", dragging && "bg-primary-soft/40 ring-2 ring-inset ring-primary")}
+      className={cn(
+        "relative bg-surface",
+        chat ? "px-2 py-2" : "border-t border-border p-3",
+        dragging && "bg-primary-soft/40 ring-2 ring-inset ring-primary",
+        // THE BOX FITS THE PANEL (user 2026-11-28, screenshot 143536, artifact
+        // "Thread Box Fit", option A): the long-reply box was capped at 55% of
+        // the WINDOW, so on a 768px laptop its icon row and Send went under the
+        // taskbar. Now the whole composer is capped at three quarters of the
+        // thread panel and only the text area gives way (min-h-0 flex-1, below).
+        stacked && "flex max-h-[75%] min-h-0 flex-col",
+      )}
       onDragOver={onDragOver}
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
@@ -961,6 +971,7 @@ export function Composer({
           boxChat
             ? "relative flex items-end gap-2"
             : "rounded-lg border border-border bg-surface focus-within:border-primary focus-within:ring-1 focus-within:ring-primary",
+          stacked && "flex min-h-0 flex-col",
         )}
       >
         {/* PULSE COMPACT (user 2026-10-31): in a chat the formatting buttons
@@ -1015,8 +1026,8 @@ export function Composer({
                 )
               : cn(
                   "max-h-[calc(100dvh-210px)] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[50dvh] md:text-sm",
-                  // The thread's Slack box: up to about three quarters of the panel.
-                  stacked && "max-h-[55dvh] max-md:max-h-[40dvh]",
+                  // The thread's Slack box: the text takes what the panel leaves.
+                  stacked && "max-h-none min-h-0 flex-1 max-md:max-h-none",
                 )
           }
         />
