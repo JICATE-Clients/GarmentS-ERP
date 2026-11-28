@@ -35,7 +35,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
         tab={tab}
         allowances={<AllowanceMasterScreen rows={allowances} perms={perms} kind="Allowance" />}
         deductions={<DeductionMasterScreen rows={deductions} perms={perms} paySetup />}
-        advanceTypes={<AdvanceLoanTypeMasterScreen rows={advanceTypes} perms={perms} />}
+        advanceTypes={<AdvanceLoanTypeMasterScreen rows={advanceTypes} perms={perms} paySetup />}
       />
     </div>
   );

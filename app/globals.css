@@ -3940,7 +3940,7 @@ table td.text-muted-foreground {
    right side headings"). Each page has ONE colour, fixed by its key so it never shifts:
    its icon in the rail, the open row's tint and edge, the page heading and its bar, and
    the open inner tab. Full staff / worker editor only (it alone draws [data-person-page]);
-   My Profile and the Management form keep the plain look. */
+   My Profile keeps the plain look; Management Staff takes it too since 2026-11-28. */
 :where([data-plain-editor]:has([data-person-page])) {
   --sec-detail-person: #ea580c; /* orange, not blue (user 2026-11-24) */
   --sec-addresses: #0d9488;

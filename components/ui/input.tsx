@@ -140,6 +140,12 @@ type InputProps = InputHTMLAttributes<HTMLInputElement> & {
      *  See `capsByDefault` below for why the default flipped and what exempts
      *  itself without being asked. */
     uppercase?: boolean;
+    /** AN AMOUNT READS WITH ITS DECIMALS (user 2026-11-28: "in any amount if I type 2000, it
+     *  should show as 2000.00"). While the box is not being typed in, its value is DRAWN to this
+     *  many places; while it has focus it shows exactly what was typed, so editing never fights
+     *  the format. Display only — `onChange` still hands up the typed string, so no saved value
+     *  and no parent state learns a second format. A blank stays blank. */
+    decimals?: number;
 };
 
 const TextInput = forwardRef<HTMLInputElement, InputProps>(({ className, uppercase, onChange, readOnly: ownReadOnly, tabIndex, placeholder, ...props }, ref) => {
@@ -554,7 +560,37 @@ const TimeInput = forwardRef<HTMLInputElement, InputProps>(function TimeInput(
   );
 });
 
-export const Input = forwardRef<HTMLInputElement, InputProps>((props, ref) =>
-  props.type === "time" ? <TimeInput {...props} ref={ref} /> : <TextInput {...props} ref={ref} />,
+const DecimalInput = forwardRef<HTMLInputElement, InputProps & { decimals: number }>(
+  ({ decimals, value, onFocus, onBlur, ...props }, ref) => {
+    const [typing, setTyping] = useState(false);
+    const n = value === "" || value == null ? NaN : Number(value);
+    const shown = typing || !Number.isFinite(n) ? value : n.toFixed(decimals);
+    return (
+      <TextInput
+        {...props}
+        ref={ref}
+        value={shown}
+        onFocus={(e) => {
+          setTyping(true);
+          onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setTyping(false);
+          onBlur?.(e);
+        }}
+      />
+    );
+  },
+);
+DecimalInput.displayName = "DecimalInput";
+
+export const Input = forwardRef<HTMLInputElement, InputProps>(({ decimals, ...props }, ref) =>
+  props.type === "time" ? (
+    <TimeInput {...props} ref={ref} />
+  ) : decimals != null && props.value !== undefined ? (
+    <DecimalInput {...props} decimals={decimals} ref={ref} />
+  ) : (
+    <TextInput {...props} ref={ref} />
+  ),
 );
 Input.displayName = "Input";

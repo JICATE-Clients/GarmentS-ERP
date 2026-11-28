@@ -195,6 +195,10 @@ export type MasterListShellProps<Row> = {
   /** Table density, passed to `DataTable` — "spacing" tightens the gutters
    *  only (see its `dense` note). Default unchanged. */
   dense?: boolean | "spacing";
+  /** No search box and no Filters (user 2026-11-28, HR ▸ Pay ▸ Pay Setup: "these filters are
+   *  not needed, remove all"). A short list of types needs neither. Default off — Master Data
+   *  keeps its filters. */
+  noFilters?: boolean;
   /** Rare per-screen extra toolbar buttons (rendered next to Add). */
   toolbarExtra?: ReactNode;
   /**
@@ -298,6 +302,7 @@ export function MasterListShell<Row>({
   isPending = false,
   dense,
   toolbarExtra,
+  noFilters = false,
   bulkEntityKey,
   bulkLabel,
   filterPanel,
@@ -593,6 +598,7 @@ export function MasterListShell<Row>({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
+        {!noFilters && (
         <FilterBar
           leading={filterLeading}
           searchRef={searchRef}
@@ -666,6 +672,7 @@ export function MasterListShell<Row>({
             </>
           ) : undefined}
         </FilterBar>
+        )}
         <div className="flex flex-1 items-center justify-end gap-2">
           {ioEntityKey && (
             <DataIoToolbar

@@ -241,6 +241,9 @@ const ALL_SECTIONS: {
  * outright for staff instead.
  */
 /** The rows Personal Info absorbs, in the order its pane draws them. */
+/** Every section row, for a caller that builds a page from part keys (Management's pages). */
+export const ALL_PERSON_SECTIONS = ALL_SECTIONS;
+export type PersonSectionRow = (typeof ALL_SECTIONS)[number];
 export const PERSONAL_INFO_PARTS = ALL_SECTIONS.filter((s) => s.mergedIntoPersonal && !s.groupOnly);
 
 /** Rows the full editor drops because Professional Info now draws their fields
@@ -323,6 +326,22 @@ export const FULL_PAGES: { key: PersonSectionKey; label: string; icon: LucideIco
       "statutory-worker-category",
     ],
   },
+];
+
+/**
+ * MANAGEMENT STAFF'S FIVE PAGES (user 2026-11-28: "management staff also fix the ui like new
+ * staff"). The owners' short form, in New Staff's shape — one coloured page per subject
+ * instead of the old Identity ▸ Person / Posting rail. Employment Details carries Posting and
+ * Engagement (where Employment Type is, so the record can be switched back). Salary Registry
+ * and Bank Details are pages of the record for Management only (user 2026-11-28: "for only
+ * management staff bring them inside") — everyone else's are the People screens.
+ */
+export const MANAGEMENT_PAGES: { key: PersonSectionKey; label: string; icon: LucideIcon; parts: PersonSectionKey[] }[] = [
+  { key: "detail-person", label: "Personal Information", icon: UserRound, parts: ["detail-person"] },
+  { key: "detail-posting", label: "Employment Details", icon: ClipboardList, parts: ["detail-posting", "employment-engagement"] },
+  { key: "addresses", label: "Address", icon: Home, parts: ["addresses"] },
+  { key: "mgmt-salary", label: "Salary Registry", icon: Wallet, parts: ["mgmt-salary"] },
+  { key: "mgmt-bank", label: "Bank Details", icon: Landmark, parts: ["mgmt-bank"] },
 ];
 
 /** A full-editor page's parts as section rows — Worker Terms for workers only. */

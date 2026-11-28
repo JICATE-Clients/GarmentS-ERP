@@ -64,6 +64,15 @@ const descriptor: SimpleMasterDescriptor<AdvanceLoanType> = {
   },
 };
 
-export function AdvanceLoanTypeMasterScreen({ rows, perms }: { rows: AdvanceLoanType[]; perms: Perms }) {
-  return <SimpleMasterScreen rows={rows} perms={perms} descriptor={descriptor} />;
+export function AdvanceLoanTypeMasterScreen({
+  rows,
+  perms,
+  paySetup,
+}: {
+  rows: AdvanceLoanType[];
+  perms: Perms;
+  /** Opened inside HR ▸ Pay Setup: no search or filters there. */
+  paySetup?: boolean;
+}) {
+  return <SimpleMasterScreen rows={rows} perms={perms} descriptor={descriptor} noFilters={paySetup} />;
 }
