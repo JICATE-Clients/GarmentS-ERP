@@ -119,8 +119,12 @@ export function mentionBest(candidates: CommMember[], query: string): number {
  * run off the top of the window. Clamped so it never leaves the box sideways.
  */
 export type MentionAt = { left: number; top?: number; bottom?: number };
-const LIST_W = 352; // w-[22rem]
-const LIST_H = 330; // rows (max-h-72) + the key-hint footer
+// COMPACT, SLACK'S SIZE (user 2026-11-28, screenshot 144535, artifact "Compact
+// Mention List", option A): 280px wide, 28px rows, 20px faces, a one-line key
+// hint. It was 352px with 40px rows, and four people covered the message being
+// typed. A phone keeps 40px rows and 28px faces — those are finger targets.
+const LIST_W = 280; // w-[17.5rem]
+const LIST_H = 316; // rows (max-h-72) + the key-hint footer
 export function mentionAnchor(
   caret: { left: number; top: number; bottom: number },
   host: HTMLElement,
@@ -188,7 +192,7 @@ function MentionRow({ m, lit }: { m: CommMember; lit: boolean }) {
     <>
       <span
         className={cn(
-          "flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md text-[11px] font-semibold",
+          "flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-[4px] text-[9px] font-semibold max-md:h-7 max-md:w-7 max-md:rounded-md max-md:text-[11px]",
           lit ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary-soft text-primary",
         )}
         aria-hidden
@@ -203,7 +207,7 @@ function MentionRow({ m, lit }: { m: CommMember; lit: boolean }) {
           aria-label="Online"
         />
       )}
-      {role && <span className={cn("shrink-0 text-xs", lit ? "text-primary-foreground/80" : "text-muted-foreground")}>{role}</span>}
+      {role && <span className={cn("shrink-0 text-[12px]", lit ? "text-primary-foreground/80" : "text-muted-foreground")}>{role}</span>}
     </>
   );
 }
@@ -245,7 +249,7 @@ export function MentionList({
     <div
       style={style}
       className={cn(
-        "w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border bg-surface shadow-xl",
+        "w-[17.5rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border bg-surface shadow-xl",
         className,
       )}
     >
@@ -258,7 +262,7 @@ export function MentionList({
         {candidates.map((m, i) => (
           <Fragment key={m.user_id}>
             {oftenCount > 0 && (i === 0 || i === oftenCount) && (
-              <li role="presentation" className="px-3 pb-0.5 pt-1.5 text-[11px] font-semibold text-muted-foreground">
+              <li role="presentation" className="px-2.5 pb-px pt-1 text-[11px] font-semibold text-muted-foreground">
                 {i === 0 ? "You mention often" : "All members"}
               </li>
             )}
@@ -272,7 +276,7 @@ export function MentionList({
                 onPick(m);
               }}
               className={cn(
-                "flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm max-md:py-2.5",
+                "flex h-7 cursor-pointer items-center gap-2 px-2.5 text-[13.5px] max-md:h-10 max-md:text-sm",
                 i === hi ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-surface-muted",
               )}
             >
@@ -282,10 +286,11 @@ export function MentionList({
         ))}
       </ul>
       {/* Slack's key line. A phone has no arrows or Esc, so it shows the count only. */}
-      <p className="flex items-center gap-3 border-t border-border bg-surface-muted px-3 py-1.5 text-[11px] text-muted-foreground">
-        <span className="max-md:hidden"><b className="font-semibold text-foreground">↑↓</b> to navigate</span>
-        <span className="max-md:hidden"><b className="font-semibold text-foreground">↵</b> to select</span>
-        <span className="max-md:hidden"><b className="font-semibold text-foreground">esc</b> to dismiss</span>
+      <p className="flex items-center gap-2 border-t border-border bg-surface-muted px-2.5 py-1 text-[11px] text-muted-foreground">
+        <span className="max-md:hidden" title="↑↓ to navigate · ↵ to select · esc to dismiss">
+          <b className="font-semibold text-foreground">↑↓</b> <b className="font-semibold text-foreground">↵</b>{" "}
+          <b className="font-semibold text-foreground">esc</b>
+        </span>
         <span className="ml-auto">
           {candidates.length} {candidates.length === 1 ? "member" : "members"}
         </span>

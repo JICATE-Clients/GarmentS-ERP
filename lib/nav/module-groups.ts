@@ -333,7 +333,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
     entries: [
       // OVERVIEW — FIRST (user 2026-11-06: "add an overview page in sidebar"). The module's
       // landing page: the sentence, the strip, the picture and what needs doing
-      // (plan https://claude.ai/artifact/5e8SGWe8DPHC7Ua2fQyaiW). `/orders` redirects here.
+      // (plan https://claude.ai/artifact/5e8SGWe8DPHC7Ua2fQyaiW). Opens only from this row since 2026-11-28;
+      // a bare `/orders` is a quiet page.
       { kind: "link", href: "/orders/overview", label: "Overview", icon: LayoutDashboard, moduleGrant: true },
       // THE LEGACY 14-STEP GARMENT ORDERS HUB IS GONE (client 2026-08-13).
       //
@@ -1063,7 +1064,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
     label: "Sample",
     module: "sales",
     entries: [
-      // OVERVIEW — FIRST (wave 2, 2026-11-06). The module's landing page; `/sales` redirects here.
+      // OVERVIEW — FIRST (wave 2, 2026-11-06). Opens only from this row since 2026-11-28; a bare `/sales` is a quiet page.
       { kind: "link", href: "/sales/overview", label: "Overview", icon: LayoutDashboard, moduleGrant: true },
       {
         kind: "group",
