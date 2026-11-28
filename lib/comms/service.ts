@@ -256,6 +256,15 @@ async function myChatPrefs(s: Sb, me: string | null): Promise<MyChatPrefs> {
   if (!me) return out;
   type Row = { conversation_id: string; pinned_at?: string | null; notify_level?: "all" | "mentions" | "none" | null; cleared_at?: string | null };
   const read = (cols: string) => s.from("comm_members").select(cols).eq("user_id", me).is("removed_at", null);
+  // 0810: who the caller blocked — STARTED NOW, beside the settings read below, not
+  // after it (2026-11-28, "Pulse is slow": one round trip off every chat-list load).
+  // `.then(...)` is what SENDS it: a PostgREST builder is lazy until something
+  // calls its `then`, so holding the builder alone would still wait for the await.
+  const blocksP = s
+    .from("comm_blocks")
+    .select("blocked_id")
+    .eq("blocker_id", me)
+    .then((r) => r);
   let rows: Row[] = [];
   for (const cols of ["conversation_id, pinned_at, notify_level, cleared_at", "conversation_id, pinned_at, notify_level", "conversation_id"]) {
     const { data, error } = await read(cols);
@@ -270,8 +279,8 @@ async function myChatPrefs(s: Sb, me: string | null): Promise<MyChatPrefs> {
     if (r.notify_level) out.notify.set(r.conversation_id, r.notify_level);
     if (r.cleared_at) out.cleared.set(r.conversation_id, r.cleared_at);
   }
-  // 0810: who the caller blocked. Missing table → nobody.
-  const b = await s.from("comm_blocks").select("blocked_id").eq("blocker_id", me);
+  // Missing table → nobody.
+  const b = await blocksP;
   if (b.error && b.error.code !== "42P01" && b.error.code !== "PGRST205") fail("blocked people", b.error);
   for (const r of (b.data ?? []) as { blocked_id: string }[]) out.blocked.add(r.blocked_id);
   return out;
