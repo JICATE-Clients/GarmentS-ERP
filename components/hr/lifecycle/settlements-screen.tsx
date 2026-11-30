@@ -19,6 +19,7 @@ import { useToast } from "@/components/ui/toast";
 import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import { ApprovalTimeline } from "@/components/approvals/approval-timeline";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
 import {
@@ -233,6 +234,8 @@ export function SettlementsScreen({ rows, exits, canEdit, gratuity }: Props) {
     const x = rows.find((r) => r.id === id);
     if (x) openView(x);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  useTabResume(pathname, viewFor ? `?open=${viewFor.id}` : null);
 
   const [recallFor, setRecallFor] = useState<Settlement | null>(null);
   function doRecall(reason: string) {

@@ -25,7 +25,7 @@
  */
 
 import { useMemo, useRef, useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { CalendarRange, Calculator, ClipboardList, Package, Receipt, Users, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,6 +60,7 @@ import { fmtDate, fmtNumber } from "@/lib/format";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { sectionValidity } from "@/lib/screens/validity";
 import { isInactive } from "@/lib/masters/inactive";
 import { stageRank } from "@/lib/orders/fabric-bom/stage-routes";
@@ -485,6 +486,9 @@ export function IwoBudgetScreen({
     const t = taskById.get(id) ?? tasks.find((x) => x.budget?.id === id);
     if (t && (t.budget || perms.canCreate)) openTask(t);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, mode === "edit" && form.iwo_id ? `?open=${form.iwo_id}` : null);
 
   // ---- the pull ------------------------------------------------------------
 

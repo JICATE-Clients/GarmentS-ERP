@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Check, FileText, Hash, Loader2, Lock, Send, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,16 +11,24 @@ import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { createClient } from "@/lib/supabase/client";
 import { forwardTargets, type ForwardTarget } from "@/lib/comms/forward-actions";
-import { sendMessage } from "@/lib/comms/actions";
+import { loadMentionMembers, sendMessage } from "@/lib/comms/actions";
 import { verifyUpload, discardUpload } from "@/lib/comms/attachment-actions";
 import { uploadWithProgress } from "@/lib/comms/upload";
 import { shrinkImage } from "@/lib/files/shrink-image";
 import { nameCase } from "@/lib/comms/name-case";
-import { ATTACHMENTS_PER_MESSAGE, attachmentPath, attachmentProblem, type AttachmentInput } from "@/lib/comms/types";
+import {
+  ATTACHMENTS_PER_MESSAGE,
+  attachmentPath,
+  attachmentProblem,
+  withMemberMentions,
+  type AttachmentInput,
+  type CommMember,
+} from "@/lib/comms/types";
 import { SHARE_CACHE, shareFileKey, shareMetaKey, shareFileType, type ShareMeta } from "@/lib/comms/share-inbox";
 import { cn } from "@/lib/utils";
 import { avatarStyle } from "./conversation-list";
 import { fileSize } from "./message-body";
+import { MentionList, mentionBest, mentionCandidates } from "./mention-list";
 import { Face } from "./person-photo";
 
 // Each chat gets its own copy of every file (a key belongs to ONE conversation,
@@ -103,6 +111,101 @@ export function ShareScreen() {
     };
   }, []);
 
+  // @ IN THE MESSAGE (user 2026-11-30, artifact "Pulse Share Mentions": "this
+  // place mention is not visible in members"). The message box here was a plain
+  // textarea, so "@pri" offered nobody. It now opens the same list the chat's own
+  // box uses (mention-list.tsx), filled with the members of the chats TICKED
+  // above — loaded per chat as it is ticked, since this screen has no open chat
+  // to read them from. A pick inserts "@Name "; on Send each chat's copy turns
+  // the names of ITS members into real mentions (`withMemberMentions`, the rule
+  // the composer applies to a typed or pasted @Name), so a person is notified
+  // only in the chats they are in. Every hook sits above the early return below.
+  const [membersOf, setMembersOf] = useState<Map<string, CommMember[]>>(() => new Map());
+  const [meId, setMeId] = useState<string | undefined>(undefined);
+  const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
+  const [hi, setHi] = useState(0);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const askedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    for (const tid of picked) {
+      if (askedRef.current.has(tid)) continue;
+      askedRef.current.add(tid);
+      void loadMentionMembers(tid).then((r) => {
+        if (!r.ok) {
+          askedRef.current.delete(tid); // Asked again on the next tick.
+          return;
+        }
+        setMembersOf((prev) => new Map(prev).set(tid, r.members));
+        if (r.meId) setMeId(r.meId);
+      });
+    }
+  }, [picked]);
+
+  // One person once across the ticked chats; offered if any of them offers them.
+  const pool: CommMember[] = [];
+  {
+    const at = new Map<string, number>();
+    for (const tid of picked) {
+      for (const m of membersOf.get(tid) ?? []) {
+        if (m.removed_at) continue;
+        const i = at.get(m.user_id);
+        if (i === undefined) {
+          at.set(m.user_id, pool.length);
+          pool.push(m);
+        } else if (pool[i].mentionable === false && m.mentionable !== false) pool[i] = m;
+      }
+    }
+  }
+  const candidates = mention ? mentionCandidates(pool, mention.query, meId) : [];
+
+  function readMention(el: HTMLTextAreaElement) {
+    if (el.selectionStart !== el.selectionEnd) {
+      setMention(null);
+      return;
+    }
+    const before = el.value.slice(0, el.selectionStart);
+    const hit = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(before);
+    if (!hit) {
+      setMention(null);
+      setHi(0);
+      return;
+    }
+    setMention({ query: hit[2], from: before.length - hit[2].length - 1 });
+    setHi(mentionBest(mentionCandidates(pool, hit[2], meId), hit[2]));
+  }
+
+  function pickMention(m: CommMember) {
+    const el = boxRef.current;
+    if (!mention || !el) return;
+    const name = (m.full_name ?? "someone").trim();
+    const next = `${caption.slice(0, mention.from)}@${name} ${caption.slice(el.selectionStart)}`;
+    const caret = mention.from + name.length + 2;
+    setCaption(next);
+    setMention(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
+  }
+
+  function onMessageKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (!mention || candidates.length === 0 || e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      setHi((h) => (h + (e.key === "ArrowDown" ? 1 : candidates.length - 1)) % candidates.length);
+    } else if ((e.key === "Enter" && !e.ctrlKey && !e.metaKey) || e.key === "Tab") {
+      e.preventDefault();
+      e.stopPropagation();
+      pickMention(candidates[Math.min(hi, candidates.length - 1)]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setMention(null);
+    }
+  }
+
   const good = files.filter((f) => !f.problem);
   const tooMany = good.length > ATTACHMENTS_PER_MESSAGE;
   const hasSomething = good.length > 0 || caption.trim().length > 0;
@@ -143,7 +246,7 @@ export function ShareScreen() {
     const r = await sendMessage({
       conversation_id: convId,
       client_id: crypto.randomUUID(),
-      body: caption.trim() || null,
+      body: withMemberMentions(caption.trim(), membersOf.get(convId) ?? [], meId) || null,
       parent_id: null,
       thread_reply_id: null,
       attachments: uploaded,
@@ -304,36 +407,62 @@ export function ShareScreen() {
       </div>
       {picked.length >= MAX_PICK && <p className="text-xs text-muted-foreground">You can send to {MAX_PICK} chats at a time.</p>}
 
-      {/* caps-input: exempt -- a chat message is prose, not a stored value (lib/comms/types.ts) */}
-      <Textarea
-        uppercase={false}
-        value={caption}
-        rows={2}
-        maxLength={4000}
-        onChange={(e) => setCaption(e.target.value)}
-        placeholder="Add a message (optional)"
-        aria-label="Message"
-      />
-      {error && (
-        <p className="text-sm text-danger" role="alert">
-          {error}
-        </p>
-      )}
-
-      <div className="flex items-center gap-2">
+      {/* SEND IS ALWAYS ON SCREEN (user 2026-11-30, artifact "Pulse Send To":
+          "this send icon button oru sila mobile la visible aagala"). The message
+          and Send used to scroll with the list, so on a short phone, or inside
+          WhatsApp's share popup, they sat below the fold behind the Pulse tab
+          bar. They are now one DOCK, sticky just above that bar (h-14 = 3.5rem,
+          mobile-nav.tsx PulseTabBar), so the list scrolls under it and Send
+          never leaves the screen; from md up there is no tab bar and it docks
+          at the bottom edge. `mt-auto` keeps it at the foot on a tall screen. */}
+      <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-auto flex flex-col gap-1.5 border-t border-border bg-surface px-4 pb-2 pt-2 shadow-[0_-6px_14px_rgba(0,0,0,0.06)] md:bottom-0">
         {/* truncate-reveal: exempt -- the chosen chats are also ticked in the list above */}
-        <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+        <p className="min-w-0 truncate text-xs font-medium text-muted-foreground" aria-live="polite">
           {busy
             ? `Sending to ${busy}…`
             : picked.length === 0
               ? "Pick a chat"
               : picked.map((tid) => (byId.get(tid) ? labelOf(byId.get(tid)!) : "")).filter(Boolean).join(", ")}
         </p>
-        <Button variant="outline" onClick={() => void cancel()} disabled={!!busy}>
+        <div className="relative flex items-end gap-2">
+          {/* Above the box, so the phone's keyboard never covers it. */}
+          {mention && candidates.length > 0 && (
+            <MentionList candidates={candidates} hi={hi} onPick={pickMention} className="absolute bottom-full left-0 z-30 mb-1.5" />
+          )}
+          {mention && picked.length === 0 && (
+            <p className="absolute bottom-full left-0 z-30 mb-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs text-muted-foreground shadow-xl">
+              Pick a chat first to mention its members.
+            </p>
+          )}
+          {/* caps-input: exempt -- a chat message is prose, not a stored value (lib/comms/types.ts) */}
+          <Textarea
+            ref={boxRef}
+            uppercase={false}
+            value={caption}
+            rows={1}
+            maxLength={4000}
+            onChange={(e) => {
+              setCaption(e.target.value);
+              readMention(e.target);
+            }}
+            onKeyDown={onMessageKey}
+            onSelect={(e) => readMention(e.currentTarget)}
+            onBlur={() => setMention(null)}
+            placeholder="Add a message (optional)"
+            aria-label="Message"
+            className="min-h-9 max-h-24 flex-1"
+          />
+          <Button onClick={() => void send()} disabled={!!busy || picked.length === 0 || !hasSomething || tooMany || loaded !== "ready"}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send
+          </Button>
+        </div>
+        {error && (
+          <p className="text-sm text-danger" role="alert">
+            {error}
+          </p>
+        )}
+        <Button variant="ghost" size="sm" className="self-center text-muted-foreground" onClick={() => void cancel()} disabled={!!busy}>
           Cancel
-        </Button>
-        <Button onClick={() => void send()} disabled={!!busy || picked.length === 0 || !hasSomething || tooMany || loaded !== "ready"}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send
         </Button>
       </div>
     </div>

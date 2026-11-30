@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { editorCount, opensFullEditor, subscribeEditors, useRecordLanding } from "@/lib/editor-presence";
 
 /**
  * Open ONE RECORD from a link — `?open=<id>` — the sibling of `useCreateIntent`
@@ -26,6 +27,27 @@ export function useOpenIntent(onOpen: (id: string) => void) {
   const params = useSearchParams();
   const pathname = usePathname();
   const open = useEffectEvent(onOpen);
+
+  /* NO FLASH OF THE MENU (user 2026-11-30, artifact "No Menu Flash"). On a
+     route whose record opens in a full editor, hold the sidebar down and the
+     list hidden from the first render until that editor is on screen — so it
+     is the first thing the operator sees. Released when an editor registers
+     (`editorCount`), or after 3 s if the record never opens (deleted, another
+     unit's), so nothing can stay hidden. */
+  const [landing, setLanding] = useState(() => opensFullEditor(pathname) && params.has("open"));
+  useRecordLanding(landing);
+  useEffect(() => {
+    if (!landing) return;
+    const done = () => setLanding(false);
+    const t = window.setTimeout(done, 3000);
+    const stop = subscribeEditors(() => {
+      if (editorCount() > 0) done();
+    });
+    return () => {
+      window.clearTimeout(t);
+      stop();
+    };
+  }, [landing]);
 
   useEffect(() => {
     const id = params.get("open");

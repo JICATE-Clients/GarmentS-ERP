@@ -3,7 +3,7 @@
 import { PersonCell, personKeyOf } from "@/components/ui/person-avatar";
 import { Check, X } from "lucide-react";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { VoiceTextarea } from "@/components/ui/voice-textarea";
@@ -18,6 +18,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { fmtDateTime } from "@/lib/format";
 import { decideTimeoff, forwardTimeoff, loadTimeoffPanel } from "@/lib/hr/timeoff-actions";
 import { ApprovalTrail, AttachmentLink, Fact, type TimeoffPanel } from "./shared";
@@ -78,6 +79,9 @@ export function ApprovalsScreen({ items }: Props) {
   // ── view: the whole request and its HOD → HR Manager → ED trail ──
   const [viewing, setViewing] = useState<QueueItem | null>(null);
   const [panel, setPanel] = useState<(TimeoffPanel & { id: string }) | null>(null);
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewing ? `?open=${viewing.id}` : null);
   // The stage after the one this request is at — what "Send to …" names.
   const nextStage =
     viewing?.can_act && panel?.id === viewing.id ? panel.next : null;

@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import Link from "next/link";
 import { BarChartMini, ChartEmpty, ChartLegend } from "@/components/dashboard/charts";
-import { toneBg, toneText } from "@/components/dashboard/tone";
+import { toneBg, toneText, toneVar } from "@/components/dashboard/tone";
 import { Card } from "@/components/ui/card";
 import { SEG_IDLE, SEG_ITEM, SEG_LIT, SEG_TRACK } from "@/components/ui/segmented";
 import { Truncated } from "@/components/ui/truncated";
@@ -34,6 +34,7 @@ export function KpiTile({
   note,
   tone,
   noteTone,
+  solid,
 }: {
   label: string;
   value: ReactNode;
@@ -41,7 +42,33 @@ export function KpiTile({
   note?: ReactNode;
   tone?: DashboardTone;
   noteTone?: DashboardTone;
+  /**
+   * A FILLED tile in its tone (user 2026-11-30, artifact "Repair Report
+   * Colour", option A: "compacted and colourful"). The fill is the tone pulled
+   * toward black so white text reads on it in BOTH themes — the dark theme's
+   * tones are light (danger #f87171), and white on those raw would not.
+   */
+  solid?: boolean;
 }) {
+  if (solid) {
+    const fill = toneVar(tone ?? "primary");
+    return (
+      <div
+        className="relative flex min-w-0 flex-col gap-0.5 overflow-hidden rounded-xl px-3 py-2.5 text-white shadow-sm"
+        style={{
+          background: `linear-gradient(135deg, color-mix(in oklab, ${fill} 80%, #000), color-mix(in oklab, ${fill} 62%, #000))`,
+        }}
+      >
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -right-5 -top-5 size-16 rounded-full bg-white/15"
+        />
+        <span className="text-xs font-medium text-white/90">{label}</span>
+        <span className="text-2xl font-bold leading-tight tracking-tight tabular-nums">{value}</span>
+        {note != null && <span className="text-[11px] leading-snug text-white/85 tabular-nums">{note}</span>}
+      </div>
+    );
+  }
   return (
     <Card className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
       <span className="text-xs text-muted-foreground">{label}</span>
@@ -232,31 +259,32 @@ export function AnalyticsView({
         <span className="text-xs text-muted-foreground tabular-nums">Reported since {since}</span>
       </div>
 
+      {/* Option A, "Solid tiles" (user 2026-11-30): each figure owns a colour —
+          Reported blue, Open indigo, Late red (green once nothing is late, so a
+          red tile always means a problem), Median days to fix teal. */}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <KpiTile
+          solid
+          tone="primary"
           label="Reported"
           value={t.total}
           note={`${t.closed} closed · ${pct(data.reopen_rate)} reopened · ${t.disputed} disputed`}
         />
+        <KpiTile solid tone="info" label="Open" value={t.open} note={`${t.blocked} blocked · ${t.fixed} awaiting a check`} />
+        <KpiTile solid tone={t.late ? "danger" : "success"} label="Late" value={t.late} note={latePct} />
         <KpiTile
-          label="Open"
-          value={t.open}
-          note={`${t.blocked} blocked · ${t.fixed} awaiting a check`}
-          noteTone={t.blocked ? "warning" : undefined}
-        />
-        <KpiTile label="Late" value={t.late} tone={t.late ? "danger" : undefined} note={latePct} noteTone={t.late ? "danger" : undefined} />
-        <KpiTile
+          solid
+          tone="accent"
           label="Median days to fix"
           value={days(data.median_days_to_fix)}
           note={`${pct(data.verified_fix_rate)} verified fix · avg close ${days(data.avg_resolution_days)}`}
-          noteTone={data.verified_fix_rate != null && data.verified_fix_rate >= 0.9 ? "success" : undefined}
         />
       </div>
       <p className="text-[11px] text-muted-foreground">
         Verified fix = closed by fix photo or spot check and never reopened ÷ those closures. Days leave paused time out.
       </p>
 
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid gap-2 lg:grid-cols-3">
         <InsightCard
           className="lg:col-span-2"
           title="New vs fixed"

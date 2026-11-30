@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { useEditorOpen } from "@/lib/editor-presence";
+import { closeMenuPeek, useMenuPeek } from "@/lib/menu-peek";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { GlobalSidebar } from "@/components/navigation/GlobalSidebar";
 import { ContextSidebar } from "@/components/navigation/ContextSidebar";
@@ -55,12 +57,73 @@ export function Sidebar({
   const pathname = usePathname();
   const user = useAppUser();
   const menuCollapsed = useMenuCollapsed();
-  if (editorOpen) return null;
+  const peek = useMenuPeek();
+
+  /* THE PEEK PUTS ITSELF AWAY (2026-11-30, lib/menu-peek.ts): on a new route
+     (a screen was picked), on Escape, and when the editor closes. Escape is
+     taken in the CAPTURE phase so it shuts the menu without also closing the
+     editor underneath — one layer per press, as everywhere else. */
+  useEffect(() => {
+    closeMenuPeek();
+  }, [pathname]);
+  useEffect(() => {
+    if (!editorOpen) closeMenuPeek();
+  }, [editorOpen]);
+  useEffect(() => {
+    if (!peek) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenuPeek();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [peek]);
+
+  if (editorOpen && !peek) return null;
 
   const hasMenu = hasModuleMenu(activeModule(pathname, visibleModules(user)), stores.length);
   // Folded by the operator (menu-collapse.ts): the sidebar is then the rail
   // alone, exactly as on a module with no menu — round mark, compact dock.
-  const withMenu = hasMenu && !menuCollapsed;
+  // A peek always shows the menu: it is what the button asked for.
+  const withMenu = hasMenu && (!menuCollapsed || (editorOpen && peek));
+
+  if (editorOpen) {
+    // PEEKING over an open editor: the same sidebar, floated over the page
+    // with a scrim. A click on a link inside, or outside it, puts it away.
+    return (
+      <div className="fixed inset-0 z-[90] hidden md:block">
+        <button
+          type="button"
+          aria-label="Close menu"
+          tabIndex={-1}
+          onClick={closeMenuPeek}
+          className="absolute inset-0 bg-black/20"
+        />
+        <div
+          role="dialog"
+          aria-label="Module menu"
+          className="absolute inset-y-0 left-0 flex h-full bg-canvas shadow-2xl"
+          onClickCapture={(e) => {
+            if ((e.target as HTMLElement).closest("a[href]")) closeMenuPeek();
+          }}
+        >
+          <GlobalSidebar
+            menuFolded={false}
+            footer={withMenu ? null : <SidebarDock previewableRoles={previewableRoles} photoUrl={photoUrl} compact />}
+          />
+          {withMenu && (
+            <div className="flex h-full flex-col">
+              <div className="flex min-h-0 flex-1">
+                <ContextSidebar stores={stores} />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     /* DIRECTION B (user 2026-11-03, "okay apply the B"): the dark labelled rail

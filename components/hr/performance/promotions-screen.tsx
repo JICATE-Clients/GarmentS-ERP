@@ -3,7 +3,7 @@
 import { PersonAvatar, personKeyOf } from "@/components/ui/person-avatar";
 import { Undo2 } from "lucide-react";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,6 +21,7 @@ import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import { ApprovalTimeline } from "@/components/approvals/approval-timeline";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
@@ -142,6 +143,9 @@ export function PromotionsScreen({ rows, people, roles, designations, reviews, c
     const m = rows.find((x) => x.id === id);
     if (m) openView(m);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewId ? `?open=${viewId}` : null);
 
   const [withdrawFor, setWithdrawFor] = useState<Promotion | null>(null);
   function doWithdraw(reason: string) {
