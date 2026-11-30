@@ -18,7 +18,22 @@ import { READ_SYNC_EVENT } from "./read-sync";
 import { loadChatOpen, loadMyChats } from "@/lib/comms/live-reads";
 import { useQueryClient } from "@tanstack/react-query";
 import { readChat, writeChat } from "@/lib/comms/chat-cache";
-import { ConversationView } from "./conversation-view";
+import dynamic from "next/dynamic";
+
+/*
+ * THE CHAT VIEW LOADS WHEN IT IS NEEDED, NOT WITH THE LIST (2026-11-30, user: "in mobile
+ * it's taking much to load"). Measured on the production build: a first visit to Pulse
+ * downloads ~731 KB of JavaScript, and 75 KB of it is the rich-text editor (TipTap /
+ * ProseMirror) — pulled onto the chat LIST through this one import, used only to draw a
+ * chat kept in memory. Loaded on demand, the list no longer carries the editor; it is
+ * fetched quietly a moment after Pulse opens (the chat warm-up below), so switching to
+ * a chat in memory does not wait for it. The chat page (/comms/c/[id]) imports the view
+ * itself, so opening a chat directly is unchanged.
+ */
+const loadConversationView = () => import("./conversation-view");
+const ConversationView = dynamic(() => loadConversationView().then((m) => m.ConversationView), {
+  loading: () => <p className="m-auto text-sm text-muted-foreground" aria-busy="true">Loading…</p>,
+});
 import { LIST_REFRESH_EVENT } from "@/lib/comms/list-refresh";
 import { rememberPlace } from "@/lib/comms/recent";
 import { knownNames, mentionsUser, patchChatList, patchChatRead, type IncomingMessage } from "@/lib/comms/list-patch";
@@ -298,6 +313,8 @@ export function CommsShell({
     if (!firstChats) return;
     let stop = false;
     const t = setTimeout(() => {
+      // The chat view's code too, so a switch to a chat in memory never waits for it.
+      void loadConversationView();
       const ids = firstChats.split(",");
       const next = (): Promise<void> => {
         const id = ids.shift();
