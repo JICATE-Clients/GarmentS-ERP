@@ -74,7 +74,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                   `--canvas` in globals.css. Below md the panel is the whole
                   screen again — no gutter, no corners — because the sidebars are
                   hidden there and MobileNav owns the bottom edge. */}
-              <div data-app-shell className="flex h-screen overflow-hidden bg-canvas">
+              {/* `overflow-clip`, NOT `overflow-hidden` (user 2026-11-30, screenshot 124159,
+                  artifact "HR Rail Cut Off"). Hidden overflow is still a SCROLL CONTAINER: the
+                  browser scrolls it sideways to bring a focused or scrolled-to element into view,
+                  with no bar to show it. On the HR Dashboard (scrollbars hidden by design) that
+                  slid the whole frame ~60px left and cut the module rail to a strip of word
+                  endings until a reload. Clip looks identical and cannot be scrolled at all. */}
+              <div data-app-shell className="flex h-screen overflow-clip bg-canvas">
                 <Sidebar stores={stores} previewableRoles={previewableRoles} photoUrl={photoUrl} />
                 <div className="flex min-w-0 flex-1 flex-col">
                   {/* FULL-HEIGHT CARD (user 2026-10-01, screenshot 3171, split
