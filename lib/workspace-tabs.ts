@@ -66,7 +66,16 @@ export interface WorkspaceTab {
    *  editor that has one gets it without wiring. Sent back only together with
    *  `resume`, by `placeQuery`. */
   section?: string;
+  /** THE RECORD A RAIL CLICK SET ASIDE (user 2026-11-30, artifact "Menu First":
+   *  "1st menu katanum aprm namba select pandra field la irukkanum"). The rail
+   *  lands on the screen's LIST so the module menu shows; the record it had open
+   *  waits here, untouched by the list reporting "no record", until the screen is
+   *  picked from the menu or its tab is clicked (`placeQuery`). Cleared the moment
+   *  any record opens on the screen. */
+  parked?: Parked;
 }
+
+type Parked = { resume: string; section?: string };
 
 interface WorkspaceTabsState {
   tabs: WorkspaceTab[];
@@ -221,13 +230,23 @@ function oneTabRoot(href: string): string | null {
  * else the screen's own query (a filter, a status box), else the plain screen.
  * The section only ever rides WITH a record — on a list it means nothing.
  */
-function placeQuery(p: { resume?: string; search?: string; section?: string } | undefined): string {
+function placeQuery(
+  p: { resume?: string; search?: string; section?: string; parked?: Parked } | undefined,
+): string {
   if (!p) return "";
-  if (p.resume) {
-    if (!p.section || /[?&]section=/.test(p.resume)) return p.resume;
-    return `${p.resume}${p.resume.includes("?") ? "&" : "?"}section=${encodeURIComponent(p.section)}`;
+  // A record PARKED by a rail click (see `useOpenModule`) counts as the open one.
+  const resume = p.resume ?? p.parked?.resume;
+  const section = p.resume ? p.section : (p.parked?.section ?? p.section);
+  if (resume) {
+    if (!section || /[?&]section=/.test(resume)) return resume;
+    return `${resume}${resume.includes("?") ? "&" : "?"}section=${encodeURIComponent(section)}`;
   }
   return p.search ?? "";
+}
+
+/** The list query only — what a rail click lands on ("Menu First"). */
+function listQuery(p: { search?: string } | undefined): string {
+  return p?.search ?? "";
 }
 
 function findByHref(href: string): WorkspaceTab | undefined {
@@ -243,8 +262,11 @@ function followTo(tab: WorkspaceTab, href: string): void {
   if (tab.href === href) return;
   const root = oneTabRoot(href);
   // The screen being left keeps its place, so coming back to it can land there.
-  const left =
-    tab.resume || tab.search ? { resume: tab.resume, search: tab.search, section: tab.section } : undefined;
+  // A parked record is still this screen's place: it travels into `places` as
+  // the record, so picking the screen from the menu later reopens it.
+  const resume = tab.resume ?? tab.parked?.resume;
+  const section = tab.resume ? tab.section : (tab.parked?.section ?? tab.section);
+  const left = resume || tab.search ? { resume, search: tab.search, section } : undefined;
   const places = { ...tab.places };
   if (left) places[tab.href] = left;
   else delete places[tab.href];
@@ -259,6 +281,7 @@ function followTo(tab: WorkspaceTab, href: string): void {
             search: undefined,
             resume: undefined,
             section: undefined,
+            parked: undefined,
             places,
           }
         : t,
@@ -387,7 +410,11 @@ function setTabResume(href: string, resume: string | null): void {
   if (!tab || (tab.resume ?? null) === resume) return;
   setState({
     ...state,
-    tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, resume: resume ?? undefined } : t)),
+    // A record opening is the operator's new place, so a parked one is dropped;
+    // the list reporting "no record" leaves it parked ("Menu First").
+    tabs: state.tabs.map((t) =>
+      t.id === tab.id ? { ...t, resume: resume ?? undefined, parked: resume ? undefined : t.parked } : t,
+    ),
   });
 }
 
@@ -616,8 +643,21 @@ export function useOpenModule() {
         .filter((t) => t.href.startsWith(prefix))
         .sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0))[0];
       if (last) {
-        setState({ ...state, activeId: last.id });
-        router.push(last.href + placeQuery(last));
+        /* MENU FIRST (user 2026-11-30, artifact "Menu First"): land on the last
+           screen's LIST, where the module menu shows, not inside its record (an
+           editor stands the menu down). The record and its section are PARKED on
+           the tab, and come back when that screen is picked from the menu or its
+           tab is clicked (`placeQuery`). */
+        const resume = last.resume ?? last.parked?.resume;
+        const parked: Parked | undefined = resume
+          ? { resume, section: last.resume ? last.section : (last.parked?.section ?? last.section) }
+          : undefined;
+        setState({
+          ...state,
+          activeId: last.id,
+          tabs: state.tabs.map((t) => (t.id === last.id ? { ...t, resume: undefined, parked } : t)),
+        });
+        router.push(last.href + listQuery(last));
         return;
       }
     }
