@@ -27,7 +27,7 @@ import { FLOOR_PCT, fx, priceParts, type CostSheetModel, type SizeFigures } from
 import { MARGIN_TARGET_PCT, extraChargeAmount, hasYarnMix, offeredPrice, quoteKey, sizesOf, yarnMixTotal } from "@/lib/sales/sample-costing/calc";
 import { asRate, benchAlert, type RateBenchmarks, type RateKind } from "@/lib/sales/sample-costing/benchmarks";
 import { targetLevers } from "@/lib/sales/sample-costing/target-levers";
-import { costingFieldId, isBlankExtra, isBlankFabric, isBlankPieceLine, isBlankProcess, isBlankTrim, isBlankWeight, isBlankYarn, type CostingDraft, type FabricDraft, type FabricProcessDraft, type PieceDraft, type PieceLineKind, type YarnMixDraft } from "@/lib/sales/sample-costing/types";
+import { costingFieldId, isBlankExtra, isBlankFabric, isBlankPieceLine, isBlankProcess, isBlankTrim, isBlankWeight, isBlankYarn, isTrimsLump, TRIMS_LUMP_NAME, type CostingDraft, type FabricDraft, type FabricProcessDraft, type PieceDraft, type PieceLineKind, type YarnMixDraft } from "@/lib/sales/sample-costing/types";
 import { changeText } from "@/lib/sales/sample-costing/revision-history";
 import { withTrailingRows } from "@/lib/sales/sample-costing/trailing-rows";
 
@@ -546,11 +546,16 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
      usual — advisory only, never a hold (lib/sales/sample-costing/benchmarks.ts). */
   const rateHint = (kind: RateKind, id: string | null | undefined, value: number | null) => {
     const msg = id ? benchAlert(edit?.benchmarks?.[kind][id], value) : null;
-    return msg ? (
-      <span className="rate-hint" role="note">
-        {msg}
+    if (!msg) return null;
+    /* COMPACT ON DIRECT (2026-11-30, screenshot 4429): the verdict alone ("83% above usual"),
+       the range and the last costing in its tooltip — the whole sentence under a 6rem rate
+       turned one trim into a five-line row. */
+    const short = directIn && merged ? msg.split(" · ")[0] : msg;
+    return (
+      <span className="rate-hint" role="note" title={short === msg ? undefined : msg}>
+        {short}
       </span>
-    ) : null;
+    );
   };
   const setPiece = (key: string, patch: Partial<PieceDraft>) => edit?.onChange({ ...edit.draft, pieces: patchBy(edit.draft.pieces, key, patch) });
   const eff = s.effectiveMarginPct;
@@ -700,10 +705,15 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
   /* NO LOSS % COLUMN AFTER THE SIZES (client 2026-10-17): the cutting-waste allowance is
      no longer shown or typed here, and since the same day it is not priced either —
      cutting waste is the summary's Garment Rejection % (see calc.ts `WeightInput`). */
+  /** A merged band's summary does not fold (see the note above `secTrims`). */
+  const fixedSum = merged ? { className: "cq-fixed", tabIndex: -1, onClick: (e: ReactMouseEvent) => e.preventDefault() } : {};
   const secConsumption = (
         <section className="blk cons" aria-label="Component consumption">
           <details open>
-            <summary data-tone="fabric">
+            {/* NEVER FOLDS ON THE MERGED SCREENS (2026-11-30, screenshot 4429): a click on the
+                FABRIC title shut the table and left an empty band, like every other band there
+                already refused (`fixedSum`). */}
+            <summary data-tone="fabric" {...fixedSum}>
               {showComp ? "Component consumption" : (
                 <>
                   Fabric <span>grams · {SYM} per kg typed</span>
@@ -717,13 +727,15 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                   name like NECK TAPE, so the table is the sum of its columns. An explicit
                   width, because table-layout:fixed does nothing on a width:auto table and an
                   input's intrinsic width would widen the column again. */}
-              <table style={showComp ? { width: `${(model.pieceCount > 1 ? cw.piece : 0) + cw.comp + cw.fab + (noWeightCol ? 0 : model.weights.sizeLabels.length) * cw.size + (sizeWise ? cw.avg : 0) + (edit ? 2.5 : 0)}rem` } : { width: "100%", tableLayout: "fixed" }}>
+              <table style={showComp ? { width: `${(model.pieceCount > 1 ? cw.piece : 0) + cw.comp + cw.fab + (noWeightCol ? 0 : model.weights.sizeLabels.length) * cw.size + (sizeWise ? cw.avg : 0) + (edit ? 2.5 : 0)}rem` } : direct ? { width: "auto", tableLayout: "fixed" } : { width: "100%", tableLayout: "fixed" }}>
                 <colgroup>
                   {model.pieceCount > 1 ? <col style={{ width: `${cw.piece}rem` }} /> : null}
                   {showComp ? <col style={{ width: `${cw.comp}rem` }} /> : null}
                   {/* On Direct the table fills its box and the Fabric column takes the slack
                       (alignment fix 4, 2026-11-28): no width of its own. */}
-                  <col style={showComp ? { width: `${cw.fab}rem` } : undefined} />
+                  {/* COMPACT (2026-11-30, screenshot 4429): on Direct the table hugs its columns, so
+                      the Fabric column takes a width of its own instead of the pane's slack. */}
+                  <col style={showComp ? { width: `${cw.fab}rem` } : direct ? { width: "15rem" } : undefined} />
                   {(noWeightCol ? [] : model.weights.sizeLabels).map((l) => (
                     <col key={l} style={{ width: `${cw.size}rem` }} />
                   ))}
@@ -1523,12 +1535,37 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
   /* No of Items / No of Pcs only when a trim has a pack (one-page report, user 2026-10-22:
      "Items, Pcs only will show while applicable"). All direct → both columns are empty. */
   const itemCols = packCols && !(onePage && model.trims.every((t) => t.direct));
-  const trimCols = (model.pieceCount > 1 ? 1 : 0) + (packCols ? (itemCols ? 7 : 5) : 4) + (edit ? 1 : 0);
+  /* NO DIRECT RATE TICK, EITHER MODE (client 2026-11-30): every trim is a ₹ / pc rate —
+     the screen turns a pack-priced trim into its per-piece cost (`toDirectTrim`) — so the
+     tick that chose between the two has nothing to choose. The printed report keeps its
+     column for sheets saved before. */
+  const trimTick = false;
+  /* THE TRIMS LUMP SUM (client 2026-11-30, Direct): one "Direct Rate (Trims)" box under
+     the table, stored as one trim line (`isTrimsLump`). It is not a row of the table. */
+  const isLumpRow = (t: { key: string; name: string }) => {
+    const d = edit?.draft.trims.find((x) => x.key === t.key);
+    return d ? isTrimsLump(d) : t.name.trim().toUpperCase() === TRIMS_LUMP_NAME;
+  };
+  const trimLines = model.trims.filter((t) => !(direct && isLumpRow(t)));
+  const lumpDraft = direct ? edit?.draft.trims.find(isTrimsLump) : undefined;
+  const lumpRow = direct ? model.trims.find(isLumpRow) : undefined;
+  /** Real trim lines entered: they are the total, and the box only reads it. */
+  const hasTrimLines = trimLines.length > 0;
+  const setLump = (v: string) => {
+    if (!edit) return;
+    const others = edit.draft.trims.filter((t) => !isTrimsLump(t));
+    const piece = edit.draft.pieces[0]?.key ?? "";
+    const next = v.trim()
+      ? [...others, lumpDraft ? { ...lumpDraft, rate: v } : { key: `tl${crypto.randomUUID()}`, piece_key: piece, item_id: null, description: TRIMS_LUMP_NAME, qty: "", rate: v, is_direct: true, pack_price: "", pack_size: "" }]
+      : others;
+    edit.onChange({ ...edit.draft, trims: next });
+  };
+  const trimCols = (model.pieceCount > 1 ? 1 : 0) + (packCols ? (itemCols ? 7 : 5) : 4) - (trimTick ? 0 : 1) + (edit ? 1 : 0);
 
   /* A merged band's summary does not fold (class `cq-fixed` — NEVER `fixed`, which is
      Tailwind's position:fixed and floated every band header off its band, screenshot 3630): nothing on Cost & Quote closes (user
      2026-10-21: "no closing, just scrolling"). Off the Tab path — Tab lands on fields. */
-  const fixedSum = merged ? { className: "cq-fixed", tabIndex: -1, onClick: (e: ReactMouseEvent) => e.preventDefault() } : {};
+  // `fixedSum` is declared above secConsumption, which reads it too.
   /* Trims is its own band in both layouts: inside "Operations & trims", and on the
      merged Cost & Quote screen's left side. */
   const packD = pack ? edit?.draft.trims.find((x) => x.key === pack.key) : undefined;
@@ -1601,7 +1638,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                       {model.pieceCount > 1 ? <th className="c-piece">Piece</th> : null}
                       <th className="c-name">Trim</th>
                       {/* The old RP labels, word for word (client 2026-10-17). */}
-                      <th className="c-tick">Direct Rate</th>
+                      {trimTick ? <th className="c-tick">Direct Rate</th> : null}
                       {packCols ? (
                         <>
                           {itemCols ? (
@@ -1621,7 +1658,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                     </tr>
                   </thead>
                   <tbody {...gridBody}>
-                    {[...model.trims, ...blankTrims].map((t) => (
+                    {[...trimLines, ...blankTrims].map((t) => (
                       <tr key={t.key} data-grid-row data-line-key={t.key} {...tailIf(blankTrims.some((b) => b.key === t.key))}>
                         {model.pieceCount > 1 ? <td>{trimPiece(t)}</td> : null}
                         <td>{trimName(t)}</td>
@@ -1650,9 +1687,11 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                               {/* enterFlow: the tick changes what the row means, so it is reached on
                                   purpose (← from Rate, or the mouse), never by Enter's rhythm — Enter on
                                   a tick box toggles it, which would untick every trim walked past. */}
-                              <td className="c" data-focus-optional={enterFlow ? "" : undefined}>
-                                {edit && d ? <input type="checkbox" aria-label={`${t.name || "Trim"} — direct rate`} checked={direct} onChange={(e) => onTick(e.target.checked, e.currentTarget)} /> : t.direct ? "✓" : ""}
-                              </td>
+                              {trimTick ? (
+                                <td className="c" data-focus-optional={enterFlow ? "" : undefined}>
+                                  {edit && d ? <input type="checkbox" aria-label={`${t.name || "Trim"} — direct rate`} checked={direct} onChange={(e) => onTick(e.target.checked, e.currentTarget)} /> : t.direct ? "✓" : ""}
+                                </td>
+                              ) : null}
                               {!packCols ? null : trimsByTick && direct ? (
                                 <>
                                   {/* Hidden, not greyed (user 2026-10-21): a direct trim has no pack. */}
@@ -1729,6 +1768,23 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                   </tbody>
                 </table>
               </div>
+              {/* DIRECT RATE (TRIMS), UNDER THE TABLE (client 2026-11-30): with no trim lines the
+                  typed lump sum is the trims cost per piece; once lines are entered their rates
+                  are the total and the box reads it (the lump line is dropped by the screen). */}
+              {direct ? (
+                <div className="flex items-center justify-end gap-3 border-t border-[var(--cs-rule)] px-3 py-2 text-sm">
+                  <span className="font-semibold">Direct Rate (Trims) {SYM} / pc</span>
+                  {edit && !hasTrimLines ? (
+                    <ShownAmount rate={rate} value={lumpDraft?.rate ?? ""} onChange={setLump}>
+                      {(v, setV) => <Ed w="w-24" label={`Direct rate for trims ${SYM} per piece`} value={v} onChange={setV} />}
+                    </ShownAmount>
+                  ) : (
+                    <b className="tabular-nums" title={hasTrimLines ? "The trim lines' rates added up" : undefined}>
+                      {money(hasTrimLines ? trimLines.reduce((a, t) => a + t.cost, 0) : (lumpRow?.cost ?? 0))}
+                    </b>
+                  )}
+                </div>
+              ) : null}
             </details>
           ) : null}
           {trimsByTick ? packBox : null}
@@ -1783,8 +1839,9 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                   <thead>
                     <tr>
                       {model.pieceCount > 1 ? <th className="c-piece">Piece</th> : null}
-                      <th className="c-name">Operation</th>
-                      <th className="r c-num">Rate {SYM}</th>
+                      <th className="c-name">Operation Name</th>
+                      {/* Each operation's own rate (client 2026-11-30): "Operation Name · Direct Rate ₹/pc". */}
+                      <th className="r c-num">Direct Rate {SYM} /pc</th>
                       {actHead}
                     </tr>
                   </thead>
@@ -3353,7 +3410,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
         { label: "Details", tone: "trims" },
         { label: "Fabric", tone: "fabric" },
         // Direct: the one screen that carries Fabric too, so it is the costing itself.
-        { label: direct ? "Costing" : "Cost & Quote", tone: "margin" },
+        { label: direct ? "Costing" : "Sample Costing & Quotation", tone: "margin" },
         { label: "Revisions", tone: "over" },
         { label: "Charts", tone: "emb" },
       ]
@@ -3402,7 +3459,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
     { id: "cs-op-details", label: "Details", tone: "trims" },
     { id: "cs-op-fabric", label: "Fabric", tone: "fabric" },
     ...(merged
-      ? [{ id: "cs-op-cost", label: "Cost & Quote", tone: "margin" }]
+      ? [{ id: "cs-op-cost", label: "Sample Costing & Quotation", tone: "margin" }]
       : [
           { id: "cs-op-ops", label: "Operations & trims", tone: "cmt" },
           { id: "cs-op-over", label: "Cost & overheads", tone: "over" },
@@ -3645,12 +3702,12 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
           <div className={merged ? "op-page" : "op-page op-report"}>
             {merged ? (
             <nav className="ctabs op-jump" aria-label="Jump to section">
+              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {jumpDefs.map((j) => (
                 <button key={j.id} type="button" className="ctab" data-tone={j.tone} onClick={() => jumpTo(j.id)}>
                   <span>{j.label}</span>
                 </button>
               ))}
-              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {/* The merged layout's FOB card; the report's letterhead already carries one. */}
               {tabFob}
             </nav>
@@ -3743,12 +3800,15 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                 Details panel still took the strip's gap, a blank band under the title. */}
             {edit?.details || specGrid || photoRail ? <div className="tpanel">{detPane}</div> : null}
             <div className="ctabs" role="tablist" aria-label="Report sections" onKeyDown={onTabKey}>
+              {/* DIRECT | CALCULATED LEADS THE STRIP (client 2026-11-30, "move Direct &
+                  Calculated to the front"): the mode decides which tabs follow, so it is
+                  read before them — the same spot on both modes. */}
+              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {tabDefs.map((t, i) => tabHidden(i) ? null : (
                 <button key={t.label} type="button" role="tab" id={`cs-tab-${i}`} aria-selected={tab === i} aria-controls="cs-tabpanel" tabIndex={tab === i ? 0 : -1} className="ctab" data-tone={t.tone} onClick={() => setTab(i)}>
                   <span>{t.label}</span>
                 </button>
               ))}
-              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {merged && tab === 2 ? tabFob : null}
             </div>
             <div ref={panelRef} className={merged && (tab === 1 || tab === 2) ? (direct && tab === 2 ? "tpanel cq-panel cq-directpanel" : "tpanel cq-panel") : "tpanel"} role="tabpanel" id="cs-tabpanel" aria-labelledby={`cs-tab-${tab}`}>
@@ -5081,7 +5141,7 @@ const CSS = `
 .cs-sheet .ctab-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
 .cs-sheet .ctab-thumb:focus-visible { outline:2px solid var(--ring, #037bb8); outline-offset:2px; }
 .cs-sheet .hdr-grid.inline .line-end { margin-left:auto; align-self:center; display:flex; align-items:center; }
-.cs-sheet .ctabs .ctab-tools { display:flex; align-items:center; gap:6px; align-self:center; margin-left:6px; padding-left:12px; border-left:1px solid var(--cs-rule); }
+.cs-sheet .ctabs .ctab-tools { display:flex; align-items:center; gap:6px; align-self:center; margin-right:6px; padding-right:12px; border-right:1px solid var(--cs-rule); }
 .cs-sheet .ctabs .cq-fob { --tone:var(--cs-rule); margin-left:auto; display:flex; align-items:center; gap:14px; padding:4px 12px 5px; background:#fff; border:1px solid var(--cs-rule); border-top:3px solid var(--tone); border-radius:8px; white-space:nowrap; }
 .cs-sheet .cq-fob[data-tone="good"] { --tone:var(--cs-good); } .cs-sheet .cq-fob[data-tone="warn"] { --tone:var(--cs-warn); } .cs-sheet .cq-fob[data-tone="bad"] { --tone:var(--cs-bad); }
 .cs-sheet .cq-fob-main { display:flex; flex-direction:column; line-height:1.15; }
@@ -5652,4 +5712,31 @@ const CSS = `
   .cs-sheet.cs-direct .cq-withcharges { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); }
   .cs-sheet.cs-direct .cq-row3.cq-opstack .tri { grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-areas:"proc cmt"; }
 }
+/* THE DIRECT SCREEN, COMPACT (client 2026-11-30, screenshot 4429: "compact the table size" —
+   both: shorter rows AND tables sized to their columns). Scoped to .cq-directpanel, so the
+   Calculated tabs and the printouts keep their sizes. It reverses, for this screen only, the
+   2026-10-22 rule that the name column claims a table's slack (.cq-opstack th.c-name 100%):
+   each table now ends where its columns end, and the rows stand 26px like an Excel sheet. */
+.cs-sheet .cq-directpanel :is(td, th):where(:not(.appgrid *)) { padding-top:0; padding-bottom:0; }
+.cs-sheet .cq-directpanel td:where(:not(.appgrid *)) { height:26px; }
+.cs-sheet .cq-directpanel th:where(:not(.appgrid *)) { height:24px; }
+.cs-sheet.cs-qtlook .cq-directpanel :is(details td, .qt td) :is(input:not([type="checkbox"]), select) { height:24px !important; min-height:0 !important; }
+.cs-sheet .cq-directpanel .cq-onetable .qt td.in :is(input, select) { height:24px !important; }
+.cs-sheet .cq-directpanel summary[data-tone] { padding-top:5px; padding-bottom:5px; }
+.cs-sheet .cq-directpanel .cq-pb td { height:23px; }
+/* Widths: Fabric and Trims side by side at their own widths, then the operations and the
+   charges table the same way — nothing stretches to the pane's edge. */
+.cs-sheet .cq-directpanel .cq-dfab-row { grid-template-columns:max-content max-content; justify-content:start; }
+.cs-sheet.cs-qtlook .cq-directpanel .cq-withcharges, .cs-sheet .cq-directpanel .cq-withcharges { grid-template-columns:max-content minmax(0,23.25rem); justify-content:start; }
+.cs-sheet .cq-directpanel .cq-row3 .tri { display:flex; flex-wrap:wrap; align-items:flex-start; gap:12px; }
+.cs-sheet .cq-directpanel .cq-row3 .tri > * { flex:0 0 auto; }
+.cs-sheet .cq-directpanel .cq-row3 .tri .scroll table { width:auto; table-layout:fixed; }
+.cs-sheet .cq-directpanel .cq-row3 .tri th.c-name { width:13rem; }
+.cs-sheet .cq-directpanel .cq-row3 .tri :is(th.c-num, th.c-rate) { width:7rem; white-space:normal; }
+.cs-sheet .cq-directpanel .rate-hint { white-space:nowrap; }
+/* Trims stands beside Fabric (not inside .tri) — the same sizes: a name that reads whole, two figures. */
+.cs-sheet .cq-directpanel .cq-op-trims .scroll table { width:auto; table-layout:fixed; }
+.cs-sheet .cq-directpanel .cq-op-trims th.c-name { width:17rem; }
+.cs-sheet .cq-directpanel .cq-op-trims th.c-num { width:7rem; white-space:normal; }
+@media (max-width:1100px){ .cs-sheet .cq-directpanel :is(.cq-dfab-row, .cq-withcharges) { grid-template-columns:minmax(0,1fr); } }
 `;

@@ -53,7 +53,7 @@
  */
 
 import { ListBand } from "@/components/ui/list-band";
-import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTabResume } from "@/lib/workspace-tabs";
 import {
@@ -95,7 +95,7 @@ import { CustomerDecisionSheet, type CustomerDecision } from "@/components/sales
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
-import { SampleCards, type SampleCardState } from "@/components/sales/sample-queue";
+import { SampleCards, SampleQueuePill, type SampleCardState } from "@/components/sales/sample-queue";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { createdByFacet, createdDateFacet, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
 import { fmtDate } from "@/lib/format";
@@ -115,14 +115,19 @@ import {
   fabricPricePerKg,
   pieceCmt,
   pieceEmbellishment,
+  trimCostPerPiece,
   type CostingSummary,
 } from "@/lib/sales/sample-costing/calc";
 import {
   STATUS_LABEL,
   costingFieldId,
   costingProblems,
+  isBlankExtra,
   isBlankFabric,
+  isBlankPieceLine,
+  isBlankTrim,
   isBlankYarn,
+  isTrimsLump,
   isEditableStatus,
   isDeletableStatus,
   isRevisableStatus,
@@ -163,6 +168,7 @@ import { applyTechPack } from "@/lib/sales/costing-read/apply";
 import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { useSignedUrl } from "@/components/ui/sketch-thumbnail";
+import { SampleThumb } from "@/components/sales/sample-thumb";
 import { isReadable, type TechPack, type TechPackReport } from "@/lib/sales/costing-read/types";
 import { offeredSizes } from "@/lib/sales/sample-costing/style-sizes";
 import { newWeightRows, releaseCalculatedQuotes, weightsForFabrics } from "@/lib/sales/sample-costing/revision-draft";
@@ -204,11 +210,11 @@ function seedPiece(p: PieceDraft): PieceDraft {
     ...p,
     cmt_direct: (p.cmt_direct as boolean | undefined) ?? true,
     // A blank CMT line (a draft from before CMT became a row) names no operation: drop it.
-    lines: lines.filter((l) => l.kind !== "cmt" || l.process_id),
+    // A NAMED, PRICED line with no master id stays — it is a Direct sheet's old flat
+    // CMT rate carried over as one operation (`toPerOperation`), and still costs.
+    lines: lines.filter((l) => l.kind !== "cmt" || l.process_id || (l.process_name.trim() && l.rate.trim())),
   };
 }
-/** A copied fabric's own rate boxes, cleared (see `applyCopy`). */
-const NO_RATES = { yarn_rate: "", knitting_rate: "", dyeing_rate: "", finishing_rate: "", direct_rate: "" } as const;
 
 const copyPieceLines = (lines: readonly PieceLineDraft[]): PieceLineDraft[] =>
   lines.map((l) => ({ ...l, key: `l${crypto.randomUUID()}` }));
@@ -258,6 +264,9 @@ const costingTabOf = (r: CostingListRow): CostingTab =>
           ? "rejected"
           : "progress";
 const isCostingTab = (v: string | null): v is CostingTab => !!v && COSTING_TABS.some((t) => t.value === v);
+/** The pill a costing tab draws — the list's own mapping, reused by Copy from's rows. */
+// status-tone: exempt -- maps a costing TAB to a queue CARD state, not to a tone
+const COPY_STATE: Record<CostingTab, SampleCardState> = { pending: "pending", progress: "pending", rejected: "neutral", draft: "draft", approved: "updated" };
 
 const COSTING_FACETS: FacetGroup<CostingListRow>[] = [
   {
@@ -298,11 +307,47 @@ function toDirectFabric(f: FabricDraft): FabricDraft {
   };
 }
 
+/**
+ * CMT PER OPERATION, BOTH MODES (client 2026-11-30): no flat "CMT (direct rate)"
+ * row — each CMT operation carries its own Direct Rate ₹ / pc. A piece still on the flat rate is
+ * turned by-operation with the SAME money: its flat figure becomes one "CMT" line and
+ * the operation lines the flat rate hid (never counted) are dropped, so the price the
+ * sheet showed is the price it still shows.
+ */
+function toPerOperation(p: PieceDraft): PieceDraft {
+  if (!p.cmt_direct) return p;
+  const flat = p.cmt.trim();
+  const others = p.lines.filter((l) => l.kind !== "cmt");
+  return {
+    ...p,
+    cmt_direct: false,
+    cmt: "",
+    lines: Number(flat) > 0 ? [{ ...blankPieceLine("cmt"), process_name: "CMT", rate: flat }, ...others] : others,
+  };
+}
+
+/**
+ * EVERY TRIM IS ₹ / PC, BOTH MODES (client 2026-11-30): no per-row Direct Rate tick. A
+ * trim priced by its pack keeps what it cost — pack price ÷ pack size × consumption,
+ * written into the rate box — so switching costs nothing. A typed rate stays as typed.
+ */
+function toDirectTrim(t: TrimDraft): TrimDraft {
+  if (t.is_direct !== false) return t;
+  const { cost } = trimCostPerPiece(t);
+  return { ...t, is_direct: true, rate: t.rate.trim() || (cost > 0 ? String(Math.round(cost * 10000) / 10000) : "") };
+}
+
+/** Real trim lines make the total, so the Direct "Trims" lump sum stands down (`isTrimsLump`). */
+function dropTrimsLump(ts: TrimDraft[]): TrimDraft[] {
+  return ts.some((t) => !isBlankTrim(t) && !isTrimsLump(t)) ? ts.filter((t) => !isTrimsLump(t)) : ts;
+}
+
 const blankHeader = (): CostingHeaderDraft => ({
-  // A NEW SHEET OPENS DIRECT (user 2026-11-27: "defaultly enable the direct screen").
-  // Saved sheets keep the mode they were saved with (0941; every one before it is
-  // 'calculated'), and Revise carries the sheet's own mode forward.
-  costing_mode: "direct",
+  // A NEW SHEET OPENS CALCULATED (client 2026-11-30: Calculated is the standard
+  // workflow, Direct the quick estimate). This reverses 2026-11-27's "defaultly enable
+  // the direct screen". Saved sheets keep the mode they were saved with (0941), and
+  // Revise carries the sheet's own mode forward.
+  costing_mode: "calculated",
   opportunity_id: null,
   style_id: null,
   costing_date: today(),
@@ -643,13 +688,14 @@ export function SampleCostingScreen({
       processes: f.processes.length ? f.processes : [blankProcess()],
     }));
     setHeader(d.header);
-    setPieces(d.pieces.map(seedPiece));
+    // Every sheet opens per operation, every trim ₹ / pc (client 2026-11-30) — same money, so not an edit.
+    setPieces(d.pieces.map(seedPiece).map(toPerOperation));
     // Seeded in STATE before `setDirty(false)`, never by a grid's `seedRow`,
     // which would mark an untouched sheet "Unsaved".
     setFabrics(seededFabrics);
     // A new sheet opens with one blank "All sizes" line.
     setWeights(d.weights.length ? d.weights : newWeightRows(firstPiece, [], null, [null]));
-    setTrims(d.trims.length ? d.trims : [blankTrim(firstPiece)]);
+    setTrims((d.trims.length ? d.trims : [blankTrim(firstPiece)]).map(toDirectTrim));
     setExtras(d.extras);
     // A stored quote equal to its Calculated price follows the costs again (2026-10-22).
     setQuotes(releaseCalculatedQuotes(d).quotes);
@@ -664,70 +710,47 @@ export function SampleCostingScreen({
   }
 
   /**
-   * COPY ANOTHER COSTING'S WORKING INTO THIS ONE (UX plan P2.2) — fabrics
-   * (with their mixes and processes), weights, CMT, trims and the commercial
-   * terms. This sheet keeps its own sample, style, date and quotes. Pieces are
-   * matched by NAME (a SET's TOP to TOP), else by position, so a copy from a
-   * PCS style lands on the one piece. New keys throughout: nothing in the
+   * COPY FROM — OTHERS, CMT AND TRIMS, WITH THEIR RATES (client 2026-11-30). What a
+   * costing repeats from style to style comes across priced: the CMT operations and
+   * their rates, the trims and their rates, and Others (the "+ Add" charges under
+   * Overheads and Price & quote). What belongs to THIS style is left for fresh entry
+   * and kept exactly as it is here: the fabrics and their grams, the garment
+   * processes, testing / bank, the selling terms, the sample, style, date and quotes.
+   *
+   * This reverses 2026-11-28's "every rate arrives blank": the client now wants the
+   * rates, and the copy no longer touches fabrics at all, which is where the stale
+   * last-season price was the risk.
+   *
+   * Pieces are matched by NAME (a SET's TOP to TOP), else by position, so a copy
+   * from a PCS style lands on the one piece. New keys throughout: nothing in the
    * copy can point back into the source.
    */
-  /* A COPY BRINGS THE STRUCTURE, NEVER THE PRICES (client 2026-11-28): the
-     fabrics, weights, CMT operations, processes and trim names arrive; every
-     rate arrives BLANK, so today's rate is typed rather than last season's
-     inherited. Blank, not 0 — a 0 reads as an answer and would cost the line
-     at nothing; a blank box is visibly still to fill (and a fabric's Price /
-     Kg is required, so Save says so). Consumption, pack size, loss % and the
-     selling terms are not prices and still copy. */
-  function applyCopy(src: CostingRecord, keepHeader: CostingHeaderDraft, keepPieces: PieceDraft[]) {
+  function applyCopy(src: CostingRecord, keepPieces: PieceDraft[]) {
     const d = src.draft;
     const pieceMap = new Map<string, string>();
     const nextPieces = keepPieces.map((p, i) => {
       const from = d.pieces.find((x) => x.piece_name === p.piece_name) ?? d.pieces[i] ?? d.pieces[0];
-      if (from) pieceMap.set(from.key, p.key);
-      return from
-        ? seedPiece({ ...p, cmt: "", cmt_direct: from.cmt_direct, lines: copyPieceLines(from.lines).map((l) => ({ ...l, rate: "" })), testing_cost: "", bank_cost: "", sample_cost: "" })
-        : p;
+      if (!from) return p;
+      pieceMap.set(from.key, p.key);
+      // The source's CMT, as it was costed there: its flat rate, or its operations.
+      const cmtLines = from.cmt_direct ? [] : copyPieceLines(from.lines.filter((l) => l.kind === "cmt" && !isBlankPieceLine(l)));
+      const piece = seedPiece({
+        ...p,
+        cmt_direct: from.cmt_direct,
+        cmt: from.cmt_direct ? from.cmt : "",
+        // This sheet's own garment processes stay; only its CMT is replaced.
+        lines: [...cmtLines, ...p.lines.filter((l) => l.kind !== "cmt")],
+      });
+      return toPerOperation(piece);
     });
     const firstPiece = nextPieces[0]?.key ?? "";
-    const fabricMap = new Map<string, string>();
-    const nextFabrics = d.fabrics.map((f) => {
-      const k = newKey();
-      fabricMap.set(f.key, k);
-      return {
-        ...f,
-        key: k,
-        ...NO_RATES,
-        yarns: f.yarns.length ? f.yarns.map((y) => ({ ...y, key: newKey(), rate: "" })) : [blankYarn()],
-        processes: f.processes.length ? f.processes.map((x) => ({ ...x, key: newKey(), rate: "" })) : [blankProcess()],
-      };
-    });
-    setHeader({
-      ...keepHeader,
-      currency_code: d.header.currency_code,
-      exchange_rate: d.header.exchange_rate,
-      margin_pct: d.header.margin_pct,
-      garment_waste_pct: d.header.garment_waste_pct,
-      overhead_pct: d.header.overhead_pct,
-      discount_pct: d.header.discount_pct,
-      ship_mode: d.header.ship_mode,
-      freight_per_pc: d.header.freight_per_pc,
-      insurance_per_pc: d.header.insurance_per_pc,
-      buyer_target_price: d.header.buyer_target_price,
-      commission_pct: d.header.commission_pct,
-    });
+    const copiedTrims = d.trims
+      .filter((t) => !isBlankTrim(t))
+      .map((t) => ({ ...t, key: newKey(), piece_key: pieceMap.get(t.piece_key) ?? firstPiece }))
+      .map(toDirectTrim);
     setPieces(nextPieces);
-    // Copied INTO a Direct sheet: each fabric arrives as its typed Price / Kg (`toDirectFabric`).
-    const landed = keepHeader.costing_mode === "direct" ? nextFabrics.map(toDirectFabric) : nextFabrics;
-    setFabrics(landed.length ? landed : [blankFabric()]);
-    setWeights(
-      d.weights.length
-        ? d.weights.map((w) => ({ ...w, key: newKey(), piece_key: pieceMap.get(w.piece_key) ?? firstPiece, fabric_key: w.fabric_key ? (fabricMap.get(w.fabric_key) ?? null) : null }))
-        : newWeightRows(firstPiece, [], null, [null]),
-    );
-    setTrims(
-      d.trims.length ? d.trims.map((t) => ({ ...t, key: newKey(), piece_key: pieceMap.get(t.piece_key) ?? firstPiece, rate: "", pack_price: "" })) : [blankTrim(firstPiece)],
-    );
-    setExtras(d.extras.map((x) => ({ ...x, key: newKey() })));
+    setTrims(copiedTrims.length ? dropTrimsLump(copiedTrims) : [blankTrim(firstPiece)]);
+    setExtras(d.extras.filter((x) => !isBlankExtra(x)).map((x) => ({ ...x, key: newKey() })));
     setCopiedFrom(`${src.code ?? "a costing"} · ${revisionShort(src.version)}`);
     setDirty(true);
   }
@@ -735,8 +758,8 @@ export function SampleCostingScreen({
    *  pressing Copy applies it with no second fetch. */
   function copyFrom(src: CostingRecord) {
     setCopyOpen(false);
-    applyCopy(src, header, pieces);
-    success(`Copied from ${src.code ?? "the costing"} — type today's rates, then save.`);
+    applyCopy(src, pieces);
+    success(`Copied Others, CMT and Trims from ${src.code ?? "the costing"} — check the rates, then save.`);
   }
 
   /**
@@ -1380,7 +1403,12 @@ export function SampleCostingScreen({
                   disabled={!editable}
                   onChange={(mode) => {
                     setH({ costing_mode: mode });
-                    if (mode === "direct") setFabrics((fs) => fs.map(toDirectFabric));
+                    if (mode === "direct") {
+                      setFabrics((fs) => fs.map(toDirectFabric));
+                      /* NO SIZE-WISE ON DIRECT (client 2026-11-30): one grams column costs
+                         every size. Its size columns fold to the medium one, as "No" did. */
+                      setSizeWise(false);
+                    }
                   }}
                   options={[
                     { value: "direct", label: "Direct", icon: PenLine },
@@ -1626,14 +1654,14 @@ export function SampleCostingScreen({
   /** One edit in a tab writes the whole draft back into this editor's state. */
   const applyDraft = (next: CostingDraft) => {
     setHeader(next.header);
-    setPieces(next.pieces);
+    setPieces(next.pieces.map(toPerOperation));
     /* A DIRECT SHEET'S FABRICS ARE ALL DIRECT-RATE (0941). The Direct screen asks one
        Price / Kg per fabric and nothing else, so a fabric added there (a Component
        consumption pick makes one, born `is_direct: false`) is turned direct here —
        the price build-up it would otherwise be costed by is not on screen to fill. */
     setFabrics(next.header.costing_mode === "direct" ? next.fabrics.map(toDirectFabric) : next.fabrics);
     setWeights(next.weights);
-    setTrims(next.trims);
+    setTrims(dropTrimsLump(next.trims.map(toDirectTrim)));
     setQuotes(next.quotes);
     setExtras(next.extras);
     setDirty(true);
@@ -1643,7 +1671,7 @@ export function SampleCostingScreen({
     <div className="space-y-3">
       {copiedFrom ? (
         <p className="m-0 rounded-md border border-border bg-primary-soft px-3 py-2 text-sm text-foreground">
-          {`Copied from ${copiedFrom} — fabrics, grams, processes, CMT and trims. Every rate is blank: type today's rates, then Save.`}
+          {`Copied from ${copiedFrom} — Others, CMT and Trims with their rates. Fabrics and grams are this style's own: enter them, then Save.`}
         </p>
       ) : null}
       <CostSheetDocument
@@ -1682,7 +1710,18 @@ export function SampleCostingScreen({
         locked={dirty || !editId}
         edit={
           editable
-            ? { draft, onChange: applyDraft, options: editOptions, details: detailsBlock, sizes: sizesBar, sizeWise, rateNote, pickFabric: pickedFabric, benchmarks }
+            ? {
+                draft,
+                onChange: applyDraft,
+                options: editOptions,
+                details: detailsBlock,
+                // No Size-wise Yes / No on a Direct sheet (client 2026-11-30): one grams column.
+                sizes: header.costing_mode === "direct" ? undefined : sizesBar,
+                sizeWise: header.costing_mode === "direct" ? false : sizeWise,
+                rateNote,
+                pickFabric: pickedFabric,
+                benchmarks,
+              }
             : undefined
         }
       />
@@ -1894,7 +1933,7 @@ export function SampleCostingScreen({
                 {editable && copyCandidates.length ? (
                   <Button variant="outline" onClick={() => setCopyOpen(true)}>
                     <Copy />
-                    Another costing
+                    Copy from
                   </Button>
                 ) : null}
               </div>
@@ -1995,21 +2034,18 @@ export function SampleCostingScreen({
           }}
         />
 
-        {/* COPY FROM, TWO PANES (user 2026-11-28, artifact "Copy From Redesign": "neat,
-            clean and better"). Left: one filter set (All · This customer · Approved) over a
-            calm list — style first, date right, customer · costing No · a status dot
-            under it, no price (it is not what is copied). Right: what comes across BY
-            NAME, what it replaces here, what stays. Every rate arrives blank since
-            2026-11-28 (`applyCopy`), so no CMT ₹ / Margin % is promised any more. */}
+        {/* COPY FROM, ONE LIST (client 2026-11-30): the right-hand preview is gone. Each
+            row is a card — the sample's photo, SMP No, Style, Customer — and a copy
+            brings Others, CMT and Trims with their rates (`applyCopy`). */}
         <CopySourceChooser<CostingListRow, CostingRecord>
           open={copyOpen}
           onClose={() => setCopyOpen(false)}
-          title="Copy from another costing"
-          intro="Structure only — fabrics, grams, processes, CMT operations and trims. Every rate arrives blank."
+          title="Copy from"
+          intro="Brings Others, CMT operations and Trims, with their rates. Fabrics and grams stay this style's own."
           items={copyCandidates}
           getId={(r) => r.id}
           searchText={(r) => [r.style_name, r.customer_name, r.code, r.sample_no, r.enquiry_no]}
-          searchPlaceholder="Search style, customer, costing or sample…"
+          searchPlaceholder="Search SMP No, style or customer…"
           filters={[
             ...(enquiry?.customer_name
               ? [{ key: "customer", label: "This customer", test: (r: CostingListRow) => r.customer_name === enquiry.customer_name }]
@@ -2017,114 +2053,24 @@ export function SampleCostingScreen({
             { key: "approved", label: "Approved", test: (r: CostingListRow) => r.status === "approved" },
           ]}
           renderRow={(r) => (
-            <>
-              <span className="flex items-baseline justify-between gap-3">
-                {/* THE ROW SELECTS ON CLICK, so `touch={false}`: a press-and-hold
-                    meant to read a long style would reveal it and pick the row. */}
-                <Truncated touch={false} text={r.style_name || "—"} className="block text-sm font-semibold text-foreground" />
-                <span className="shrink-0 text-xs text-muted-foreground">{r.costing_date ? fmtDate(r.costing_date) : ""}</span>
+            <span className="flex min-w-0 items-center gap-3">
+              <SampleThumb path={r.cover_path} label={r.style_name} />
+              {/* THE ROW SELECTS ON CLICK, so `touch={false}`: a press-and-hold
+                  meant to read a long style would reveal it and pick the row. */}
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="shrink-0 font-mono text-xs font-semibold text-primary">{r.enquiry_no ?? "—"}</span>
+                  <Truncated touch={false} text={r.style_name || "—"} className="block text-sm font-semibold text-foreground" />
+                </span>
+                <Truncated touch={false} text={r.customer_name || "—"} className="mt-0.5 block text-xs text-muted-foreground" />
               </span>
-              <span className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                <span
-                  title={r.is_draft ? "Draft" : STATUS_LABEL[r.status]}
-                  className={cn(
-                    "size-2 shrink-0 rounded-full",
-                    r.is_draft ? "bg-muted-foreground" : r.status === "approved" ? "bg-success" : r.status === "rejected" ? "bg-danger" : "bg-warning",
-                  )}
-                />
-                <span className="sr-only">{r.is_draft ? "Draft" : STATUS_LABEL[r.status]}</span>
-                <Truncated touch={false} text={[r.customer_name, `${r.code ?? "—"} · ${revisionShort(r.version)}`].filter(Boolean).join(" · ")} className="block" />
-              </span>
-            </>
+              {/* PROGRESS STATUS (client 2026-11-30): the word the costing list files it under. */}
+              <SampleQueuePill state={COPY_STATE[costingTabOf(r)]}>{TAB_LABEL[costingTabOf(r)]}</SampleQueuePill>
+            </span>
           )}
           loadPreview={async (id) => {
             const res = await loadSampleCosting(id);
             return res.ok ? { ok: true, data: res.record } : { ok: false, error: res.error };
-          }}
-          renderPreview={(r, rec) => {
-            if (!rec) return null;
-            const src = liveRows(rec.draft);
-            const trimName = (t: (typeof src.trims)[number]) =>
-              t.description.trim() || data.trims.find((x) => x.id === t.item_id)?.name?.trim() || "Trim";
-            const names = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
-            const gramsOf = (fabricKey: string) => {
-              const g = src.weights.filter((w) => w.fabric_key === fabricKey).map((w) => Number(w.weight_g)).filter((n) => n > 0);
-              return g.length ? Math.round(g.reduce((a, b) => a + b, 0) / g.length) : null;
-            };
-            const lines = rec.draft.pieces.flatMap((p) => p.lines);
-            const procs = names(lines.filter((l) => l.kind === "embellishment").map((l) => l.process_name));
-            const cmts = names(lines.filter((l) => l.kind === "cmt").map((l) => l.process_name));
-            const trims = names(src.trims.map(trimName));
-            const fabrics = src.fabrics.map((f) => ({ key: f.key, name: f.quality.trim() || "Fabric", g: gramsOf(f.key) }));
-            const total = fabrics.length + procs.length + cmts.length + trims.length;
-            const losing = [
-              live.fabrics.length ? `${names(live.fabrics.map((f) => f.quality)).join(", ") || `${live.fabrics.length} fabrics`} and their grams` : null,
-              live.trims.length ? `${live.trims.length} trim${live.trims.length === 1 ? "" : "s"}` : null,
-            ].filter(Boolean);
-            const tag = (text: string) => (
-              <span className="ml-auto shrink-0 rounded-full border border-dashed border-primary/50 px-2 text-[11px] font-semibold text-primary">{text}</span>
-            );
-            const row = (label: string, vals: ReactNode, blankTag: string) => (
-              <li className="flex items-baseline gap-3">
-                <span className="w-32 shrink-0 font-semibold text-foreground">{label}</span>
-                <span className="min-w-0 text-foreground">{vals}</span>
-                {tag(blankTag)}
-              </li>
-            );
-            const box = (title: string, tone: string, body: ReactNode, right?: string) => (
-              <div className="overflow-hidden rounded-lg border border-border">
-                <div className={cn("flex justify-between px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide", tone)}>
-                  <span>{title}</span>
-                  {right ? <span>{right}</span> : null}
-                </div>
-                <ul className="m-0 list-none space-y-1.5 px-3 py-2 text-sm">{body}</ul>
-              </div>
-            );
-            return (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                  <span className="text-base font-semibold text-foreground">{r.style_name || "—"}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {[r.customer_name, r.code ? `${r.code} · ${revisionShort(r.version)}` : null, r.sample_no, r.is_draft ? "Draft" : STATUS_LABEL[r.status]]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </div>
-                {box(
-                  "Comes across",
-                  "bg-success-soft text-success",
-                  total ? (
-                    <>
-                      {fabrics.length
-                        ? row(
-                            "Fabrics",
-                            fabrics.map((f, i) => (
-                              <span key={f.key}>
-                                {i ? ", " : ""}
-                                {f.name}
-                                {f.g != null ? <span className="text-muted-foreground"> {f.g} g</span> : null}
-                              </span>
-                            )),
-                            "Price / KG blank",
-                          )
-                        : null}
-                      {procs.length ? row("Garment processes", procs.join(", "), "rate blank") : null}
-                      {cmts.length ? row("CMT operations", cmts.join(", "), "rate blank") : null}
-                      {trims.length ? row("Trims", trims.join(", "), "rate blank") : null}
-                    </>
-                  ) : (
-                    <li className="text-muted-foreground">Nothing typed on that costing yet.</li>
-                  ),
-                  total ? `${total} line${total === 1 ? "" : "s"}` : undefined,
-                )}
-                {losing.length ? box("Replaces on this sheet", "bg-warning-soft text-warning", <li className="text-foreground">{losing.join("; ")}</li>) : null}
-                {box(
-                  "Stays as it is",
-                  "bg-surface-muted text-muted-foreground",
-                  <li className="text-foreground">SMP number, style, date, currency and the quoted price</li>,
-                )}
-              </div>
-            );
           }}
           onCopy={(_, rec) => rec && copyFrom(rec)}
           copyLabel={(r) => `Copy ${r.style_name || r.code || "this costing"}`}
@@ -2305,6 +2251,9 @@ export function SampleCostingScreen({
            Approved or Rejected costing is looked up, not worked, so the open
            piles keep their cards and these two read as a register. */
         table={{ title: "Costing No", subtitle: "SMP · Customer · Style" }}
+        /* THE SAMPLE'S PICTURE, FIRST COLUMN (client 2026-11-30): the style's
+           ★ cover — uploaded, or cut from the tech pack on Sample Entry. */
+        thumb={{ header: "Sample", cell: (r) => <SampleThumb path={r.cover_path} label={r.style_name} /> }}
         view="list"
         getKey={(r) => r.id}
         title={(r) => <span className="font-mono">{r.awaiting ? (r.enquiry_no ?? "—") : (r.code ?? "—")}</span>}

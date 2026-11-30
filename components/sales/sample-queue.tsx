@@ -83,7 +83,14 @@ export function SampleCards<R>({
   iconActions = false,
   renderCard,
   view,
+  thumb,
 }: {
+  /**
+   * A PICTURE COLUMN FIRST IN THE TABLE (client 2026-11-30, Sample Costing: "the
+   * primary sample image displays as a thumbnail in the first column of each
+   * listing row"). Table view only; the screen draws the cell.
+   */
+  thumb?: { header: string; cell: (r: R) => ReactNode };
   rows: R[];
   getKey: (r: R) => string;
   title: (r: R) => ReactNode;
@@ -167,6 +174,7 @@ export function SampleCards<R>({
   if (table && (view ? view === "list" : true)) {
     const figures = rows[0] ? stats(rows[0]) : [];
     const cols: Column<R>[] = [
+      ...(thumb ? [{ header: thumb.header, className: HUG, cell: thumb.cell }] : []),
       {
         header: table.title,
         className: HUG,

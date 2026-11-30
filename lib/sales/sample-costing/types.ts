@@ -243,6 +243,8 @@ export type CostingListRow = {
   style_id: string | null;
   sample_no: string | null;
   style_name: string | null;
+  /** The style's cover picture in `sample-docs` (★, else first sketch, else first picture) — the list's thumbnail. */
+  cover_path?: string | null;
   currency_code: string | null;
   computed_fob: number | null;
   target_fob: number | null;
@@ -301,6 +303,18 @@ export const isBlankWeight = (w: WeightDraft) =>
   !filled(w.length_cm) &&
   !filled(w.width_cm) &&
   !filled(w.gsm);
+
+/**
+ * THE TRIMS LUMP SUM (client 2026-11-30, Direct costing): one "Direct Rate (Trims)
+ * ₹ / pc" box under the Trims table, used when no trim lines are entered. It is kept
+ * as ONE ordinary trim line under this name — no item, `is_direct`, the box's figure
+ * as its rate — so the pricing, the save, the reports and every revision read it with
+ * no new column. Once a real trim line is entered the lines are the total and this
+ * line is dropped (the screen does that, `dropTrimsLump`).
+ */
+export const TRIMS_LUMP_NAME = "TRIMS (DIRECT RATE)";
+export const isTrimsLump = (t: Pick<TrimDraft, "item_id" | "description">) =>
+  !t.item_id && t.description.trim().toUpperCase() === TRIMS_LUMP_NAME;
 
 export const isBlankTrim = (t: TrimDraft) =>
   !t.item_id && !filled(t.description) && !filled(t.qty) && !filled(t.rate) && !filled(t.pack_price) && !filled(t.pack_size);
