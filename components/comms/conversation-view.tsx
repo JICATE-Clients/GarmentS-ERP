@@ -1082,6 +1082,38 @@ export function ConversationView({
     return [...shown, ...notes.filter((n) => !floor || n.at >= floor)].sort((a, b) => a.at.localeCompare(b.at));
   }, [messages, channel, cursor, conversation.members, meId]);
 
+  /*
+   * "N UNREAD MESSAGES" (user 2026-11-30, artifact "Pulse Day And Unread").
+   * A band above the first message someone else sent after I last read this
+   * chat. The read mark is FROZEN when the chat opens — `markRead` moves it the
+   * moment the chat is on screen, and a band that vanished then would never be
+   * seen. It is re-taken only when a different chat opens (state adjusted
+   * during render, keyed on `id`), so it stays put while I read and send.
+   */
+  const myReadAt = conversation.members.find((x) => x.user_id === meId)?.last_read_at ?? null;
+  const [readMark, setReadMark] = useState({ id, at: myReadAt });
+  if (readMark.id !== id) setReadMark({ id, at: myReadAt });
+  const unread = useMemo(() => {
+    const at = readMark.at;
+    if (!at) return null;
+    const after = messages.filter((m) => m.author_id !== meId && m.kind !== "system" && m.created_at > at);
+    return after.length ? { firstId: after[0].id, count: after.length } : null;
+  }, [messages, meId, readMark.at]);
+
+  // Open at the band, not at the bottom — once per chat. The bottom-hold above
+  // runs first in the same commit; this then moves the list to the band and
+  // lets go of the bottom so a resize does not pull it back down.
+  const bandShownFor = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!unread || bandShownFor.current === id || focus) return;
+    const el = listRef.current;
+    const band = document.getElementById(`unread-band-${instance}`);
+    if (!el || !band) return;
+    bandShownFor.current = id;
+    el.scrollTop += band.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }, [unread, id, focus, instance]);
+
   return (
     // `data-chat-page`: on a phone the conversation takes the whole screen and
     // sits on the keyboard (globals.css, "PHONE CHAT").
@@ -1511,6 +1543,13 @@ export function ConversationView({
                   <span className="h-px flex-1 bg-border" role="separator" />
                   <JumpToDayPill label={dayLabel(m.created_at)} onJump={(t) => void jumpToDay(t)} />
                   <span className="h-px flex-1 bg-border" role="separator" />
+                </div>
+              )}
+              {unread?.firstId === m.id && (
+                <div id={`unread-band-${instance}`} className="my-2 flex justify-center bg-surface-muted/80 py-1.5" role="separator">
+                  <span className="rounded-full bg-surface px-3 pb-[5px] pt-1 text-xs font-semibold leading-tight text-muted-foreground shadow-[0_1px_.5px_rgba(11,20,26,.13)]">
+                    {unread.count} unread message{unread.count === 1 ? "" : "s"}
+                  </span>
                 </div>
               )}
               {(() => {
@@ -1977,14 +2016,24 @@ export function ConversationView({
   );
 }
 
-/** A chat's day pill: Today, Yesterday, else the date (DD/MM/YYYY). */
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/**
+ * A chat's day pill: Today, Yesterday, the WEEKDAY for the rest of the last
+ * week (user 2026-11-30, artifact "Pulse Day And Unread": "Saturday", as the
+ * phone chat apps do), else the date (DD/MM/YYYY). A weekday is only ever used
+ * for 2–6 days back, so it can never name two different days.
+ */
 function dayLabel(iso: string): string {
   const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
   const today = new Date();
   if (dayKey(iso) === dayKey(today.toISOString())) return "Today";
-  today.setDate(today.getDate() - 1);
-  if (dayKey(iso) === dayKey(today.toISOString())) return "Yesterday";
-  return isNaN(d.getTime()) ? "" : fmtDate(iso);
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const back = Math.round((startOf(today) - startOf(d)) / 86_400_000);
+  if (back === 1) return "Yesterday";
+  if (back >= 2 && back <= 6) return WEEKDAYS[d.getDay()];
+  return fmtDate(iso);
 }
 
 /**

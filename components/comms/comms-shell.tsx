@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { createClient } from "@/lib/supabase/client";
-import type { CommunitySummary, ConversationSummary } from "@/lib/comms/types";
+import type { ChannelListing, CommunitySummary, ConversationSummary } from "@/lib/comms/types";
 import { Plus } from "lucide-react";
 import { rememberPulsePlace } from "@/lib/comms/analytics-back";
 import { startDraftSync } from "@/lib/comms/drafts";
@@ -76,10 +76,14 @@ export function CommsShell({
   photos,
   channelPhotos,
   favorites,
+  joinChannels = null,
   analytics = false,
   canCreateChannel = false,
 }: {
   children: ReactNode;
+  /** Public channels the caller has not joined, read with the page so the
+   *  list's join block is there from the first frame; null = not read. */
+  joinChannels?: ChannelListing[] | null;
   /** 0874: a Super Admin, or someone a Super Admin allowed — Create a channel
    *  and Create new section are offered only then (lib/comms/channel-creators.ts). */
   canCreateChannel?: boolean;
@@ -286,6 +290,7 @@ export function CommsShell({
               activeFileId={fileId}
               onNewChat={setNewChat}
               favorites={favorites}
+              joinChannels={joinChannels}
               analytics={analytics}
               canCreateChannel={canCreateChannel}
             />

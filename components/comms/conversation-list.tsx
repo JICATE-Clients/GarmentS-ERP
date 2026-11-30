@@ -187,9 +187,13 @@ export function ConversationList({
   activeFileId = null,
   onNewChat,
   favorites,
+  joinChannels = null,
   analytics = false,
   canCreateChannel = false,
 }: {
+  /** Public channels to join, read with the page (layout.tsx); null = not read,
+   *  and the list reads them itself. */
+  joinChannels?: ChannelListing[] | null;
   /** 0874 (user 2026-11-20, options A + S1): Create a channel AND Create new
    *  section are offered only to a Super Admin or someone a Super Admin allowed. */
   canCreateChannel?: boolean;
@@ -286,7 +290,11 @@ export function ConversationList({
   const [newCommunity, setNewCommunity] = useState(false);
   // Channels ▸ Find channels and Files are read only once their filter is
   // picked (pulse-actions.ts); null = not read yet.
-  const [findChannels, setFindChannels] = useState<ChannelListing[] | null>(null);
+  const [findChannels, setFindChannels] = useState<ChannelListing[] | null>(joinChannels);
+  // THE LIST IS KEPT WHILE IT IS RE-READ (user 2026-11-30): a re-read used to
+  // empty it first, so the join block vanished and came back a second later,
+  // pushing Direct messages down each time. Now it is only marked stale.
+  const [channelsStale, setChannelsStale] = useState(false);
   const [files, setFiles] = useState<PulseFile[] | null>(null);
   const [lazyError, setLazyError] = useState<string | null>(null);
   // PUBLIC CHANNELS BEFORE YOU JOIN (user 2026-11-13, artifact "Public Channels
@@ -298,17 +306,22 @@ export function ConversationList({
   const [seenConversations, setSeenConversations] = useState(conversations);
   if (seenConversations !== conversations) {
     setSeenConversations(conversations);
-    setFindChannels(null);
+    setChannelsStale(true);
   }
   useEffect(() => {
-    const reread = () => setFindChannels(null);
+    const reread = () => setChannelsStale(true);
     window.addEventListener(CHANNELS_CHANGED, reread);
     return () => window.removeEventListener(CHANNELS_CHANGED, reread);
   }, []);
   useEffect(() => {
     let live = true;
-    if ((filter === "channels" || filter === "all") && findChannels === null) {
-      void loadChannelsToFind().then((r) => live && (r.ok ? setFindChannels(r.channels) : setLazyError(r.error)));
+    if ((filter === "channels" || filter === "all") && (findChannels === null || channelsStale)) {
+      void loadChannelsToFind().then((r) => {
+        if (!live) return;
+        setChannelsStale(false);
+        if (r.ok) setFindChannels(r.channels);
+        else setLazyError(r.error);
+      });
     }
     if (filter === "files" && files === null) {
       void loadPulseFiles().then((r) => live && (r.ok ? setFiles(r.files) : setLazyError(r.error)));
@@ -316,7 +329,7 @@ export function ConversationList({
     return () => {
       live = false;
     };
-  }, [filter, findChannels, files]);
+  }, [filter, findChannels, channelsStale, files]);
   const [showArchived, setShowArchived] = useState(false);
   const [hits, setHits] = useState<MessageHit[]>([]);
   const [searchingMsgs, setSearchingMsgs] = useState(false);

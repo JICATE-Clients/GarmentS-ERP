@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { mayCreateChannels } from "@/lib/comms/channel-creators";
 import { requirePermission } from "@/lib/auth/server";
-import { isCommsMissing, listMyConversations } from "@/lib/comms/service";
+import { isCommsMissing, listChannels, listMyConversations } from "@/lib/comms/service";
 import { getWorkspace } from "@/lib/comms/workspace-service";
 import { listMyCommunities } from "@/lib/comms/community-service";
 import { isAdminRole, type Workspace } from "@/lib/comms/workspace";
@@ -46,18 +46,25 @@ export default async function CommsLayout({ children }: { children: ReactNode })
   // so listMyThreads is no longer read here.
   // The Favourites strip atop the list (user 2026-11-13, option A) — the same
   // list as Home. getMyFavorites already answers a failed read with [].
-  const [photos, channelPhotos, favorites, canCreateChannel] = await Promise.all([
+  const [photos, channelPhotos, favorites, canCreateChannel, joinChannels] = await Promise.all([
     getUserPhotos(),
     getChannelPhotos(),
     getMyFavorites(user),
     mayCreateChannels(), // 0874: Super Admin, or switched on by one
+    // The public channels to join, WITH the page (user 2026-11-30: the
+    // "Public · join to take part" block came a second late and pushed Direct
+    // messages down). Same filter as loadChannelsToFind; a failed read is null,
+    // and the list then reads them itself as it always did.
+    listChannels()
+      .then((all) => all.filter((c) => !c.is_member && !c.is_archived && c.visibility === "public"))
+      .catch(() => null),
   ]);
   if (workspace?.my_status === "deactivated") return <WorkspaceDeactivated workspace={workspace} />;
   // `chats` feeds Pulse's list pane (comms-shell.tsx, "PULSE IS TWO PANES").
   // The workspace name bar is hidden (user 2026-11-02: remove the "RAAGAM"
   // strip); it only shows while the workspace is suspended, to carry the Paused pill.
   return (
-    <CommsShell top={workspace?.status === "suspended" ? <WorkspaceBar workspace={workspace} /> : null} chats={chats} communities={communities} photos={photos} channelPhotos={channelPhotos} favorites={favorites} analytics={isAdminRole(workspace?.my_role)} canCreateChannel={canCreateChannel}>
+    <CommsShell top={workspace?.status === "suspended" ? <WorkspaceBar workspace={workspace} /> : null} chats={chats} communities={communities} photos={photos} channelPhotos={channelPhotos} favorites={favorites} joinChannels={joinChannels} analytics={isAdminRole(workspace?.my_role)} canCreateChannel={canCreateChannel}>
       {children}
     </CommsShell>
   );
