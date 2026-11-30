@@ -9,6 +9,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { SubSheetFooter } from "@/components/orders/sub-sheet-footer";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -2620,9 +2621,28 @@ export default function PersonClient({
   // MY PROFILE ▸ Edit (2026-11-13) links here with `?open=<own id>` so the editor opens at once
   // rather than on a second read-only page. Only ever the caller's own row: the page already
   // redirects any other id, and this ignores one that is not `selfRow`.
+  //
+  // ANY PERSON IN THE LIST, SINCE 2026-11-30 (user, artifact "HR Keeps Its Place": "hr la staff
+  // la edit la vittu vera module ku pona thiruba hr ku varum pothu antha edit screen la than
+  // irukkanum"). Staff and Workers reopen the person the tab remembers, so leaving the editor
+  // for another module and coming back lands in it. Only a row this list already holds — the
+  // server scoped `rows` to the operator's units — so an id from elsewhere still opens nothing.
   useOpenIntent((id) => {
-    if (selfRow && id === selfRow.id) openEdit(selfRow);
+    if (selfRow) {
+      if (id === selfRow.id) openEdit(selfRow);
+      return;
+    }
+    const r = rows.find((x) => x.id === id);
+    if (r) openEdit(r);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). A new,
+     unsaved person has no id to come back to, so it is not remembered. */
+  useTabResume(
+    pathname,
+    showForm && editId && (selfRow ? editId === selfRow.id : rows.some((x) => x.id === editId))
+      ? `?open=${editId}`
+      : null,
+  );
 
   // My Profile offers the PERSONAL sections only (2026-11-20, lib/hr/self-profile.ts); the set
   // stays declared there so the rail and the save cannot disagree.

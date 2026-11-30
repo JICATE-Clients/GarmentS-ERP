@@ -6,7 +6,7 @@ import { OverrideBanner, useOverrideCommit, type OverrideSaveRequest } from "@/c
 import { areaOverride } from "@/lib/orders/overrides/override-modules";
 import type { OverrideEditState } from "@/lib/orders/overrides/types";
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Calculator,
   ClipboardList,
@@ -51,6 +51,7 @@ import { useToast } from "@/components/ui/toast";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { sectionValidity } from "@/lib/screens/validity";
@@ -1544,6 +1545,9 @@ export function MbaMasterScreen({
     const t = tasks.find((x) => x.id === orderId);
     if (t) openTask(t);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, !embed && mode === "edit" && form.garment_order_id ? `?open=${form.garment_order_id}` : null);
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23). */
   useEmbeddedEditor({
     embed,

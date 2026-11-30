@@ -3,7 +3,7 @@
 import { PersonCell, personKeyOf } from "@/components/ui/person-avatar";
 import { BadgeIndianRupee, Undo2 } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { VoiceTextarea } from "@/components/ui/voice-textarea";
@@ -18,6 +18,7 @@ import { withCreatedColumns } from "@/components/ui/created-columns";
 import { useToast } from "@/components/ui/toast";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { fmtDateTime, fmtMoney } from "@/lib/format";
 import {
@@ -133,6 +134,9 @@ export function EncashmentScreen({ rows, types, people, selfOnly, me, canPay }: 
     const x = rows.find((r) => r.id === id);
     if (x) openView(x);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewFor ? `?open=${viewFor.id}` : null);
 
   const [withdrawFor, setWithdrawFor] = useState<Encashment | null>(null);
   const [payFor, setPayFor] = useState<Encashment | null>(null);

@@ -8,7 +8,9 @@ import { ToggleGroup } from "@/components/ui/segmented";
 import { useModalGuard, useUnsavedGuard } from "@/lib/reload-guard";
 import { ATTACHMENT_MAX_BYTES } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
+import type { CommMember } from "@/lib/comms/types";
 import { clock, deviceProblem, FACING_KEY, LIMIT_SEC, pickMime, savedFacing, type Facing } from "./clip-recorder";
+import { MentionList, mentionBest, mentionCandidates, mentionOftenCount } from "./mention-list";
 
 /**
  * THE CAMERA FILLS THE SCREEN, LIKE WHATSAPP'S (user 2026-11-24, screenshot of
@@ -43,8 +45,15 @@ export function CameraScreen({
   onClose,
   onProblem,
   onGallery,
+  members = [],
+  meId,
+  frequentMentions = [],
 }: {
   initialMode: CameraMode;
+  /** The chat's members, for the caption's @ list — the message box's own. */
+  members?: CommMember[];
+  meId?: string;
+  frequentMentions?: string[];
   /** Uploads and posts the file with its caption; true when it was sent. */
   onSend: (file: File, caption: string | null) => Promise<boolean>;
   onClose: () => void;
@@ -71,6 +80,49 @@ export function CameraScreen({
   const sendRef = useRef<HTMLButtonElement | null>(null);
   useModalGuard(true);
   useUnsavedGuard(phase === "recording" || phase === "sending" || !!shot);
+
+  /* @ IN THE CAPTION (user 2026-11-30, screenshot 1000267277, artifact "Camera
+     Caption Mentions": "camera field in no visible in mentions"). The caption was
+     a plain box, so "@P" offered nobody while the message box beside it lists the
+     chat's members. Same list, same order (mention-list.tsx); a pick inserts
+     "@Name ", and the composer's `withTokens` turns it into a real mention on
+     Send, as it already did for a name typed out in full. */
+  const captionRef = useRef<HTMLInputElement | null>(null);
+  const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
+  const [hi, setHi] = useState(0);
+  const candidates = mention ? mentionCandidates(members, mention.query, meId, frequentMentions) : [];
+
+  function readMention(el: HTMLInputElement) {
+    const at = el.selectionStart ?? el.value.length;
+    if (at !== (el.selectionEnd ?? at)) {
+      setMention(null);
+      return;
+    }
+    const before = el.value.slice(0, at);
+    const hit = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(before);
+    if (!hit) {
+      setMention(null);
+      setHi(0);
+      return;
+    }
+    setMention({ query: hit[2], from: before.length - hit[2].length - 1 });
+    setHi(mentionBest(mentionCandidates(members, hit[2], meId, frequentMentions), hit[2]));
+  }
+
+  function pickMention(m: CommMember) {
+    const el = captionRef.current;
+    if (!mention || !el) return;
+    const name = (m.full_name ?? "someone").trim();
+    const end = el.selectionStart ?? caption.length;
+    const next = `${caption.slice(0, mention.from)}@${name} ${caption.slice(end)}`;
+    const caret = mention.from + name.length + 2;
+    setCaption(next);
+    setMention(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
+  }
 
   // Open the camera — again on a flip, and on a switch between Photo (no mic)
   // and Video (with sound).
@@ -335,11 +387,46 @@ export function CameraScreen({
                 Not sent. Close the camera to see why, or press Send to try again.
               </p>
             )}
-            <div className="mx-auto flex max-w-xl items-center gap-2">
+            <div className="relative mx-auto flex max-w-xl items-center gap-2">
+              {mention && candidates.length > 0 && (
+                <MentionList
+                  candidates={candidates}
+                  oftenCount={mentionOftenCount(candidates, mention.query, frequentMentions)}
+                  hi={hi}
+                  onPick={pickMention}
+                  className="absolute bottom-full left-0 z-20 mb-2 text-foreground"
+                />
+              )}
               <Input
+                ref={captionRef}
                 value={caption}
-                onChange={(e) => setCaption(e.target.value)}
+                onChange={(e) => {
+                  setCaption(e.target.value);
+                  readMention(e.target);
+                }}
+                onSelect={(e) => readMention(e.currentTarget)}
                 onKeyDown={(e) => {
+                  // An open @ list owns ↑ ↓, Enter, Tab and Esc; Enter sends only when it is shut.
+                  if (mention && candidates.length > 0 && !e.nativeEvent.isComposing) {
+                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setHi((h) => (h + (e.key === "ArrowDown" ? 1 : candidates.length - 1)) % candidates.length);
+                      return;
+                    }
+                    if (e.key === "Enter" || e.key === "Tab") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      pickMention(candidates[Math.min(hi, candidates.length - 1)]);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setMention(null);
+                      return;
+                    }
+                  }
                   if (e.key === "Enter") {
                     e.preventDefault();
                     void send();

@@ -18,6 +18,7 @@ import {
   type MentionItem,
   type SavedItem,
   type SavedQuery,
+  getConversation,
   getPinned,
   getThread,
   listMyConversations,
@@ -38,6 +39,7 @@ import {
   isRecordKind,
   sendMessageInput,
   updateConversationInput,
+  type CommMember,
   type CommMessage,
   type CommReaction,
   type ConversationSummary,
@@ -763,6 +765,26 @@ export async function findPeople(query: string, limit = 20): Promise<{ ok: true;
     return { ok: true, people: await searchDirectory(query, n) };
   } catch {
     return fail("People could not be searched. Try again.");
+  }
+}
+
+/**
+ * One chat's members, for the @ list of Send to… (components/comms/share-screen.tsx,
+ * user 2026-11-30, artifact "Pulse Share Mentions": "mention is not visible in
+ * members"). The share screen has no open conversation to read members from, so
+ * it asks per picked chat. The same read the chat itself opens with
+ * (`getConversation`), so the list offers exactly who the composer would.
+ */
+export async function loadMentionMembers(
+  conversationId: string,
+): Promise<{ ok: true; members: CommMember[]; meId: string | null } | Fail> {
+  if (typeof conversationId !== "string" || !UUID_RE.test(conversationId)) return fail("Pick a chat.");
+  try {
+    const [conv, me] = await Promise.all([getConversation(conversationId), getAppUser().catch(() => null)]);
+    if (!conv) return fail("That chat could not be opened.");
+    return { ok: true, members: conv.members, meId: me?.id ?? null };
+  } catch {
+    return fail("The chat's members could not be loaded.");
   }
 }
 

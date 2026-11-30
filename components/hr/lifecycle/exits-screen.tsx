@@ -23,6 +23,7 @@ import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import { ApprovalTimeline } from "@/components/approvals/approval-timeline";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
 import { fmtDate } from "@/lib/format";
@@ -187,6 +188,8 @@ export function ExitsScreen({ rows, people, noticeDays, selfOnly, canEdit }: Pro
     const e = rows.find((x) => x.id === id);
     if (e) openView(e);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  useTabResume(pathname, viewFor ? `?open=${viewFor.id}` : null);
   // Keep the open case in step with a refresh.
   const live = viewFor ? (rows.find((r) => r.id === viewFor.id) ?? viewFor) : null;
 
