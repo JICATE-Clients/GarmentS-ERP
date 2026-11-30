@@ -697,7 +697,7 @@ export const personInput = z.object({
   date_of_leaving: optDate,
   // CUG (0948, user 2026-11-28). The number is required while Yes — see the refine below.
   has_cug: z.boolean().default(false),
-  cug_number: optText.refine((v) => v == null || /^d{10}$/.test(v), "CUG number must be 10 digits."),
+  cug_number: optText.refine((v) => v == null || /^\d{10}$/.test(v), "CUG number must be 10 digits."),
 
   // pay mode, tax, identifiers
   // Bank by default (0946, user 2026-11-27) — a "Cash" here re-wrote every New Staff as Cash.
