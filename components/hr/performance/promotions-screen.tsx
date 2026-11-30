@@ -45,7 +45,7 @@ import { PersonCombobox } from "@/components/hr/lifecycle/shared";
  * the approved appraisal behind it — and it goes to the approver. MyJKKN let
  * an applicant score and approve their own application, and approval changed
  * nothing; here only the approver decides, and approving it SETS the person's
- * designation. The salary is not changed: that stays on Pay ▸ Salary Registry.
+ * designation. The salary is not changed: that stays on People ▸ Salary Registry.
  */
 
 type Props = {
@@ -276,7 +276,7 @@ export function PromotionsScreen({ rows, people, roles, designations, reviews, c
               <Input type="date" value={d.effective_date} onChange={(e) => put({ effective_date: e.target.value })} />
             </Field>
             <Field label="Proposed pay (₹)" w="num">
-              <Input type="number" min="0" value={d.proposed_salary} onChange={(e) => put({ proposed_salary: e.target.value })} />
+              <Input type="number" min="0" step="0.01" decimals={2} value={d.proposed_salary} onChange={(e) => put({ proposed_salary: e.target.value })} />
             </Field>
           </FieldRow>
           {personReviews.length > 0 && (
@@ -296,7 +296,7 @@ export function PromotionsScreen({ rows, people, roles, designations, reviews, c
           </Field>
           <p className="text-xs text-muted-foreground">
             Approving it sets the new designation. The pay is for the approver to see - change the salary itself on{" "}
-            {"Pay ▸ Salary Registry"}.
+            {"People ▸ Salary Registry"}.
           </p>
         </div>
       </Sheet>

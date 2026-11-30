@@ -21,12 +21,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { readChat, writeChat } from "@/lib/comms/chat-cache";
 import { ConversationView } from "./conversation-view";
 import { LIST_REFRESH_EVENT } from "@/lib/comms/list-refresh";
+import { rememberPlace } from "@/lib/comms/recent";
 import { knownNames, mentionsUser, patchChatList, patchChatRead, type IncomingMessage } from "@/lib/comms/list-patch";
 import { LiveChatsContext } from "./live-chats";
+import type { MyFavorite } from "@/lib/favorites/service";
 
 /** The chat on screen, from the address (its uuid). */
 const OPEN_CHAT = /^\/comms\/c\/([0-9a-f-]{36})/i;
-import type { MyFavorite } from "@/lib/favorites/service";
 
 /**
  * ## PULSE IS TWO PANES (user 2026-10-29, "apply this design … in the same way")
@@ -369,6 +370,9 @@ export function CommsShell({
   // Pulse > Channels opens beside the list too (user 2026-11-13, artifact
   // "Channels Beside Chat List"): it was the one Pulse page that dropped the list.
   const isChannels = pathname === "/comms/channels";
+  // Pulse ▸ DMs (user 2026-11-28, artifact "Pulse DMs and Search", option A):
+  // beside the list on a laptop, the whole screen on a phone.
+  const isDms = pathname === "/comms/dms";
   // 0775: a community's page is part of Pulse too — the list stays beside it.
   const communityId = /^\/comms\/community\/([0-9a-f-]{36})/i.exec(pathname)?.[1]?.toLowerCase() ?? null;
   // Pulse ▸ Files opens a file beside the list too (user 2026-10-31).
@@ -376,7 +380,20 @@ export function CommsShell({
   // Every conversation opens beside the list since Pulse ▸ Channels (user
   // 2026-10-31): a public channel read before joining is one tap from the
   // list, as a WhatsApp channel is.
-  const pulse = !!chats && (isHome || isNew || isMentions || isChannels || !!communityId || !!fileId || !!openId);
+  // Search ▸ Recently visited (lib/comms/recent.ts): each chat opened here goes
+  // on top of this device's list, with what the list needs to draw its row.
+  const openChat = openId ? (liveChats ?? chats)?.find((c) => c.id === openId) ?? null : null;
+  useEffect(() => {
+    if (!openChat) return;
+    rememberPlace(user.id, {
+      id: openChat.id,
+      title: openChat.title,
+      kind: openChat.kind,
+      private: openChat.visibility === "private",
+      otherUserId: openChat.other_user_id,
+    });
+  }, [user.id, openChat]);
+  const pulse = !!chats && (isHome || isNew || isMentions || isChannels || isDms || !!communityId || !!fileId || !!openId);
 
   // NO OUTER CARD (user 2026-11-05, "remove this card based"): the frame has
   // no border or corners, and <main> drops its padding around it — sides and

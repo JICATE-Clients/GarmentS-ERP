@@ -229,6 +229,7 @@ export function AdvanceRequestsScreen({
                 type="number"
                 min={1}
                 inputMode="decimal"
+                decimals={2}
                 value={draft.amount}
                 onChange={(e) => setDraft((d) => ({ ...d, amount: e.target.value }))}
               />

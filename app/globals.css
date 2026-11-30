@@ -67,6 +67,14 @@
      some colouring difference … overall application"). Slate-blue, 5.6:1 on white: tinted so a
      code / colour / spec line reads as detail of the value above it, not as more of it. */
   --cell-detail: #4f6a8a;
+  /* AN @MENTION IN A PULSE MESSAGE, SLACK'S WAY (user 2026-11-28, artifact "Pulse
+     Mention Look", option A): Slack's link blue on a pale band, and a yellow band
+     when the mention is you. Fixed, not the theme colour — under White that is
+     slate, and a mention would read as plain text. */
+  --mention-fg: #1264a3;
+  --mention-bg: #e8f5fa;
+  --mention-me-fg: #1d1c1d;
+  --mention-me-bg: #fdf3c7;
   /* A WORKED-OUT CELL in a sheet grid (`td[data-cell="calc"]`, user 2026-11-25, Processing Delivery):
      grey = the app filled it, white = you type here — Excel's locked-cell convention. */
   --cell-calc: #f1f4f7;
@@ -373,6 +381,10 @@
    * --foreground, so the hierarchy survives here too. */
   --muted-foreground: #b3bdcb;
   --cell-detail: #9fb4cf; /* dark twin of the table cell's detail line */
+  --mention-fg: #1d9bd1; /* Slack's dark-mode mention, as above */
+  --mention-bg: rgb(29 155 209 / 0.12);
+  --mention-me-fg: #f8f8f8;
+  --mention-me-bg: rgb(242 199 68 / 0.3);
   --cell-calc: #212933; /* dark twin of the worked-out sheet cell */
   /* Dark twin of --caption: one step quieter than #b3bdcb, ~6:1 on the
    * dark panel. */
@@ -3954,7 +3966,7 @@ table td.text-muted-foreground {
    right side headings"). Each page has ONE colour, fixed by its key so it never shifts:
    its icon in the rail, the open row's tint and edge, the page heading and its bar, and
    the open inner tab. Full staff / worker editor only (it alone draws [data-person-page]);
-   My Profile and the Management form keep the plain look. */
+   My Profile keeps the plain look; Management Staff takes it too since 2026-11-28. */
 :where([data-plain-editor]:has([data-person-page])) {
   --sec-detail-person: #ea580c; /* orange, not blue (user 2026-11-24) */
   --sec-addresses: #0d9488;

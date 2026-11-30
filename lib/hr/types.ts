@@ -145,6 +145,9 @@ export interface Staff {
   date_of_probation: string | null;
   date_of_confirmation: string | null;
   date_of_leaving: string | null;
+  /** CUG — the company-issued mobile (0948): Yes / No, and its 10-digit number while Yes. */
+  has_cug: boolean;
+  cug_number: string | null;
 
   // pay mode, tax, identifiers
   pay_mode: PayMode;
@@ -503,8 +506,18 @@ export const PAY_MODES = ["Cash", "Bank"] as const;
  *  give a type"). `hr_bank_accounts.ac_type` is plain text with no check, so a value saved
  *  before this list stays on its record and is still shown (see the pickers). */
 export const AC_TYPES = ["Savings", "Current", "Salary"] as const;
+/** An account's Bank Type — the company's OWN bank or another (user 2026-11-27). Plain text
+ *  column, so a value saved before this list stays on its record and is still shown. */
+export const BANK_ACCOUNT_TYPES = ["Own Bank", "Other Bank"] as const;
 /** Legacy offers L / H / V / No — "No" is the ABSENCE of a type, i.e. null. */
 export const DISABILITY_TYPES = ["L", "H", "V"] as const;
+/** What each code means, spelled out in the dropdown (user 2026-11-27: "what is the full form
+ *  of those, mention them fully"). The STORED value stays the one-letter code. */
+export const DISABILITY_LABELS: Record<(typeof DISABILITY_TYPES)[number], string> = {
+  L: "Locomotor (L) - movement / limbs",
+  H: "Hearing (H)",
+  V: "Visual (V)",
+};
 export const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
 export const GENDERS = ["Male", "Female", "Trans Gender"] as const;
 export const MARITAL_STATUSES = ["Single", "Married", "Divorced", "Widow"] as const;
@@ -682,9 +695,13 @@ export const personInput = z.object({
   date_of_probation: optDate,
   date_of_confirmation: optDate,
   date_of_leaving: optDate,
+  // CUG (0948, user 2026-11-28). The number is required while Yes — see the refine below.
+  has_cug: z.boolean().default(false),
+  cug_number: optText.refine((v) => v == null || /^d{10}$/.test(v), "CUG number must be 10 digits."),
 
   // pay mode, tax, identifiers
-  pay_mode: z.enum(PAY_MODES).default("Cash"),
+  // Bank by default (0946, user 2026-11-27) — a "Cash" here re-wrote every New Staff as Cash.
+  pay_mode: z.enum(PAY_MODES).default("Bank"),
   tds_applicable: z.boolean().default(false),
   police_station: optText,
   /**
@@ -880,6 +897,7 @@ export type StaffInternalRefInput = z.infer<typeof staffInternalRefInput>;
 export const staffBankAccountInput = z.object({
   bank_type: optText,
   bank_id: optUuid,
+  hr_bank_id: optUuid, // 0947 — HR's own bank names
   ac_type: optText,
   ac_no: optText,
   /**

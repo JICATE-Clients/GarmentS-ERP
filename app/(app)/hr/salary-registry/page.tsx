@@ -1,7 +1,7 @@
 import { requirePermission } from "@/lib/auth/server";
 import { listPeopleCompleteness } from "@/lib/hr/completeness-service";
 import { listDepartments } from "@/lib/masters/department-service";
-import { listBanks } from "@/lib/masters/bank-service";
+import { listHrBanks } from "@/lib/hr/hr-bank-actions";
 import CompletenessClient from "../_completeness/completeness-client";
 import { listAllowances } from "@/lib/masters/allowance-service";
 import { listAdjustments } from "@/lib/hr/extras-service";
@@ -25,7 +25,7 @@ export default async function SalaryRegistryPage() {
   const [rows, departments, banks, allowances, adjustments] = await Promise.all([
     listPeopleCompleteness(),
     listDepartments(),
-    listBanks(),
+    listHrBanks(), // HR's own bank names (0947), not the company banks master
     listAllowances(),
     listAdjustments(),
   ]);
@@ -53,7 +53,7 @@ export default async function SalaryRegistryPage() {
       kind="salary"
       rows={rows}
       departments={named(departments, (d) => d.name ?? d.short_name)}
-      banks={named(banks, (b) => b.name)}
+      banks={banks}
       allowanceTypes={allowanceTypes}
       personAllowances={personAllowances}
     />

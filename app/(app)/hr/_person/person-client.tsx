@@ -13,13 +13,12 @@ import { useCreateIntent } from "@/lib/use-create-intent";
 import { usePathname, useRouter } from "next/navigation";
 import {
   DISABILITY_TYPES,
+  DISABILITY_LABELS,
   GUARDIAN_RELATIONS,
   BLOOD_GROUPS,
   MARITAL_STATUSES,
   PAY_FREQUENCIES,
   GENDERS,
-  PAY_MODES,
-  AC_TYPES,
   EMPLOYMENT_TYPES,
   STAFF_EMPLOYMENT_TYPES,
   isManagement,
@@ -43,19 +42,11 @@ import {
   updateWorker,
   updateMyProfile,
 } from "@/lib/hr/masters-actions";
-import { pageParts, type PersonSectionKey } from "./person-sections";
+import { PersonPayPane, forgetPersonPay, prefetchPersonPay } from "../_completeness/person-pay-pane";
+import type { PayDraft } from "../_completeness/completeness-sheet";
+import { saveBankDetails, saveSalaryAllowances, saveSalaryRegistry } from "@/lib/hr/completeness-actions";
+import { ALL_PERSON_SECTIONS, MANAGEMENT_PAGES, pageParts, type PersonSectionKey, type PersonSectionRow } from "./person-sections";
 
-/** The short form a Management (owner) record gets — see `isManagement`. */
-const MANAGEMENT_SECTION_KEYS: ReadonlySet<PersonSectionKey> = new Set<PersonSectionKey>([
-  "detail",
-  "detail-person",
-  "detail-posting",
-  "employment",
-  "employment-engagement",
-  "addresses",
-  "mgmt-salary",
-  "mgmt-bank",
-]);
 import { getPersonChildren } from "./person-children";
 import { loadMyStaffChildren } from "@/lib/hr/my-profile-actions";
 import { fmtMoney } from "@/lib/format";
@@ -579,6 +570,9 @@ type BankAccountRow = {
   key: string;
   bank_type: string;
   bank_id: string;
+  /** HR's bank name (0947). Carried through untouched: this editor re-writes the account
+   *  rows on every Save, and dropping it blanked the Bank picked on Bank Details. */
+  hr_bank_id?: string | null;
   ac_type: string;
   ac_no: string;
   ifsc_code: string;
@@ -791,8 +785,10 @@ const PERSON_DEFAULTS: PersonInput = {
   date_of_probation: null,
   date_of_confirmation: null,
   date_of_leaving: null,
+  has_cug: false,
+  cug_number: null,
 
-  pay_mode: "Cash",
+  pay_mode: "Bank",
   tds_applicable: false,
   police_station: null,
   pan_no: null,
@@ -1118,6 +1114,28 @@ export default function PersonClient({
     ...(management ? { employment_type: "Management" as PersonInput["employment_type"] } : {}),
   });
   const [editId, setEditId] = useState<string | null>(null);
+  /* MANAGEMENT STAFF'S SALARY REGISTRY / BANK DETAILS PAGES (user 2026-11-28: "for only
+     management staff bring them inside"). The forms hand every change up; the first one each
+     reports is what it opened with, and a later one that differs is an edit — the record then
+     reads "Unsaved changes" and its Save stores that page. Held here because the editor mounts
+     only the open page: coming back to a page refills it from `payDraft`. */
+  const [payDraft, setPayDraft] = useState<{ salary?: PayDraft; bank?: PayDraft }>({});
+  const payBase = useRef<{ salary?: string; bank?: string }>({});
+  const [payChanged, setPayChanged] = useState<{ salary?: boolean; bank?: boolean }>({});
+  const takeDraft = useCallback((which: "salary" | "bank", d: PayDraft) => {
+    setPayDraft((p) => ({ ...p, [which]: d }));
+    const key = JSON.stringify(which === "salary" ? [d.salary, d.allowances] : [d.payMode, d.account]);
+    if (payBase.current[which] === undefined) payBase.current[which] = key;
+    const changed = key !== payBase.current[which];
+    setPayChanged((c) => (!!c[which] === changed ? c : { ...c, [which]: changed }));
+  }, []);
+  const onSalaryDraft = useCallback((d: PayDraft) => takeDraft("salary", d), [takeDraft]);
+  const onBankDraft = useCallback((d: PayDraft) => takeDraft("bank", d), [takeDraft]);
+  const resetPay = useCallback(() => {
+    setPayDraft({});
+    payBase.current = {};
+    setPayChanged({});
+  }, []);
   // ID-proof copies chosen on a NEW record — uploaded once Save has created the person.
   const [pendingProofs, setPendingProofs] = useState<PendingIdProofs>(NO_PENDING_PROOFS);
   /**
@@ -1244,8 +1262,9 @@ export default function PersonClient({
   const dirty = useMemo(
     () =>
       JSON.stringify(form) !== JSON.stringify(saved) || editCode !== savedCode ||
-      Object.keys(heldTraining).length > 0, // a picked certificate is unsaved work
-    [form, saved, editCode, savedCode, heldTraining],
+      Object.keys(heldTraining).length > 0 || // a picked certificate is unsaved work
+      !!payChanged.salary || !!payChanged.bank, // Management's Salary Registry / Bank Details
+    [form, saved, editCode, savedCode, heldTraining, payChanged],
   );
 
   /**
@@ -1293,6 +1312,7 @@ export default function PersonClient({
     setTechnical([]);
     setLanguages([]);
     setEditId(null);
+    resetPay();
     /* A new STAFF member's ID No starts EMPTY — the operator types it (user
        2026-11-16: "instead of leaving this field empty, fix it"). A worker's
        still opens on the suggested next number (user 2026-11-11). */
@@ -1389,6 +1409,7 @@ export default function PersonClient({
             key: newKey(),
             bank_type: r.bank_type ?? "",
             bank_id: r.bank_id ?? "",
+            hr_bank_id: (r as { hr_bank_id?: string | null }).hr_bank_id ?? null,
             ac_type: r.ac_type ?? "",
             ac_no: r.ac_no ?? "",
             ifsc_code: r.ifsc_code ?? "",
@@ -1467,6 +1488,7 @@ export default function PersonClient({
     setShowForm(false);
     setEditId(null);
     setPendingProofs(NO_PENDING_PROOFS);
+    resetPay();
   }
 
   function submit() {
@@ -1525,6 +1547,29 @@ export default function PersonClient({
         ) {
           const errs = await uploadPendingIdProofs(`${kind}:${result.id}`, pendingProofs);
           if (errs.length > 0) toastError(`Saved, but some copies were not attached - ${errs.join("; ")}`);
+        }
+        // Management's Salary Registry / Bank Details — only a page that changed.
+        const payId = editId ?? ("id" in result ? result.id : null);
+        if (!selfRow && isManagement(form) && payId) {
+          const errs: string[] = [];
+          const sal = payChanged.salary ? payDraft.salary : undefined;
+          if (sal) {
+            const r1 = await saveSalaryRegistry(kind, payId, sal.salary);
+            if (!r1.ok) errs.push(`Salary Registry: ${r1.error}`);
+            else {
+              const r2 = await saveSalaryAllowances(kind, payId, form.name, sal.allowances);
+              if (!r2.ok) errs.push(`Allowances: ${r2.error}`);
+            }
+          }
+          const bk = payChanged.bank ? payDraft.bank : undefined;
+          if (bk) {
+            const r3 = await saveBankDetails(kind, payId, { pay_mode: bk.payMode as PersonInput["pay_mode"] }, bk.account);
+            if (!r3.ok) errs.push(`Bank Details: ${r3.error}`);
+          }
+          resetPay();
+          forgetPersonPay(kind, payId);
+          forgetPersonPay(kind, null);
+          if (errs.length > 0) toastError(`Saved, but ${errs.join("; ")}`);
         }
         // Training certificates go up once the person exists (new) or straight away (edit).
         const savedId = editId ?? ("id" in result ? result.id : null);
@@ -1648,10 +1693,11 @@ export default function PersonClient({
       .filter((r) => r.nomination_for.trim())
       .map((r) => ({ nomination_for: r.nomination_for.trim() })),
     bankAccounts: bankAccounts
-      .filter((r) => r.ac_no.trim() || r.bank_id || r.ifsc_code.trim())
+      .filter((r) => r.ac_no.trim() || r.bank_id || r.hr_bank_id || r.ifsc_code.trim())
       .map((r) => ({
         bank_type: r.bank_type.trim() || null,
         bank_id: r.bank_id || null,
+        hr_bank_id: r.hr_bank_id || null,
         ac_type: r.ac_type.trim() || null,
         ac_no: r.ac_no.trim() || null,
         // Uppercased here as well as in Zod: the column's own regex is
@@ -2241,6 +2287,7 @@ export default function PersonClient({
           type="number"
           min={0}
           step={0.01}
+          decimals={2}
           value={r.last_salary_drawn}
           onChange={(e) =>
             setExperienceAt(r.key, { last_salary_drawn: e.target.value })
@@ -2512,18 +2559,45 @@ export default function PersonClient({
 
   const nominationColumns: ChildGridColumn<NominationRow>[] = [
     {
-      // Legacy's single unlabelled column, headed "For".
-      header: "For",
-      cell: (r) => (
-        <Input
-          uppercase
-          value={r.nomination_for}
-          onChange={(e) =>
-            setNominationAt(r.key, { nomination_for: e.target.value })
-          }
-          aria-label="What this nomination is for"
-        />
-      ),
+      /* THE NOMINEE IS PICKED FROM FAMILY MEMBERS (user 2026-11-27: "family members should
+         show drop down for nominee"). The column always held a person's name in practice
+         (RANJUDEVI, JADUMANI …), so it still stores the NAME, as typed on Family Background —
+         no migration, and every saved row reads back. A name no longer on the family list
+         stays on its row, so reopening a record never blanks a nominee. One person once.
+         ADULTS ONLY (same day: "only above 18 can be applicable"): 18 or over, by Date of Birth
+         or else the typed Age, and alive. A member with no age given is not offered — the
+         placeholder says to fill the age on Family Members. */
+      header: "Nominee",
+      unique: (r) => r.nomination_for,
+      cell: (r) => {
+        const named = family.filter((m) => {
+          if (!m.name.trim() || m.alive === false) return false;
+          const age = ageFrom(m.date_of_birth) ?? (m.stated_age.trim() ? Number(m.stated_age) : null);
+          return age !== null && age >= 18;
+        });
+        const held = r.nomination_for.trim();
+        const taken = new Set(
+          nominations.filter((x) => x.key !== r.key).map((x) => x.nomination_for.trim()).filter(Boolean),
+        );
+        return (
+          <Select
+            aria-label="Nominee"
+            typeable={false}
+            value={r.nomination_for}
+            onChange={(e) => setNominationAt(r.key, { nomination_for: e.target.value })}
+          >
+            <option value="">{named.length ? "" : "No family member aged 18 or over — fill Age on Family Members"}</option>
+            {held && !named.some((m) => m.name.trim() === held) && <option value={held}>{held}</option>}
+            {named.map((m) => (
+              <option key={m.key} value={m.name.trim()} disabled={taken.has(m.name.trim())}>
+                {m.name.trim()}
+                {m.relation ? ` (${m.relation})` : ""}
+                {taken.has(m.name.trim()) ? " (already added)" : ""}
+              </option>
+            ))}
+          </Select>
+        );
+      },
     },
   ];
 
@@ -2560,10 +2634,17 @@ export default function PersonClient({
   const railSections = selfRow
     ? personSections(kind).filter((s) => s.key !== "detail-posting" && s.key !== "shifts")
     : mgmt
-      ? personSections(kind, { management: true, legacy: true }).filter((s) => MANAGEMENT_SECTION_KEYS.has(s.key))
+      ? // NEW STAFF'S SHAPE (user 2026-11-28): five coloured pages — MANAGEMENT_PAGES.
+        MANAGEMENT_PAGES.map((p): PersonSectionRow => ({ key: p.key, label: p.label, icon: p.icon }))
       : personSections(kind);
   /** The full editor: Personal Info also draws Basics, Physical and Medical. */
   const mergePersonal = !mgmt;
+  // Salary Registry / Bank Details load as the record opens, so clicking either page shows its
+  // form at once rather than "Loading…" (user 2026-11-28).
+  const payKind = isWorker ? "worker" : "staff";
+  useEffect(() => {
+    if (showForm && mgmt) void prefetchPersonPay(payKind, editId);
+  }, [showForm, mgmt, payKind, editId]);
 
   const validity = sectionValidity({
     sections: railSections.map((s) => ({ key: s.key })),
@@ -2641,6 +2722,14 @@ export default function PersonClient({
           return !String(form[key] ?? "").trim();
         },
       })),
+      // CUG = Yes needs its 10-digit number (0948, user 2026-11-28).
+      {
+        section: "detail-posting",
+        id: "st-cug-number",
+        label: "CUG Number",
+        required: true,
+        empty: (f) => !!f.has_cug && String(f.cug_number ?? "").length !== 10,
+      },
       {
         section: "documents",
         label: "Aadhaar Card copy",
@@ -3337,6 +3426,7 @@ export default function PersonClient({
             "date_of_leaving",
             "date_of_probation",
             "joined_date",
+            "has_cug",
           ]),
           content: (
             <div className="space-y-6">
@@ -3367,6 +3457,50 @@ export default function PersonClient({
                   value={form.date_of_leaving}
                   onChange={(v) => set({ date_of_leaving: v })}
                 />
+                {/* CUG — the company-issued mobile (0948, user 2026-11-28: "yes or no drop down,
+                    yes means number need to type"). No clears the number, so a No never keeps
+                    one; Yes makes the number mandatory, 10 digits. */}
+                {/* ONE LINE (user 2026-11-28, screenshot 103802: "yes or no needs small space …
+                    bring the number to the same line near to yes or no"): a short Yes / No, and
+                    on Yes the number box beside it. The field is required only while Yes, so the
+                    empty number holds the cursor and blocks Save. */}
+                <Field label="CUG" size="sm" htmlFor="st-has-cug" required={form.has_cug}>
+                  <div className="flex items-center gap-2">
+                    {/* Just "Yes" and its arrow wide — the holder sets the width, since the
+                        dropdown's own box fills whatever it sits in. */}
+                    <div className="w-[3.75rem] shrink-0 [&_input]:!w-full [&_input]:!max-w-full [&_[data-field-trigger]]:!w-full [&_[data-field-trigger]]:!max-w-full">
+                      <Select
+                        id="st-has-cug"
+                        typeable={false}
+                        className="!w-full !min-w-0 !max-w-full"
+                        value={form.has_cug ? "yes" : "no"}
+                        onChange={(e) =>
+                          set(
+                            e.target.value === "yes"
+                              ? { has_cug: true }
+                              : { has_cug: false, cug_number: null },
+                          )
+                        }
+                      >
+                        <option value="no">No</option>
+                        <option value="yes">Yes</option>
+                      </Select>
+                    </div>
+                    {form.has_cug && (
+                      <Input
+                        id="st-cug-number"
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        aria-label="CUG Number"
+                        placeholder="10-digit number"
+                        className="min-w-0 flex-1"
+                        value={form.cug_number ?? ""}
+                        onChange={(e) => set({ cug_number: onlyDigits(e.target.value) || null })}
+                      />
+                    )}
+                  </div>
+                </Field>
               </FieldGrid>
             </div>
           ),
@@ -3480,7 +3614,7 @@ export default function PersonClient({
                     <option value="">No</option>
                     {DISABILITY_TYPES.map((d) => (
                       <option key={d} value={d}>
-                        {d}
+                        {DISABILITY_LABELS[d]}
                       </option>
                     ))}
                   </Select>
@@ -3587,116 +3721,38 @@ export default function PersonClient({
 
       /* MANAGEMENT STAFF ▸ SALARY (2026-11-21) — the actual pay, on the record itself. The same
          columns Salary Registry edits for everyone else; an owner has no ESI / PF to declare. */
-      case "mgmt-salary": {
-        const money = (label: string, key: "act_gross" | "act_basic" | "act_da" | "act_hra", id: string) => (
-          <Field label={label} size="sm" htmlFor={id}>
-            <Input
-              id={id}
-              type="number"
-              inputMode="decimal"
-              min={0}
-              value={form[key] ? String(form[key]) : ""}
-              onChange={(e) => set({ [key]: Number(e.target.value || 0) } as Partial<PersonInput>)}
-            />
-          </Field>
-        );
+      /* MANAGEMENT STAFF ONLY ▸ SALARY REGISTRY / BANK DETAILS (user 2026-11-28: "for only
+         management staff bring them inside"). The same form People ▸ Salary Registry / Bank
+         Details opens, saved by this record's Save. */
+      case "mgmt-salary":
         return {
           ...base,
-          done: !!form.act_gross,
+          done: !!(payDraft.salary?.salary.act_gross ?? form.act_gross),
           content: (
-            // Short labels and short lines (user 2026-11-21: "shrink the gap … shorten the
-            // answer lines"): a 116px label column, the pane capped at 26rem.
-            <div data-labels="short" className="max-w-[26rem]">
-            <DetailSection label="Pay - Actual" cols={12} frameless>
-              {money("Gross Salary", "act_gross", "mg-act-gross")}
-              {money("Basic", "act_basic", "mg-act-basic")}
-              {money("DA", "act_da", "mg-act-da")}
-              {money("HRA", "act_hra", "mg-act-hra")}
-            </DetailSection>
-            </div>
+            <PersonPayPane
+              kind="salary"
+              personKind={kind}
+              id={editId}
+              onDraft={onSalaryDraft}
+              draft={payChanged.salary ? payDraft.salary : undefined}
+            />
           ),
         };
-      }
 
-      /* MANAGEMENT STAFF ▸ BANK (2026-11-21) — pay mode and ONE account, the first of the
-         record's bank-account list (the same list Bank Details edits for everyone else). */
-      case "mgmt-bank": {
-        const acct: BankAccountRow = bankAccounts[0] ?? {
-          key: "mg-bank",
-          bank_type: "",
-          bank_id: "",
-          ac_type: "",
-          ac_no: "",
-          ifsc_code: "",
-          branch: "",
-        };
-        const setA = (patch: Partial<BankAccountRow>) => {
-          setBankAccounts((xs) => [{ ...acct, ...patch }, ...xs.slice(1)]);
-        };
-        const text = (label: string, key: "branch" | "bank_type" | "ac_no" | "ifsc_code", id: string) => (
-          <Field label={label} size="sm" htmlFor={id}>
-            <Input
-              id={id}
-              inputMode={key === "ac_no" ? "numeric" : undefined}
-              value={acct[key]}
-              onChange={(e) =>
-                setA({ [key]: key === "ac_no" ? onlyDigits(e.target.value) : e.target.value })
-              }
-            />
-          </Field>
-        );
+      case "mgmt-bank":
         return {
           ...base,
-          done: !!(acct.ac_no.trim() || acct.bank_id),
+          done: !!(payDraft.bank?.account.ac_no ?? bankAccounts[0]?.ac_no)?.trim(),
           content: (
-            // Same short shape as Salary above (user 2026-11-21).
-            <div data-labels="short" className="max-w-[26rem]">
-            <DetailSection label="Bank Account" cols={12} frameless>
-              <Field label="Pay Mode" size="sm" htmlFor="mg-pay-mode">
-                <Select
-                  id="mg-pay-mode"
-                  value={form.pay_mode ?? "Cash"}
-                  onChange={(e) => set({ pay_mode: e.target.value as PersonInput["pay_mode"] })}
-                >
-                  {PAY_MODES.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Bank" size="lg" htmlFor="mg-bank">
-                <Select id="mg-bank" value={acct.bank_id} onChange={(e) => setA({ bank_id: e.target.value })}>
-                  <option value=""></option>
-                  {banks
-                    .filter((b) => !b.inactive || b.id === acct.bank_id)
-                    .map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                </Select>
-              </Field>
-              {text("Branch", "branch", "mg-branch")}
-              {text("Bank Type", "bank_type", "mg-bank-type")}
-              <Field label="A/c Type" size="sm" htmlFor="mg-ac-type">
-                <Select id="mg-ac-type" value={acct.ac_type} onChange={(e) => setA({ ac_type: e.target.value })}>
-                  <option value=""></option>
-                  {/* A value saved before the list keeps its place on the record. */}
-                  {[...AC_TYPES, ...(acct.ac_type && !(AC_TYPES as readonly string[]).includes(acct.ac_type) ? [acct.ac_type] : [])].map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {text("A/c No", "ac_no", "mg-ac-no")}
-              {text("IFSC Code", "ifsc_code", "mg-ifsc")}
-            </DetailSection>
-            </div>
+            <PersonPayPane
+              kind="bank"
+              personKind={kind}
+              id={editId}
+              onDraft={onBankDraft}
+              draft={payChanged.bank ? payDraft.bank : undefined}
+            />
           ),
         };
-      }
 
       case "addresses":
         return {
@@ -5442,6 +5498,53 @@ export default function PersonClient({
   };
   const sectionsRaw: FullScreenSection[] = railSections.map((s) => {
     const sec = buildSection(s);
+    /* MANAGEMENT IN NEW STAFF'S LOOK (user 2026-11-28). `data-person-page` is what turns on the
+       page colours (globals.css "NEW STAFF IN COLOUR"); Employment Details runs Posting and
+       Engagement as one set of fields, as New Staff's does. */
+    if (mgmt) {
+      // Salary Registry and Bank Details exist on Management records only, so their colours
+      // (gold, cyan) live here with them rather than in globals.css beside New Staff's.
+      const colours = (
+        <style>{`
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="mgmt-salary"] { --sec: #ca8a04; }
+[data-plain-editor]:has([data-person-page]) [role="tab"][data-section-key="mgmt-bank"] { --sec: #0891b2; }
+[data-plain-editor]:has([role="tab"][data-section-key="mgmt-salary"][aria-selected="true"]) { --sec-on: #ca8a04; }
+[data-plain-editor]:has([role="tab"][data-section-key="mgmt-bank"][aria-selected="true"]) { --sec-on: #0891b2; }`}</style>
+      );
+      const def = MANAGEMENT_PAGES.find((p) => p.key === s.key);
+      const parts = (def?.parts ?? [s.key]).map((k) => {
+        const row = ALL_PERSON_SECTIONS.find((r) => r.key === k);
+        return row ? buildSection({ ...row, sub: false, groupOnly: false }) : sec;
+      });
+      return {
+        ...sec,
+        done: parts.every((x) => x.done !== false),
+        content:
+          parts.length > 1 ? (
+            <div data-labels="short" data-merged-pane data-person-page className="@container/personpage">
+              {colours}
+              <div data-merged-grid>
+                {parts.map((x, i) => (
+                  <div key={i}>{x.content}</div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div data-labels="short" data-person-page className="@container/personpage">
+              {colours}
+              {/* Salary Registry / Bank Details lay out their own two columns; the person
+                  page's three-across track split each of those again and crushed the fields
+                  (user 2026-11-28, screenshot 121221). `data-one-col` keeps each group one
+                  column (globals.css). */}
+              {s.key === "mgmt-salary" || s.key === "mgmt-bank" ? (
+                <div data-one-col>{sec.content}</div>
+              ) : (
+                sec.content
+              )}
+            </div>
+          ),
+      };
+    }
     if (!mergePersonal) return sec;
     /* THE EIGHT PAGES (user 2026-11-24, the Staff Application Form order — FULL_PAGES in
        person-sections.tsx). A page draws its parts one under another. */
@@ -6221,6 +6324,8 @@ function MoneyField({
         min={0}
         max={max}
         step={0.01}
+        // Money reads 2000.00 (user 2026-11-28); a percentage (`max` set) keeps its digits.
+        decimals={max == null ? 2 : undefined}
         disabled={disabled}
         value={text}
         onChange={(e) => {

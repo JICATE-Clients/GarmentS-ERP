@@ -55,6 +55,12 @@ export interface WorkspaceTab {
   /** When this tab was last the active one (ms). Lets a MODULE row in the sidebar
    *  find the screen the operator was last on inside that module. */
   seenAt?: number;
+  /** A ONE-TAB MODULE'S OTHER SCREENS (Orders, user 2026-11-30): the `resume` and
+   *  `search` each screen had when the tab moved off it, keyed by that screen's
+   *  href. A plain tab is one screen, so its own `resume` / `search` are enough;
+   *  a one-tab module's tab walks between screens, and without this every move
+   *  would forget where the operator was on the screen it left. */
+  places?: Record<string, { resume?: string; search?: string }>;
 }
 
 interface WorkspaceTabsState {
@@ -78,11 +84,11 @@ function readStorage(): WorkspaceTabsState {
     // keeps showing up forever — closing it by hand is the only way out, and
     // nothing here does that automatically otherwise.
     const tabs = parsed.tabs.filter((t) => !isHubRoute(t.href));
-    if (tabs.length === parsed.tabs.length) return parsed;
+    if (tabs.length === parsed.tabs.length) return foldOneTabModules(parsed);
     const activeId = tabs.some((t) => t.id === parsed.activeId)
       ? parsed.activeId
       : (tabs[tabs.length - 1]?.id ?? null);
-    return { tabs, activeId };
+    return foldOneTabModules({ tabs, activeId });
   } catch {
     return EMPTY_STATE;
   }
@@ -147,8 +153,88 @@ function getServerSnapshot(): WorkspaceTabsState {
   return EMPTY_STATE;
 }
 
+/**
+ * A MODULE THAT IS ONE TAB (user 2026-11-28, screenshot 141628, artifact "Pulse
+ * One Tab", option A): opening a channel from Pulse stacked a second "Pulse" tab,
+ * because `/comms` and `/comms/c/<id>` are two hrefs and a tab is keyed by href.
+ * Everything under a root here is ONE tab whose href follows the operator — Home,
+ * a channel, DMs, Activity, Search — the way Slack is one window. The title is
+ * the module's, never the screen's, so the tab does not rename itself per channel.
+ */
+/*
+ * ORDERS IS ONE TAB TOO (user 2026-11-30, screenshot 101435, artifact "Orders
+ * One Tab", option A, whole module): Order Entry, Fabric Plan, Budgeting, T&A Hub
+ * … each opened a tab of its own and the strip filled up. Unlike Pulse, an Orders
+ * screen remembers its place (Order Entry's `?open=<id>&section=<key>`), so the
+ * tab keeps each screen's place in `places` as it moves (see `followTo`) and a
+ * sidebar click hands it back (`useOpenWorkspaceTab`).
+ *
+ * SAMPLE FOLLOWS (user 2026-11-30, artifact "Sample One Tab": "sample kku order
+ * la irukka mari venum"). Same rule, same `places` memory — Sample Entry and
+ * Costing get back the record they had open.
+ */
+const ONE_TAB_MODULES: Readonly<Record<string, string>> = {
+  "/comms": "Pulse",
+  "/orders": "Orders",
+  "/sales": "Sample",
+};
+
+/** The one-tab module `href` belongs to, or null. */
+function oneTabRoot(href: string): string | null {
+  for (const root of Object.keys(ONE_TAB_MODULES)) {
+    if (href === root || href.startsWith(`${root}/`)) return root;
+  }
+  return null;
+}
+
 function findByHref(href: string): WorkspaceTab | undefined {
-  return state.tabs.find((t) => t.href === href);
+  const exact = state.tabs.find((t) => t.href === href);
+  if (exact) return exact;
+  const root = oneTabRoot(href);
+  return root ? state.tabs.find((t) => oneTabRoot(t.href) === root) : undefined;
+}
+
+/** Point a one-tab module's tab at where the operator now is (and make it active).
+ *  A plain tab already sits at `href`, so this is a no-op for it. */
+function followTo(tab: WorkspaceTab, href: string): void {
+  if (tab.href === href) return;
+  const root = oneTabRoot(href);
+  // The screen being left keeps its place, so coming back to it can land there.
+  const left = tab.resume || tab.search ? { resume: tab.resume, search: tab.search } : undefined;
+  const places = { ...tab.places };
+  if (left) places[tab.href] = left;
+  else delete places[tab.href];
+  setState({
+    tabs: state.tabs.map((t) =>
+      t.id === tab.id
+        ? // A query string belongs to the screen it was read on, not the next one.
+          { ...t, href, title: root ? ONE_TAB_MODULES[root] : t.title, search: undefined, resume: undefined, places }
+        : t,
+    ),
+    activeId: tab.id,
+  });
+}
+
+/** Fold duplicate tabs of a one-tab module, keeping the most recently seen
+ *  (tabs saved before the rule, or opened in a race). */
+function foldOneTabModules(s: WorkspaceTabsState): WorkspaceTabsState {
+  const keep = new Map<string, WorkspaceTab>();
+  for (const t of s.tabs) {
+    const root = oneTabRoot(t.href);
+    if (!root) continue;
+    const held = keep.get(root);
+    if (!held || (t.seenAt ?? 0) > (held.seenAt ?? 0)) keep.set(root, t);
+  }
+  if (keep.size === 0) return s;
+  const tabs = s.tabs.filter((t) => {
+    const root = oneTabRoot(t.href);
+    return !root || keep.get(root)!.id === t.id;
+  });
+  if (tabs.length === s.tabs.length) return s;
+  const active = s.tabs.find((t) => t.id === s.activeId);
+  const activeRoot = active ? oneTabRoot(active.href) : null;
+  const activeId = activeRoot ? keep.get(activeRoot)!.id : s.activeId;
+  return { tabs, activeId };
 }
 
 function newId(): string {
@@ -205,7 +291,13 @@ function addTab(tab: WorkspaceTab): void {
  */
 function registerTab(opts: { href: string; title: string; icon?: string }): WorkspaceTab {
   const existing = findByHref(opts.href);
+  if (existing && existing.href !== opts.href) {
+    followTo(existing, opts.href);
+    return existing;
+  }
   if (existing) {
+    const root = oneTabRoot(opts.href);
+    opts = { ...opts, title: root ? ONE_TAB_MODULES[root] : opts.title };
     const needsUpdate =
       state.activeId !== existing.id ||
       existing.title !== opts.title ||
@@ -221,7 +313,13 @@ function registerTab(opts: { href: string; title: string; icon?: string }): Work
     }
     return existing;
   }
-  const tab: WorkspaceTab = { id: newId(), href: opts.href, title: opts.title, icon: opts.icon };
+  const root = oneTabRoot(opts.href);
+  const tab: WorkspaceTab = {
+    id: newId(),
+    href: opts.href,
+    title: root ? ONE_TAB_MODULES[root] : opts.title,
+    icon: opts.icon,
+  };
   addTab(tab);
   return tab;
 }
@@ -489,11 +587,16 @@ export function useEnsureWorkspaceTab(opts: { href: string; title: string; skip?
   useEffect(() => {
     if (skip) return;
     const existing = findByHref(href);
+    if (existing && existing.href !== href) {
+      followTo(existing, href);
+      return;
+    }
     if (existing) {
       if (state.activeId !== existing.id) setState({ ...state, activeId: existing.id });
       return;
     }
-    addTab({ id: newId(), href, title });
+    const root = oneTabRoot(href);
+    addTab({ id: newId(), href, title: root ? ONE_TAB_MODULES[root] : title });
   }, [href, title, skip]);
 }
 
@@ -523,7 +626,10 @@ export function useOpenWorkspaceTab() {
     // sidebar row for Order Entry used to push the bare route, i.e. its list, even
     // though the tab remembered order no. 1. A link that carries its own query
     // (`?new=1`) is an explicit request and is left alone.
-    const kept = opts.href.includes("?") ? undefined : findByHref(opts.href);
+    // Only a tab standing AT this href carries its query: a one-tab module's tab
+    // may be on another of its screens, whose query means nothing here.
+    const found = opts.href.includes("?") ? undefined : findByHref(opts.href);
+    const kept = found?.href === opts.href ? found : found?.places?.[opts.href];
     registerTab(opts);
     router.push(opts.href + (kept?.resume ?? kept?.search ?? ""));
   };

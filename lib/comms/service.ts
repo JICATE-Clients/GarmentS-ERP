@@ -16,6 +16,7 @@ import {
 import type { ThreadSummary } from "./types";
 import {
   MESSAGE_PAGE,
+  chatIsMuted,
   conversationTitle,
   decodeCursor,
   encodeCursor,
@@ -300,12 +301,10 @@ async function communityLinks(
 /** Total unread across the caller's unmuted, unarchived conversations — the
  *  nav badge. An archived chat stays quiet, as in WhatsApp (0764). */
 export async function getUnreadTotal(): Promise<number> {
-  const s = await createClient();
-  const { data, error } = await s.rpc("comm_my_conversations", { p_kind: null });
-  if (error) fail("unread messages", error);
-  return ((data ?? []) as { unread_count: number; muted: boolean; archived?: boolean }[])
-    .filter((r) => !r.muted && !r.archived)
-    .reduce((n, r) => n + (r.unread_count ?? 0), 0);
+  // The list's own read (it carries each chat's 🔔 level), so a channel on
+  // "Just mentions" counts and only "Mute and hide" is left out (0942).
+  const chats = await listMyConversations();
+  return chats.filter((c) => !chatIsMuted(c) && !c.archived).reduce((n, c) => n + (c.unread_count ?? 0), 0);
 }
 
 /**

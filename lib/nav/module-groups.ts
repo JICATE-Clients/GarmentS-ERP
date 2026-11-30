@@ -333,7 +333,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
     entries: [
       // OVERVIEW — FIRST (user 2026-11-06: "add an overview page in sidebar"). The module's
       // landing page: the sentence, the strip, the picture and what needs doing
-      // (plan https://claude.ai/artifact/5e8SGWe8DPHC7Ua2fQyaiW). `/orders` redirects here.
+      // (plan https://claude.ai/artifact/5e8SGWe8DPHC7Ua2fQyaiW). Opens only from this row since 2026-11-28;
+      // a bare `/orders` is a quiet page.
       { kind: "link", href: "/orders/overview", label: "Overview", icon: LayoutDashboard, moduleGrant: true },
       // THE LEGACY 14-STEP GARMENT ORDERS HUB IS GONE (client 2026-08-13).
       //
@@ -1063,7 +1064,7 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
     label: "Sample",
     module: "sales",
     entries: [
-      // OVERVIEW — FIRST (wave 2, 2026-11-06). The module's landing page; `/sales` redirects here.
+      // OVERVIEW — FIRST (wave 2, 2026-11-06). Opens only from this row since 2026-11-28; a bare `/sales` is a quiet page.
       { kind: "link", href: "/sales/overview", label: "Overview", icon: LayoutDashboard, moduleGrant: true },
       {
         kind: "group",
@@ -1469,10 +1470,16 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "people",
         label: "People",
         icon: Users,
-        description: "Workers, staff and contractors",
+        description: "Workers, staff, salary registry, bank details and contractors",
         children: [
           { href: "/hr/workers", label: "Workers", description: "Worker master and bulk import" },
           { href: "/hr/staff", label: "Staff", description: "Staff master" },
+          // UNDER PEOPLE, RIGHT AFTER STAFF (user 2026-11-27: "move the salary reg and bank to
+          // the people after staff"). Fifth placement: Pay, People, standalone rows beside
+          // People (2026-09-12), Pay again (2026-10-30), now People — a person's salary and
+          // bank account are part of their record. URLs unchanged.
+          { href: "/hr/salary-registry", label: "Salary Registry", description: "Each person's salary structure" },
+          { href: "/hr/bank-details", label: "Bank Details", description: "Bank accounts salaries are paid into" },
           // The owners, apart from Staff (user 2026-11-21).
           { href: "/hr/management", label: "Management Staff", description: "Owners and directors — basic details only" },
           { href: "/hr/contractors", label: "Contractors", description: "Contractor master" },
@@ -1541,15 +1548,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         slug: "pay",
         label: "Pay",
         icon: Banknote,
-        description: "Salary registry, bank details, payroll runs, payslips, advances and adjustments",
+        description: "Payroll runs, payslips, advances and adjustments",
         children: [
-          // BACK UNDER PAY (client 2026-10-30: "put salary registry and bank
-          // details inside of the pay"). Fourth placement: Pay, then People,
-          // then standalone rows beside People (2026-09-12), now Pay again —
-          // first, because a salary and the account it is paid into are set
-          // up before any payroll is run.
-          { href: "/hr/salary-registry", label: "Salary Registry", description: "Each person's salary structure" },
-          { href: "/hr/bank-details", label: "Bank Details", description: "Bank accounts salaries are paid into" },
           { href: "/hr/payroll", label: "Payroll Runs", description: "Run payroll for a period" },
           { href: "/hr/payslip", label: "Payslips", description: "Generate and issue payslips" },
           // 0936 — an employee asks; HOD → HR Manager → ED approve (user 2026-11-24).
@@ -1562,6 +1562,8 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           // recurring adjustment is not.
           { href: "/hr/fines", label: "Fines & Deductions", description: "Staff fines — draft, confirm, MD / HR Manager approval, then payroll" },
           { href: "/hr/comp-events", label: "Bonus & Increments", description: "Bonus, increment and compensation events" },
+          // Allowance and Increment registers, read-only (user 2026-11-28).
+          { href: "/hr/amendments", label: "Amendments", description: "Allowance and increment registers — every change, with what it replaced" },
           // 0936 — like Time Off Setup: the pay masters, edited by HR (user 2026-11-24).
           { href: "/hr/pay-setup", label: "Pay Setup", description: "Allowance, deduction and advance / loan types" },
         ],

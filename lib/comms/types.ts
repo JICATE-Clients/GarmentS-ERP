@@ -627,6 +627,18 @@ export function linkPieces(text: string): LinkPiece[] {
  * A message as plain text for the clipboard: mentions as @Name (the name the
  * reader sees, never the uuid token), record links as their token-free label.
  */
+/**
+ * Drawn and counted as MUTED (greyed, never bold, no unread count). A channel is
+ * muted only on its 🔔's "Mute and hide" (0942, user 2026-11-28, artifact
+ * "Channel Notify Fix", option A) — "Just mentions" is where every channel now
+ * starts, and 0751 also sets the old `muted` flag for it, which used to grey
+ * every such channel. A DM or group keeps `muted`.
+ */
+export function chatIsMuted(c: { kind: ConversationKind; muted: boolean; notify_level?: "all" | "mentions" | "none" | null }): boolean {
+  if (c.kind === "channel") return c.notify_level ? c.notify_level === "none" : c.muted;
+  return c.muted;
+}
+
 export function plainText(
   body: string | null | undefined,
   names: Map<string, string | null>,

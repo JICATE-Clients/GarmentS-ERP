@@ -136,8 +136,13 @@ export async function saveBankDetails(
     .eq(parent, id);
   if (delErr) return { ok: false, error: delErr.message };
 
-  const filled = Object.values(a.data).some(
-    (v) => v !== null && v !== undefined && v !== "",
+  // A/c Type and Bank Type are NOT evidence of an account: the screen pre-fills them "Salary"
+  // and "Own Bank" (user 2026-11-27),
+  // so counting it would save an empty account for every person merely opened and saved, and
+  // mark them complete. Only the fields an operator has to TYPE decide (AGENTS.md, "THE SEEDED
+  // ROW IS SAVED UNLESS THE SAVE SIDE DROPS IT").
+  const filled = Object.entries(a.data).some(
+    ([k, v]) => k !== "ac_type" && k !== "bank_type" && v !== null && v !== undefined && v !== "",
   );
   if (filled) {
     const { error: insErr } = await supabase

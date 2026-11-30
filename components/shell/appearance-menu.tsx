@@ -142,7 +142,7 @@ export function useAppearanceItems() {
         label: a.label,
         section: "Colour",
         checked: accent === a.id,
-        swatch: a.light.primary,
+        swatch: a.swatch ?? a.light.primary,
         onClick: () => setAccent(a.id),
       }),
     ),

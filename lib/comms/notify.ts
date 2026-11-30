@@ -12,8 +12,11 @@ import { notify } from "@/lib/notifications/notify";
  *     outsider or reveal a private conversation to one. Sent even to a member
  *     who muted the conversation: being named is the point of a mention.
  *   * `comms.direct_message` — the other people in a DM or group, unless they
- *     muted it or were just mentioned (one alert, not two). Channels alert on
- *     mentions only: a channel is read when you choose to, not pushed.
+ *     muted it or were just mentioned (one alert, not two).
+ *   * `comms.channel_post` — a channel's members who set its 🔔 to "All new
+ *     posts" (0942, user 2026-11-28, artifact "Channel Notify Fix", option A).
+ *     Everyone else hears about a channel only when @mentioned, which is where
+ *     0942 starts every member — Slack's default.
  *
  * ONE UNREAD ALERT PER CONVERSATION. A colleague sending eight quick lines
  * must not buzz a phone eight times: anyone who still has an UNREAD
@@ -101,12 +104,21 @@ export async function notifyForMessage(args: {
     );
   }
 
-  if (!args.isNewMessage || conv.kind === "channel") return;
+  if (!args.isNewMessage) return;
 
+  // A channel alerts only those who chose "All new posts"; a DM or group,
+  // everyone who has not muted it.
+  const channel = conv.kind === "channel";
+  const event = channel ? "comms.channel_post" : "comms.direct_message";
   let recipients = members
-    .filter((m) => m.user_id !== senderId && !m.muted && !mentioned.includes(m.user_id))
+    .filter((m) => m.user_id !== senderId && !mentioned.includes(m.user_id))
+    .filter((m) => (channel ? m.notify_level === "all" : !m.muted))
     .map((m) => m.user_id);
   if (recipients.length === 0) return;
+  // NOT BEFORE 0942. Until it runs, every channel member is still on "all" (the
+  // old default that meant "mentions only"), so this would push every post to
+  // every member. 0942 seeds the event's settings row; no row, no channel posts.
+  if (channel && !(await channelPostsLive())) return;
 
   // Collapse: skip anyone still holding an unread alert for this conversation.
   // Other people's notification rows are not readable as the sender, so this
@@ -114,7 +126,7 @@ export async function notifyForMessage(args: {
   const { data: open } = await createAdminClient()
     .from("notifications")
     .select("user_id")
-    .eq("event_key", "comms.direct_message")
+    .eq("event_key", event)
     .eq("href", href)
     .is("read_at", null)
     .in("user_id", recipients);
@@ -123,7 +135,7 @@ export async function notifyForMessage(args: {
   if (recipients.length === 0) return;
 
   await notify(
-    "comms.direct_message",
+    event,
     { userIds: recipients },
     {
       title: conv.kind === "direct" ? `New message from ${who}` : `${who} ${where}`,
@@ -133,6 +145,19 @@ export async function notifyForMessage(args: {
     },
     { dedupeKey: messageId, actorId: senderId, fallbackToAdmins: false },
   );
+}
+
+/** 0942 applied? Its seed row for comms.channel_post is the sign. Cached per server instance once true. */
+let channelPostsReady = false;
+async function channelPostsLive(): Promise<boolean> {
+  if (channelPostsReady) return true;
+  const { data } = await createAdminClient()
+    .from("notification_event_settings")
+    .select("event_key")
+    .eq("event_key", "comms.channel_post")
+    .maybeSingle();
+  channelPostsReady = !!data;
+  return channelPostsReady;
 }
 
 /** "X mentioned you" → 1, "X mentioned you 3 times" → 3. */

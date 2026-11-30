@@ -40,29 +40,47 @@ export type { PersonCompleteness } from "@/lib/hr/completeness-types";
  * COUNT, a swallowed failure reads as "nobody is pending", which is a real and
  * unremarkable answer and so gets believed.
  */
-export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
+/**
+ * `only`: ONE person, Management included — a Management Staff record holds its own Salary
+ * Registry and Bank Details pages (user 2026-11-28), loaded through this same reader so the
+ * two can never disagree.
+ */
+export async function listPeopleCompleteness(
+  only?: { kind: "staff" | "worker"; id: string },
+): Promise<PersonCompleteness[]> {
   const supabase = await createClient();
-
-  const [staffRes, workerRes, bankRes] = await Promise.all([
-    supabase
+  const NONE = "00000000-0000-0000-0000-000000000000";
+  const staffQ = supabase
       .from("staff")
       .select(
         "id, code, name, department_id, is_active, stat_gross, act_gross, esi_status, pf_status, pay_mode, created_at, created_by, stat_gross, stat_basic, stat_da, stat_hra, act_gross, act_basic, act_da, act_hra, esi_status, esi_no, esi_date_of_joining, esi_date_of_leaving, esi_dispensary, pf_status, pf_no, pf_date_of_joining, pf_date_of_leaving",
       )
-      // Management Staff enter salary and bank on their own record (user 2026-11-21),
-      // so they are not counted as owing either here.
-      .neq("employment_type", "Management")
-      .order("code"),
-    supabase
+      .order("code");
+  const workerQ = supabase
       .from("workers")
       .select(
         "id, code, name, department_id, is_active, stat_gross, act_gross, esi_status, pf_status, pay_mode, created_at, created_by, stat_gross, stat_basic, stat_da, stat_hra, act_gross, act_basic, act_da, act_hra, esi_status, esi_no, esi_date_of_joining, esi_date_of_leaving, esi_dispensary, pf_status, pf_no, pf_date_of_joining, pf_date_of_leaving",
       )
-      .order("code"),
-    supabase
+      .order("code");
+  const bankQ = supabase
       .from("hr_bank_accounts")
-      .select("staff_id, worker_id, bank_id, branch, ac_no, ifsc_code, bank_type, ac_type"),
-  ]);
+      .select("*"); // "*" so this reads whether or not 0947 (hr_bank_id) has run
+
+  const [staffRes, workerRes, bankRes] = await Promise.all(
+    only
+      ? [
+          staffQ.eq("id", only.kind === "staff" ? only.id : NONE),
+          workerQ.eq("id", only.kind === "worker" ? only.id : NONE),
+          bankQ.eq(only.kind === "staff" ? "staff_id" : "worker_id", only.id),
+        ]
+      : [
+          // Management Staff enter salary and bank on their own record (user 2026-11-21),
+          // so they are not counted as owing either here.
+          staffQ.neq("employment_type", "Management"),
+          workerQ,
+          bankQ,
+        ],
+  );
 
   if (staffRes.error) throw new Error(staffRes.error.message);
   if (workerRes.error) throw new Error(workerRes.error.message);
@@ -77,6 +95,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
    */
   type Acc = {
     bank_id: string | null;
+    hr_bank_id: string | null;
     branch: string | null;
     ac_no: string | null;
     ifsc_code: string | null;
@@ -88,6 +107,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
   for (const b of bankRes.data ?? []) {
     const acc = {
       bank_id: b.bank_id,
+      hr_bank_id: (b as { hr_bank_id?: string | null }).hr_bank_id ?? null,
       branch: b.branch,
       ac_no: b.ac_no,
       ifsc_code: b.ifsc_code,
@@ -119,7 +139,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
       pfStatus: (row.pf_status as string | null) ?? null,
       payMode: (row.pay_mode as string | null) ?? null,
       bankAccounts: accounts.length,
-      bankId: filled?.bank_id ?? null,
+      bankId: filled?.hr_bank_id ?? null,
       branch: filled?.branch ?? null,
       acNo: filled?.ac_no ?? null,
       ifsc: filled?.ifsc_code ?? null,
@@ -147,6 +167,7 @@ export async function listPeopleCompleteness(): Promise<PersonCompleteness[]> {
       account: {
         bank_type: filled?.bank_type ?? null,
         bank_id: filled?.bank_id ?? null,
+        hr_bank_id: filled?.hr_bank_id ?? null,
         ac_type: filled?.ac_type ?? null,
         ac_no: filled?.ac_no ?? null,
         ifsc_code: filled?.ifsc_code ?? null,

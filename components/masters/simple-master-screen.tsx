@@ -286,10 +286,15 @@ export function SimpleMasterScreen<Row>({
   perms,
   descriptor,
   toolbarExtra,
+  noFilters = false,
 }: {
   rows: Row[];
   perms: Perms;
   descriptor: SimpleMasterDescriptor<Row>;
+  /** No search box and no Filters (user 2026-11-28, HR ▸ Pay ▸ Pay Setup: "these filters are
+   *  not needed, remove all"). A short list of types needs neither. Default off — Master Data
+   *  keeps its filters. */
+  noFilters?: boolean;
   /** Controls for the header row's right side, before Download / + Add — e.g. a
    *  view toggle and an Add button the screen owns (Bins: Rack / List). */
   toolbarExtra?: React.ReactNode;
@@ -888,6 +893,7 @@ export function SimpleMasterScreen<Row>({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
+        {!noFilters && (
         <FilterBar
           searchRef={searchRef}
           search={query}
@@ -958,6 +964,7 @@ export function SimpleMasterScreen<Row>({
             </>
           ) : undefined}
         </FilterBar>
+        )}
         <div className="flex flex-1 items-center justify-end gap-2">
           {toolbarExtra}
           {d.ioEntityKey && (
