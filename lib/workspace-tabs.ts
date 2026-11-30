@@ -55,6 +55,12 @@ export interface WorkspaceTab {
   /** When this tab was last the active one (ms). Lets a MODULE row in the sidebar
    *  find the screen the operator was last on inside that module. */
   seenAt?: number;
+  /** A ONE-TAB MODULE'S OTHER SCREENS (Orders, user 2026-11-30): the `resume` and
+   *  `search` each screen had when the tab moved off it, keyed by that screen's
+   *  href. A plain tab is one screen, so its own `resume` / `search` are enough;
+   *  a one-tab module's tab walks between screens, and without this every move
+   *  would forget where the operator was on the screen it left. */
+  places?: Record<string, { resume?: string; search?: string }>;
 }
 
 interface WorkspaceTabsState {
@@ -155,7 +161,23 @@ function getServerSnapshot(): WorkspaceTabsState {
  * a channel, DMs, Activity, Search — the way Slack is one window. The title is
  * the module's, never the screen's, so the tab does not rename itself per channel.
  */
-const ONE_TAB_MODULES: Readonly<Record<string, string>> = { "/comms": "Pulse" };
+/*
+ * ORDERS IS ONE TAB TOO (user 2026-11-30, screenshot 101435, artifact "Orders
+ * One Tab", option A, whole module): Order Entry, Fabric Plan, Budgeting, T&A Hub
+ * … each opened a tab of its own and the strip filled up. Unlike Pulse, an Orders
+ * screen remembers its place (Order Entry's `?open=<id>&section=<key>`), so the
+ * tab keeps each screen's place in `places` as it moves (see `followTo`) and a
+ * sidebar click hands it back (`useOpenWorkspaceTab`).
+ *
+ * SAMPLE FOLLOWS (user 2026-11-30, artifact "Sample One Tab": "sample kku order
+ * la irukka mari venum"). Same rule, same `places` memory — Sample Entry and
+ * Costing get back the record they had open.
+ */
+const ONE_TAB_MODULES: Readonly<Record<string, string>> = {
+  "/comms": "Pulse",
+  "/orders": "Orders",
+  "/sales": "Sample",
+};
 
 /** The one-tab module `href` belongs to, or null. */
 function oneTabRoot(href: string): string | null {
@@ -177,11 +199,16 @@ function findByHref(href: string): WorkspaceTab | undefined {
 function followTo(tab: WorkspaceTab, href: string): void {
   if (tab.href === href) return;
   const root = oneTabRoot(href);
+  // The screen being left keeps its place, so coming back to it can land there.
+  const left = tab.resume || tab.search ? { resume: tab.resume, search: tab.search } : undefined;
+  const places = { ...tab.places };
+  if (left) places[tab.href] = left;
+  else delete places[tab.href];
   setState({
     tabs: state.tabs.map((t) =>
       t.id === tab.id
         ? // A query string belongs to the screen it was read on, not the next one.
-          { ...t, href, title: root ? ONE_TAB_MODULES[root] : t.title, search: undefined, resume: undefined }
+          { ...t, href, title: root ? ONE_TAB_MODULES[root] : t.title, search: undefined, resume: undefined, places }
         : t,
     ),
     activeId: tab.id,
@@ -602,7 +629,7 @@ export function useOpenWorkspaceTab() {
     // Only a tab standing AT this href carries its query: a one-tab module's tab
     // may be on another of its screens, whose query means nothing here.
     const found = opts.href.includes("?") ? undefined : findByHref(opts.href);
-    const kept = found?.href === opts.href ? found : undefined;
+    const kept = found?.href === opts.href ? found : found?.places?.[opts.href];
     registerTab(opts);
     router.push(opts.href + (kept?.resume ?? kept?.search ?? ""));
   };

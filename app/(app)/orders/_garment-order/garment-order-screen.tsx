@@ -3235,7 +3235,26 @@ export function GarmentOrderScreen({
      Above the list return, like every hook here. Not when embedded in an
      amendment — that page is not this route's tab. */
   const tabPath = usePathname();
-  useTabResume(tabPath, !embed && mode === "edit" && editId ? `?open=${editId}` : null);
+  /* …AND THE SECTION IT WAS LEFT ON (user 2026-11-30, artifact "Order Entry
+     keeps its section": "entha field la irunthu veliya poromo athe menu la than
+     irukkanum"). The editor is a page mount, so leaving the screen unmounts it
+     and coming back re-opened the order on Order Info. The tab now resumes at
+     `?open=<id>&section=<key>`; `resumeSection` is what the URL carried when
+     this screen mounted, and it is honoured only for THAT order (see
+     `initialSection` below) — a different order, or + New, still starts on
+     Order Info. Above the list return, like every hook here. */
+  const [lastSection, setLastSection] = useState<string | null>(null);
+  const [resumeSection] = useState(() => {
+    const id = openParams.get("open");
+    const section = openParams.get("section");
+    return id && section ? { id, section } : null;
+  });
+  useTabResume(
+    tabPath,
+    !embed && mode === "edit" && editId
+      ? `?open=${editId}${lastSection ? `&section=${encodeURIComponent(lastSection)}` : ""}`
+      : null,
+  );
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23) — above the list return. */
   useEmbeddedEditor({
     embed,
@@ -24555,7 +24574,18 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
            Price Change opens on Prices, a quantity change on Quantities — the
            Order tab's `?section=`, from `revisionLandingOf`. Everywhere else
            there is no section and the note above still holds. */
-        initialSection={embed?.section ?? undefined}
+        initialSection={
+          embed?.section ??
+          /* Back on the section this order was left on (`resumeSection`, above
+             the list return). Only for the order the link named, and only a key
+             this order still has: `resolveSection` has no fallback for an
+             unknown key, so a stale one would open on no section at all. */
+          (resumeSection &&
+          resumeSection.id === editId &&
+          sections.some((s) => s.key === resumeSection.section && !s.disabled)
+            ? resumeSection.section
+            : undefined)
+        }
         /* THE APPROVAL LOCK (Phase 5) — a plain lookup, no hook: this is far
            below the `if (mode === "list")` return. The server guard and 0576's
            triggers are the lock; this is the banner, the read-only fields and
@@ -24621,6 +24651,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
            `listStylesInCombos`. Keyed by section rather than by a Combos-only
            callback so a second screen needing the same shape has it. */
         onEnterSection={(key) => {
+          setLastSection(key);
           if (key === "combos") listStylesInCombos();
         }}
         /**
