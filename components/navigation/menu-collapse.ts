@@ -21,12 +21,31 @@ const listeners = new Set<() => void>();
 // Holds the choice when localStorage throws, so the button still does something.
 let memory: boolean | null = null;
 
+/**
+ * A NARROW SCREEN FOLDS THE MENU BY ITSELF (user 2026-11-28: the client had to
+ * set the browser to 90% to see a screen properly). Their laptops run Windows
+ * at 125–150% scaling, so "100%" hands the page 1280–1536px, not the 1920 it is
+ * built at — and the rail plus this 224px menu took ~310px of it, which is what
+ * pushed every listing's last columns under its pinned row icons. Below this
+ * width the menu starts folded; the operator's own fold / unfold still wins
+ * ("1" / "0"), so someone who wants the menu on a laptop opens it once and it
+ * stays open. No choice stored = follow the screen.
+ */
+const NARROW = "(max-width: 1499px)";
+
+function narrow(): boolean {
+  return window.matchMedia(NARROW).matches;
+}
+
 function read(): boolean {
   try {
-    return window.localStorage.getItem(KEY) === "1";
+    const v = window.localStorage.getItem(KEY);
+    if (v === "1") return true;
+    if (v === "0") return false;
   } catch {
-    return false;
+    // fall through to the screen's width
   }
+  return narrow();
 }
 
 function subscribe(cb: () => void) {
@@ -35,16 +54,20 @@ function subscribe(cb: () => void) {
     if (e.key === KEY) cb();
   };
   window.addEventListener("storage", onStorage);
+  // Dragging the window across the line, or onto a smaller monitor.
+  const mq = window.matchMedia(NARROW);
+  mq.addEventListener("change", cb);
   return () => {
     listeners.delete(cb);
     window.removeEventListener("storage", onStorage);
+    mq.removeEventListener("change", cb);
   };
 }
 
 export function setMenuCollapsed(collapsed: boolean) {
   try {
-    if (collapsed) window.localStorage.setItem(KEY, "1");
-    else window.localStorage.removeItem(KEY);
+    // "0", not removal: an explicit "show the menu" must outlast a narrow screen.
+    window.localStorage.setItem(KEY, collapsed ? "1" : "0");
   } catch {
     // Storage blocked: the fold still works for this page view.
     memory = collapsed;
