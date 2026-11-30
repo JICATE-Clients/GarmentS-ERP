@@ -36,7 +36,8 @@ async function hrLanding(): Promise<string> {
   if (await canViewHref("/hr/workers")) return "/hr/workers";
   for (const e of MODULE_GROUPS["/hr"].entries) {
     if (e.kind === "link") {
-      if (e.status !== "unavailable" && (await canViewHref(e.href))) return e.href;
+      // Not the Dashboard: the HR click must not open it (user 2026-11-30, above).
+      if (e.href !== "/hr/dashboard" && e.status !== "unavailable" && (await canViewHref(e.href))) return e.href;
       continue;
     }
     if (e.hidden) continue;
@@ -45,6 +46,6 @@ async function hrLanding(): Promise<string> {
       if (await canViewHref(c.href)) return c.href;
     }
   }
-  // Module-grain access with no screen reachable: the HR dashboard, as before 11-30.
+  // Nothing but the Dashboard reachable: the Dashboard.
   return "/hr/dashboard";
 }
