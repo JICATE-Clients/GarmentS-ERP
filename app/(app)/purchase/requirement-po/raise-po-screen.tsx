@@ -366,6 +366,7 @@ export function RaisePoScreen({ raised, form }: { raised: RaisedPo[]; form: Form
       onChanged={() => router.refresh()}
     />
     <MasterListShell<Row>
+      band={{ title: "Raise PO" }}
       rows={shown}
       filterPanel={isPendingView ? filterPanel : undefined}
       panelActiveCount={isPendingView ? activeFilters : 0}

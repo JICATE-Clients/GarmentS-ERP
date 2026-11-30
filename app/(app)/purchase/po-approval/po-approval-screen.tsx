@@ -40,7 +40,7 @@ import { FilterBar } from "@/components/ui/filter-bar";
 import { createdGroup, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { Truncated } from "@/components/ui/truncated";
@@ -476,39 +476,43 @@ export function PoApprovalScreen({
   );
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="PO Approval" description="Every PO waits here for approval before it can print. Over-budget POs go to the MD." />
-
+    /* THE SAMPLE ENTRY BAND (2026-11-30, Purchase wave): the Pending / Updated switch and
+       the Within / Over budget switch sit on the band, search and Filters on the card. */
+    <ListBand
+      title="PO Approval"
+      status={
+        <div className="flex flex-wrap items-center gap-2">
+          {quick.segment}
+          <ToggleGroup<BudgetView>
+            label="Budget"
+            value={budget}
+            onChange={setBudget}
+            options={[
+              { value: "within", label: `Within budget (${withinCount})` },
+              { value: "over", label: `Over budget (${overCount})` },
+            ]}
+          />
+        </div>
+      }
+      toolbar={
+        <FilterBar
+          search={search}
+          onSearch={setSearch}
+          searchPlaceholder="Search PO No, vendor, RE No or customer…"
+          searchWide
+          activeCount={facets.activeCount}
+          onReset={facets.activeCount ? facets.reset : undefined}
+          panel={facets.panel}
+          right={`${filtered.length} of ${rows.length}`}
+        />
+      }
+    >
       {!canApprove && (
         // SAID, NOT HIDDEN — a queue with no buttons and no reason reads as broken.
         <p className="rounded-md border border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground">
           You can see POs here but not decide on them — that needs the approve permission for Purchase, granted on the Roles screen.
         </p>
       )}
-
-      <FilterBar
-        search={search}
-        onSearch={setSearch}
-        searchPlaceholder="Search PO No, vendor, RE No or customer…"
-        leading={
-          <div className="flex flex-wrap items-center gap-2">
-            {quick.segment}
-            <ToggleGroup<BudgetView>
-              label="Budget"
-              value={budget}
-              onChange={setBudget}
-              options={[
-                { value: "within", label: `Within budget (${withinCount})` },
-                { value: "over", label: `Over budget (${overCount})` },
-              ]}
-            />
-          </div>
-        }
-        activeCount={facets.activeCount}
-        onReset={facets.activeCount ? facets.reset : undefined}
-        panel={facets.panel}
-        right={`${filtered.length} of ${rows.length}`}
-      />
 
       {/* THE TABLE STAYS — the PO opens OVER it as a full page, as on Orders ▸ Approval. */}
       <div className="space-y-2">
@@ -587,6 +591,6 @@ export function PoApprovalScreen({
           detailBody
         )}
       </Sheet>
-    </div>
+    </ListBand>
   );
 }

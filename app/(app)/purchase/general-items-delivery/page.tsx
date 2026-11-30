@@ -1,5 +1,4 @@
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import { listDeliveryQueue, listItemClassOptions } from "@/lib/stores/extras-service";
 import { GeneralItemsDeliveryClient } from "./general-items-delivery-client";
 
@@ -19,12 +18,6 @@ export default async function GeneralItemsDeliveryPage() {
     can("stores", "edit"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="General Items Delivery"
-        description="Hand approved requisitions to the department — the whole slip is issued from its store."
-      />
-      <GeneralItemsDeliveryClient rows={rows} classes={classes} canDeliver={canDeliver} />
-    </div>
+    <GeneralItemsDeliveryClient rows={rows} classes={classes} canDeliver={canDeliver} />
   );
 }

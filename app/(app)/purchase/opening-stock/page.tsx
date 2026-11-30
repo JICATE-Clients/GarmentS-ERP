@@ -1,7 +1,7 @@
+import { ListBand } from "@/components/ui/list-band";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import { buttonClasses } from "@/components/ui/button";
 import { listOpeningStocks } from "@/lib/stores/opening-stock/service";
 import { OpeningStockList } from "./_components/opening-stock-list";
@@ -15,10 +15,8 @@ export default async function OpeningStockPage() {
     can("stores", "delete"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Opening Stock"
-        description="Stock already on hand at go-live, counted into a store with its bin, lot and rate."
+    <ListBand
+      title="Opening Stock"
         actions={
           canCreate ? (
             <Link href="/purchase/opening-stock/new" className={buttonClasses({ size: "md" })}>
@@ -27,8 +25,9 @@ export default async function OpeningStockPage() {
             </Link>
           ) : null
         }
-      />
+    >
+      {/* The list's header is the Sample Entry band (2026-11-30, Purchase wave). */}
       <OpeningStockList rows={rows} canEdit={canEdit} canDelete={canDelete} />
-    </div>
+    </ListBand>
   );
 }

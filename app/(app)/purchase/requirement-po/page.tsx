@@ -1,5 +1,4 @@
 import { requirePermission } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import {
   getDraftHolds,
   getItemClasses,
@@ -46,16 +45,10 @@ export default async function RequirementPoPage() {
   ]);
 
   return (
-    /* NO FLOATING "← Back" OVER THE OPEN EDITOR (user 2026-10-31). PageHeader floats its Back
-       right so a list's toolbar rises beside it; the PO editor is one full-width card, so the
-       link sat on the card's top-right border. The editor's Cancel is its way out (AGENTS,
-       "One job, one button"), so the Back row hides while the editor is open; the header's
-       screen-reader title stays. The list view keeps its Back as before. */
-    <div className="space-y-4 [&:has([data-rpo-editor])>[data-focus-region=header]>div]:hidden">
-      <PageHeader
-        title="Raise PO"
-        description="Choose the item class and vendor, narrow with the filters, tick the orders. Type the rate."
-      />
+    /* The list's header is the Sample Entry band, drawn by RaisePoScreen's list (2026-11-30,
+       Purchase wave). NO FLOATING "← Back" OVER THE OPEN EDITOR (user 2026-10-31) still holds:
+       the editor replaces the list, and the band goes with it; its Cancel is its way out. */
+    <div className="space-y-4">
       <RaisePoScreen
         raised={raised}
         form={{ lines, vendorsByClass, nextPoNo, budgetedKeys, draftHolds, itemClasses, gstPlaces }}

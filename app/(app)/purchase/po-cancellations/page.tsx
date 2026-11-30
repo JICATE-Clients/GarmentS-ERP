@@ -1,5 +1,4 @@
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import {
   listPoCancellations,
   getCancellablePos,
@@ -24,21 +23,15 @@ export default async function PoCancellationsPage({
     can("materials_purchase", "approve"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Cancel Purchase Order"
-        description="Request cancellation of a whole PO or part of its lines — the MD approves it in My Approvals."
-      />
-      <PoCancellationsClient
-        rows={rows}
-        draftPos={draftPos}
-        requestPos={requestPos}
-        requests={requests}
-        canEdit={canEdit}
-        canApprove={canApprove}
-        initialPoId={sp.po ?? null}
-        openId={sp.open ?? null}
-      />
-    </div>
+    <PoCancellationsClient
+      rows={rows}
+      draftPos={draftPos}
+      requestPos={requestPos}
+      requests={requests}
+      canEdit={canEdit}
+      canApprove={canApprove}
+      initialPoId={sp.po ?? null}
+      openId={sp.open ?? null}
+    />
   );
 }

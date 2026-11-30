@@ -13,7 +13,7 @@ import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ToggleGroup } from "@/components/ui/segmented";
-import { Tabs } from "@/components/ui/tabs";
+import { ListBand } from "@/components/ui/list-band";
 import { RowIconAction } from "@/components/ui/row-actions";
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
 import { useToast } from "@/components/ui/toast";
@@ -66,6 +66,12 @@ export function PoCancellationsClient({ rows, draftPos, requestPos, requests, ca
   // ── a reject in progress ─────────────────────────────────────────────────
   const [rejecting, setRejecting] = useState<PoCancelRequestRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  // ── the Sample Entry band (2026-11-30): its switch, and which form (if any) is open ──
+  const [tab, setTab] = useState<"requests" | "cancelled">("requests");
+  // A link that names a PO (?po=, from the PO page) arrives with the request form open.
+  const [form, setForm] = useState<"request" | "draft" | null>(() =>
+    initialPoId && requestPos.some((p) => p.id === initialPoId) ? "request" : null,
+  );
 
   const dirty =
     !!reason.trim() || Object.values(qty).some((v) => v.trim() !== "") || !!draftReason.trim() || !!rejectReason.trim();
@@ -95,6 +101,7 @@ export function PoCancellationsClient({ rows, draftPos, requestPos, requests, ca
       if (r.ok) {
         success("Sent to the MD for approval");
         resetRequest();
+        setForm(null);
         router.refresh();
       } else toastError(r.error);
     });
@@ -109,6 +116,7 @@ export function PoCancellationsClient({ rows, draftPos, requestPos, requests, ca
         success("Draft PO cancelled");
         setDraftId("");
         setDraftReason("");
+        setForm(null);
         router.refresh();
       } else toastError(r.error);
     });
@@ -244,12 +252,16 @@ export function PoCancellationsClient({ rows, draftPos, requestPos, requests, ca
     : requests;
   const waiting = requests.filter((r) => r.status === "submitted");
 
-  return (
-    <div className="space-y-4">
-      {canEdit && (
+  /* THE SAMPLE ENTRY BAND (2026-11-30, Purchase wave; user: "tabs become band pills").
+     Requests / Cancelled POs are the band's switch. The two forms that stood on the page
+     at all times are buttons on the band now, and an open form REPLACES the register
+     (the Raise PO / GRN / DC rule). The reject reason belongs to a row, so it stays
+     inline above the table. */
+  if (canEdit && form === "request") return (
         <Card>
           <CardHeader>
             <CardTitle>Request cancellation</CardTitle>
+            <Button variant="outline" size="sm" onClick={() => { resetRequest(); setForm(null); }}>Cancel</Button>
           </CardHeader>
           <CardBody>
             {requestPos.length === 0 ? (
@@ -329,8 +341,62 @@ export function PoCancellationsClient({ rows, draftPos, requestPos, requests, ca
             )}
           </CardBody>
         </Card>
-      )}
-
+  );
+  if (canEdit && form === "draft" && draftPos.length > 0) return (
+        <Card>
+          <CardHeader>
+            <CardTitle>Cancel a draft PO</CardTitle>
+            <Button variant="outline" size="sm" onClick={() => { setDraftId(""); setDraftReason(""); setForm(null); }}>Cancel</Button>
+          </CardHeader>
+          <CardBody>
+            {/* A draft has gone to no vendor, so its raiser cancels it directly — no approval. */}
+            <form onSubmit={handleDraftCancel} className="flex flex-wrap items-end gap-3" data-focus-scope="">
+              <Field label="Draft PO" required w="name">
+                <Select value={draftId} onChange={(e) => setDraftId(e.target.value)}>
+                  <option value=""></option>
+                  {draftPos.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code ?? p.id.slice(0, 8)}
+                      {p.vendor_name ? ` — ${p.vendor_name}` : ""}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Reason" required w="name">
+                <Input value={draftReason} onChange={(e) => setDraftReason(e.target.value)} required />
+              </Field>
+              <Button type="submit" variant="outline" className="text-danger hover:border-danger" disabled={isPending}>
+                {isPending ? "Cancelling…" : "Cancel draft"}
+              </Button>
+            </form>
+          </CardBody>
+        </Card>
+  );
+  return (
+    <ListBand
+      title="Cancel Purchase Order"
+      status={
+        <ToggleGroup<"requests" | "cancelled">
+          label="Cancellations"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "requests", label: `Requests (${waiting.length} waiting)` },
+            { value: "cancelled", label: `Cancelled POs (${rows.length})` },
+          ]}
+        />
+      }
+      actions={
+        canEdit ? (
+          <>
+            {draftPos.length > 0 && (
+              <Button variant="outline" onClick={() => setForm("draft")}>Cancel a draft PO</Button>
+            )}
+            <Button onClick={() => setForm("request")}>Request cancellation</Button>
+          </>
+        ) : undefined
+      }
+    >
       {rejecting && (
         <Card>
           <CardHeader>
@@ -356,66 +422,21 @@ export function PoCancellationsClient({ rows, draftPos, requestPos, requests, ca
           </CardBody>
         </Card>
       )}
-
-      <Tabs
-        items={[
-          {
-            key: "requests",
-            label: `Requests (${waiting.length} waiting)`,
-            content: (
-              <DataTable
-                columns={withCreatedColumns(requestColumns, orderedRequests)}
-                rows={orderedRequests}
-                getKey={(r) => r.id}
-                empty="No cancellation requests yet."
-              />
-            ),
-          },
-          {
-            key: "cancelled",
-            label: `Cancelled POs (${rows.length})`,
-            content: (
-              <DataTable
-                columns={withCreatedColumns(registerColumns, rows)}
-                rows={rows}
-                getKey={(r) => r.id}
-                empty="No purchase order cancelled yet."
-              />
-            ),
-          },
-        ]}
-        defaultKey="requests"
-      />
-
-      {canEdit && draftPos.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Cancel a draft PO</CardTitle>
-          </CardHeader>
-          <CardBody>
-            {/* A draft has gone to no vendor, so its raiser cancels it directly — no approval. */}
-            <form onSubmit={handleDraftCancel} className="flex flex-wrap items-end gap-3" data-focus-scope="">
-              <Field label="Draft PO" required w="name">
-                <Select value={draftId} onChange={(e) => setDraftId(e.target.value)}>
-                  <option value=""></option>
-                  {draftPos.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code ?? p.id.slice(0, 8)}
-                      {p.vendor_name ? ` — ${p.vendor_name}` : ""}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Reason" required w="name">
-                <Input value={draftReason} onChange={(e) => setDraftReason(e.target.value)} required />
-              </Field>
-              <Button type="submit" variant="outline" className="text-danger hover:border-danger" disabled={isPending}>
-                {isPending ? "Cancelling…" : "Cancel draft"}
-              </Button>
-            </form>
-          </CardBody>
-        </Card>
+      {tab === "requests" ? (
+        <DataTable
+          columns={withCreatedColumns(requestColumns, orderedRequests)}
+          rows={orderedRequests}
+          getKey={(r) => r.id}
+          empty="No cancellation requests yet."
+        />
+      ) : (
+        <DataTable
+          columns={withCreatedColumns(registerColumns, rows)}
+          rows={rows}
+          getKey={(r) => r.id}
+          empty="No purchase order cancelled yet."
+        />
       )}
-    </div>
+    </ListBand>
   );
 }
