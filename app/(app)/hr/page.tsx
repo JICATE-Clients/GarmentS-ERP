@@ -1,29 +1,24 @@
-import { ModuleHub } from "@/components/shell/module-hub";
+import { redirect } from "next/navigation";
+import { requirePermission } from "@/lib/auth/server";
+import { MODULE_GROUPS } from "@/lib/nav/module-groups";
 
 /**
- * The HR & Payroll module landing page: one card per sub-module, from
- * `lib/nav/module-groups.ts`.
+ * The HR & Payroll module root.
  *
- * It was a hand-written grid of 14 LEAF screens — and `module-hub.tsx`'s own
- * header names this page as one of the four it was built to replace ("`/hr` 14
- * against 4"). Two things were wrong with it, and the second is the one that
- * hides:
+ * A BARE /hr OPENS WORKERS (user 2026-11-30, mock
+ * https://claude.ai/artifact/UjRZKtXv17tYh8a2LMfrdn, "apply": "hr la dashbord
+ * open aaga kudathu, hr open aanathum workers open aaganum"). Clicking HR &
+ * Payroll in the rail used to land on the module's card page, one step short of
+ * the screen the work starts on. It now goes straight to People ▸ Workers; the
+ * Dashboard stays in the HR menu and opens only from its own row. Same shape as
+ * `/orders` (→ Order Entry) and `/sales` (→ Sample Entry). `/hr` is a hub route
+ * (`isHubRoute`), so the rail click adds no workspace tab of its own.
  *
- * - **It flattened the middle level away.** The registry has said for a month
- *   that HR is four sub-modules (People · Time & Attendance · Pay · Compliance
- *   & Setup); the landing page listed their children instead, so the groups
- *   existed in the sidebar and nowhere on the page. Two levels in the sidebar,
- *   the third on the page — AGENTS.md ▸ "The sidebar lists SUB-MODULES".
- * - **It drew its own `Card`s.** So it silently had none of what `HubPage`
- *   carries: the `unavailable` state, the record counts, the "N screens" glyph.
- *   A duplicated list drifts in CAPABILITY as well as in facts, and that half
- *   stays invisible until a card lies.
- *
- * The three Stat tiles it drew (workers · staff · contractors) are not lost —
- * they move one level down, to where they are a fact about a screen rather than
- * about the module: `/hr/people`'s cards read their counts from
- * `hub-count-map.ts`, which already names all three tables.
+ * The cards this page drew (`ModuleHub`) are not lost: the same registry
+ * (`lib/nav/module-groups.ts`) still feeds the sidebar, each sub-module's own
+ * hub page and nav search.
  */
-export default function HrPage() {
-  return <ModuleHub moduleHref="/hr" />;
+export default async function HrPage() {
+  await requirePermission(MODULE_GROUPS["/hr"].module, "view");
+  redirect("/hr/workers");
 }

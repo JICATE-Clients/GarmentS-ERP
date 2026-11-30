@@ -1044,6 +1044,9 @@ export function Composer({
           <CameraScreen
             key={camera}
             initialMode={camera}
+            members={members}
+            meId={meId}
+            frequentMentions={frequentMentions}
             onSend={sendClip}
             onClose={() => setCamera(null)}
             onProblem={setProblem}

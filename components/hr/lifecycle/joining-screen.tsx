@@ -3,7 +3,7 @@
 import { PersonAvatar, personKeyOf } from "@/components/ui/person-avatar";
 import { Ban } from "lucide-react";
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -18,6 +18,7 @@ import { withCreatedColumns } from "@/components/ui/created-columns";
 import { useToast } from "@/components/ui/toast";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
 import { fmtDate } from "@/lib/format";
@@ -100,6 +101,9 @@ export function JoiningScreen({ rows, templates, people, canEdit }: Props) {
     const o = rows.find((x) => x.id === id);
     if (o) openView(o);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewFor ? `?open=${viewFor.id}` : null);
   function tick(step: OnboardingStep, done: boolean) {
     if (!viewFor) return;
     const id = viewFor.id;

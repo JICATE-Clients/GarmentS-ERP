@@ -4,7 +4,7 @@ import { PersonAvatar, personKeyOf } from "@/components/ui/person-avatar";
 import Link from "next/link";
 import { ArrowRight, Gavel, NotebookPen, Undo2, UserRoundPlus } from "lucide-react";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,6 +22,7 @@ import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import { ApprovalTimeline } from "@/components/approvals/approval-timeline";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
 import { fmtDate } from "@/lib/format";
@@ -213,6 +214,9 @@ export function CasesScreen({ rows, memos, people, canEdit }: Props) {
     const c = rows.find((x) => x.id === id);
     if (c) openView(c);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewId ? `?open=${viewId}` : null);
   const caseMemos = live ? memos.filter((m) => m.case_id === live.id) : [];
 
   // ── diary steps ──

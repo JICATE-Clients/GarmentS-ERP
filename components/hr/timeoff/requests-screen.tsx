@@ -3,7 +3,7 @@
 import { PersonCell, personKeyOf } from "@/components/ui/person-avatar";
 import { Ban, CalendarX2, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { VoiceTextarea } from "@/components/ui/voice-textarea";
@@ -21,6 +21,7 @@ import { useToast } from "@/components/ui/toast";
 import { createClient } from "@/lib/supabase/client";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
 import { fmtDate, fmtDateTime } from "@/lib/format";
@@ -323,6 +324,9 @@ export function RequestsScreen({ mode, rows, types, people, selfOnly, me, canRev
     const r = rows.find((x) => x.id === id);
     if (r) openView(r);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewFor ? `?open=${viewFor.id}` : null);
 
   // ── withdraw / cancel / revoke ──
   const [closing, setClosing] = useState<Closing | null>(null);

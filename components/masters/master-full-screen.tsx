@@ -13,6 +13,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { usePathname } from "next/navigation";
 import { ChevronLeft, Menu, X, type LucideIcon } from "lucide-react";
 import { BackLink } from "@/components/ui/back-link";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,7 @@ import {
 } from "@/lib/focus";
 import { useRegisterShortcut } from "@/lib/shortcuts";
 import { useEditorPresence } from "@/lib/editor-presence";
+import { useTabSection } from "@/lib/workspace-tabs";
 import { useBelowTabStrip } from "@/lib/ui/use-below-tab-strip";
 import {
   useModalGuard,
@@ -802,7 +804,29 @@ export function MasterFullScreen({
     onStepBlocked?: (reason: string) => void;
   };
 }) {
-  const firstKey = resolveSection(sections, initialSection ?? sections[0]?.key ?? "");
+  /*
+   * BACK ON THE SECTION IT WAS LEFT ON (user 2026-11-30, artifact "Keep My
+   * Place": "all field all module navigation set this"). The tab sends a record
+   * back as `?open=<id>&section=<key>` (`placeQuery` in lib/workspace-tabs.ts);
+   * the screen opens the record and this shell opens on the section. Here, once,
+   * so every editor with a rail has it and a new one has it without wiring.
+   *
+   * ONE-SHOT: read from the address when the shell mounts, used for the first
+   * open only, then struck from the address — so the next record opened on this
+   * screen starts on its first section, never on this one's. A caller's own
+   * `initialSection` (a revision landing on Prices) always wins, and its
+   * `?section=` is left alone. A key the record does not have, or has switched
+   * off, is ignored: `resolveSection` has no fallback for an unknown key.
+   */
+  const pathname = usePathname();
+  const [urlSection, setUrlSection] = useState<string | null>(() =>
+    typeof window === "undefined" || initialSection
+      ? null
+      : new URLSearchParams(window.location.search).get("section"),
+  );
+  const resumeKey =
+    urlSection && sections.some((s) => s.key === urlSection && !s.disabled) ? urlSection : null;
+  const firstKey = resolveSection(sections, initialSection ?? resumeKey ?? sections[0]?.key ?? "");
   /** Only for the lock's refusal — see `locked`. Above every early return. */
   const { error: toastError } = useToast();
   const [section, setSection] = useState(firstKey);
@@ -961,8 +985,21 @@ export function MasterFullScreen({
   // Re-open always lands on the initial section.
   useEffect(() => {
     if (open) setSection(firstKey);
+    // The remembered section is spent on this open (see `urlSection`).
+    if (open && urlSection) {
+      setUrlSection(null);
+      const next = new URLSearchParams(window.location.search);
+      if (next.has("section")) {
+        next.delete("section");
+        const qs = next.toString();
+        window.history.replaceState(window.history.state, "", qs ? `${pathname}?${qs}` : pathname);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Tell the tab which section is showing, so coming back lands here.
+  useTabSection(pathname, open ? section : null);
 
   // Autofocus the active section's first field (checklist "Auto Focus") — on open
   // and whenever the section switches. Arriving BACKWARDS (Shift+Tab off the

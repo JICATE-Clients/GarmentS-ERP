@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -15,6 +15,7 @@ import { PersonCell } from "@/components/ui/person-avatar";
 import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { statusTone } from "@/lib/ui/status-tone";
@@ -126,6 +127,9 @@ export function AdvanceRequestsScreen({
     loadTimeoffPanel("advance", id).then((p) => setPanel({ ...p, id }));
   }
   useOpenIntent(openRow);
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, openId ? `?open=${openId}` : null);
 
   function withdraw() {
     if (!open) return;

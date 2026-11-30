@@ -4378,3 +4378,24 @@ table td.text-muted-foreground {
 @media (prefers-reduced-motion: reduce) {
   .ai-pill[data-busy]::before { animation: none; }
 }
+
+/* A RECORD ON ITS WAY (user 2026-11-30, artifact "No Menu Flash"). While
+   `useOpenIntent` is reopening a remembered record into a full editor, the page
+   area shows this line instead of the list, so the list never flashes before
+   the editor. The flag is `html[data-record-landing]`, set by
+   `useRecordLanding` (lib/editor-presence.ts) and always released within 3 s. */
+[data-record-landing] main.ty-workspace {
+  position: relative;
+}
+[data-record-landing] main.ty-workspace > * {
+  visibility: hidden;
+}
+[data-record-landing] main.ty-workspace::before {
+  content: "Opening the record…";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+}

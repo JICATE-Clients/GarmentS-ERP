@@ -2,7 +2,7 @@
 
 import { Archive, ArchiveRestore, FilePlus2, FileText, Paperclip } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,6 +18,7 @@ import { withCreatedColumns } from "@/components/ui/created-columns";
 import { useToast } from "@/components/ui/toast";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { createClient } from "@/lib/supabase/client";
 import { today } from "@/lib/calendar";
@@ -201,6 +202,9 @@ export function PoliciesScreen({ rows, myStaffId, canEdit, locationId }: Props) 
     const p = rows.find((x) => x.id === id);
     if (p) openView(p);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewId ? `?open=${viewId}` : null);
   useUnsavedGuard((open && dirty) || picked.length > 0 || isPending);
 
   // ── document ──

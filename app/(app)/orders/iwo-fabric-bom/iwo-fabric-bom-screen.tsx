@@ -60,7 +60,7 @@
 
 import { ViewToggle, useViewMode } from "@/components/ui/view-toggle";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { CalendarRange, ClipboardList, Layers, ListChecks, Scale, Shirt, Spool, Users, Waypoints } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RowHoverRemove } from "@/components/ui/row-hover-remove";
@@ -99,6 +99,7 @@ import { fmtDate, fmtNumber } from "@/lib/format";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { raiseSampleGroupIw } from "@/lib/sales/sample-grouping/actions";
 import type { SwoAwaitingIw } from "@/lib/sales/sample-grouping/service";
 import { sectionValidity } from "@/lib/screens/validity";
@@ -955,6 +956,9 @@ export function IwoFabricBomScreen({
     const t = taskById.get(id) ?? tasks.find((x) => x.bom?.id === id);
     if (t && (t.bom ? true : perms.canCreate)) openTask(t);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, !embed && mode === "edit" && form.iwo_id ? `?open=${form.iwo_id}` : null);
   /* EMBEDDED IN SAMPLE ▸ REVISION'S WORKSPACE (2026-10-15) — the plan id the
      revision reopened. Above every branch, like every hook. */
   useEmbeddedEditor({
