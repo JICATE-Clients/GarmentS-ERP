@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listFabricOrders } from "@/lib/planning/material-planning-service";
 import { fmtDate, fmtMoney } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -79,28 +79,25 @@ export default async function FabricOrderPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Fabric Order"
-        description="Fabric purchase orders with style/color/size breakdown."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/fabric-order/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Fabric Order"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/fabric-order/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, orders)}
         rows={orders}
         getKey={(r) => r.id}
         empty="No fabric order records yet."
       />
-    </div>
+    </ListBand>
   );
 }

@@ -7,7 +7,7 @@ import { useDeferredValue, useState, useTransition } from "react";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { Field, FieldRow } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { Select } from "@/components/ui/select";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { MovementDownload } from "./movement-download";
@@ -144,61 +144,9 @@ export function MovementRegisterClient({
   const punches = rows.reduce((n, r) => n + r.times.length, 0);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Daily Movement Register"
-        description="Every punch on the readers, in order, one row per person per day."
-        actions={
-          <MovementDownload
-            title={sheetTitle}
-            headers={columns.map((c) => c.header)}
-            rows={sheetRows}
-          />
-        }
-      />
-      <FieldRow>
-        <Field label="From" w="range">
-          <Input
-            type="date"
-            value={range.from}
-            onChange={(e) => whole(e.target.value) && changeRange({ from: e.target.value })}
-          />
-        </Field>
-        <Field label="To" w="range">
-          <Input
-            type="date"
-            value={range.to}
-            min={range.from}
-            onChange={(e) => whole(e.target.value) && changeRange({ to: e.target.value })}
-          />
-        </Field>
-        <Field label="Department" w="term">
-          <Select
-            value={activeDept}
-            onChange={(e) => {
-              setDept(e.target.value);
-              mirror({ dept: e.target.value });
-            }}
-          >
-            <option value="">All departments</option>
-            {deptOptions.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Search" w="term">
-          <Input
-            type="search"
-            placeholder="Name, code or card no"
-            value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
-              mirror({ q: e.target.value });
-            }}
-          />
-        </Field>
+    <ListBand
+      title="Daily Movement Register"
+      status={
         <ToggleGroup<Who>
           label="Group"
           value={who}
@@ -212,9 +160,63 @@ export function MovementRegisterClient({
             { value: "worker", label: "Worker" },
           ]}
         />
-      </FieldRow>
-      {notice && <p className="text-sm text-amber-700 dark:text-amber-400">{notice}</p>}
-      <p className="text-sm text-muted-foreground">
+      }
+      actions={
+        <MovementDownload
+          title={sheetTitle}
+          headers={columns.map((c) => c.header)}
+          rows={sheetRows}
+        />
+      }
+      toolbar={
+        <FieldRow>
+          <Field label="From" w="range">
+            <Input
+              type="date"
+              value={range.from}
+              onChange={(e) => whole(e.target.value) && changeRange({ from: e.target.value })}
+            />
+          </Field>
+          <Field label="To" w="range">
+            <Input
+              type="date"
+              value={range.to}
+              min={range.from}
+              onChange={(e) => whole(e.target.value) && changeRange({ to: e.target.value })}
+            />
+          </Field>
+          <Field label="Department" w="term">
+            <Select
+              value={activeDept}
+              onChange={(e) => {
+                setDept(e.target.value);
+                mirror({ dept: e.target.value });
+              }}
+            >
+              <option value="">All departments</option>
+              {deptOptions.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Search" w="term">
+            <Input
+              type="search"
+              placeholder="Name, code or card no"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                mirror({ q: e.target.value });
+              }}
+            />
+          </Field>
+        </FieldRow>
+      }
+    >
+      {notice && <p className="border-x border-border bg-surface px-3 py-1.5 text-sm text-amber-700 dark:text-amber-400">{notice}</p>}
+      <p className="border-x border-border bg-surface px-3 py-1.5 text-sm text-muted-foreground">
         {loading
           ? "Loading the punches for these dates…"
           : `${rows.length} ${rows.length === 1 ? "row" : "rows"} · ${people} ${people === 1 ? "person" : "people"} · ${punches} punches`}
@@ -234,6 +236,6 @@ export function MovementRegisterClient({
           empty="No punches for this selection."
         />
       </div>
-    </div>
+    </ListBand>
   );
 }

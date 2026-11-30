@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import { buttonClasses } from "@/components/ui/button";
 import { listProcessingDeliveries } from "@/lib/process/processing-service";
 import { ProcessingDeliveryList } from "@/components/process/processing-delivery-list";
@@ -17,20 +16,18 @@ export default async function ProcessingDeliveryPage() {
   await requirePermission("stores", "view");
   const [rows, canCreate, canDelete] = await Promise.all([listProcessingDeliveries(), can("stores", "create"), can("stores", "delete")]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Processing Delivery"
-        description="Fabric sent to a processor — dyeing, heat setting, compacting, printing — one process or a chain, one DC"
-        actions={
-          canCreate ? (
-            <Link href="/process/processing-delivery/new" className={buttonClasses({ size: "md" })}>
-              <Plus className="h-4 w-4" aria-hidden />
-              Add Processing Delivery
-            </Link>
-          ) : null
-        }
-      />
-      <ProcessingDeliveryList rows={rows} canDelete={canDelete} />
-    </div>
+    /* The header is the list's own band (2026-11-30); Add rides on it. */
+    <ProcessingDeliveryList
+      rows={rows}
+      canDelete={canDelete}
+      actions={
+        canCreate ? (
+          <Link href="/process/processing-delivery/new" className={buttonClasses({ size: "md" })}>
+            <Plus className="h-4 w-4" aria-hidden />
+            Add Processing Delivery
+          </Link>
+        ) : null
+      }
+    />
   );
 }

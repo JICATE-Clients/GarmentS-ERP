@@ -6,7 +6,6 @@ import { RecordPicker, type PickerItem } from "@/components/masters/record-picke
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { Card, CardBody } from "@/components/ui/card";
 
 const BASE = "/orders/garment-processes";
 
@@ -37,10 +36,10 @@ export function GarmentProcessFilter({ orders, current }: Props) {
     startTransition(() => router.push(BASE));
   }
 
+  // THE LIST BAND'S TOOLBAR ROW (2026-11-30, Orders wave): drawn on the band's
+  // card above the table, so it is a plain row — no Card of its own.
   return (
-    <Card>
-      <CardBody>
-        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <RecordPicker
             label="Order (RE No)"
             identity="code"
@@ -69,7 +68,5 @@ export function GarmentProcessFilter({ orders, current }: Props) {
             </Button>
           </div>
         </div>
-      </CardBody>
-    </Card>
   );
 }

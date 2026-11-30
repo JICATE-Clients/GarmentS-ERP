@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { TriangleAlert, Check, ClipboardCheck, Clock, Info, OctagonAlert, Package, type LucideIcon } from "lucide-react";
+import { TriangleAlert, ClipboardCheck, Info, OctagonAlert, Package, type LucideIcon } from "lucide-react";
 import { requirePermission } from "@/lib/auth/server";
 import {
   getApprovalsWorklist,
@@ -415,8 +415,8 @@ function FilterBar({
  * `ToggleGroup` (the one-shape rule, user 2026-10-06).
  */
 const QUICK_WORDS = [
-  { status: "pending", text: "Pending", icon: Clock },
-  { status: "approved", text: "Updated", icon: Check },
+  { status: "pending", text: "Pending" },
+  { status: "approved", text: "Updated" },
 ] as const;
 
 function QuickStatusLinks({ filters, bucket }: { filters: Filters; bucket: Bucket }) {
@@ -433,7 +433,6 @@ function QuickStatusLinks({ filters, bucket }: { filters: Filters; bucket: Bucke
     <div role="group" aria-label={`Status: ${lit ? lit.text : "all"}`} data-segmented="" className={SEG_TRACK}>
       {QUICK_WORDS.map((w, i) => {
         const on = filters.status === w.status;
-        const Icon = w.icon;
         const next = on ? QUICK_WORDS[(i + 1) % QUICK_WORDS.length].status : w.status;
         return (
           <Link
@@ -442,7 +441,6 @@ function QuickStatusLinks({ filters, bucket }: { filters: Filters; bucket: Bucke
             aria-current={on ? "true" : undefined}
             className={cn(SEG_ITEM, on ? SEG_LIT : SEG_IDLE)}
           >
-            <Icon aria-hidden />
             {w.text}
           </Link>
         );

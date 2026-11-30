@@ -2,7 +2,7 @@ import Link from "next/link";
 import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listFabricConsumptions } from "@/lib/planning/material-planning-service";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -70,28 +70,25 @@ export default async function FabricConsumptionPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Fabric Consumption"
-        description="Fabric consumption setup per style."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/fabric-consumption/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Fabric Consumption"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/fabric-consumption/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, consumptions)}
         rows={consumptions}
         getKey={(r) => r.id}
         empty="No fabric consumption records yet."
       />
-    </div>
+    </ListBand>
   );
 }

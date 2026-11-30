@@ -37,8 +37,8 @@ export function ViewToggle({
       value={value}
       onChange={onChange}
       options={[
-        { value: "cards", icon: LayoutGrid, label: <span className="sr-only">{cardsLabel}</span>, tooltip: cardsLabel },
-        { value: "list", icon: List, label: <span className="sr-only">List View</span>, tooltip: "List View" },
+        { value: "cards", icon: LayoutGrid, iconOnly: true, label: <span className="sr-only">{cardsLabel}</span>, tooltip: cardsLabel },
+        { value: "list", icon: List, iconOnly: true, label: <span className="sr-only">List View</span>, tooltip: "List View" },
       ]}
     />
   );

@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { CalendarRange, Users } from "lucide-react";
 import type { TaCompletionRow } from "@/lib/orders/ta-completion/service";
 import { fmtDate } from "@/lib/format";
 import { Truncated } from "@/components/ui/truncated";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
@@ -117,7 +118,7 @@ const TA_COMPLETION_FACETS: FacetGroup<TaCompletionRow>[] = [
  * The page stays a server component and passes plain rows; the columns (cell
  * FUNCTIONS) live here, where they never cross the server→client boundary.
  */
-export function TaCompletionsList({ rows }: { rows: TaCompletionRow[] }) {
+export function TaCompletionsList({ rows, actions }: { rows: TaCompletionRow[]; actions?: ReactNode }) {
   const [query, setQuery] = useState("");
   const facets = useFacetFilter(rows, TA_COMPLETION_FACETS);
   const matchesFacets = facets.matches;
@@ -134,21 +135,28 @@ export function TaCompletionsList({ rows }: { rows: TaCompletionRow[] }) {
   }, [rows, query, matchesFacets]);
 
   return (
-    <div className="space-y-3">
-      <FilterBar
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search Completion No, RE No, Order No or customer…"
-        activeCount={facets.activeCount}
-        onReset={facets.activeCount ? facets.reset : undefined}
-        panel={facets.panel}
-      />
+    // THE SAMPLE ENTRY BAND (2026-11-30, Orders wave).
+    <ListBand
+      title="TA Completion"
+      actions={actions}
+      toolbar={
+        <FilterBar
+          searchWide
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search Completion No, RE No, Order No or customer…"
+          activeCount={facets.activeCount}
+          onReset={facets.activeCount ? facets.reset : undefined}
+          panel={facets.panel}
+        />
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, rows)}
         rows={filtered}
         getKey={(row) => row.id}
         empty={rows.length ? "No TA completions match these filters." : "No TA completions yet."}
       />
-    </div>
+    </ListBand>
   );
 }

@@ -45,14 +45,21 @@ import { FilterDrawerLayout } from "@/components/ui/filter-drawer";
  */
 const BAND_CSS = `
 [data-list-band-head] {
-  /* Calmer than the first cut (user 2026-11-27, "make clean professional
-     look"): a shallow two-stop sweep instead of a near-black corner. */
+  /* THE RAIL'S OWN GLASS (user 2026-11-30, artifact "Page Colour Options",
+     option B). The band was a dark sweep of --primary beside a rail of a
+     fixed pale blue, so the page and the menu were two different colours on
+     every theme. Both are now the SAME pale tint mixed from --primary (the
+     rail's RAIL_BG in GlobalSidebar.tsx uses this mix), with dark ink drawn
+     from the same colour. Mixed into --surface, so dark mode follows. */
+  --band-ink: color-mix(in oklab, var(--primary) 62%, var(--foreground));
+  --band-edge: color-mix(in oklab, var(--primary) 24%, transparent);
   background: linear-gradient(
-    110deg,
-    color-mix(in oklab, var(--primary) 72%, black),
-    color-mix(in oklab, var(--primary) 92%, black)
+    180deg,
+    color-mix(in oklab, var(--primary) 9%, var(--surface)),
+    color-mix(in oklab, var(--primary) 17%, var(--surface))
   );
-  color: #fff;
+  color: var(--band-ink);
+  box-shadow: inset 0 -1px 0 var(--band-edge);
 }
 /* THE CARD'S TOOLBAR, NEUTRAL (same request). On the white card the skin's
    green outline made the search box and Filters the loudest things on screen.
@@ -94,34 +101,27 @@ const BAND_CSS = `
 [data-band-card] [data-beside-header] .ty-btn-outline::after {
   display: none !important;
 }
-/* Outline buttons: see-through white on the band. */
+/* Outline buttons: frosted surface on the pale band. */
 [data-list-band-head] [data-band-actions] .ty-btn-outline,
 [data-list-band-head] [data-band-actions] .ty-btn-ghost {
-  background: rgb(255 255 255 / 0.12) !important;
+  background: color-mix(in oklab, var(--surface) 65%, transparent) !important;
   background-image: none !important;
-  border: 1px solid rgb(255 255 255 / 0.45) !important;
-  color: #fff !important;
+  border: 1px solid var(--band-edge) !important;
+  color: var(--band-ink) !important;
   box-shadow: none !important;
   text-shadow: none !important;
 }
 [data-list-band-head] [data-band-actions] .ty-btn-outline:hover,
 [data-list-band-head] [data-band-actions] .ty-btn-ghost:hover {
-  background: rgb(255 255 255 / 0.22) !important;
+  background: var(--surface) !important;
 }
-/* The one solid button: white, primary-dark text. */
-[data-list-band-head] [data-band-actions] .ty-btn-solid {
-  background: #fff !important;
-  background-image: none !important;
-  border: 1px solid #fff !important;
-  color: color-mix(in oklab, var(--primary) 65%, black) !important;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2) !important;
-  text-shadow: none !important;
-}
-[data-list-band-head] [data-band-actions] .ty-btn-solid:hover {
-  background: rgb(255 255 255 / 0.9) !important;
-}
-[data-list-band-head] [data-band-actions] button::before,
-[data-list-band-head] [data-band-actions] button::after,
+/* The one solid button is NOT restyled on the band (user 2026-11-30: "the
+   button colour, the new entry add etc look flat colour"). On the old dark band
+   it had to be white; on the pale band the app's own primary Button — its
+   theme fill, gradient and sheen — reads fine, so "+ New …" looks like every
+   other main button in the app. */
+[data-list-band-head] [data-band-actions] button:not(.ty-btn-solid)::before,
+[data-list-band-head] [data-band-actions] button:not(.ty-btn-solid)::after,
 [data-list-band-head] [data-segmented] button::before,
 [data-list-band-head] [data-segmented] button::after {
   display: none !important;
@@ -129,30 +129,20 @@ const BAND_CSS = `
 [data-list-band-head] [data-band-actions] button svg {
   color: currentColor !important;
 }
-/* The status switch: white pills. */
+/* The status switch on the band: the app's underline tabs (2026-11-30,
+   option B), with the band's own ink for the idle words and no rule under the
+   row — the band's bottom edge is the rule. */
 [data-list-band-head] [data-segmented] {
-  background: rgb(0 0 0 / 0.18) !important;
-  background-image: none !important;
-  border-color: rgb(255 255 255 / 0.3) !important;
+  border-bottom-color: transparent !important;
+  background: none !important;
   box-shadow: none !important;
 }
-[data-list-band-head] [data-segmented] button {
-  background: transparent !important;
-  background-image: none !important;
-  color: #fff !important;
-  box-shadow: none !important;
-  text-shadow: none !important;
-  font-size: 0.8125rem;
-  padding-inline: 0.75rem;
+[data-list-band-head] [data-segmented] button[aria-pressed="false"],
+[data-list-band-head] [data-segmented] button[aria-selected="false"] {
+  color: color-mix(in oklab, var(--band-ink) 80%, transparent) !important;
 }
 [data-list-band-head] [data-segmented] button:hover {
-  background: rgb(255 255 255 / 0.16) !important;
-}
-[data-list-band-head] [data-segmented] button[aria-pressed="true"],
-[data-list-band-head] [data-segmented] button[aria-selected="true"] {
-  background: #fff !important;
-  color: color-mix(in oklab, var(--primary) 65%, black) !important;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2) !important;
+  color: var(--band-ink) !important;
 }
 [data-list-band-head] [data-segmented] button svg {
   color: currentColor !important;
@@ -194,10 +184,10 @@ const BAND_CSS = `
   display: none;
 }
 [data-list-band-head] a {
-  color: rgb(255 255 255 / 0.85) !important;
+  color: var(--band-ink) !important;
 }
 [data-list-band-head] a:hover {
-  color: #fff !important;
+  color: var(--primary) !important;
 }
 `;
 
@@ -214,9 +204,9 @@ export function ListBand({
 }: {
   /** The screen's name — screen-reader `<h1>` and workspace tab only, never shown. */
   title: string;
-  /** The status switch (a `ToggleGroup`) — drawn as white pills on the band. */
+  /** The status switch (a `ToggleGroup`) — the app's underline tabs, in the band's ink. */
   status?: ReactNode;
-  /** Header actions — plain Buttons; outline ones turn see-through, the solid one white. */
+  /** Header actions — plain Buttons; outline ones turn frosted, the solid one is the app's main button. */
   actions?: ReactNode;
   /** The search / Filters row at the top of the card. */
   toolbar?: ReactNode;
@@ -243,7 +233,7 @@ export function ListBand({
       <div
         data-list-band-head=""
         data-focus-region="header"
-        className="rounded-t-2xl px-4 pb-11 pt-3 text-white sm:px-5"
+        className="rounded-t-2xl px-4 pb-11 pt-3 sm:px-5"
       >
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <div className="flex min-w-0 items-center gap-3">

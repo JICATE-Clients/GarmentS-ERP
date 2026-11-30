@@ -182,11 +182,24 @@ function iconForPath(pathname: string, modules: { href: string; icon: LucideIcon
 const NAV_BTN =
   "flex h-10 w-10 flex-none items-center justify-center rounded-control border border-border bg-surface text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-surface md:h-9 md:w-9";
 
-/** A desktop tab. `self-end` + `h-9` puts it on the bar's bottom edge. */
+/**
+ * A desktop tab. `self-end` + `h-9` puts it on the bar's bottom edge.
+ *
+ * ONLY THE OPEN TAB IS A BOX (user 2026-11-30, screenshot 145943: "navigation
+ * spacing and something look odd"). Three leaks made every tab a box:
+ * globals.css's UNLAYERED `* { border-color: var(--border) }` beat the idle
+ * tab's `border-transparent`, so each idle tab drew a grey outline; the raagam
+ * skin rounds every bare <button> on all four corners (12px), so the open tab
+ * did not join the page; and the open tab was `bg-background` grey over a white
+ * page. Hence the `!` on the border colours and the corners — the same two
+ * traps `SEG_ITEM` (segmented.tsx) documents.
+ */
 const TAB =
-  "ty-tab group relative flex h-9 flex-none items-center gap-2 self-end whitespace-nowrap rounded-t-lg border border-b-0 border-transparent pl-3 pr-1.5 text-[13px] transition-colors duration-150";
-/** The open tab: the page's surface, joined to it (`-mb-px` covers the bar's rule). */
-const TAB_ACTIVE = "z-10 -mb-px h-[calc(2.25rem+1px)] border-border bg-background font-semibold text-foreground";
+  "ty-tab group relative flex h-9 flex-none items-center gap-2 self-end whitespace-nowrap rounded-t-lg! rounded-b-none! border border-b-0 border-transparent! pl-3 pr-1.5 text-[13px] transition-colors duration-150";
+/** The open tab: the page's own white (`bg-panel`), joined to it (`-mb-px`
+ *  covers the bar's rule), with a theme-colour line on top so it reads at a glance. */
+const TAB_ACTIVE =
+  "z-10 -mb-px h-[calc(2.25rem+1px)] border-(--border)! bg-panel font-semibold text-foreground shadow-[inset_0_2px_0_var(--primary)]";
 const TAB_IDLE = "font-medium text-muted-foreground hover:bg-surface-muted hover:text-foreground";
 /** The hairline on an idle tab's right edge. */
 const TAB_DIVIDER =
@@ -450,7 +463,7 @@ export function WorkspaceTabsBar() {
                   close(tab.id);
                 }
               }}
-              className={cn(TAB, "min-w-[8rem]", active ? TAB_ACTIVE : TAB_IDLE, divider && TAB_DIVIDER)}
+              className={cn(TAB, active ? TAB_ACTIVE : TAB_IDLE, divider && TAB_DIVIDER)}
             >
               {Icon && createElement(Icon, { className: cn("h-3.5 w-3.5 flex-none", active && "text-primary") })}
               <Truncated text={name} className="max-w-[10rem] flex-1 text-left" />

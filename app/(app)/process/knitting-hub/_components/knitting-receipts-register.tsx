@@ -3,7 +3,7 @@ import { Plus } from "lucide-react";
 import { buttonClasses } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { withCreatedColumns } from "@/components/ui/created-columns";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import type { KnitReceiptListRow } from "@/lib/production/knitting-service";
 import { KnitReceiptRowActions } from "./knit-receipt-row-actions";
@@ -61,23 +61,18 @@ export function KnittingReceiptsRegister({
     },
   ];
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title={fabric ? "Fabric Receipts" : "Yarn Returns"}
-        description={
-          fabric
-            ? "Knitted fabric received from the knitters"
-            : "Unknitted yarn the knitters sent back"
-        }
-        actions={
-          canCreate ? (
-            <Link href={fabric ? "/process/knitting-receipts/new" : "/process/knitting-returns/new"} className={buttonClasses({ size: "md" })}>
-              <Plus className="h-4 w-4" aria-hidden />
-              {fabric ? "New Fabric Receipt" : "New Yarn Return"}
-            </Link>
-          ) : null
-        }
-      />
+    /* The register's header is the Sample Entry band (2026-11-30, "apply the status bar … globally"). */
+    <ListBand
+      title={fabric ? "Fabric Receipts" : "Yarn Returns"}
+      actions={
+        canCreate ? (
+          <Link href={fabric ? "/process/knitting-receipts/new" : "/process/knitting-returns/new"} className={buttonClasses({ size: "md" })}>
+            <Plus className="h-4 w-4" aria-hidden />
+            {fabric ? "New Fabric Receipt" : "New Yarn Return"}
+          </Link>
+        ) : null
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, rows)}
         rows={rows}
@@ -88,6 +83,6 @@ export function KnittingReceiptsRegister({
             : "No yarn returned yet — a return is posted once a knitter sends unknitted yarn back."
         }
       />
-    </div>
+    </ListBand>
   );
 }

@@ -70,7 +70,6 @@ import {
   type FullScreenSection,
   type MasterFullScreenHandle,
 } from "@/components/masters/master-full-screen";
-import { PageHeader } from "@/components/ui/page-header";
 import { RecordPicker } from "@/components/masters/record-picker";
 import { LookupDialogPicker } from "@/components/masters/lookup-dialog-picker";
 import { isInactive } from "@/lib/masters/inactive";
@@ -4884,20 +4883,18 @@ export function BudgetScreen({
             the page "listing two type, hold the card type listing, remove the
             budget … section"). The Budgets table and its search box are gone:
             every budget is reached through its order's card, which opens it,
-            and deleted there too. "+ New Budget" moved into the header. */}
-        <PageHeader
-          title="Budgeting"
-          description="Step 5 — cost a group of orders from their BOMs, and send the budget for approval."
-          actions={
-            perms.canCreate ? (
+            and deleted there too. "+ New Budget" sits on the list band. */}
+
+        <BudgetQueue
+          /* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave) — the queue draws it. */
+          band={{
+            title: "Budgeting",
+            actions: perms.canCreate ? (
               <Button size="md" onClick={openNew}>
                 + New Budget
               </Button>
-            ) : undefined
-          }
-        />
-
-        <BudgetQueue
+            ) : undefined,
+          }}
           orders={data.orders}
           onOpen={openForOrder}
           canDelete={perms.canDelete}

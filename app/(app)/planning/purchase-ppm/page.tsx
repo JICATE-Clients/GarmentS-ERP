@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listPurchasePpms } from "@/lib/planning/ppm-service";
 import { fmtDate, fmtMoney } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -84,28 +84,25 @@ export default async function PurchasePpmPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Purchase PPM"
-        description="Purchase PPM / material indent orders."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/purchase-ppm/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Purchase PPM"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/purchase-ppm/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, ppms)}
         rows={ppms}
         getKey={(r) => r.id}
         empty="No purchase PPM records yet."
       />
-    </div>
+    </ListBand>
   );
 }

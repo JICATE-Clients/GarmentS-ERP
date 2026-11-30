@@ -15,6 +15,7 @@ import {
 import type { CurrencyOption } from "@/lib/logistics/proforma/service";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
+import { ListBand } from "@/components/ui/list-band";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -183,89 +184,81 @@ export function EpcgClient({
       : []),
   ];
 
-  return (
-    <div className="space-y-4">
-      {canCreate && (
-        <div className="flex justify-end">
-          {formOpen ? (
-            <Button variant="outline" size="md" onClick={resetForm}>
-              Cancel
+  /* THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar … globally"): the
+     New button sits on the band, and the open form REPLACES the register (Raise
+     PO / GRN / DC rule); its Cancel moved into the form's own header. */
+  return canCreate && formOpen ? (
+    <Card>
+      <CardHeader>
+        <CardTitle>New EPCG declaration</CardTitle>
+        <Button variant="outline" size="md" onClick={resetForm}>
+          Cancel
+        </Button>
+      </CardHeader>
+      <CardBody>
+        <form
+          onSubmit={handleCreate}
+          // ONE MARKER, NEVER A HANDLER — without it `isEditorScope()`
+          // is false, Tab keeps native order and leaves the form.
+          // See the `raagam-keyboard-contract` skill.
+          data-focus-scope
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <div>
+            <Label htmlFor="ep-lic">Licence number</Label>
+            <Input id="ep-lic" value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="ep-auth">Authorisation date</Label>
+            <Input id="ep-auth" type="date" value={authDate} onChange={(e) => setAuthDate(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="ep-exp">Expiry date</Label>
+            <Input id="ep-exp" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="ep-cur">Currency</Label>
+            <Select id="ep-cur" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+              {currencies.length === 0 && <option value="USD">USD</option>}
+              {currencies.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="ep-duty">Duty saved</Label>
+            <Input id="ep-duty" type="number" min="0" step="0.01" value={dutySaved} onChange={(e) => setDutySaved(e.target.value)} placeholder="0.00" />
+          </div>
+          <div>
+            <Label htmlFor="ep-obl">Export obligation</Label>
+            <Input id="ep-obl" type="number" min="0" step="0.01" value={obligation} onChange={(e) => setObligation(e.target.value)} placeholder="0.00" />
+          </div>
+          <div>
+            <Label htmlFor="ep-ful">Obligation fulfilled</Label>
+            <Input id="ep-ful" type="number" min="0" step="0.01" value={fulfilled} onChange={(e) => setFulfilled(e.target.value)} placeholder="0.00" />
+          </div>
+          <div className="sm:col-span-2 lg:col-span-2">
+            <Label htmlFor="ep-rem">Remarks</Label>
+            <Textarea id="ep-rem" value={remarks} onChange={(e) => setRemarks(e.target.value)} rows={1} placeholder="Optional…" />
+          </div>
+          <div className="flex items-end">
+            <Button type="submit" disabled={isPending}>
+              {isPending ? "Creating…" : "Create declaration"}
             </Button>
-          ) : (
-            <Button onClick={() => setFormOpen(true)}>New EPCG</Button>
-          )}
-        </div>
-      )}
-
-      {canCreate && formOpen && (
-        <Card>
-          <CardHeader>
-            <CardTitle>New EPCG declaration</CardTitle>
-          </CardHeader>
-          <CardBody>
-            <form
-              onSubmit={handleCreate}
-              // ONE MARKER, NEVER A HANDLER — without it `isEditorScope()`
-              // is false, Tab keeps native order and leaves the form.
-              // See the `raagam-keyboard-contract` skill.
-              data-focus-scope
-              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-            >
-              <div>
-                <Label htmlFor="ep-lic">Licence number</Label>
-                <Input id="ep-lic" value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} />
-              </div>
-              <div>
-                <Label htmlFor="ep-auth">Authorisation date</Label>
-                <Input id="ep-auth" type="date" value={authDate} onChange={(e) => setAuthDate(e.target.value)} />
-              </div>
-              <div>
-                <Label htmlFor="ep-exp">Expiry date</Label>
-                <Input id="ep-exp" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
-              </div>
-              <div>
-                <Label htmlFor="ep-cur">Currency</Label>
-                <Select id="ep-cur" value={currency} onChange={(e) => setCurrency(e.target.value)}>
-                  {currencies.length === 0 && <option value="USD">USD</option>}
-                  {currencies.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <Label htmlFor="ep-duty">Duty saved</Label>
-                <Input id="ep-duty" type="number" min="0" step="0.01" value={dutySaved} onChange={(e) => setDutySaved(e.target.value)} placeholder="0.00" />
-              </div>
-              <div>
-                <Label htmlFor="ep-obl">Export obligation</Label>
-                <Input id="ep-obl" type="number" min="0" step="0.01" value={obligation} onChange={(e) => setObligation(e.target.value)} placeholder="0.00" />
-              </div>
-              <div>
-                <Label htmlFor="ep-ful">Obligation fulfilled</Label>
-                <Input id="ep-ful" type="number" min="0" step="0.01" value={fulfilled} onChange={(e) => setFulfilled(e.target.value)} placeholder="0.00" />
-              </div>
-              <div className="sm:col-span-2 lg:col-span-2">
-                <Label htmlFor="ep-rem">Remarks</Label>
-                <Textarea id="ep-rem" value={remarks} onChange={(e) => setRemarks(e.target.value)} rows={1} placeholder="Optional…" />
-              </div>
-              <div className="flex items-end">
-                <Button type="submit" disabled={isPending}>
-                  {isPending ? "Creating…" : "Create declaration"}
-                </Button>
-              </div>
-            </form>
-          </CardBody>
-        </Card>
-      )}
-
+          </div>
+        </form>
+      </CardBody>
+    </Card>
+  ) : (
+    <ListBand title="EPCG Declarations" actions={canCreate ? <Button onClick={() => setFormOpen(true)}>New EPCG</Button> : undefined}>
       <DataTable
         columns={withCreatedColumns(columns, declarations)}
         rows={declarations}
         getKey={(e) => e.id}
         empty="No EPCG declarations yet."
       />
-    </div>
+    </ListBand>
   );
 }

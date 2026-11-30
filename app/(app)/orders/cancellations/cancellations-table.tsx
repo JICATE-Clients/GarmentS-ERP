@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useUnsavedGuard } from "@/lib/reload-guard";
@@ -10,6 +10,7 @@ import { fmtDate } from "@/lib/format";
 import { cancelOrder } from "@/lib/orders/cancellations/actions";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
+import { ListBand } from "@/components/ui/list-band";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
@@ -37,6 +38,10 @@ interface Props {
   cancellations: CancellationRow[];
   orders: OrderOption[];
   buyers: BuyerOption[];
+  /** THE SAMPLE ENTRY BAND (2026-11-30, Orders wave) — the page's name and
+   *  its header actions; the table draws the band around itself. */
+  title: string;
+  actions?: ReactNode;
 }
 
 /**
@@ -119,7 +124,7 @@ const CANCELLATION_FACETS: FacetGroup<CancellationRow>[] = [
 const ENTRY_ID = "__entry__";
 const isEntry = (r: CancellationRow) => r.id === ENTRY_ID;
 
-export function CancellationsTable({ cancellations, orders, buyers }: Props) {
+export function CancellationsTable({ cancellations, orders, buyers, title, actions }: Props) {
   /* THE GROUPED DRAWER filters the SAVED rows only — the entry row above
      them is where the next one is typed, and it never filters away. */
   const [query, setQuery] = useState("");
@@ -397,8 +402,9 @@ export function CancellationsTable({ cancellations, orders, buyers }: Props) {
   const rows: CancellationRow[] = [{ id: ENTRY_ID } as CancellationRow, ...filtered];
 
   return (
-    <div className="space-y-3">
+    <ListBand title={title} actions={actions} toolbar={
       <FilterBar
+        searchWide
         search={query}
         onSearch={setQuery}
         searchPlaceholder="Search Cancel No, RE No, Order No or customer…"
@@ -407,6 +413,7 @@ export function CancellationsTable({ cancellations, orders, buyers }: Props) {
         panel={facets.panel}
         right={`${filtered.length} of ${cancellations.length}`}
       />
+    }>
       <DataTable
         columns={withCreated}
         rows={rows}
@@ -418,6 +425,6 @@ export function CancellationsTable({ cancellations, orders, buyers }: Props) {
         rowClassName={(row) => (isEntry(row) ? "bg-primary/5 align-middle" : undefined)}
         empty={cancellations.length ? "No cancellations match these filters." : "No cancellations yet."}
       />
-    </div>
+    </ListBand>
   );
 }

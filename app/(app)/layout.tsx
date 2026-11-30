@@ -93,13 +93,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                       floating near the end of the screen"). A 10px gap with
                       rounded corners was tried first; the panel now meets the
                       top, right and bottom of the window and keeps only its
-                      LEFT edge — a hairline plus a soft shadow cast onto the
-                      navigation — which is the split itself.
+                      LEFT edge, a hairline, which is the split itself. The soft
+                      shadow it also cast onto the navigation was removed
+                      (user 2026-11-30, "Page Colour Options" option B): it
+                      painted a grey band down the white menu's right edge.
                       NO `overflow-hidden`: the top bar's dropdowns open from
                       inside this box and must not be clipped by it. */}
                   <div
                     data-work-panel
-                    className="flex min-h-0 flex-1 flex-col bg-panel md:border-l md:border-panel-edge md:shadow-[-8px_0_24px_-16px_rgb(15_23_42/0.25)]"
+                    className="flex min-h-0 flex-1 flex-col bg-panel md:border-l md:border-panel-edge"
                   >
                   {/* PHONE ONLY since the sidebar dock (user 2026-10-01): on a
                       desktop the unit, role preview and account live at the foot

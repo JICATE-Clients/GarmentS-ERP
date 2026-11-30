@@ -85,7 +85,6 @@ import {
   type FullScreenSection,
   type MasterFullScreenHandle,
 } from "@/components/masters/master-full-screen";
-import { PageHeader } from "@/components/ui/page-header";
 import { RecordPicker } from "@/components/masters/record-picker";
 import { Sheet } from "@/components/ui/sheet";
 import { CopySourceChooser, PreviewChip } from "@/components/orders/copy-source-chooser";
@@ -11851,26 +11850,6 @@ export function FabricBomScreen({
         <EmbeddedEditorWait found={tasks.some((x) => x.id === embed.id)} returnHref={embed.returnHref} what="Fabric Plan" />
       )}
       <div className="space-y-4" hidden={!!embed || landing}>
-        {/* THE PRIMARY ACTION SITS BESIDE THE TITLE, NOT IN A BAND OF ITS OWN.
-            It was a right-aligned div sharing a row with the search box, which
-            is the shape `--check toolbar-size` recognises as a header row — so
-            the h-9 rule was enforced there and the button still stood alone,
-            80px from anything it related to, while the search box ended at 25%
-            of the width. `actions` puts it where Material BOM's is. */}
-        <PageHeader
-          title="Fabric Plan"
-          /* NO "Step 3 — …" SUBTITLE (client spec 2026-09-26, "Remove
-             Explanatory Guidance Headers": named by the client, so this one
-             goes; AGENTS.md's no-sweep rule for PageHeader descriptions is
-             about removing them by analogy, which this is not). */
-          actions={
-            perms.canCreate ? (
-              <Button size="md" onClick={() => openNew(null)}>
-                + New Fabric Plan
-              </Button>
-            ) : undefined
-          }
-        />
 
         {/* THE QUEUE IS MATERIAL BOM'S QUEUE (client screenshot 2590,
             2026-09-01: "this screen also like the material bom listing … not
@@ -11885,6 +11864,16 @@ export function FabricBomScreen({
             the next instruction about a BOM queue reaches both screens without
             either being edited. */}
         <BomQueue
+          /* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave) — the queue draws it;
+             "+ New" sits on the band. */
+          band={{
+            title: "Fabric Plan",
+            actions: perms.canCreate ? (
+              <Button size="md" onClick={() => openNew(null)}>
+                + New Fabric Plan
+              </Button>
+            ) : undefined,
+          }}
           tasks={tasks}
           noun="fabric"
           stat={lineStat}

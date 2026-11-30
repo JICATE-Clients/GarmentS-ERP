@@ -9,7 +9,6 @@ import {
 } from "@/lib/finance/ar-service";
 import { receivableOutstandingFc, AGING_BUCKETS } from "@/lib/finance/calc";
 import { fmtMoney, fmtDate, fmtNumber } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
 import { Stat } from "@/components/ui/stat";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -143,36 +142,32 @@ export default async function ReceivablesPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Receivables"
-        description="Foreign-currency invoices and aging analysis"
-      />
-
-      {/* Aging summary */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        {AGING_BUCKETS.map((bucket) => (
-          <Stat
-            key={bucket}
-            label={AGING_BUCKET_LABELS[bucket]}
-            value={fmtMoney(aging[bucket])}
-            tone={AGING_TONES[bucket]}
-          />
-        ))}
-      </div>
-
-      <NewReceivableForm
-        buyers={buyers}
-        shipments={shipments}
-        currencies={currencies}
-      />
-
+    /* The band, the New invoice button and the form that replaces the register
+       all live in NewReceivableForm (2026-11-30, the Sample Entry band); the
+       aging tiles ride the card's top row. */
+    <NewReceivableForm
+      buyers={buyers}
+      shipments={shipments}
+      currencies={currencies}
+      summary={
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {AGING_BUCKETS.map((bucket) => (
+            <Stat
+              key={bucket}
+              label={AGING_BUCKET_LABELS[bucket]}
+              value={fmtMoney(aging[bucket])}
+              tone={AGING_TONES[bucket]}
+            />
+          ))}
+        </div>
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, receivables)}
         rows={receivables}
         getKey={(row) => row.id}
-        empty="No receivables yet. Create an invoice above."
+        empty="No receivables yet."
       />
-    </div>
+    </NewReceivableForm>
   );
 }

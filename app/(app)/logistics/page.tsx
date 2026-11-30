@@ -7,7 +7,6 @@ import {
   getOrdersForPicker,
 } from "@/lib/logistics/service";
 import { fmtMoney, fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { NewShipmentForm } from "./new-shipment-form";
@@ -92,20 +91,15 @@ export default async function LogisticsPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Logistics & Export"
-        description="Shipment register and export documentation"
-      />
-
-      <NewShipmentForm buyers={buyers} currencies={currencies} orders={orders} />
-
+    /* The register's header is the Sample Entry band (2026-11-30), drawn by the
+       form component so its New shipment button and the open form share one state. */
+    <NewShipmentForm buyers={buyers} currencies={currencies} orders={orders}>
       <DataTable
         columns={withCreatedColumns(columns, shipments)}
         rows={shipments}
         getKey={(row) => row.id}
         empty="No shipments yet. Use 'New shipment' above to create the first."
       />
-    </div>
+    </NewShipmentForm>
   );
 }

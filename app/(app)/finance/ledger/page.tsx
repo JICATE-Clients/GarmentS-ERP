@@ -2,7 +2,6 @@ import Link from "next/link";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listJournals, getAccountsForPicker, getLocationsForPicker } from "@/lib/finance/gl-service";
 import { fmtMoney, fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -88,22 +87,15 @@ export default async function LedgerPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="General Ledger"
-        description="All journal entries — draft, posted, and reversed."
-      />
-
-      {canCreate && (
-        <NewJournalForm accounts={accounts} locations={locations} />
-      )}
-
+    /* The band, the New Journal button and the form that replaces the register
+       all live in NewJournalForm (2026-11-30, the Sample Entry band). */
+    <NewJournalForm accounts={accounts} locations={locations} canCreate={canCreate}>
       <DataTable
         columns={withCreatedColumns(columns, journals)}
         rows={journals}
         getKey={(r) => r.id}
-        empty="No journal entries yet. Create one above."
+        empty="No journal entries yet."
       />
-    </div>
+    </NewJournalForm>
   );
 }

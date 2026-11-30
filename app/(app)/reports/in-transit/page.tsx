@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requirePermission } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { materialInTransit, type InTransitRow } from "@/lib/stores/job-work-reports";
 import { fmtDate, fmtNumber } from "@/lib/format";
@@ -31,9 +31,9 @@ export default async function InTransitPage() {
     { header: "Days", align: "right", cell: (r) => <span className="tabular-nums text-sm">{r.days ?? "—"}</span> },
   ];
   return (
-    <div className="space-y-4">
-      <PageHeader title="Material In Transit" description="Sent between units and not yet received at the other end" />
+    /* The report's header is the Sample Entry band (2026-11-30, "apply the status bar … globally"). */
+    <ListBand title="Material In Transit">
       <DataTable columns={columns} rows={rows} getKey={(r) => r.key} empty="Nothing is in transit between units." />
-    </div>
+    </ListBand>
   );
 }

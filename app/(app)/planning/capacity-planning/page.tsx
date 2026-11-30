@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listCapacityPlans } from "@/lib/planning/production-planning-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -71,28 +71,25 @@ export default async function CapacityPlanningPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Capacity Planning"
-        description="Pre-production capacity allocation across lines and teams."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/capacity-planning/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Capacity Planning"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/capacity-planning/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, plans)}
         rows={plans}
         getKey={(r) => r.id}
         empty="No capacity plans yet."
       />
-    </div>
+    </ListBand>
   );
 }

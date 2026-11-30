@@ -2,6 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useCreateIntent } from "@/lib/use-create-intent";
+import { useUnsavedGuard } from "@/lib/reload-guard";
+import type { ReactNode } from "react";
+import { ListBand } from "@/components/ui/list-band";
 import { useRouter } from "next/navigation";
 import { createReceivable } from "@/lib/finance/ar-actions";
 import { forexToInr } from "@/lib/finance/calc";
@@ -20,7 +23,19 @@ interface Props {
   currencies: { code: string; name: string }[];
 }
 
-export function NewReceivableForm({ buyers, shipments, currencies }: Props) {
+/**
+ * Receivables' register AND its New Invoice form (2026-11-30, the Sample Entry
+ * band): "New invoice" sits on the band, the aging tiles ride the card's top
+ * row (`summary`), and the open form REPLACES the register (the CSP Receipts
+ * rule). `children` is the register the server page renders.
+ */
+export function NewReceivableForm({
+  buyers,
+  shipments,
+  currencies,
+  summary,
+  children,
+}: Props & { summary?: ReactNode; children: ReactNode }) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
@@ -36,6 +51,10 @@ export function NewReceivableForm({ buyers, shipments, currencies }: Props) {
   const [amountFc, setAmountFc] = useState("");
   const [exchangeRate, setExchangeRate] = useState("");
   const [notes, setNotes] = useState("");
+  const dirty =
+    open &&
+    (!!buyerId || !!shipmentId || !!invoiceNo || !!invoiceDate || !!dueDate || !!amountFc || !!exchangeRate || !!notes);
+  useUnsavedGuard(dirty || isPending);
 
   const parsedAmount = parseFloat(amountFc) || 0;
   const parsedRate = parseFloat(exchangeRate) || 0;
@@ -100,20 +119,19 @@ export function NewReceivableForm({ buyers, shipments, currencies }: Props) {
 
   if (!open) {
     return (
-      <div className="flex justify-end">
-        <Button onClick={() => setOpen(true)}>New invoice</Button>
-      </div>
+      <ListBand
+        title="Receivables"
+        actions={<Button onClick={() => setOpen(true)}>New invoice</Button>}
+        toolbar={summary}
+      >
+        {children}
+      </ListBand>
     );
   }
 
+  // One Cancel: the form's own footer (button plan, "one job, one button").
   return (
     <div>
-      <div className="mb-3 flex justify-end">
-        <Button variant="outline" size="sm" onClick={handleClose}>
-          Cancel
-        </Button>
-      </div>
-
       <Card>
         <CardHeader>
           <CardTitle>New receivable invoice</CardTitle>

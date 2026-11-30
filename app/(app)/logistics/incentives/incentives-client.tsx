@@ -21,6 +21,7 @@ import {
 import type { CurrencyOption } from "@/lib/logistics/proforma/service";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
+import { ListBand } from "@/components/ui/list-band";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -169,103 +170,95 @@ export function IncentivesClient({ files, currencies, canCreate, canEdit, canDel
       : []),
   ];
 
-  return (
-    <div className="space-y-4">
-      {canCreate && (
-        <div className="flex justify-end">
-          {formOpen ? (
-            <Button variant="outline" size="md" onClick={resetForm}>
-              Cancel
+  /* THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar … globally"): the
+     New button sits on the band, and the open form REPLACES the register (Raise
+     PO / GRN / DC rule); its Cancel moved into the form's own header. */
+  return canCreate && formOpen ? (
+    <Card>
+      <CardHeader>
+        <CardTitle>New export-incentive claim</CardTitle>
+        <Button variant="outline" size="md" onClick={resetForm}>
+          Cancel
+        </Button>
+      </CardHeader>
+      <CardBody>
+        <form
+          onSubmit={handleCreate}
+          // ONE MARKER, NEVER A HANDLER — without it `isEditorScope()`
+          // is false, Tab keeps native order and leaves the form.
+          // See the `raagam-keyboard-contract` skill.
+          data-focus-scope
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <div>
+            <Label htmlFor="in-scheme">Scheme</Label>
+            <Select id="in-scheme" value={scheme} onChange={(e) => setScheme(e.target.value as IncentiveScheme)}>
+              {INCENTIVE_SCHEMES.map((s) => (
+                <option key={s} value={s}>
+                  {SCHEME_LABELS[s]}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="in-sb">Shipping bill no.</Label>
+            <Input id="in-sb" value={shippingBill} onChange={(e) => setShippingBill(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="in-inv">Invoice ref</Label>
+            <Input id="in-inv" value={invoiceRef} onChange={(e) => setInvoiceRef(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="in-cur">Currency</Label>
+            <Select id="in-cur" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+              {currencies.length === 0 && <option value="INR">INR</option>}
+              {currencies.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="in-fob">FOB value</Label>
+            <Input id="in-fob" type="number" min="0" step="0.01" value={fobValue} onChange={(e) => setFobValue(e.target.value)} placeholder="0.00" />
+          </div>
+          <div>
+            <Label htmlFor="in-rate">Rate %</Label>
+            <Input id="in-rate" type="number" min="0" step="0.001" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="0" />
+          </div>
+          <div>
+            <Label htmlFor="in-amt">Incentive amount</Label>
+            <Input id="in-amt" type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
+          </div>
+          <div>
+            <Label htmlFor="in-file">Filing date</Label>
+            <Input id="in-file" type="date" value={filingDate} onChange={(e) => setFilingDate(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="in-ref">Reference no.</Label>
+            <Input id="in-ref" value={refNo} onChange={(e) => setRefNo(e.target.value)} />
+          </div>
+          <div className="sm:col-span-2">
+            <Label htmlFor="in-rem">Remarks</Label>
+            <Input id="in-rem" value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Optional" />
+          </div>
+          <div className="flex items-end">
+            <Button type="submit" disabled={isPending}>
+              {isPending ? "Creating…" : "Create claim"}
             </Button>
-          ) : (
-            <Button onClick={() => setFormOpen(true)}>New claim</Button>
-          )}
-        </div>
-      )}
-
-      {canCreate && formOpen && (
-        <Card>
-          <CardHeader>
-            <CardTitle>New export-incentive claim</CardTitle>
-          </CardHeader>
-          <CardBody>
-            <form
-              onSubmit={handleCreate}
-              // ONE MARKER, NEVER A HANDLER — without it `isEditorScope()`
-              // is false, Tab keeps native order and leaves the form.
-              // See the `raagam-keyboard-contract` skill.
-              data-focus-scope
-              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-            >
-              <div>
-                <Label htmlFor="in-scheme">Scheme</Label>
-                <Select id="in-scheme" value={scheme} onChange={(e) => setScheme(e.target.value as IncentiveScheme)}>
-                  {INCENTIVE_SCHEMES.map((s) => (
-                    <option key={s} value={s}>
-                      {SCHEME_LABELS[s]}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <Label htmlFor="in-sb">Shipping bill no.</Label>
-                <Input id="in-sb" value={shippingBill} onChange={(e) => setShippingBill(e.target.value)} />
-              </div>
-              <div>
-                <Label htmlFor="in-inv">Invoice ref</Label>
-                <Input id="in-inv" value={invoiceRef} onChange={(e) => setInvoiceRef(e.target.value)} />
-              </div>
-              <div>
-                <Label htmlFor="in-cur">Currency</Label>
-                <Select id="in-cur" value={currency} onChange={(e) => setCurrency(e.target.value)}>
-                  {currencies.length === 0 && <option value="INR">INR</option>}
-                  {currencies.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <Label htmlFor="in-fob">FOB value</Label>
-                <Input id="in-fob" type="number" min="0" step="0.01" value={fobValue} onChange={(e) => setFobValue(e.target.value)} placeholder="0.00" />
-              </div>
-              <div>
-                <Label htmlFor="in-rate">Rate %</Label>
-                <Input id="in-rate" type="number" min="0" step="0.001" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="0" />
-              </div>
-              <div>
-                <Label htmlFor="in-amt">Incentive amount</Label>
-                <Input id="in-amt" type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
-              </div>
-              <div>
-                <Label htmlFor="in-file">Filing date</Label>
-                <Input id="in-file" type="date" value={filingDate} onChange={(e) => setFilingDate(e.target.value)} />
-              </div>
-              <div>
-                <Label htmlFor="in-ref">Reference no.</Label>
-                <Input id="in-ref" value={refNo} onChange={(e) => setRefNo(e.target.value)} />
-              </div>
-              <div className="sm:col-span-2">
-                <Label htmlFor="in-rem">Remarks</Label>
-                <Input id="in-rem" value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Optional" />
-              </div>
-              <div className="flex items-end">
-                <Button type="submit" disabled={isPending}>
-                  {isPending ? "Creating…" : "Create claim"}
-                </Button>
-              </div>
-            </form>
-          </CardBody>
-        </Card>
-      )}
-
+          </div>
+        </form>
+      </CardBody>
+    </Card>
+  ) : (
+    <ListBand title="Export Incentives" actions={canCreate ? <Button onClick={() => setFormOpen(true)}>New claim</Button> : undefined}>
       <DataTable
         columns={withCreatedColumns(columns, files)}
         rows={files}
         getKey={(f) => f.id}
         empty="No export-incentive claims yet."
       />
-    </div>
+    </ListBand>
   );
 }

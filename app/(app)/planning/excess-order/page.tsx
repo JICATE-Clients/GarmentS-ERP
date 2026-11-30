@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listExcessOrders } from "@/lib/planning/material-planning-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -75,28 +75,25 @@ export default async function ExcessOrderPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Excess Order"
-        description="Requisitions for material shortage against PPMs."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/excess-order/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Excess Order"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/excess-order/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, orders)}
         rows={orders}
         getKey={(r) => r.id}
         empty="No excess order records yet."
       />
-    </div>
+    </ListBand>
   );
 }

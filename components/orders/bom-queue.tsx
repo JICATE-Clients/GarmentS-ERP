@@ -2,7 +2,7 @@
 
 import { ViewToggle, useViewMode } from "@/components/ui/view-toggle";
 import { StatusMark, type StatusMarkKind } from "@/components/ui/status-mark";
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useCallback, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
 import { BadgeCheck, Check, Clock, Hourglass, Pencil } from "lucide-react";
 import type { StatusTone } from "@/lib/ui/tone";
@@ -10,6 +10,7 @@ import { fmtDate, fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CalendarRange, Factory, Users } from "lucide-react";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { MobileCardList, type CardStat } from "@/components/masters/mobile-card-list";
@@ -617,6 +618,7 @@ export function BomQueue({
   fitUpdated = false,
   isApproved,
   isPending = false,
+  band,
 }: {
   tasks: BomTaskRow[];
   /**
@@ -672,6 +674,13 @@ export function BomQueue({
    */
   isApproved?: (t: BomTaskRow) => boolean;
   isPending?: boolean;
+  /**
+   * THE SAMPLE ENTRY BAND (user 2026-11-30: "apply the status bar … globally").
+   * Given, the queue draws its own `ListBand`: the status box on the band, the
+   * screen's `actions` (its "+ New …") beside it, search and Filters on the card.
+   * The caller then drops its PageHeader. Omitted, nothing here changes.
+   */
+  band?: { title: string; actions?: ReactNode };
 }) {
   /**
    * WHICH WORD A ROW IS UNDER. Four-word mode:
@@ -812,42 +821,7 @@ export function BomQueue({
 
 
 
-  return (
-    <>
-      {/* THE STATUS FACET IS THE ONE EVERY OTHER LIST SCREEN HAS — a <Label>
-          and a <Select> in one cell of the Filters panel (`master-list-shell.tsx`
-          is the reference) — WITH THE COUNTS IN ITS OPTIONS.
-
-          Two shapes were tried and both were wrong, and the reason is the same
-          in each: they were new controls rather than the app's control. First a
-          rail of chips in a band above the list, then the same chips in the
-          panel, then a dropdown of my own on the toolbar row. The client's
-          answer was "i meant inside that filter add this ... check the previous
-          filter from our other child" (2026-08-21). The ask was never a new
-          control; it was the COUNTS, in the facet that was already there.
-
-          What the counts buy is the whole point: a state list that says nothing
-          about whether any rows are in it cannot answer "is anything stale?" —
-          the question a work queue exists to answer — except by choosing
-          Recalculate and looking at an empty list.
-
-          A state with no rows is SHOWN AND NOT CHOOSABLE, never hidden: zero
-          Recalculate is information, and a list that drops its empty states
-          reshuffles itself every time work moves, so the option an operator
-          reaches for is never in the same place twice. The one exception is the
-          option currently SELECTED — disabling that would leave the control
-          showing a value it refuses to offer.
-
-          Order is `BOM_STATUS_RANK`, "what needs doing, first" — the same order
-          the list itself is sorted in, and never by count. */}
-      <FilterBar
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search RE No, PO or customer…"
-        activeCount={facets.activeCount}
-        trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
-        leading={
-          quickStatus ? (
+  const statusBox = quickStatus ? (
             isApproved ? (
               <StatusSegment value={quickFilter} onChange={pickQuick} words={QUICK_WORDS_4} counts={quickCounts} />
             ) : quickDraft ? (
@@ -855,20 +829,33 @@ export function BomQueue({
             ) : (
               <StatusSegment value={quickFilter} onChange={pickQuick} counts={quickCounts} />
             )
-          ) : undefined
-        }
-        onReset={facets.activeCount && !quickStatus ? facets.reset : undefined}
-        panel={facets.panel}
-        right={
-          queueSummary ? (
-            <>
-              {queueSummary} · {filtered.length} of {tasks.length}
-            </>
-          ) : (
-            `${filtered.length} of ${tasks.length}`
-          )
-        }
-      />
+          ) : undefined;
+
+  const filterBar = (
+        <FilterBar
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search RE No, PO or customer…"
+          activeCount={facets.activeCount}
+          trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
+          searchWide={!!band}
+          leading={band ? undefined : statusBox}
+          onReset={facets.activeCount && !quickStatus ? facets.reset : undefined}
+          panel={facets.panel}
+          right={
+            queueSummary ? (
+              <>
+                {queueSummary} · {filtered.length} of {tasks.length}
+              </>
+            ) : (
+              `${filtered.length} of ${tasks.length}`
+            )
+          }
+        />
+  );
+
+  const body = (
+    <>
 
       {/* ONE CARD PER GARMENT ORDER (operator request, 2026-08-17). This list is
           a work QUEUE — "which confirmed orders still need planning?" — and it
@@ -1016,6 +1003,48 @@ export function BomQueue({
         empty={`No confirmed garment orders yet. A ${noun} BOM is planned against an order.`}
       />
       )}
+    </>
+  );
+
+  if (band) {
+    return (
+      <ListBand title={band.title} status={statusBox} actions={band.actions} toolbar={filterBar}>
+        {body}
+      </ListBand>
+    );
+  }
+
+  return (
+    <>
+      {/* THE STATUS FACET IS THE ONE EVERY OTHER LIST SCREEN HAS — a <Label>
+          and a <Select> in one cell of the Filters panel (`master-list-shell.tsx`
+          is the reference) — WITH THE COUNTS IN ITS OPTIONS.
+
+          Two shapes were tried and both were wrong, and the reason is the same
+          in each: they were new controls rather than the app's control. First a
+          rail of chips in a band above the list, then the same chips in the
+          panel, then a dropdown of my own on the toolbar row. The client's
+          answer was "i meant inside that filter add this ... check the previous
+          filter from our other child" (2026-08-21). The ask was never a new
+          control; it was the COUNTS, in the facet that was already there.
+
+          What the counts buy is the whole point: a state list that says nothing
+          about whether any rows are in it cannot answer "is anything stale?" —
+          the question a work queue exists to answer — except by choosing
+          Recalculate and looking at an empty list.
+
+          A state with no rows is SHOWN AND NOT CHOOSABLE, never hidden: zero
+          Recalculate is information, and a list that drops its empty states
+          reshuffles itself every time work moves, so the option an operator
+          reaches for is never in the same place twice. The one exception is the
+          option currently SELECTED — disabling that would leave the control
+          showing a value it refuses to offer.
+
+          Order is `BOM_STATUS_RANK`, "what needs doing, first" — the same order
+          the list itself is sorted in, and never by count. */}
+      {filterBar}
+
+      {body}
     </>
   );
 }

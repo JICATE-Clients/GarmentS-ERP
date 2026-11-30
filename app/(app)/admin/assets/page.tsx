@@ -1,5 +1,4 @@
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import { listAssets, getLocations, type AssetItemOption } from "@/lib/admin/extras-service";
 import { listMaterials } from "@/lib/masters/material-service";
 import { listCategories } from "@/lib/masters/category-service";
@@ -43,9 +42,7 @@ export default async function AssetsPage() {
     getCapitalGoodsOptions(),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader title="Assets" description="Fixed-asset register with assignment (delivery/return) tracking." />
-      <AssetsClient rows={rows} locations={locations} items={items} canCreate={canCreate} />
-    </div>
+    /* The header is the register's own band (2026-11-30). */
+    <AssetsClient rows={rows} locations={locations} items={items} canCreate={canCreate} />
   );
 }
