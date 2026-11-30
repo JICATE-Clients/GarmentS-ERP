@@ -11,6 +11,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
 import { DataTable, type Column } from "@/components/ui/data-table";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { fmtDate } from "@/lib/format";
@@ -81,9 +82,9 @@ export function IndentsClient({ rows, orders, canCreate }: Props) {
   ];
 
   return (
-    <div className="space-y-4">
-      {canCreate &&
-        (open ? (
+    /* THE SAMPLE ENTRY BAND (2026-11-30, Purchase wave): the New button sits on the
+       band, and an open form REPLACES the register (Raise PO / GRN / DC rule). */
+    canCreate && open ? (
           <Card>
             <CardHeader>
               <CardTitle>New indent</CardTitle>
@@ -119,10 +120,13 @@ export function IndentsClient({ rows, orders, canCreate }: Props) {
               </form>
             </CardBody>
           </Card>
-        ) : (
-          <div className="flex justify-end"><Button onClick={() => setOpen(true)}>New indent</Button></div>
-        ))}
-      <DataTable columns={withCreatedColumns(columns, rows)} rows={rows} getKey={(r) => r.id} empty="No indents yet." />
-    </div>
+    ) : (
+      <ListBand
+        title="Purchase Indents"
+        actions={canCreate ? <Button onClick={() => setOpen(true)}>New indent</Button> : undefined}
+      >
+        <DataTable columns={withCreatedColumns(columns, rows)} rows={rows} getKey={(r) => r.id} empty="No indents yet." />
+      </ListBand>
+    )
   );
 }

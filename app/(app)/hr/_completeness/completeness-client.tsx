@@ -3,9 +3,9 @@
 import { PersonCell } from "@/components/ui/person-avatar";
 
 import { useMemo, useState } from "react";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { ToggleGroup } from "@/components/ui/segmented";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -180,52 +180,43 @@ export default function CompletenessClient({
   const title = isSalary ? "Salary Registry" : "Bank Details";
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        back={false}
-        title={title}
-        description={
-          isSalary
-            ? "Who still needs their pay heads entered"
-            : "Who still needs an account for their pay to reach"
-        }
-      />
-
-      {/* The count is the point of the screen, so each list says how many it holds. */}
-      <div className="flex flex-wrap items-center gap-2">
-      <ToggleGroup<"pending" | "done">
-        label="Pending or completed"
-        role="tablist"
-        value={state}
-        onChange={setState}
-        options={[
-          { value: "pending", label: `Pending (${pendingCount})` },
-          { value: "done", label: `Completed (${matched.length - pendingCount})` },
-        ]}
-      />
-        <div className="flex flex-wrap items-center gap-2 sm:ml-2">
-          {/* `type="search"`: a query is not a stored value, so CAPITALS exempts it. */}
-          <Input
-            type="search"
-            className="h-9 w-full sm:w-56"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            aria-label={`Search ${title}`}
-            placeholder="Search name or ID"
-          />
-          <Select
-            className="h-9 w-40"
-            value={who}
-            onChange={(e) => setWho(e.target.value as typeof who)}
-            aria-label="Staff or workers"
-          >
-            <option value="all">Staff &amp; Workers</option>
-            <option value="staff">Staff only</option>
-            <option value="worker">Workers only</option>
-          </Select>
-        </div>
-      </div>
-
+    <ListBand
+      back={false}
+      title={title}
+      /* The count is the point of the screen, so each list says how many it holds. */
+      status={
+        <ToggleGroup<"pending" | "done">
+          label="Pending or completed"
+          role="tablist"
+          value={state}
+          onChange={setState}
+          options={[
+            { value: "pending", label: `Pending (${pendingCount})` },
+            { value: "done", label: `Completed (${matched.length - pendingCount})` },
+          ]}
+        />
+      }
+      toolbar={
+        <FilterBar
+          search={q}
+          onSearch={setQ}
+          searchPlaceholder="Search name or ID"
+          searchWide
+          trailing={
+            <Select
+              className="h-9 w-40"
+              value={who}
+              onChange={(e) => setWho(e.target.value as typeof who)}
+              aria-label="Staff or workers"
+            >
+              <option value="all">Staff &amp; Workers</option>
+              <option value="staff">Staff only</option>
+              <option value="worker">Workers only</option>
+            </Select>
+          }
+        />
+      }
+    >
       {/* The row's own button opens the sheet — see the last column. */}
       <DataTable
         // Splices Created Date / Created User in last before Status.
@@ -257,6 +248,6 @@ export default function CompletenessClient({
           onClose={() => setEditing(null)}
         />
       )}
-    </div>
+    </ListBand>
   );
 }

@@ -12,13 +12,16 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
+import { ListBand } from "@/components/ui/list-band";
 
 interface Props {
   buyers: BuyerOption[];
   currencies: CurrencyOption[];
+  /** The LC register — shown under the band while the form is shut, replaced by it when open. */
+  children: React.ReactNode;
 }
 
-export function NewLcForm({ buyers, currencies }: Props) {
+export function NewLcForm({ buyers, currencies, children }: Props) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
@@ -71,11 +74,13 @@ export function NewLcForm({ buyers, currencies }: Props) {
     });
   }
 
+  /* THE SAMPLE ENTRY BAND (2026-11-30): New LC sits on the band, and the open
+     form REPLACES the register (Raise PO / GRN / DC rule). */
   if (!open) {
     return (
-      <div className="flex justify-end">
-        <Button onClick={() => setOpen(true)}>New LC</Button>
-      </div>
+      <ListBand title="Letters of Credit" actions={<Button onClick={() => setOpen(true)}>New LC</Button>}>
+        {children}
+      </ListBand>
     );
   }
 

@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listBomShortages } from "@/lib/planning/bom-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -81,28 +81,25 @@ export default async function BomShortagePage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="BOM Shortage"
-        description="Material shortage requisitions against BOMs."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/bom-shortage/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="BOM Shortage"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/bom-shortage/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, shortages)}
         rows={shortages}
         getKey={(r) => r.id}
         empty="No BOM shortage requisitions yet."
       />
-    </div>
+    </ListBand>
   );
 }

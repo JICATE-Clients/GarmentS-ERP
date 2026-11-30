@@ -39,7 +39,6 @@ import {
   type FullScreenSection,
   type MasterFullScreenHandle,
 } from "@/components/masters/master-full-screen";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { HUG } from "@/components/ui/created-columns";
 /* THE QUEUE, WHOLE — the filter bar, the counted Status facet, the summary
@@ -7258,23 +7257,6 @@ export function MbaMasterScreen({
         <EmbeddedEditorWait found={tasks.some((x) => x.id === embed.id)} returnHref={embed.returnHref} what="Accessories Plan" />
       )}
       <div className="space-y-4" hidden={!!embed}>
-        {/* THE PRIMARY ACTION SITS BESIDE "← Back", NOT IN A BAND OF ITS OWN.
-            It was a right-aligned div under the toolbar, so the two buttons this
-            screen has stood 80px apart on two rows with a hole between them,
-            while the toolbar's own contents ended at 40% of the width. `actions`
-            is also the shape `--check toolbar-size` recognises as a header row,
-            so the h-9 rule is enforced here rather than trusted. */}
-        <PageHeader
-          title="Accessories Plan"
-          description="Every sewing and packing accessory a confirmed order needs, and how much of each."
-          actions={
-            perms.canCreate ? (
-              <Button size="md" onClick={() => openAdd(null)}>
-                + New Accessories Plan
-              </Button>
-            ) : undefined
-          }
-        />
 
         {/* THE QUEUE, WHOLE — see `styleStat` above for why it is a component
             rather than the ~200 lines of `FilterBar` + `MobileCardList` that
@@ -7282,6 +7264,16 @@ export function MbaMasterScreen({
             behind every part of it. Nothing an operator sees changed in this
             move; what changed is that Fabric BOM now sees it too. */}
         <BomQueue
+          /* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave) — the queue draws it;
+             "+ New" sits on the band. */
+          band={{
+            title: "Accessories Plan",
+            actions: perms.canCreate ? (
+              <Button size="md" onClick={() => openAdd(null)}>
+                + New Accessories Plan
+              </Button>
+            ) : undefined,
+          }}
           tasks={tasks}
           noun="material"
           stat={styleStat}

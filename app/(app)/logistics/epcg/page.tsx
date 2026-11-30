@@ -1,8 +1,5 @@
-import Link from "next/link";
 import { requirePermission, can } from "@/lib/auth/server";
 import { getEpcgDeclarations, getCurrencyOptions } from "@/lib/logistics/epcg/service";
-import { PageHeader } from "@/components/ui/page-header";
-import { Button } from "@/components/ui/button";
 import { EpcgClient } from "./epcg-client";
 
 export default async function EpcgPage() {
@@ -18,26 +15,13 @@ export default async function EpcgPage() {
     ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="EPCG Declarations"
-        description="Export Promotion Capital Goods licences & export-obligation tracking"
-        actions={
-          <Link href="/logistics">
-            <Button variant="outline" size="md">
-              ← Logistics
-            </Button>
-          </Link>
-        }
-      />
-
-      <EpcgClient
-        declarations={declarations}
-        currencies={currencies}
-        canCreate={canCreate}
-        canEdit={canEdit}
-        canDelete={canDelete}
-      />
-    </div>
+    /* The header is the register's own band (2026-11-30); its Back replaces the old "← Logistics" button. */
+    <EpcgClient
+      declarations={declarations}
+      currencies={currencies}
+      canCreate={canCreate}
+      canEdit={canEdit}
+      canDelete={canDelete}
+    />
   );
 }

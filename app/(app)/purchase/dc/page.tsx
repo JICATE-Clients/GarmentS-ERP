@@ -13,7 +13,6 @@ import { VENDOR_RETURN_STATUS_LABELS } from "@/lib/stores/extras-types";
 import { StatusPill } from "@/components/ui/status-pill";
 import { statusTone } from "@/lib/ui/status-tone";
 import { ReturnDcDetail } from "./_components/return-dc-detail";
-import { PageHeader } from "@/components/ui/page-header";
 import { Truncated } from "@/components/ui/truncated";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { DcRegisterScreen } from "./_components/dc-register-screen";
@@ -64,9 +63,10 @@ export default async function DcHubPage({ searchParams }: { searchParams: Promis
   // drawer over the list, so the sidebar stays and the form uses the full page width.
   const form = await drawer(sp, type, rows);
   return (
-    /* No floating "← Back" over an open form (Raise PO's rule); the list keeps it. */
-    <div className="space-y-4 [&:has([data-dc-editor])>[data-focus-region=header]>div]:hidden">
-      <PageHeader title="Delivery Challans" description="Every DC — job work, inter-unit transfers, general dispatches, department deliveries, rejections and replacements" />
+    /* The register's header is the Sample Entry band, drawn by DcRegisterScreen (2026-11-30,
+       Purchase wave). An open form replaces the register, so it has no header over it —
+       Raise PO's "no floating ← Back over an open form" holds without a rule here. */
+    <div className="space-y-4">
       {form ?? <DcRegisterScreen rows={rows} canCreate={canCreate} canDispatch={canDispatch} initialType={type} />}
     </div>
   );

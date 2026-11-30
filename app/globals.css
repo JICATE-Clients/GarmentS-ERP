@@ -1720,15 +1720,45 @@ body {
 /* `a.ty-btn-*` beside every `button[…]` here: a link drawn with
    `buttonClasses()` — "← Back to Order Management" — is the same button to the
    operator, and matching only the element left it grey beside green ones. */
+/* THE MAIN BUTTON IS THE THEME COLOUR WITH DEPTH (user 2026-11-30, artifact
+   "Main Button Look", option B: "the new entry add etc look flat colour"). The
+   pale-blue gradient above blended into the pale list band (2026-11-30), and a
+   plain fill read as a painted block. Now: a soft top-to-bottom shade of
+   `--primary` (lighter top, deeper foot), a light top edge and a gentle shadow,
+   white text. Mixed from `--primary`, so every colour in the "T" menu gets it —
+   `skinCss` in lib/appearance.ts uses the SAME --btn-depth for a chosen colour.
+   The bare `.ty-btn-primary` line gives the unskinned screens the same button.
+   White and the Gradient presets keep their own looks (fillCss / gradientCss
+   out-rank this). REPLACES the light-blue + navy-text button above. */
+:root {
+  --btn-depth: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--primary) 82%, white) 0%,
+    var(--primary) 55%,
+    color-mix(in oklab, var(--primary) 88%, black) 100%
+  );
+  --btn-depth-edge: color-mix(in oklab, var(--primary) 80%, black);
+  --btn-depth-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 1px 2px rgb(15 23 42 / 0.2),
+    0 4px 10px -4px color-mix(in oklab, var(--primary) 60%, transparent);
+}
+.ty-btn-primary:not(:disabled),
 [data-skin="raagam"] button[class*="bg-primary"]:not([disabled]),
 [data-skin="raagam"] a.ty-btn-primary {
-  background: linear-gradient(135deg, #cfe8f7 0%, #b1d9f0 52%, #93c9e8 100%);
-  color: #0b3a56;
-  border: 1px solid #8cc4e5;
+  background: var(--btn-depth);
+  color: #fff;
+  border: 1px solid var(--btn-depth-edge);
+  box-shadow: var(--btn-depth-shadow);
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.12);
 }
+.ty-btn-primary:not(:disabled):hover,
 [data-skin="raagam"] button[class*="bg-primary"]:not([disabled]):hover,
 [data-skin="raagam"] a.ty-btn-primary:hover {
-  background: linear-gradient(135deg, #bfe0f4 0%, #9fd0ea 52%, #83bfe2 100%);
+  background: var(--btn-depth);
+  filter: brightness(0.94);
+}
+.ty-btn-primary:not(:disabled):active,
+[data-skin="raagam"] button[class*="bg-primary"]:not([disabled]):active {
+  filter: brightness(0.88);
 }
 
 /* The outlined ones — "+ Add material", "Copy from…", Cancel — take the logo
@@ -3520,7 +3550,19 @@ table td.text-muted-foreground {
  */
 [data-pane-tone="light"] {
   color-scheme: light;
-  --pane-tone-bg: color-mix(in oklab, var(--pane-tone-src) 20%, #ffffff);
+  /* THE RAIL'S OWN GLASS (user 2026-11-30, screenshot 4437: "apply the same sidebar
+     glass blue colour to the Pulse sidebar listing"). The list was a flat 20% tint beside a
+     rail that is a 9% → 17% gradient, so the two blues read as two surfaces. It now takes
+     the rail's recipe (RAIL_BG in GlobalSidebar.tsx): the same gradient, frosted, with the
+     white hairline on its edge. A flat fill inside the pane uses the gradient's midpoint. */
+  --pane-tone-bg: color-mix(in oklab, var(--pane-tone-src) 13%, #ffffff);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--pane-tone-src) 9%, #ffffff),
+    color-mix(in oklab, var(--pane-tone-src) 17%, #ffffff)
+  );
+  backdrop-filter: blur(12px);
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.7);
   --surface: var(--pane-tone-bg);
   --background: var(--pane-tone-bg);
   --surface-muted: rgb(255 255 255 / 0.6);
@@ -3564,6 +3606,9 @@ table td.text-muted-foreground {
 }
 .dark [data-pane-tone="light"] {
   color-scheme: dark;
+  /* The glass gradient above mixes into white; dark mode keeps its own flat tint. */
+  background-image: none;
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.06);
   --pane-tone-bg: color-mix(in oklab, var(--pane-tone-src) 22%, #14171d);
   --surface-muted: rgb(255 255 255 / 0.08);
   --foreground: #eef2f6;

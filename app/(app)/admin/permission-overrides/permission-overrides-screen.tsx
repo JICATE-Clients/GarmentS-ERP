@@ -294,6 +294,7 @@ export function PermissionOverridesScreen({ grants: allGrants, grantees, canMana
   return (
     <>
       <MasterListShell<OverrideGrant>
+        band={{ title: "Approved Order Edits" }}
         rows={grants}
         getKey={(r) => r.id}
         /* Renew and Revoke ride `menu` (inline icons), so Edit and Delete are

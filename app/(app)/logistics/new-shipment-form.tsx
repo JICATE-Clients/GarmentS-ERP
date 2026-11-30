@@ -12,14 +12,17 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
 import type { SalesOrderForPicker } from "@/lib/logistics/service";
+import { ListBand } from "@/components/ui/list-band";
 
 interface Props {
   buyers: { id: string; name: string; code: string | null }[];
   currencies: { code: string; name: string }[];
   orders: SalesOrderForPicker[];
+  /** The shipment register — shown under the band while the form is shut, replaced by it when open. */
+  children: React.ReactNode;
 }
 
-export function NewShipmentForm({ buyers, currencies, orders }: Props) {
+export function NewShipmentForm({ buyers, currencies, orders, children }: Props) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
@@ -100,11 +103,13 @@ export function NewShipmentForm({ buyers, currencies, orders }: Props) {
     });
   }
 
+  /* THE SAMPLE ENTRY BAND (2026-11-30): New shipment sits on the band, and the
+     open form REPLACES the register (Raise PO / GRN / DC rule). */
   if (!open) {
     return (
-      <div className="flex justify-end">
-        <Button onClick={() => setOpen(true)}>New shipment</Button>
-      </div>
+      <ListBand title="Logistics & Export" actions={<Button onClick={() => setOpen(true)}>New shipment</Button>}>
+        {children}
+      </ListBand>
     );
   }
 

@@ -3,7 +3,7 @@ import { requirePermission } from "@/lib/auth/server";
 import { listShipmentPnl } from "@/lib/finance/pnl-service";
 import { money } from "@/lib/finance/calc";
 import { fmtMoney } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { Stat } from "@/components/ui/stat";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -83,28 +83,28 @@ export default async function PnlPage() {
   const totalProfit = money(rows.reduce((s, r) => s + r.pnl.profit, 0));
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Shipment P&L"
-        description="Profitability by shipment — revenue vs. total cost"
-      />
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Stat label="Total revenue" value={fmtMoney(totalRevenue)} tone="neutral" />
-        <Stat label="Total cost" value={fmtMoney(totalCost)} tone="neutral" />
-        <Stat
-          label="Total profit"
-          value={fmtMoney(totalProfit)}
-          tone={totalProfit < 0 ? "danger" : "success"}
-        />
-      </div>
-
+    /* THE SAMPLE ENTRY BAND (2026-11-30): the three totals ride the card's top
+       row, where a listing's search would sit. */
+    <ListBand
+      title="Shipment P&L"
+      toolbar={
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Stat label="Total revenue" value={fmtMoney(totalRevenue)} tone="neutral" />
+          <Stat label="Total cost" value={fmtMoney(totalCost)} tone="neutral" />
+          <Stat
+            label="Total profit"
+            value={fmtMoney(totalProfit)}
+            tone={totalProfit < 0 ? "danger" : "success"}
+          />
+        </div>
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, rows)}
         rows={rows}
         getKey={(row) => row.shipment.id}
         empty="No shipments found."
       />
-    </div>
+    </ListBand>
   );
 }

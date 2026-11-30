@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listBomTransfers } from "@/lib/planning/bom-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -73,28 +73,25 @@ export default async function BomTransferPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="BOM Transfer"
-        description="Transfer BOM materials between orders / groups."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/bom-transfer/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="BOM Transfer"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/bom-transfer/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, transfers)}
         rows={transfers}
         getKey={(r) => r.id}
         empty="No BOM transfers yet."
       />
-    </div>
+    </ListBand>
   );
 }

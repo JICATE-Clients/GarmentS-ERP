@@ -1,5 +1,4 @@
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import { listProcessingDcsToReceive, listProcessingReceipts } from "@/lib/process/processing-service";
 import { ProcessingReceiptsScreen } from "@/components/process/processing-receipts-screen";
 
@@ -21,9 +20,7 @@ export default async function ProcessingReceiptsPage() {
     can("stores", "delete"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader title="Fabric Receipt (GRN)" description="Processed fabric back from the processor — stocked at the stage the process produces" />
-      <ProcessingReceiptsScreen open={open} receipts={receipts} canEdit={canEdit} canDelete={canDelete} />
-    </div>
+    /* The header is the screen's own band (2026-11-30). */
+    <ProcessingReceiptsScreen open={open} receipts={receipts} canEdit={canEdit} canDelete={canDelete} />
   );
 }

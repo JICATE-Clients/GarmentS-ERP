@@ -5,6 +5,7 @@ import Link from "next/link";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { statusTone } from "@/lib/ui/status-tone";
@@ -63,25 +64,32 @@ export function ProcessingAnalysisList({ rows }: { rows: ProcessingAnalysisRow[]
   ];
 
   return (
-    <div className="space-y-3">
-      <FilterBar
-        search={search}
-        onSearch={setSearch}
-        searchPlaceholder="Search delivery, process, processor or RE No…"
-        leading={
-          <ToggleGroup<View>
-            label="Show"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "all", label: `All (${searched.length})` },
-              { value: "over", label: `Over Allowed (${count("over")})` },
-              { value: "out", label: `Still at Processor (${count("out")})` },
-              { value: "closed", label: `Closed (${count("closed")})` },
-            ]}
-          />
-        }
-      />
+    /* THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar … globally"): the
+       status words on the band, the search on the card. */
+    <ListBand
+      title="Processing Analysis"
+      status={
+        <ToggleGroup<View>
+          label="Show"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "all", label: `All (${searched.length})` },
+            { value: "over", label: `Over Allowed (${count("over")})` },
+            { value: "out", label: `Still at Processor (${count("out")})` },
+            { value: "closed", label: `Closed (${count("closed")})` },
+          ]}
+        />
+      }
+      toolbar={
+        <FilterBar
+          search={search}
+          onSearch={setSearch}
+          searchPlaceholder="Search delivery, process, processor or RE No…"
+          searchWide
+        />
+      }
+    >
       {/* An analysis row carries no created_at, so withCreatedColumns leaves the columns as they are. */}
       <DataTable
         columns={withCreatedColumns(columns, shown)}
@@ -89,6 +97,6 @@ export function ProcessingAnalysisList({ rows }: { rows: ProcessingAnalysisRow[]
         getKey={(r) => r.id}
         empty={rows.length ? "No delivery matches." : "No processing delivery has gone out yet."}
       />
-    </div>
+    </ListBand>
   );
 }

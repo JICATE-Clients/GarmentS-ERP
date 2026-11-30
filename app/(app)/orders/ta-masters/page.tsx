@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { requirePermission, can } from "@/lib/auth/server";
 import { getTaActivities, getTaActivityTypes } from "@/lib/orders/ta-activities/service";
-import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { TaMastersClient } from "./ta-masters-client";
 
@@ -20,28 +19,22 @@ export default async function TaActivityPage() {
     ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="TA Activity"
-        description="Time & Action activity catalogue — Short Name, Name, Type, sub-activities & delivery-date flags."
-        actions={
-          <Link href="/orders">
-            <Button variant="outline" size="md">
-              ← Orders
-            </Button>
-          </Link>
-        }
-      />
-
-      <TaMastersClient
-        activities={activities}
-        types={types}
-        canCreate={canCreate}
-        canEdit={canEdit}
-        canDelete={canDelete}
-        masterCanCreate={mCreate}
-        masterCanEdit={mEdit}
-      />
-    </div>
+    // THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): the client draws it.
+    <TaMastersClient
+      activities={activities}
+      types={types}
+      canCreate={canCreate}
+      canEdit={canEdit}
+      canDelete={canDelete}
+      masterCanCreate={mCreate}
+      masterCanEdit={mEdit}
+      back={
+        <Link href="/orders">
+          <Button variant="outline" size="md">
+            ← Orders
+          </Button>
+        </Link>
+      }
+    />
   );
 }

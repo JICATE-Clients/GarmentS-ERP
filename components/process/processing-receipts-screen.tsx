@@ -11,6 +11,7 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { statusTone } from "@/lib/ui/status-tone";
 import { fmtDate, fmtNumber } from "@/lib/format";
@@ -127,23 +128,30 @@ export function ProcessingReceiptsScreen({
   ];
 
   return (
-    <div className="space-y-3">
-      <FilterBar
-        search={search}
-        onSearch={setSearch}
-        searchPlaceholder="Search GRN, DC, delivery, process or processor…"
-        leading={
-          <ToggleGroup<View>
-            label="Show"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "waiting", label: `Waiting to come back (${openShown.length})` },
-              { value: "received", label: `Received (${receiptsShown.length})` },
-            ]}
-          />
-        }
-      />
+    /* THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar … globally"): the
+       Waiting / Received switch on the band, the search on the card. */
+    <ListBand
+      title="Fabric Receipt (GRN)"
+      status={
+        <ToggleGroup<View>
+          label="Show"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "waiting", label: `Waiting to come back (${openShown.length})` },
+            { value: "received", label: `Received (${receiptsShown.length})` },
+          ]}
+        />
+      }
+      toolbar={
+        <FilterBar
+          search={search}
+          onSearch={setSearch}
+          searchPlaceholder="Search GRN, DC, delivery, process or processor…"
+          searchWide
+        />
+      }
+    >
       {view === "waiting" ? (
         <DataTable columns={openColumns} rows={openShown} getKey={(d) => d.id} empty={open.length ? "No DC matches." : "Nothing is at a processor."} />
       ) : (
@@ -154,6 +162,6 @@ export function ProcessingReceiptsScreen({
           empty={receipts.length ? "No receipt matches." : "No processed fabric received yet."}
         />
       )}
-    </div>
+    </ListBand>
   );
 }

@@ -5,7 +5,7 @@ import {
   type AcceptedOrderRow,
 } from "@/lib/orders/garment-processes/service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { Button } from "@/components/ui/button";
 import type { PickerItem } from "@/components/masters/record-picker";
@@ -95,30 +95,30 @@ export default async function GarmentProcessesSelectorPage({
   }));
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Define Garment Processes for Accepted Orders"
-        description="Select an accepted order to define its garment process plan"
-        actions={
-          <Link href="/orders">
-            <Button variant="outline" size="md">
-              ← Garment Orders
-            </Button>
-          </Link>
-        }
-      />
-
-      <GarmentProcessFilter
-        orders={pickerItems}
-        current={{ order: order ?? null, status: status ?? "" }}
-      />
-
+    // THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): the order / status finder
+    // is the card's toolbar.
+    <ListBand
+      title="Define Garment Processes for Accepted Orders"
+      actions={
+        <Link href="/orders">
+          <Button variant="outline" size="md">
+            ← Garment Orders
+          </Button>
+        </Link>
+      }
+      toolbar={
+        <GarmentProcessFilter
+          orders={pickerItems}
+          current={{ order: order ?? null, status: status ?? "" }}
+        />
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, rows)}
         rows={rows}
         getKey={(row) => row.id}
         empty="No accepted orders match. Confirm an order first, or clear the filter."
       />
-    </div>
+    </ListBand>
   );
 }

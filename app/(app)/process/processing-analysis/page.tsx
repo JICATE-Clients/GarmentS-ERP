@@ -1,5 +1,4 @@
 import { requirePermission } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import { getProcessingAnalysis } from "@/lib/process/processing-service";
 import { ProcessingAnalysisList } from "@/components/process/processing-analysis-list";
 
@@ -13,9 +12,7 @@ export default async function ProcessingAnalysisPage() {
   await requirePermission("stores", "view");
   const rows = await getProcessingAnalysis();
   return (
-    <div className="space-y-4">
-      <PageHeader title="Processing Analysis" description="Sent, received and lost at each processor — against the allowed loss (a chain's steps compounded)" />
-      <ProcessingAnalysisList rows={rows} />
-    </div>
+    /* The header is the list's own band (2026-11-30). */
+    <ProcessingAnalysisList rows={rows} />
   );
 }

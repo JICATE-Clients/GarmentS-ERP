@@ -27,6 +27,7 @@ import { useRegisterShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useRowSelection } from "@/lib/data-io/use-row-selection";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import {
   createdMeta,
   createdSection,
@@ -262,6 +263,17 @@ export type MasterListShellProps<Row> = {
    * the phone's cards have no cells to type into, so a screen opens its sheet
    * there (`isDesktopTable()`).
    */
+  /**
+   * THE SAMPLE ENTRY BAND, OPT-IN (2026-11-30, user: "Sample Entry list" is the
+   * model for every register; rolled out module by module, Purchase first).
+   * Set, the list draws inside `ListBand`: `filterLeading` (the Pending /
+   * Updated / Draft box) and the actions (Download, `toolbarExtra`, Add) sit on
+   * the band, the search and Filters on the card beneath it, then the same
+   * table, cards and pager. The screen's page drops its own `PageHeader` — the
+   * band is the header. Omitted, nothing here changes (every Master Data
+   * screen: Master Data keeps its own look).
+   */
+  band?: { title: string; back?: boolean };
   inline?: {
     editingKey: string | null;
     newRow?: Row | null;
@@ -311,6 +323,7 @@ export function MasterListShell<Row>({
   filterLeading,
   bulkActions,
   inline,
+  band,
 }: MasterListShellProps<Row>) {
   const hasDraft = useMemo(
     () => !!statusOf && rows.some((r) => statusOf(r) === "draft"),
@@ -595,12 +608,10 @@ export function MasterListShell<Row>({
   // is the date still needs a way back to "everything".
   const canReset = filterPanel ? activeCount + panelActiveCount > 0 : hasFacets || dateFilter.enabled;
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        {!noFilters && (
+  const filterBar = !noFilters ? (
         <FilterBar
-          leading={filterLeading}
+          leading={band ? undefined : filterLeading}
+          searchWide={!!band}
           searchRef={searchRef}
           search={query}
           onSearch={(v) => {
@@ -672,8 +683,10 @@ export function MasterListShell<Row>({
             </>
           ) : undefined}
         </FilterBar>
-        )}
-        <div className="flex flex-1 items-center justify-end gap-2">
+  ) : null;
+  const showAdd = perms.canCreate && !!onAdd && !!addLabel;
+  const toolActions = (
+    <>
           {ioEntityKey && (
             <DataIoToolbar
               entityKey={ioEntityKey}
@@ -683,14 +696,15 @@ export function MasterListShell<Row>({
             />
           )}
           {toolbarExtra}
-          {perms.canCreate && onAdd && addLabel && (
+          {showAdd && (
             <Button size="md" disabled={editingKey !== null} onClick={onAdd}>
               {addLabel}
             </Button>
           )}
-        </div>
-      </div>
-
+    </>
+  );
+  const body = (
+    <>
       {/* Dimmed while the deferred filter catches up — see useMasterFilter. */}
       <div
         className={cn("hidden space-y-3 transition-opacity md:block", isStale && "opacity-60")}
@@ -791,6 +805,29 @@ export function MasterListShell<Row>({
           ]}
         />
       )}
+    </>
+  );
+
+  if (band) {
+    return (
+      <ListBand
+        title={band.title}
+        back={band.back}
+        status={filterLeading}
+        actions={ioEntityKey || toolbarExtra || showAdd ? toolActions : undefined}
+        toolbar={filterBar}
+      >
+        {body}
+      </ListBand>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {filterBar}
+        <div className="flex flex-1 items-center justify-end gap-2">{toolActions}</div>
+      </div>
+      {body}
     </div>
   );
 }

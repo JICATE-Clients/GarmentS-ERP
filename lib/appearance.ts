@@ -574,10 +574,10 @@ function pearlCss(sel: string): string {
     `${d} .ty-btn-ghost:hover:not(:disabled){background-image:linear-gradient(180deg,#262b34,#1d2129);box-shadow:inset 0 1px 0 rgb(255 255 255/.06),0 2px 6px -3px rgb(0 0 0/.6)}` +
     `${sel} ${field}{box-shadow:inset 0 1px 2px rgb(15 20 30/.07)}` +
     `${d} ${field}{box-shadow:inset 0 1px 2px rgb(0 0 0/.45)}` +
-    `${sel} [data-segmented]{background-image:linear-gradient(180deg,#eceef1,#f3f4f6);box-shadow:inset 0 1px 2px rgb(15 20 30/.07)}` +
-    `${sel} [data-segmented] button[aria-pressed="true"]:not(.ty-btn-solid){background-image:linear-gradient(180deg,rgb(255 255 255/.95),rgb(255 255 255/.55) 50%,rgb(255 255 255/0) 51%);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgb(15 20 30/.14),0 3px 8px -3px rgb(15 20 30/.22)}` +
-    `${d} [data-segmented]{background-image:none;box-shadow:inset 0 1px 2px rgb(0 0 0/.5)}` +
-    `${d} [data-segmented] button[aria-pressed="true"]:not(.ty-btn-solid){background-image:linear-gradient(180deg,#262b34,#1e232b);box-shadow:inset 0 1px 0 rgb(255 255 255/.07),0 1px 3px rgb(0 0 0/.5)}` +
+    `${sel} [data-segmented="quiet"]{background-image:linear-gradient(180deg,#eceef1,#f3f4f6);box-shadow:inset 0 1px 2px rgb(15 20 30/.07)}` +
+    `${sel} [data-segmented="quiet"] button[aria-pressed="true"]:not(.ty-btn-solid){background-image:linear-gradient(180deg,rgb(255 255 255/.95),rgb(255 255 255/.55) 50%,rgb(255 255 255/0) 51%);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgb(15 20 30/.14),0 3px 8px -3px rgb(15 20 30/.22)}` +
+    `${d} [data-segmented="quiet"]{background-image:none;box-shadow:inset 0 1px 2px rgb(0 0 0/.5)}` +
+    `${d} [data-segmented="quiet"] button[aria-pressed="true"]:not(.ty-btn-solid){background-image:linear-gradient(180deg,#262b34,#1e232b);box-shadow:inset 0 1px 0 rgb(255 255 255/.07),0 1px 3px rgb(0 0 0/.5)}` +
     `${sel} .ty-badge{box-shadow:inset 0 1px 0 rgb(255 255 255/.6),0 0 0 1px rgb(15 20 30/.05)}` +
     `${d} .ty-badge{box-shadow:inset 0 1px 0 rgb(255 255 255/.06)}` +
     // ── surfaces
@@ -720,8 +720,13 @@ function skinCss(sel: string, p: AccentPalette): string {
   const btn = `${sel} [data-skin="raagam"] :is(button[class*="bg-primary"]:not([disabled]),a.ty-btn-primary)`;
   const pill = `${sel} [data-skin="raagam"] [aria-orientation="vertical"] [role="tab"][aria-selected="true"]`;
   const fill = p.gradientTo ? `linear-gradient(135deg,${p.primary},${p.gradientTo})` : "var(--primary)";
+  /* THE BUTTON TAKES THE THEME COLOUR WITH DEPTH (user 2026-11-30, option B):
+     the same --btn-depth globals.css gives the default, so a chosen colour's
+     main button is not flat either. The rail's selected pill keeps the plain fill. */
+  const btnFill = p.gradientTo ? fill : "var(--btn-depth)";
   return (
-    `${btn},${pill}{background:${fill};color:#fff;border-color:transparent}` +
+    `${pill}{background:${fill};color:#fff;border-color:transparent}` +
+    `${btn}{background:${btnFill};color:#fff;border-color:${p.gradientTo ? "transparent" : "var(--btn-depth-edge)"}}` +
     /* THE LABEL AND ICON TAKE THE PILL'S TEXT COLOUR (user 2026-10-23, screenshot
        101933: "ulla irukka text aa white aa change pannanum"). The pill said
        white, but the rail row is also `aria-current`, and globals.css paints an
@@ -731,7 +736,7 @@ function skinCss(sel: string, p: AccentPalette): string {
        count badge and done dot keep their own colours. `inherit` also carries a
        `fill` option's `fillText` (fillCss sets the pill's colour after this). */
     `${pill}>svg,${pill}>span.flex-1{color:inherit}` +
-    (p.gradientTo ? "" : `${btn}:hover{background:var(--primary-hover)}`)
+    (p.gradientTo ? "" : `${btn}:hover{background:var(--btn-depth);filter:brightness(.94)}`)
   );
 }
 

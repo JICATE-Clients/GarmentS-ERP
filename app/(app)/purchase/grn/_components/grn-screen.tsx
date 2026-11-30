@@ -392,6 +392,7 @@ export function GrnScreen({
 
   return (
     <MasterListShell<Row>
+      band={{ title: "Goods Receipt Notes" }}
       rows={shown}
       filterLeading={<StatusSegment value={word} onChange={setWord} draft counts={counts} />}
       filterPanel={isPendingView ? filterPanel : undefined}

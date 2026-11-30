@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listMaterialExcessPlans } from "@/lib/planning/material-planning-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -69,28 +69,25 @@ export default async function MaterialExcessPlanPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Material Excess Plan"
-        description="Excess allowance planning for BOM items."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/material-excess-plan/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Material Excess Plan"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/material-excess-plan/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, plans)}
         rows={plans}
         getKey={(r) => r.id}
         empty="No material excess plan records yet."
       />
-    </div>
+    </ListBand>
   );
 }

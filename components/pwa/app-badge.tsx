@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { READ_SYNC_EVENT } from "@/components/comms/read-sync";
 import { mentionsUser, type IncomingMessage } from "@/lib/comms/list-patch";
+import { listenForMessages } from "@/lib/comms/message-feed";
 
 /**
  * THE APP ICON'S UNREAD COUNT (user 2026-11-19, artifact "Raagam App Badge").
@@ -238,8 +238,7 @@ export function AppBadge({ userId }: { userId: string }) {
        comm_parse_mentions), so a message without the reader's token cannot raise it:
        those are skipped. A row with no body (a payload trimmed by Realtime) is
        still asked about, so nothing is missed by guessing. */
-    const onInsert = (payload: { new?: IncomingMessage }) => {
-      const row = payload.new ?? {};
+    const onInsert = (row: IncomingMessage) => {
       if (typeof row.body === "string" && !mentionsUser(row, userId)) return;
       soon();
     };
@@ -258,11 +257,18 @@ export function AppBadge({ userId }: { userId: string }) {
     };
 
     void read();
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`app-badge:${userId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages" }, onInsert)
-      .subscribe();
+    // The tab's ONE new-message listener, shared with Pulse's chat list
+    // (lib/comms/message-feed.ts). Back after a drop, the count is asked
+    // again — a mention sent while disconnected would otherwise wait for the
+    // minute timer below.
+    let dropped = false;
+    const stopFeed = listenForMessages(userId, {
+      onMessage: onInsert,
+      onStatus: (s) => {
+        if (s === "live" && dropped) soon();
+        dropped = s === "dropped";
+      },
+    });
     const onVisible = () => {
       if (document.visibilityState === "visible") soon();
     };
@@ -279,7 +285,7 @@ export function AppBadge({ userId }: { userId: string }) {
       apply(0);
       window.removeEventListener(READ_SYNC_EVENT, onRead);
       document.removeEventListener("visibilitychange", onVisible);
-      void supabase.removeChannel(channel);
+      stopFeed();
     };
   }, [userId]);
 

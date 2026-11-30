@@ -2,6 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useCreateIntent } from "@/lib/use-create-intent";
+import { useUnsavedGuard } from "@/lib/reload-guard";
+import type { ReactNode } from "react";
+import { ListBand } from "@/components/ui/list-band";
 import { useRouter } from "next/navigation";
 import { createPayable } from "@/lib/finance/ap-actions";
 import type { PayableInput } from "@/lib/finance/types";
@@ -19,22 +22,34 @@ import { Label } from "@/components/ui/label";
 import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast";
 
+/**
+ * Accounts Payable's register AND its New Bill form (2026-11-30, the Sample
+ * Entry band): "+ New Bill" sits on the band, the aging tiles ride the card's
+ * top row (`summary`), and the open form REPLACES the register (the CSP
+ * Receipts rule). `children` is the register the server page renders.
+ */
 export function NewBillForm({
   vendors,
   pos,
   grns,
   locations,
+  canCreate,
+  summary,
+  children,
 }: {
   vendors: VendorForPicker[];
   pos: PoForPicker[];
   grns: GrnForPicker[];
   locations: LocationForPicker[];
+  canCreate: boolean;
+  summary?: ReactNode;
+  children: ReactNode;
 }) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
   const [show, setShow] = useState(false);
-  useCreateIntent(() => setShow(true));
+  useCreateIntent(() => canCreate && setShow(true));
 
   const [vendorId, setVendorId] = useState("");
   const [poId, setPoId] = useState("");
@@ -47,6 +62,9 @@ export function NewBillForm({
   const [taxAmount, setTaxAmount] = useState("0");
   const [locationId, setLocationId] = useState("");
   const [notes, setNotes] = useState("");
+  const dirty =
+    show && (!!vendorId || !!poId || !!grnId || !!billNo || !!dueDate || !!amount || !!locationId || !!notes);
+  useUnsavedGuard(dirty || isPending);
 
   function reset() {
     setVendorId("");
@@ -97,13 +115,15 @@ export function NewBillForm({
     });
   }
 
-  if (!show) {
+  if (!show || !canCreate) {
     return (
-      <div className="flex justify-end">
-        <Button size="sm" onClick={() => setShow(true)}>
-          + New Bill
-        </Button>
-      </div>
+      <ListBand
+        title="Accounts Payable"
+        actions={canCreate ? <Button onClick={() => setShow(true)}>+ New Bill</Button> : undefined}
+        toolbar={summary}
+      >
+        {children}
+      </ListBand>
     );
   }
 

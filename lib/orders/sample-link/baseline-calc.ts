@@ -45,7 +45,7 @@ import type { SampleBaseline, SampleSourceKey, SampleSourceQuote } from "./types
  *   cmt              the CMT
  *   expense          everything else the price spends that is not profit:
  *                    testing, bank, sampling + wastage + overhead + extra
- *                    overheads + LC discount + price charges (commission) +
+ *                    overheads − discount + price charges (commission) +
  *                    freight + insurance
  *
  * The fabric heads are the costing's own derivation taken apart: price/KG is
@@ -154,7 +154,8 @@ export function sampleSourcesOf(input: CostingInput, t: { cmt: number; process: 
     garment_process: money(t.process),
     cmt: money(t.cmt),
     expense: money(
-      t.other + t.wastage + t.overhead + t.extraOverhead + t.discount + t.priceAdj + freight + insurance,
+      // The discount comes off the price (2026-11-30), so it lowers the expense bucket.
+      t.other + t.wastage + t.overhead + t.extraOverhead - t.discount + t.priceAdj + freight + insurance,
     ),
   };
 }

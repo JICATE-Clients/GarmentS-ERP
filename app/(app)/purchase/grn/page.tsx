@@ -7,7 +7,6 @@ import {
   getReplacementsDue,
   listGrns,
 } from "@/lib/purchase/grn-service";
-import { PageHeader } from "@/components/ui/page-header";
 import { GrnScreen } from "./_components/grn-screen";
 
 /**
@@ -28,13 +27,11 @@ export default async function GrnListPage() {
   ]);
 
   return (
-    /* NO FLOATING "← Back" OVER THE OPEN GRN ENTRY (user 2026-11-02, screenshot 3961) — Raise
-       PO's rule: the entry is one full-width frame, its Cancel is the way out. */
-    <div className="space-y-4 [&:has([data-grn-editor])>[data-focus-region=header]>div]:hidden">
-      <PageHeader
-        title="Goods Receipt Notes"
-        description="Pick a pending PO, type what arrived and where it was put. Post it to book the stock."
-      />
+    /* THE LIST'S HEADER IS THE SAMPLE ENTRY BAND (2026-11-30, Purchase wave), drawn by
+       GrnScreen's list. NO FLOATING "← Back" OVER THE OPEN GRN ENTRY (user 2026-11-02,
+       screenshot 3961) still holds without a rule here: the open entry replaces the list,
+       and the band goes with it. */
+    <div className="space-y-4">
       <GrnScreen
         openPoLines={openPoLines}
         grns={grns}

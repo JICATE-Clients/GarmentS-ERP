@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { CalendarRange, ClipboardCheck, Users } from "lucide-react";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import { ViewToggle, useViewMode } from "@/components/ui/view-toggle";
 import { flagFacet, urgencyFacet, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -184,6 +185,7 @@ export function BudgetQueue({
   canSend = false,
   onSend,
   isPending = false,
+  band,
 }: {
   /** Every confirmed order, as `listBudgetableOrders` returns them. */
   orders: readonly BudgetableOrder[];
@@ -203,6 +205,10 @@ export function BudgetQueue({
   canSend?: boolean;
   onSend?: (o: BudgetableOrder) => void;
   isPending?: boolean;
+  /** THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): given, the queue draws
+   *  its `ListBand` — the status box on the band beside `actions`, search and
+   *  Filters on the card. The caller drops its PageHeader. */
+  band?: { title: string; actions?: ReactNode };
 }) {
   const [query, setQuery] = useState("");
   /** Ready orders, in work order and then by delivery, soonest first. */
@@ -384,19 +390,23 @@ export function BudgetQueue({
       ? `No order is ready to budget yet — ${waiting} ${waiting === 1 ? "is" : "are"} waiting on a saved Fabric Plan and Accessories Plan.`
       : "No confirmed garment orders yet. A budget is built on an order's saved Fabric Plan and Accessories Plan.";
 
-  return (
-    <>
+  const filterBar = (
       <FilterBar
         search={query}
         onSearch={setQuery}
         searchPlaceholder="Search RE No, PO or customer…"
         activeCount={facets.activeCount}
-        leading={quick.segment}
+        searchWide={!!band}
+        leading={band ? undefined : quick.segment}
         onReset={facets.activeCount ? facets.reset : undefined}
         panel={facets.panel}
         right={`${summary} · ${filtered.length} of ${ready.length}`}
         trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
       />
+  );
+
+  const body = (
+    <>
 
       {/* UPDATED IS A TABLE IN THE ORDER ENTRY LISTING'S LAYOUT, CARRYING THIS
           QUEUE'S OWN DETAILS (user, 2026-09-24, screenshot 3045) — the same
@@ -474,6 +484,21 @@ export function BudgetQueue({
           )}
         </div>
       )}
+    </>
+  );
+
+  if (band) {
+    return (
+      <ListBand title={band.title} status={quick.segment} actions={band.actions} toolbar={filterBar}>
+        {body}
+      </ListBand>
+    );
+  }
+
+  return (
+    <>
+      {filterBar}
+      {body}
     </>
   );
 }

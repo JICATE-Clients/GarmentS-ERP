@@ -7,6 +7,7 @@ import { FileText, PackageCheck } from "lucide-react";
 import { Select } from "@/components/ui/select";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { DataTable, type Column } from "@/components/ui/data-table";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { RowIconAction } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
@@ -147,8 +148,11 @@ export function GeneralItemsDeliveryClient({ rows, classes, canDeliver }: Props)
   ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
+    /* THE SAMPLE ENTRY BAND (2026-11-30, Purchase wave): the To deliver / Delivered switch
+       sits on the band, the item-class picker on the card above the table. */
+    <ListBand
+      title="General Items Delivery"
+      status={
         <ToggleGroup<View>
           label="Delivery"
           value={view}
@@ -158,6 +162,8 @@ export function GeneralItemsDeliveryClient({ rows, classes, canDeliver }: Props)
             { value: "delivered", label: "Delivered" },
           ]}
         />
+      }
+      toolbar={
         <div className="w-60">
           <Select
             aria-label="Item class"
@@ -170,7 +176,8 @@ export function GeneralItemsDeliveryClient({ rows, classes, canDeliver }: Props)
             ))}
           </Select>
         </div>
-      </div>
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, shown)}
         rows={shown}
@@ -191,6 +198,6 @@ export function GeneralItemsDeliveryClient({ rows, classes, canDeliver }: Props)
         onConfirm={() => confirming && deliver(confirming)}
         onCancel={() => setConfirming(null)}
       />
-    </div>
+    </ListBand>
   );
 }

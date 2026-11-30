@@ -127,7 +127,7 @@ import {
   isBlankPieceLine,
   isBlankTrim,
   isBlankYarn,
-  isTrimsLump,
+  CMT_LUMP_NAME,
   isEditableStatus,
   isDeletableStatus,
   isRevisableStatus,
@@ -159,9 +159,7 @@ import {
   loadSampleCosting,
   saveSampleCosting,
   saveStyleFiles,
-  getRateBenchmarks,
 } from "@/lib/sales/sample-costing/actions";
-import { EMPTY_BENCHMARKS, type RateBenchmarks } from "@/lib/sales/sample-costing/benchmarks";
 import { FileAttachments, type AttachmentRow } from "@/components/ui/file-attachments";
 import { SAMPLE_FILE_KINDS } from "@/lib/sales/sample-entry/types";
 import { applyTechPack } from "@/lib/sales/costing-read/apply";
@@ -322,12 +320,13 @@ function toPerOperation(p: PieceDraft): PieceDraft {
     ...p,
     cmt_direct: false,
     cmt: "",
-    lines: Number(flat) > 0 ? [{ ...blankPieceLine("cmt"), process_name: "CMT", rate: flat }, ...others] : others,
+    lines: Number(flat) > 0 ? [{ ...blankPieceLine("cmt"), process_name: CMT_LUMP_NAME, rate: flat }, ...others] : others,
   };
 }
 
 /**
- * EVERY TRIM IS ₹ / PC, BOTH MODES (client 2026-11-30): no per-row Direct Rate tick. A
+ * EVERY TRIM IS ₹ / PC ON A DIRECT SHEET (client 2026-11-30): no per-row Direct Rate tick
+ * there. A Calculated sheet keeps the tick and its pack prices (screenshot 4434). A
  * trim priced by its pack keeps what it cost — pack price ÷ pack size × consumption,
  * written into the rate box — so switching costs nothing. A typed rate stays as typed.
  */
@@ -335,11 +334,6 @@ function toDirectTrim(t: TrimDraft): TrimDraft {
   if (t.is_direct !== false) return t;
   const { cost } = trimCostPerPiece(t);
   return { ...t, is_direct: true, rate: t.rate.trim() || (cost > 0 ? String(Math.round(cost * 10000) / 10000) : "") };
-}
-
-/** Real trim lines make the total, so the Direct "Trims" lump sum stands down (`isTrimsLump`). */
-function dropTrimsLump(ts: TrimDraft[]): TrimDraft[] {
-  return ts.some((t) => !isBlankTrim(t) && !isTrimsLump(t)) ? ts.filter((t) => !isTrimsLump(t)) : ts;
 }
 
 const blankHeader = (): CostingHeaderDraft => ({
@@ -446,6 +440,8 @@ export function SampleCostingScreen({
   const [listDecision, setListDecision] = useState<{ id: string; label: string; decision: CustomerDecision } | null>(null);
   /** "Copied from CST/…" until the first save (P2.2). */
   const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
+  /** The buyer's earlier costing a NEW sheet took its CMT and trims from (`prefillFromBuyer`). */
+  const [buyerFill, setBuyerFill] = useState<string | null>(null);
   /** Size-Wise "Yes" picked while no size is added yet — once a size is on the sheet,
    *  the sizes themselves say Yes. Reset per record (the editor does not remount). */
   const [sizeWiseAsked, setSizeWiseAsked] = useState(false);
@@ -507,29 +503,19 @@ export function SampleCostingScreen({
   // ---- derived state (cheap passes over the sheet's own rows) ---------------
   const draft: CostingDraft = { header, pieces, fabrics, weights, trims, quotes, extras };
 
-  /* RATE ALERTS (plan Part C, 0944): what past costings paid for the fabrics, trims
-     and processes this sheet names. Fetched once per SET of ids — a typed rate is
-     compared in the browser, so a keystroke costs nothing — and leaving this sheet
-     itself out. Up here with the other hooks, above the editor's early return. */
-  const [benchmarks, setBenchmarks] = useState<RateBenchmarks>(EMPTY_BENCHMARKS);
-  const benchIds = {
-    fabric: fabrics.map((f) => f.fabric_id).filter((x): x is string => !!x).sort(),
-    trim: trims.map((t) => t.item_id).filter((x): x is string => !!x).sort(),
-    process: pieces.flatMap((p) => p.lines.map((l) => l.process_id)).filter((x): x is string => !!x).sort(),
-  };
-  const benchKey = `${mode}|${editId ?? ""}|${benchIds.fabric.join(",")}|${benchIds.trim.join(",")}|${benchIds.process.join(",")}`;
+  /* THE SHEET AS IT STANDS NOW, for work that lands after a fetch (`prefillFromBuyer`): a
+     closure made when the sheet opened still holds the rows from before it opened. */
+  const piecesNow = useRef(pieces);
+  const trimsNow = useRef(trims);
+  const sheetSeq = useRef(0);
   useEffect(() => {
-    if (mode !== "edit") return;
-    let live = true;
-    const [, exclude, fab, trim, proc] = benchKey.split("|");
-    const list = (x: string) => (x ? x.split(",") : []);
-    void getRateBenchmarks({ fabric: list(fab), trim: list(trim), process: list(proc) }, exclude || null).then((b) => {
-      if (live) setBenchmarks(b);
-    });
-    return () => {
-      live = false;
-    };
-  }, [benchKey, mode]);
+    piecesNow.current = pieces;
+    trimsNow.current = trims;
+  });
+  /* NO RATE ALERTS (client 2026-11-30): the "35% below usual · ₹ 5 – ₹ 68 over 20
+     costings" line under a rate is gone. Stitch counts, artwork and the style itself make a
+     past rate a poor guide, so the comparison misled more than it helped. The benchmark
+     data (0944, lib/sales/sample-costing/benchmarks.ts) is left in place, unread here. */
   const summary: CostingSummary = summaryOf(draft);
   const live = liveRows(draft);
   const editable = isEditableStatus(meta.status) || !!revisingFrom;
@@ -688,18 +674,21 @@ export function SampleCostingScreen({
       processes: f.processes.length ? f.processes : [blankProcess()],
     }));
     setHeader(d.header);
-    // Every sheet opens per operation, every trim ₹ / pc (client 2026-11-30) — same money, so not an edit.
+    // Every sheet opens per operation; a Direct one with every trim ₹ / pc (client 2026-11-30) — same money, so not an edit.
+    const openDirect = d.header.costing_mode === "direct";
     setPieces(d.pieces.map(seedPiece).map(toPerOperation));
     // Seeded in STATE before `setDirty(false)`, never by a grid's `seedRow`,
     // which would mark an untouched sheet "Unsaved".
     setFabrics(seededFabrics);
     // A new sheet opens with one blank "All sizes" line.
     setWeights(d.weights.length ? d.weights : newWeightRows(firstPiece, [], null, [null]));
-    setTrims((d.trims.length ? d.trims : [blankTrim(firstPiece)]).map(toDirectTrim));
+    setTrims((d.trims.length ? d.trims : [blankTrim(firstPiece)]).map((t) => (openDirect ? toDirectTrim(t) : t)));
     setExtras(d.extras);
     // A stored quote equal to its Calculated price follows the costs again (2026-10-22).
     setQuotes(releaseCalculatedQuotes(d).quotes);
     setCopiedFrom(null);
+    setBuyerFill(null);
+    sheetSeq.current += 1;
     setSizeWiseAsked(false);
     setCompare(null);
     setFilesEdit(null);
@@ -725,34 +714,74 @@ export function SampleCostingScreen({
    * from a PCS style lands on the one piece. New keys throughout: nothing in the
    * copy can point back into the source.
    */
-  function applyCopy(src: CostingRecord, keepPieces: PieceDraft[]) {
-    const d = src.draft;
+  /** The source's CMT on these pieces (matched by NAME, else position): its operations with
+   *  their rates — a flat rate arrives as one "CMT" line (`toPerOperation`). Each piece's own
+   *  garment processes stay. Also returns the source → here piece map, for the trims. */
+  function cmtFrom(d: CostingDraft, keepPieces: PieceDraft[]) {
     const pieceMap = new Map<string, string>();
-    const nextPieces = keepPieces.map((p, i) => {
+    const next = keepPieces.map((p, i) => {
       const from = d.pieces.find((x) => x.piece_name === p.piece_name) ?? d.pieces[i] ?? d.pieces[0];
       if (!from) return p;
       pieceMap.set(from.key, p.key);
-      // The source's CMT, as it was costed there: its flat rate, or its operations.
       const cmtLines = from.cmt_direct ? [] : copyPieceLines(from.lines.filter((l) => l.kind === "cmt" && !isBlankPieceLine(l)));
-      const piece = seedPiece({
-        ...p,
-        cmt_direct: from.cmt_direct,
-        cmt: from.cmt_direct ? from.cmt : "",
-        // This sheet's own garment processes stay; only its CMT is replaced.
-        lines: [...cmtLines, ...p.lines.filter((l) => l.kind !== "cmt")],
-      });
-      return toPerOperation(piece);
+      return toPerOperation(
+        seedPiece({
+          ...p,
+          cmt_direct: from.cmt_direct,
+          cmt: from.cmt_direct ? from.cmt : "",
+          lines: [...cmtLines, ...p.lines.filter((l) => l.kind !== "cmt")],
+        }),
+      );
     });
-    const firstPiece = nextPieces[0]?.key ?? "";
-    const copiedTrims = d.trims
+    return { pieces: next, pieceMap };
+  }
+  /** The source's trim lines with their rates, on the matching pieces here. */
+  function trimsFrom(d: CostingDraft, pieceMap: Map<string, string>, firstPiece: string): TrimDraft[] {
+    const copied = d.trims
       .filter((t) => !isBlankTrim(t))
       .map((t) => ({ ...t, key: newKey(), piece_key: pieceMap.get(t.piece_key) ?? firstPiece }))
-      .map(toDirectTrim);
+      .map((t) => (header.costing_mode === "direct" ? toDirectTrim(t) : t));
+    return copied.length ? copied : [blankTrim(firstPiece)];
+  }
+  function applyCopy(src: CostingRecord, keepPieces: PieceDraft[]) {
+    const d = src.draft;
+    const { pieces: nextPieces, pieceMap } = cmtFrom(d, keepPieces);
     setPieces(nextPieces);
-    setTrims(copiedTrims.length ? dropTrimsLump(copiedTrims) : [blankTrim(firstPiece)]);
+    setTrims(trimsFrom(d, pieceMap, nextPieces[0]?.key ?? ""));
     setExtras(d.extras.filter((x) => !isBlankExtra(x)).map((x) => ({ ...x, key: newKey() })));
     setCopiedFrom(`${src.code ?? "a costing"} · ${revisionShort(src.version)}`);
     setDirty(true);
+  }
+
+  /**
+   * A NEW COSTING STARTS FROM THE BUYER'S LAST ONE (client 2026-11-30: "trim item lines and
+   * CMT operational steps automatically pre-fill from the buyer's previous order"). When a
+   * new sheet's sample — so its customer — is known, the customer's latest APPROVED costing
+   * (else their latest of any status) gives its CMT operations and trim lines, with rates.
+   * Only into a sheet whose CMT and trims are still empty, and only the half that is empty:
+   * nothing typed is ever replaced. Fabrics, terms and Others are not touched — Copy from is
+   * the way to take those. A sheet opened or closed meanwhile is left alone (`sheetSeq`).
+   */
+  function prefillFromBuyer(oppId: string | null) {
+    const cust = data.enquiries.find((e) => e.id === oppId)?.customer_name;
+    if (!cust) return;
+    const prev = current
+      .filter((r) => !r.awaiting && r.customer_name === cust)
+      .sort((a, b) => (a.status === "approved" ? 0 : 1) - (b.status === "approved" ? 0 : 1) || b.created_at.localeCompare(a.created_at))[0];
+    if (!prev) return;
+    const seq = sheetSeq.current;
+    void loadSampleCosting(prev.id).then((res) => {
+      if (!res.ok || sheetSeq.current !== seq) return;
+      const d = res.record.draft;
+      const ps = piecesNow.current;
+      const cmtEmpty = ps.every((p) => !(Number(p.cmt) > 0) && !p.lines.some((l) => l.kind === "cmt" && !isBlankPieceLine(l)));
+      const trimsEmpty = trimsNow.current.every(isBlankTrim);
+      if (!cmtEmpty && !trimsEmpty) return;
+      const { pieces: nextPieces, pieceMap } = cmtFrom(d, ps);
+      if (cmtEmpty) setPieces(nextPieces);
+      if (trimsEmpty) setTrims(trimsFrom(d, pieceMap, ps[0]?.key ?? ""));
+      setBuyerFill(`${prev.code ?? "an earlier costing"} · ${revisionShort(prev.version)}`);
+    });
   }
   /** Copy from… — the chooser has already loaded `src` for its preview, so
    *  pressing Copy applies it with no second fetch. */
@@ -842,6 +871,7 @@ export function SampleCostingScreen({
     setHeader((h) => ({ ...h, opportunity_id: pick.id, style_id: only.length === 1 ? only[0].id : null }));
     if (only.length === 1) applyStyle(only[0], true);
     fillFromCustomer(pick.id);
+    prefillFromBuyer(pick.id);
   }
   useCreateIntent(() => {
     if (perms.canCreate) openNew();
@@ -942,6 +972,7 @@ export function SampleCostingScreen({
     setHeader((h) => ({ ...h, opportunity_id: oppId, style_id: only.length === 1 ? only[0].id : null }));
     if (only.length === 1) applyStyle(only[0], true);
     fillFromCustomer(oppId);
+    prefillFromBuyer(oppId);
   });
   /** "Start costing" on a Not costed row — a new sheet on that sample and
    *  style, the way Sample Entry's "Cost this sample" opens one. */
@@ -952,6 +983,7 @@ export function SampleCostingScreen({
     setHeader((h) => ({ ...h, opportunity_id: r.opportunity_id, style_id: st?.id ?? null }));
     if (st) applyStyle(st, true);
     fillFromCustomer(r.opportunity_id);
+    prefillFromBuyer(r.opportunity_id);
   }
   /**
    * `?reviseFrom=<id>` (the Reports page's "open the full editor" link) and
@@ -1405,6 +1437,7 @@ export function SampleCostingScreen({
                     setH({ costing_mode: mode });
                     if (mode === "direct") {
                       setFabrics((fs) => fs.map(toDirectFabric));
+                      setTrims((ts) => ts.map(toDirectTrim));
                       /* NO SIZE-WISE ON DIRECT (client 2026-11-30): one grams column costs
                          every size. Its size columns fold to the medium one, as "No" did. */
                       setSizeWise(false);
@@ -1661,7 +1694,7 @@ export function SampleCostingScreen({
        the price build-up it would otherwise be costed by is not on screen to fill. */
     setFabrics(next.header.costing_mode === "direct" ? next.fabrics.map(toDirectFabric) : next.fabrics);
     setWeights(next.weights);
-    setTrims(dropTrimsLump(next.trims.map(toDirectTrim)));
+    setTrims(next.header.costing_mode === "direct" ? next.trims.map(toDirectTrim) : next.trims);
     setQuotes(next.quotes);
     setExtras(next.extras);
     setDirty(true);
@@ -1669,6 +1702,11 @@ export function SampleCostingScreen({
 
   const workspace = (
     <div className="space-y-3">
+      {buyerFill && !copiedFrom ? (
+        <p className="m-0 rounded-md border border-border bg-primary-soft px-3 py-2 text-sm text-foreground">
+          {`CMT operations and trims filled from this buyer's last costing, ${buyerFill} — check the rates.`}
+        </p>
+      ) : null}
       {copiedFrom ? (
         <p className="m-0 rounded-md border border-border bg-primary-soft px-3 py-2 text-sm text-foreground">
           {`Copied from ${copiedFrom} — Others, CMT and Trims with their rates. Fabrics and grams are this style's own: enter them, then Save.`}
@@ -1720,7 +1758,6 @@ export function SampleCostingScreen({
                 sizeWise: header.costing_mode === "direct" ? false : sizeWise,
                 rateNote,
                 pickFabric: pickedFabric,
-                benchmarks,
               }
             : undefined
         }
@@ -2074,6 +2111,7 @@ export function SampleCostingScreen({
           }}
           onCopy={(_, rec) => rec && copyFrom(rec)}
           copyLabel={(r) => `Copy ${r.style_name || r.code || "this costing"}`}
+          loadingLabel="Getting its CMT operations, trims and other charges…"
           emptyHint="No other costing to copy from yet."
         />
 
@@ -2309,7 +2347,7 @@ export function SampleCostingScreen({
            that rather than offering a click the action refuses. */
         canDeleteRow={(r) => !r.awaiting}
         deleteDisabledReason={(r) =>
-          r.awaiting || isDeletableStatus(r.status) ? null : `${STATUS_LABEL[r.status]} — only a Draft can be deleted; revise it instead.`
+          r.awaiting || isDeletableStatus(r.status) ? null : `${STATUS_LABEL[r.status]} — only a Draft or Under Progress costing can be deleted; revise it instead.`
         }
         editDisabledReason={(r) => (r.awaiting ? null : lockReason(r))}
         onDelete={del}

@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Tabs } from "@/components/ui/tabs";
+import { ListBand } from "@/components/ui/list-band";
+import { ToggleGroup } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -70,6 +71,9 @@ export function LabClient(props: Props) {
       } else toastError(r.error ?? "Action failed");
     });
   }
+
+  // The Tests / Standards switch on the band (it replaced the tab strip, 2026-11-30).
+  const [tab, setTab] = useState<"tests" | "standards">("tests");
 
   // ----- standard form -----
   const [stOpen, setStOpen] = useState(false);
@@ -196,10 +200,7 @@ export function LabClient(props: Props) {
     },
   ];
 
-  const standardsTab = (
-    <div className="space-y-4">
-      {canCreate &&
-        (stOpen ? (
+  const standardForm = (
           <Card>
             <CardHeader>
               <CardTitle>New test standard</CardTitle>
@@ -264,17 +265,9 @@ export function LabClient(props: Props) {
               </form>
             </CardBody>
           </Card>
-        ) : (
-          <div className="flex justify-end"><Button onClick={() => setStOpen(true)}>New standard</Button></div>
-        ))}
-      <DataTable columns={withCreatedColumns(standardColumns, standards)} rows={standards} getKey={(r) => r.id} empty="No test standards yet." />
-    </div>
   );
 
-  const testsTab = (
-    <div className="space-y-4">
-      {canCreate &&
-        (tOpen ? (
+  const testForm = (
           <Card>
             <CardHeader>
               <CardTitle>New test</CardTitle>
@@ -335,20 +328,42 @@ export function LabClient(props: Props) {
               </form>
             </CardBody>
           </Card>
-        ) : (
-          <div className="flex justify-end"><Button onClick={() => setTOpen(true)}>New test</Button></div>
-        ))}
-      <DataTable columns={withCreatedColumns(testColumns, tests)} rows={tests} getKey={(r) => r.id} empty="No tests yet." />
-    </div>
   );
 
+  /* THE SAMPLE ENTRY BAND (2026-11-30, Purchase wave; user: "tabs become band pills").
+     Tests / Standards are the band's switch, the New button follows the open one, and an
+     open form REPLACES the register (the Raise PO / GRN / DC rule). */
+  if (canCreate && tab === "tests" && tOpen) return testForm;
+  if (canCreate && tab === "standards" && stOpen) return standardForm;
   return (
-    <Tabs
-      items={[
-        { key: "tests", label: `Tests (${tests.length})`, content: testsTab },
-        { key: "standards", label: `Standards (${standards.length})`, content: standardsTab },
-      ]}
-      defaultKey="tests"
-    />
+    <ListBand
+      title="Lab / QC"
+      status={
+        <ToggleGroup<"tests" | "standards">
+          label="Lab"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "tests", label: `Tests (${tests.length})` },
+            { value: "standards", label: `Standards (${standards.length})` },
+          ]}
+        />
+      }
+      actions={
+        canCreate ? (
+          tab === "tests" ? (
+            <Button onClick={() => setTOpen(true)}>New test</Button>
+          ) : (
+            <Button onClick={() => setStOpen(true)}>New standard</Button>
+          )
+        ) : undefined
+      }
+    >
+      {tab === "tests" ? (
+        <DataTable columns={withCreatedColumns(testColumns, tests)} rows={tests} getKey={(r) => r.id} empty="No tests yet." />
+      ) : (
+        <DataTable columns={withCreatedColumns(standardColumns, standards)} rows={standards} getKey={(r) => r.id} empty="No test standards yet." />
+      )}
+    </ListBand>
   );
 }

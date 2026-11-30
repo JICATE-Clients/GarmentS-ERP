@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { createdByFacet, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { RowIconAction } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -327,45 +327,44 @@ export function PlanRevisionListScreen({ rows, canRaise, plans: planIndex }: { r
   };
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Revision"
-        description="Change an approved Fabric Plan or Accessories Plan — raise a revision, edit the plan, send it back for approval."
-        actions={
-          canRaise ? (
-            <Button onClick={() => router.push("/sales/sample-revision/new")}>
-              <Plus className="h-4 w-4" />
-              Raise Revision
-            </Button>
-          ) : undefined
+    <ListBand
+      title="Revision"
+      status={quick.segment}
+      actions={
+        canRaise ? (
+          <Button onClick={() => router.push("/sales/sample-revision/new")}>
+            <Plus className="h-4 w-4" />
+            Raise Revision
+          </Button>
+        ) : undefined
+      }
+      toolbar={
+        <FilterBar
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search SWO No, IW No, SMP No, season, plan or reason…"
+          searchWide
+          activeCount={facets.activeCount}
+          onReset={facets.activeCount ? facets.reset : undefined}
+          panel={facets.panel}
+          right={`${filtered.length} of ${rows.length}`}
+        />
+      }
+    >
+      {/* dup-check: exempt -- a dated revision log; a second revision of a plan is how it is changed again */}
+      <DataTable
+        columns={hugCreated(withCreatedColumns(columns, lines))}
+        rows={lines}
+        getKey={(l) => l.id}
+        spanRow={swoLine}
+        empty={
+          rows.length
+            ? quick.value
+              ? `No ${quick.value} revision${facets.activeCount || query.trim() ? " matches these filters" : ""} — ${rows.length} in the register; pick another word above.`
+              : "No revision matches these filters."
+            : "No plan revision has been raised yet — Raise Revision picks the SWO whose approved plan is to change."
         }
       />
-      <FilterBar
-        leading={quick.segment}
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search SWO No, IW No, SMP No, season, plan or reason…"
-        activeCount={facets.activeCount}
-        onReset={facets.activeCount ? facets.reset : undefined}
-        panel={facets.panel}
-        right={`${filtered.length} of ${rows.length}`}
-      />
-      {/* dup-check: exempt -- a dated revision log; a second revision of a plan is how it is changed again */}
-      <div>
-        <DataTable
-          columns={hugCreated(withCreatedColumns(columns, lines))}
-          rows={lines}
-          getKey={(l) => l.id}
-          spanRow={swoLine}
-          empty={
-            rows.length
-              ? quick.value
-                ? `No ${quick.value} revision${facets.activeCount || query.trim() ? " matches these filters" : ""} — ${rows.length} in the register; pick another word above.`
-                : "No revision matches these filters."
-              : "No plan revision has been raised yet — Raise Revision picks the SWO whose approved plan is to change."
-          }
-        />
-      </div>
-    </div>
+    </ListBand>
   );
 }

@@ -1,5 +1,5 @@
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { getGrnStoresAndBins, listPendingQcLines } from "@/lib/purchase/grn-service";
 import { QcPendingClient } from "./qc-pending-client";
 
@@ -19,11 +19,8 @@ export default async function QcPendingPage() {
     can("masters", "create"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Pending QC"
-        description="Goods received on a GRN and waiting for inspection — not in stock until passed."
-      />
+    /* The queue's header is the Sample Entry band (2026-11-30, "apply the status bar … globally"). */
+    <ListBand title="Pending QC">
       <QcPendingClient
         lines={lines}
         stores={stores}
@@ -32,6 +29,6 @@ export default async function QcPendingPage() {
         canDecide={canDecide || canDecidePurchase}
         canCreateBin={canCreateBin}
       />
-    </div>
+    </ListBand>
   );
 }

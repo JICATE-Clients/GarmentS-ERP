@@ -141,7 +141,7 @@ export function Segmented<T extends string>({
           <label
             key={o.value}
             className={cn(
-              "relative inline-flex h-full cursor-pointer items-center px-3",
+              "relative inline-flex cursor-pointer items-center px-3",
               off && "cursor-not-allowed",
             )}
           >
@@ -165,13 +165,15 @@ export function Segmented<T extends string>({
                 No `data-seg-pill`: that appearance hook paints a white gloss
                 made for a WHITE pill, and on a solid one it bleached the top
                 half (the "half white" bom-queue.tsx records, 2026-10-03). */}
+            {/* UNDERLINE, like ToggleGroup (2026-11-30, option B): the chosen
+                word's 2px line sits on the track's rule. */}
             <span
               aria-hidden
-              className={cn(
-                "pointer-events-none absolute inset-0 rounded-control transition-colors",
-                "peer-checked:bg-(--primary) peer-checked:shadow-sm",
-                "peer-focus-visible:ring-2 peer-focus-visible:ring-ring",
-              )}
+              className="pointer-events-none absolute inset-x-0 -bottom-px h-0.5 transition-colors peer-checked:bg-(--primary)"
+            />
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-0 rounded-t-control peer-focus-visible:ring-2 peer-focus-visible:ring-inset peer-focus-visible:ring-ring"
             />
             <span
               className={cn(
@@ -179,7 +181,7 @@ export function Segmented<T extends string>({
                 // `peer-checked` rather than a className built from
                 // `value === o.value` so the whole control is one static
                 // string Tailwind's source scan can see.
-                "peer-checked:font-semibold peer-checked:text-primary-foreground",
+                "peer-checked:font-semibold peer-checked:text-(--primary)",
               )}
             >
               {o.label}
@@ -219,29 +221,68 @@ export function Segmented<T extends string>({
  * Gated by `npm run check:button-shape`: an `aria-pressed` button hand-rolled
  * outside components/ui is refused, so an eighth shape cannot arrive.
  */
+/*
+ * UNDERLINE TABS (user 2026-11-30, artifact "Switch Style Options", option B:
+ * "the button icon and button shape … I don't like for the whole application").
+ * This REVERSES the 2026-10-06 box above, by request. The words sit on one rule;
+ * the chosen word is the theme colour with a 2px line under it. No box, no
+ * filled pill: the filled pill read as a second main button beside the one
+ * filled step ("Buttons: one job, one filled"). Same height as a field (h-9 /
+ * h-8), so a switch beside an Input still lines up.
+ */
 export const SEG_TRACK =
-  "inline-flex h-9 @2xl/editor:h-8 w-fit max-w-full shrink-0 items-center gap-0.5 overflow-x-auto scrollbar-none rounded-control border border-border bg-surface p-0.5 text-xs font-medium";
+  "inline-flex h-9 @2xl/editor:h-8 w-fit max-w-full shrink-0 items-stretch gap-1 overflow-x-auto scrollbar-none border-b border-border text-[13px] font-medium";
 export const SEG_ITEM =
+  "relative -mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-none! border-b-2 border-b-transparent! px-2.5 transition-colors [&_svg]:size-3.5 [&_svg]:shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
+/* `!` ON THE LINE AND THE CORNERS: globals.css carries an unlayered
+   `* { border-color: var(--border) }`, which outranks any layered utility, and
+   the raagam skin rounds every bare <button> to 12px (0,4,1), which bent the
+   underline at both ends. NO `border-border` IN THESE STRINGS: the skin paints
+   any button whose class contains it with the green outline. */
+export const SEG_LIT = "border-b-(--primary)! font-semibold text-(--primary)";
+export const SEG_IDLE = "text-muted-foreground hover:border-b-(--border-strong)! hover:text-foreground";
+/* THE QUIET SWITCH KEEPS ITS OWN BOX (user 2026-11-23, Pulse chat tabs, option A):
+   a soft track with the lit word on white. Its own full strings, so the
+   underline above does not reach it. */
+const SEG_QUIET_TRACK =
+  "inline-flex h-9 @2xl/editor:h-8 w-fit max-w-full shrink-0 items-center gap-0.5 overflow-x-auto scrollbar-none rounded-control border border-transparent bg-surface-muted p-0.5 text-xs font-medium";
+const SEG_QUIET_ITEM =
   "inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 transition-colors [&_svg]:size-3.5 [&_svg]:shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
-export const SEG_LIT =
-  "ty-btn-solid ty-btn-primary bg-(--primary) hover:bg-(--primary-hover) font-semibold text-primary-foreground shadow-sm";
-export const SEG_IDLE = "text-muted-foreground hover:bg-surface-muted hover:text-foreground";
-const SEG_QUIET_TRACK = "border-transparent bg-surface-muted";
 const SEG_QUIET_LIT = "bg-surface font-semibold text-foreground shadow-sm";
 const SEG_QUIET_IDLE = "text-muted-foreground hover:text-foreground";
+
+/** The count after a word: a small chip, theme-coloured on the chosen word (option B). */
+function SegCount({ n, lit }: { n: number; lit: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-grid h-[18px] min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums",
+        lit ? "bg-(--primary) text-white" : "bg-surface-muted text-muted-foreground",
+      )}
+    >
+      {n}
+    </span>
+  );
+}
 
 export type ToggleOption<T extends string> = {
   value: T;
   label: ReactNode;
-  /** A lucide icon, drawn at 14px before the word. */
+  /**
+   * A lucide icon. DRAWN ONLY ON AN ICON-ONLY WORD (`iconOnly`) since
+   * 2026-11-30: five different icons in one row competed with the words
+   * (option B). Kept on the type so callers need no change.
+   */
   icon?: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+  /** The word is an icon with an sr-only label (Card View / List View) — the icon is its face. */
+  iconOnly?: boolean;
   /**
    * The icon's colour while the word is NOT lit — a status tint such as
    * `text-warning` (Sample Costing's tabs, user 2026-10-15, design B). The lit
    * word drops it, so the selected segment stays the primary button's colours.
    */
   iconTone?: string;
-  /** Shown after the word as `(n)`. Zero is drawn: zero is information. */
+  /** Shown after the word as a small chip. Zero is drawn: zero is information. */
   count?: number;
   /** Anything else after the word — a coloured count chip, a dot. */
   after?: ReactNode;
@@ -295,7 +336,7 @@ export function ToggleGroup<T extends string>({
 }) {
   const tabs = role === "tablist";
   return (
-    <div role={role} aria-label={label} data-segmented="" className={cn(SEG_TRACK, quiet && SEG_QUIET_TRACK, className)}>
+    <div role={role} aria-label={label} data-segmented={quiet ? "quiet" : ""} className={cn(quiet ? SEG_QUIET_TRACK : SEG_TRACK, className)}>
       {options.map((o) => {
         const lit = value === o.value;
         const Icon = o.icon;
@@ -309,11 +350,11 @@ export function ToggleGroup<T extends string>({
             disabled={o.disabled}
             title={o.title}
             onClick={() => onChange(o.value)}
-            className={cn(SEG_ITEM, quiet ? (lit ? SEG_QUIET_LIT : SEG_QUIET_IDLE) : lit ? SEG_LIT : SEG_IDLE)}
+            className={cn(quiet ? SEG_QUIET_ITEM : SEG_ITEM, quiet ? (lit ? SEG_QUIET_LIT : SEG_QUIET_IDLE) : lit ? SEG_LIT : SEG_IDLE)}
           >
-            {Icon && <Icon aria-hidden className={lit ? undefined : o.iconTone} />}
+            {Icon && (o.iconOnly || quiet) && <Icon aria-hidden className={lit ? undefined : o.iconTone} />}
             {o.label}
-            {o.count != null && <span className="tabular-nums opacity-80">({o.count})</span>}
+            {o.count != null && <SegCount n={o.count} lit={lit && !quiet} />}
             {o.after}
           </button>
         );

@@ -4,7 +4,7 @@ import { ViewToggle, useViewMode } from "@/components/ui/view-toggle";
 import { useMemo, useState } from "react";
 import { CalendarRange, Check, Layers, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { createdByFacet, createdDateFacet, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
 import { RowIconAction } from "@/components/ui/row-actions";
@@ -171,27 +171,28 @@ export function PdAcknowledgeScreen({
   };
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="PD Acknowledge"
-        description="Review each sample (SMP) the merchandisers send — its styles, quantities and tech pack — then acknowledge the job or say why not."
-      />
+    <ListBand
+      title="PD Acknowledge"
+      status={quick.segment}
+      toolbar={
+        <FilterBar
+          trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search SMP No, customer, style, merchandiser…"
+          searchWide
+          activeCount={facets.activeCount}
+          onReset={facets.activeCount ? facets.reset : undefined}
+          panel={facets.panel}
+          right={`${shown.length} of ${rows.length}`}
+        />
+      }
+    >
       {!canApprove && (
-        <p className="rounded-md border border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground">
+        <p className="border-x border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground">
           You can see the requests here but not answer them — that needs the approval permission, granted on the Roles screen.
         </p>
       )}
-      <FilterBar
-        trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
-        leading={quick.segment}
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search SMP No, customer, style, merchandiser…"
-        activeCount={facets.activeCount}
-        onReset={facets.activeCount ? facets.reset : undefined}
-        panel={facets.panel}
-        right={`${shown.length} of ${rows.length}`}
-      />
       <SampleCards<PdRequestRow>
         rows={shown}
         getKey={(r) => r.id}
@@ -222,6 +223,6 @@ export function PdAcknowledgeScreen({
         }
       />
       <PdRequestSheet row={openRow} onClose={() => setOpenId(null)} decide subjectPath={PATH} />
-    </div>
+    </ListBand>
   );
 }

@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { HUG, hugCreated, withCreatedColumns } from "@/components/ui/created-columns";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Truncated } from "@/components/ui/truncated";
 import { fmtDate, fmtDateTime, fmtFixed, fmtNumber } from "@/lib/format";
@@ -508,22 +509,21 @@ export function ApprovalsInboxScreen({
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="My Approvals"
-        description={
-          allOpen
-            ? "Every open request in every unit — decide any of them here (recorded as an override where you are not the step's approver)."
-            : "Every request across the business that is waiting on your decision."
-        }
-        actions={
-          /* THE MINE / ALL OPEN SWITCH SITS IN THIS ROW (user 2026-10-31,
-             screenshot 3940: on its own row above the search it read as a stray
-             control). Only a super admin is handed one. NO "APPROVAL FLOWS" BUTTON
-             (user 2026-11-04: "remove that approval flow button in that screen") —
-             the flows are set up from their own row, Approvals ▸ Approval Flows. */
-          viewToggle ?? undefined
-        }
-      />
+      {/* THE PHONE keeps the plain header row (Back + the Mine / All open switch);
+          the desktop's header is the Sample Entry band below (2026-11-30). */}
+      <div className="md:hidden">
+        <PageHeader
+          title="My Approvals"
+          actions={
+            /* THE MINE / ALL OPEN SWITCH SITS IN THIS ROW (user 2026-10-31,
+               screenshot 3940: on its own row above the search it read as a stray
+               control). Only a super admin is handed one. NO "APPROVAL FLOWS" BUTTON
+               (user 2026-11-04: "remove that approval flow button in that screen") —
+               the flows are set up from their own row, Approvals ▸ Approval Flows. */
+            viewToggle ?? undefined
+          }
+        />
+      </div>
 
       {/* THE STRANDED BANNER — an incident, not a report.
           A run whose current step resolves to NOBODY raises no error and sits
@@ -563,49 +563,57 @@ export function ApprovalsInboxScreen({
         </div>
       )}
 
-      {/* Desktop's search + Document facet. The phone filters by its type chips. */}
-      <div className="hidden md:block">
-      <FilterBar
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search document, step or requester…"
-        /* THE DOCUMENT TYPES ARE WORDS IN THE ROW, with their counts — the Delivery
-           Challans / PO Approval shape (2026-11-04). They were a <Select> behind the
-           Filters button, the one list in the app that hid its type facet. Only types
-           with something waiting are offered (plus the one in view), so the row stays
-           short; a type nobody is waiting on is not a choice anyone needs. */
-        leading={
-          <ToggleGroup<string>
-            label="Document type"
-            value={workflow}
-            onChange={setWorkflow}
-            options={[
-              { value: "", label: `All (${rows.length})` },
-              ...workflowCounts
-                .filter((w) => w.count > 0 || w.key === workflow)
-                .map((w) => ({ value: w.key, label: `${w.key === HR_TAB ? "HR & Payroll" : workflowLabel(w.key)} (${w.count})` })),
-            ]}
-          />
-        }
-      />
-      </div>
+      {/* Desktop: THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar …
+          globally"). The document-type words are the band's status switch, the
+          Mine / All open switch its action, the search on the card. The phone
+          filters by its own type chips below, so the band is desktop-only.
 
-      {/* The Created pair is the requester and when they raised it — mapped onto
+          The Created pair is the requester and when they raised it — mapped onto
           `created_at` / `created_by` in the page so the app's one helper renders
           them (see the note there). `withCreatedColumns` self-hides if a future
           change stops supplying them, so this cannot decay into a dash column.
 
-          `hidden md:block` — the phone gets the card list below instead.
           FULL WIDTH since 2026-10-16 (user: Sample Entry's table everywhere). WAS
           `w-fit max-w-full` — as wide as its columns, not the pane
           (erp-table-fit skill, client 2026-09-28). */}
       <div className="hidden md:block">
-        <DataTable
-          columns={hugCreated(withCreatedColumns(columns, filtered))}
-          rows={filtered}
-          getKey={(r) => r.run_id}
-          empty={allOpen ? "No approval is open anywhere right now." : "Nothing is waiting on you. Requests appear here the moment a step names you as an approver."}
-        />
+        <ListBand
+          title="My Approvals"
+          /* THE DOCUMENT TYPES ARE WORDS IN THE ROW, with their counts — the Delivery
+             Challans / PO Approval shape (2026-11-04). They were a <Select> behind the
+             Filters button, the one list in the app that hid its type facet. Only types
+             with something waiting are offered (plus the one in view), so the row stays
+             short; a type nobody is waiting on is not a choice anyone needs. */
+          status={
+            <ToggleGroup<string>
+              label="Document type"
+              value={workflow}
+              onChange={setWorkflow}
+              options={[
+                { value: "", label: `All (${rows.length})` },
+                ...workflowCounts
+                  .filter((w) => w.count > 0 || w.key === workflow)
+                  .map((w) => ({ value: w.key, label: `${w.key === HR_TAB ? "HR & Payroll" : workflowLabel(w.key)} (${w.count})` })),
+              ]}
+            />
+          }
+          actions={viewToggle ?? undefined}
+          toolbar={
+            <FilterBar
+              search={query}
+              onSearch={setQuery}
+              searchPlaceholder="Search document, step or requester…"
+              searchWide
+            />
+          }
+        >
+          <DataTable
+            columns={hugCreated(withCreatedColumns(columns, filtered))}
+            rows={filtered}
+            getKey={(r) => r.run_id}
+            empty={allOpen ? "No approval is open anywhere right now." : "Nothing is waiting on you. Requests appear here the moment a step names you as an approver."}
+          />
+        </ListBand>
       </div>
 
       {/**

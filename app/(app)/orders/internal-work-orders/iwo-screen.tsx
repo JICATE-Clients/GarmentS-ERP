@@ -37,7 +37,7 @@ import {
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions, RowIconAction, type RowMenuItem } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { withCreatedColumns } from "@/components/ui/created-columns";
@@ -700,15 +700,15 @@ export function IwoScreen({
   return (
     <>
       <div className="space-y-4">
-        <PageHeader
+        <ListBand
           title="Internal Work Order"
-          description="Advance procurement of yarn, fabric and accessories before a buyer order exists."
+          status={quick.segment}
           actions={
             perms.canCreate ? <Button onClick={openAdd}>New work order</Button> : undefined
           }
-        />
-        <FilterBar
-          leading={quick.segment}
+          toolbar={
+          <FilterBar
+          searchWide
           search={query}
           onSearch={setQuery}
           searchPlaceholder="Search I.WO No, RE No or remarks…"
@@ -717,6 +717,8 @@ export function IwoScreen({
           panel={facets.panel}
           right={`${filtered.length} of ${rows.length}`}
         />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, rows)}
           rows={filtered}
@@ -729,6 +731,7 @@ export function IwoScreen({
                 : "No work orders match these filters."
           }
         />
+        </ListBand>
       </div>
 
       {/* A FULL-SCREEN TAKEOVER, not a page pane: the module sidebar beside a

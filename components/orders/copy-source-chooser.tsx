@@ -75,6 +75,7 @@ export function CopySourceChooser<T, P = undefined>({
   emptyHint,
   isPending = false,
   origin,
+  loadingLabel = "Loading what’s inside…",
 }: {
   open: boolean;
   onClose: () => void;
@@ -102,6 +103,9 @@ export function CopySourceChooser<T, P = undefined>({
   emptyHint: string;
   isPending?: boolean;
   origin?: SheetOrigin | null;
+  /** What the wait is for, while a picked row loads (client 2026-11-30, Sample Costing:
+   *  "Loading what inside?") — say what is being brought across. */
+  loadingLabel?: string;
 }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
@@ -222,7 +226,7 @@ export function CopySourceChooser<T, P = undefined>({
   const previewPane = !twoPane ? null : !selected || !preview ? (
     <p className="m-auto px-4 py-10 text-center text-sm text-muted-foreground">Pick one on the left to see what comes across.</p>
   ) : preview.state === "loading" ? (
-    <p className="m-auto px-4 py-10 text-center text-sm text-muted-foreground">Loading what&apos;s inside…</p>
+    <p className="m-auto px-4 py-10 text-center text-sm text-muted-foreground">{loadingLabel}</p>
   ) : preview.state === "error" ? (
     <p className="m-auto px-4 py-10 text-center text-sm text-danger">{preview.error}</p>
   ) : (
@@ -325,7 +329,7 @@ export function CopySourceChooser<T, P = undefined>({
                           {on && preview && !twoPane ? (
                             <span className="mt-2 block border-t border-dashed border-border pt-2">
                               {preview.state === "loading" ? (
-                                <span className="text-xs text-muted-foreground">Loading what&apos;s inside…</span>
+                                <span className="text-xs text-muted-foreground">{loadingLabel}</span>
                               ) : preview.state === "error" ? (
                                 <span className="text-xs text-danger">{preview.error}</span>
                               ) : null}
