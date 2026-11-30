@@ -1,5 +1,6 @@
 "use server";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
+import { USER_PHOTOS_TAG } from "@/lib/comms/photos";
 import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
 // A regular staff member (My Profile) writes only through `updateMyProfile`.
@@ -309,6 +310,7 @@ export async function createStaff(
     if (childErr) return { ok: false, error: childErr };
   }
   revalidatePath("/hr/staff");
+  updateTag(USER_PHOTOS_TAG); // Pulse's shared photo map (lib/comms/photos.ts)
   return { ok: true, id: row.id as string };
 }
 
@@ -338,6 +340,7 @@ export async function updateStaff(
     if (childErr) return { ok: false, error: childErr };
   }
   revalidatePath("/hr/staff");
+  updateTag(USER_PHOTOS_TAG); // Pulse's shared photo map (lib/comms/photos.ts)
   return { ok: true };
 }
 
@@ -356,6 +359,7 @@ export async function deleteStaff(
   const r = await deleteOrDeactivate(await createClient(), "staff", id);
   if (!r.ok) return r;
   revalidatePath("/hr/staff");
+  updateTag(USER_PHOTOS_TAG); // Pulse's shared photo map (lib/comms/photos.ts)
   return { ok: true, inactive: r.inactive, usedBy: r.usedBy };
 }
 
@@ -436,6 +440,7 @@ export async function updateMyProfile(
   }
 
   revalidatePath(`/hr/staff/${id}`);
+  updateTag(USER_PHOTOS_TAG); // an own-profile email change re-matches the Pulse photo
   return { ok: true };
 }
 

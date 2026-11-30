@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { READ_SYNC_EVENT } from "@/components/comms/read-sync";
+import { mentionsUser, type IncomingMessage } from "@/lib/comms/list-patch";
 
 /**
  * THE APP ICON'S UNREAD COUNT (user 2026-11-19, artifact "Raagam App Badge").
@@ -230,7 +231,28 @@ export function AppBadge({ userId }: { userId: string }) {
     // "Raagam – Count drops the moment a message is read", option A). The
     // one-second hold is for a burst of incoming messages; a read marker has
     // already been saved by the time it is heard here, so ask at once.
-    const onRead = () => {
+    /* ONLY WHAT CAN MOVE THE COUNT IS ASKED (2026-11-30, "Pulse speed"). The badge
+       is the unread @MENTIONS total, and this used to re-read it — the whole chat
+       list on the server — for every message anyone sent, in every open tab. A
+       mention is a `<@id>` token for someone other than the author (0750's
+       comm_parse_mentions), so a message without the reader's token cannot raise it:
+       those are skipped. A row with no body (a payload trimmed by Realtime) is
+       still asked about, so nothing is missed by guessing. */
+    const onInsert = (payload: { new?: IncomingMessage }) => {
+      const row = payload.new ?? {};
+      if (typeof row.body === "string" && !mentionsUser(row, userId)) return;
+      soon();
+    };
+    // A read marker moving FORWARD only ever lowers the count, so at 0 it cannot
+    // change it. Moving back (Mark as unread), or a chat not seen yet, is asked.
+    const marker = new Map<string, number>();
+    const onRead = (e: Event) => {
+      const d = (e as CustomEvent<{ conversation_id?: string | null; last_read_at?: string | null } | null>).detail;
+      const id = d?.conversation_id ?? null;
+      const at = d?.last_read_at ? Date.parse(d.last_read_at) : NaN;
+      const before = id ? marker.get(id) : undefined;
+      if (id && !Number.isNaN(at)) marker.set(id, Math.max(at, before ?? at));
+      if (unread === 0 && before !== undefined && !Number.isNaN(at) && at >= before) return;
       clearTimeout(timer);
       void read();
     };
@@ -239,7 +261,7 @@ export function AppBadge({ userId }: { userId: string }) {
     const supabase = createClient();
     const channel = supabase
       .channel(`app-badge:${userId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages" }, soon)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages" }, onInsert)
       .subscribe();
     const onVisible = () => {
       if (document.visibilityState === "visible") soon();

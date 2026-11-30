@@ -1,5 +1,6 @@
 import "server-only";
 import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { isNoStaffMatch } from "@/lib/hr/no-staff-match";
 
@@ -53,8 +54,28 @@ async function readAll<T>(read: (from: number, to: number) => PromiseLike<{ data
   }
 }
 
-export const getUserPhotos = cache(async (): Promise<Record<string, string>> => {
-  try {
+/**
+ * THE PHOTO MAP IS SHARED FOR TEN MINUTES, ACROSS REQUESTS AND USERS (2026-11-28,
+ * "Pulse is slow": it was two whole-table reads on EVERY Pulse page).
+ *
+ * Safe to share because it is already the same for everybody: it runs as the
+ * SERVICE ROLE with no caller, no unit and no role in it, and what leaves is only
+ * `profiles.id → photo_url` (a public URL in the `employee-photos` bucket). Nothing
+ * unit-specific is cached — no location, department, salary, contact or ID field —
+ * and per-caller data (channel photos below, which RLS filters by membership) is
+ * deliberately NOT cached here.
+ *
+ * Fresh where it matters: `createStaff` / `updateStaff` call
+ * `updateTag(USER_PHOTOS_TAG)`, so a photo, email or code saved on HR ▸ Staff shows
+ * on the next Pulse view rather than after ten minutes.
+ *
+ * A failed read THROWS inside the cached function (so it is never cached as "no
+ * photos") and is answered with initials by the wrapper below.
+ */
+export const USER_PHOTOS_TAG = "comm-user-photos";
+
+const readUserPhotos = unstable_cache(
+  async (): Promise<Record<string, string>> => {
     const s = createAdminClient();
     const [staff, profiles] = await Promise.all([
       readAll<StaffRow>((a, b) => s.from("staff").select("code, email, photo_url").order("id").range(a, b)),
@@ -83,6 +104,14 @@ export const getUserPhotos = cache(async (): Promise<Record<string, string>> => 
       if (url) out[p.id] = url;
     }
     return out;
+  },
+  [USER_PHOTOS_TAG],
+  { revalidate: 600, tags: [USER_PHOTOS_TAG] },
+);
+
+export const getUserPhotos = cache(async (): Promise<Record<string, string>> => {
+  try {
+    return await readUserPhotos();
   } catch {
     return {};
   }
