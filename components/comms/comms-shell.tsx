@@ -1,10 +1,9 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { useCreateIntent } from "@/lib/use-create-intent";
-import { createClient } from "@/lib/supabase/client";
 import type { CommunitySummary, ConversationSummary } from "@/lib/comms/types";
 import { Plus } from "lucide-react";
 import { rememberPulsePlace } from "@/lib/comms/analytics-back";
@@ -24,6 +23,7 @@ import { LIST_REFRESH_EVENT } from "@/lib/comms/list-refresh";
 import { rememberPlace } from "@/lib/comms/recent";
 import { knownNames, mentionsUser, patchChatList, patchChatRead, type IncomingMessage } from "@/lib/comms/list-patch";
 import { LiveChatsContext } from "./live-chats";
+import { listenForMessages } from "@/lib/comms/message-feed";
 import type { MyFavorite } from "@/lib/favorites/service";
 
 /** The chat on screen, from the address (its uuid). */
@@ -120,7 +120,6 @@ export function CommsShell({
   const pathname = usePathname();
   const router = useRouter();
   const user = useAppUser();
-  const instance = useId().replace(/[^A-Za-z0-9]/g, "");
   const [composing, setComposing] = useState(false);
   // The list as last read — from the layout, or from loadMyChats() since.
   const [liveChats, setLiveChats] = useState(chats);
@@ -172,7 +171,6 @@ export function CommsShell({
   });
 
   useEffect(() => {
-    const supabase = createClient();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settle: ReturnType<typeof setTimeout> | undefined;
     let mentionsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -205,8 +203,7 @@ export function CommsShell({
         reread();
       }, Math.max(5_000, lastSettle + 30_000 - Date.now()));
     };
-    const onInsert = (payload: { new?: IncomingMessage }) => {
-      const row = payload.new ?? {};
+    const onInsert = (row: IncomingMessage) => {
       // Mentions is the one other Pulse page a message changes, and only a
       // message that mentions the reader.
       if (pathRef.current.startsWith("/comms/mentions") && mentionsUser(row, user.id)) {
@@ -232,17 +229,17 @@ export function CommsShell({
       if (next === null) reread();
       else if (next !== chatsRef.current) show(next);
     };
-    const channel = supabase
-      .channel(`comms-list:${user.id}:${instance}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages" }, onInsert)
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
+    // The tab's ONE new-message listener, shared with the app badge
+    // (lib/comms/message-feed.ts) — not a second subscription of our own.
+    const stopFeed = listenForMessages(user.id, {
+      onMessage: onInsert,
+      onStatus: (status) => {
+        if (status === "live") {
           if (dropped) reread(); // back after a drop: catch up on what was missed
           dropped = false;
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          dropped = true;
-        }
-      });
+        } else dropped = true;
+      },
+    });
     const onVisible = () => {
       if (document.visibilityState === "visible") reread();
     };
@@ -259,9 +256,9 @@ export function CommsShell({
       window.removeEventListener(READ_SYNC_EVENT, onRead);
       window.removeEventListener(LIST_REFRESH_EVENT, reread);
       document.removeEventListener("visibilitychange", onVisible);
-      void supabase.removeChannel(channel);
+      stopFeed();
     };
-  }, [router, user.id, user.fullName, instance]);
+  }, [router, user.id, user.fullName]);
 
   /* ═══ SLACK-SPEED SWITCHING (2026-11-28, "make Pulse as fast as Slack") ═══
      1. WARM AHEAD OF THE CLICK. A moment after Pulse opens, the first eight chats of
