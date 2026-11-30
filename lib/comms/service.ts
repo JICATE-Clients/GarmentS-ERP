@@ -3,6 +3,7 @@ import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { foldReactions } from "./reactions";
+import { signAttachmentLinks, type SignedAttachmentLink } from "./attachment-links";
 import { cardKind, type EventData, type PollData, type RsvpAnswer } from "./cards";
 import { mentionIds, previewText } from "./format";
 import {
@@ -509,7 +510,13 @@ type RawMessage = Omit<CommMessage, "author_name" | "pinned" | "saved" | "attach
  * which getThread destructures. Before 0807 is applied the table is missing and
  * nothing is hidden.
  */
-async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: string): Promise<CommMessage[]> {
+async function hydrate(
+  s: Sb,
+  rows: RawMessage[],
+  me: string | null,
+  keep?: string,
+  { withLinks = false }: { withLinks?: boolean } = {},
+): Promise<CommMessage[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const threaded = rows.filter((r) => !r.parent_id && r.reply_count > 0).map((r) => r.id);
@@ -520,7 +527,17 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
      a hidden row's card is simply never looked up. */
   const quoteLinks = rows.flatMap((r) => (r.quote_of_id ? [{ id: r.id, quote_of_id: r.quote_of_id }] : []));
   const copies = rows.flatMap((r) => (r.thread_reply_id ? [{ id: r.id, thread_reply_id: r.thread_reply_id }] : []));
-  const [names, savedR, hiddenR, sentR, lastR, quotes, threadRefs, cards] = await Promise.all([
+  /* THE PAGE'S PHOTOS ARE SIGNED WITH THE PAGE (2026-11-30, user: "the file first shows
+     loading, then only it loads"). A thumbnail used to ask for its link only after the chat
+     had drawn — one more server round trip, 0.4–0.8 s measured, behind the grey
+     placeholder — and only then start its download. Signed here, in the round that already
+     runs, the link arrives with the message and the photo downloads the moment it is on
+     screen. Images only (what the chat draws as a picture); a chat page, never a search. */
+  const imagePaths = withLinks
+    ? rows.flatMap((r) => (r.deleted_at ? [] : (r.comm_attachments ?? []).filter((a) => a.mime_type?.startsWith("image/")).map((a) => a.storage_path)))
+    : [];
+  const signedAt = Date.now();
+  const [names, savedR, hiddenR, sentR, lastR, quotes, threadRefs, cards, links] = await Promise.all([
     resolveNames(s, rows.map((r) => r.author_id)),
     me
       ? s.from("comm_saved").select("message_id").eq("user_id", me).in("message_id", ids)
@@ -543,6 +560,8 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
     quotesOf(s, quoteLinks),
     threadRefsOf(s, copies),
     cardData(s, rows, me),
+    // Never a reason the page fails: no links means the thumbnail asks for its own.
+    imagePaths.length ? signAttachmentLinks(s, imagePaths).catch(() => new Map<string, SignedAttachmentLink>()) : Promise.resolve(new Map<string, SignedAttachmentLink>()),
   ]);
   if (lastR.error) fail("thread replies", lastR.error);
   if (sentR.error) fail("thread replies sent to the chat", sentR.error);
@@ -575,7 +594,10 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
       created_at: r.created_at,
       pinned: Array.isArray(pins) ? pins.length > 0 : !!pins,
       saved: saved.has(r.id),
-      attachments: r.comm_attachments ?? [],
+      attachments: (r.comm_attachments ?? []).map((a) => {
+        const l = links.get(a.storage_path);
+        return l?.url ? { ...a, links: { url: l.url, thumb: l.thumb, at: signedAt } } : a;
+      }),
       forwarded: r.forwarded === true,
       thread_ref: threadRefs.get(r.id) ?? null,
       also_sent: alsoSent.has(r.id),
@@ -787,7 +809,8 @@ export async function getMessages(
   const more = rows.length > size;
   const page = more ? rows.slice(0, size) : rows;
   const last = page[page.length - 1];
-  const messages = (await hydrate(s, page, me)).reverse();
+  // A chat page: its photos come back already signed (see hydrate).
+  const messages = (await hydrate(s, page, me, undefined, { withLinks: true })).reverse();
   return { messages, next_cursor: more && last ? encodeCursor(last.created_at, last.id) : null };
 }
 

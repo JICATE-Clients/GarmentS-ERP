@@ -270,7 +270,18 @@ export interface CommAttachment {
   storage_path: string;
   mime_type: string;
   size_bytes: number;
+  /**
+   * An image's signed links, made WITH the message page (lib/comms/attachment-links.ts) so
+   * the photo can start downloading as soon as it is on screen instead of first asking for
+   * a link. Short-lived: `at` is when they were signed (epoch ms); a reader treats links
+   * older than LINK_FRESH_MS as gone and asks again. Absent on rows that did not come
+   * through the message loader (Realtime inserts, search hits …).
+   */
+  links?: { url: string | null; thumb: string | null; at: number } | null;
 }
+
+/** A signed link is good for 10 min; it is reused for 8, leaving room for a slow download. */
+export const LINK_FRESH_MS = 8 * 60 * 1000;
 
 export interface CommReaction {
   emoji: string;
