@@ -33,6 +33,7 @@ import {
 import { useRegisterShortcut } from "@/lib/shortcuts";
 import { useEditorPresence } from "@/lib/editor-presence";
 import { useTabSection } from "@/lib/workspace-tabs";
+import { openMenuPeek } from "@/lib/menu-peek";
 import { useBelowTabStrip } from "@/lib/ui/use-below-tab-strip";
 import {
   useModalGuard,
@@ -1764,14 +1765,27 @@ export function MasterFullScreen({
               `text-[10.5px] font-bold` written here was never what rendered;
               11px at weight 500 was. Dropping the class is what lets the
               utilities win, rather than piling on an `!important`. */}
-          <span
-            className={cn(
-              "px-2 pb-1.5 pt-1 text-sm font-bold uppercase tracking-wide text-foreground md:block",
-              drawer ? "block" : "hidden",
+          <div className={cn("items-center gap-2 px-2 pb-1.5 pt-1 md:flex", drawer ? "flex" : "hidden")}>
+            <span className="text-sm font-bold uppercase tracking-wide text-foreground">{railHeading}</span>
+            {/* THE MODULE MENU, ONE CLICK AWAY (user 2026-11-30, artifact "Menu
+                Beside Editor", option A): the editor hides the sidebar for its
+                width, so this peeks it over the editor (lib/menu-peek.ts).
+                Desktop only — a phone has the bottom tab bar. Only where the
+                editor actually stood the sidebar down. */}
+            {open && (
+              /* button-shape: exempt -- a small text chip in the rail heading, not an action button */
+              <button
+                type="button"
+                onClick={openMenuPeek}
+                className="ml-auto hidden h-7 items-center gap-1 rounded-control border border-border bg-surface px-2 text-xs font-semibold text-foreground hover:bg-surface-muted md:inline-flex"
+                aria-label="Open the module menu"
+                title="Module menu"
+              >
+                <Menu className="h-3.5 w-3.5" aria-hidden />
+                Menu
+              </button>
             )}
-          >
-            {railHeading}
-          </span>
+          </div>
           {railRows.map((s) => {
             const isActive = section === s.key;
             const Icon = s.icon;
