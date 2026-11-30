@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { processLossByVendor, type LossRow } from "@/lib/stores/job-work-reports";
 import { fmtNumber } from "@/lib/format";
@@ -44,9 +44,9 @@ export default async function ProcessLossPage() {
     },
   ];
   return (
-    <div className="space-y-4">
-      <PageHeader title="Process Loss by Vendor" description="Actual against allowed loss, per processor and process — worst first" />
+    /* The report's header is the Sample Entry band (2026-11-30, "apply the status bar … globally"). */
+    <ListBand title="Process Loss by Vendor">
       <DataTable columns={columns} rows={rows} getKey={(r) => r.key} empty="No job work has been received back yet." />
-    </div>
+    </ListBand>
   );
 }

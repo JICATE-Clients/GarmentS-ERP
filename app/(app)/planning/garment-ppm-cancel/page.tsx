@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listGarmentPpmCancellations } from "@/lib/planning/ppm-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -73,28 +73,25 @@ export default async function GarmentPpmCancelPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Garment PPM Cancel"
-        description="Garment PPM cancellations with style/size breakdown."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/garment-ppm-cancel/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Garment PPM Cancel"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/garment-ppm-cancel/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, cancellations)}
         rows={cancellations}
         getKey={(r) => r.id}
         empty="No garment PPM cancellation records yet."
       />
-    </div>
+    </ListBand>
   );
 }

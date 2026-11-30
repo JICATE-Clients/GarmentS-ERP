@@ -25,9 +25,8 @@ import { GlassRing } from "@/components/orders/budget-breakdown-chart";
 import { fmtDate } from "@/lib/format";
 import { FLOOR_PCT, fx, priceParts, type CostSheetModel, type SizeFigures } from "@/lib/sales/sample-costing/cost-sheet";
 import { MARGIN_TARGET_PCT, extraChargeAmount, hasYarnMix, offeredPrice, quoteKey, sizesOf, yarnMixTotal } from "@/lib/sales/sample-costing/calc";
-import { asRate, benchAlert, type RateBenchmarks, type RateKind } from "@/lib/sales/sample-costing/benchmarks";
 import { targetLevers } from "@/lib/sales/sample-costing/target-levers";
-import { costingFieldId, isBlankExtra, isBlankFabric, isBlankPieceLine, isBlankProcess, isBlankTrim, isBlankWeight, isBlankYarn, type CostingDraft, type FabricDraft, type FabricProcessDraft, type PieceDraft, type PieceLineKind, type YarnMixDraft } from "@/lib/sales/sample-costing/types";
+import { costingFieldId, isBlankExtra, isBlankFabric, isBlankPieceLine, isBlankProcess, isBlankTrim, isBlankWeight, isBlankYarn, isTrimsLump, TRIMS_LUMP_NAME, isCmtLump, CMT_LUMP_NAME, type CostingDraft, type FabricDraft, type FabricProcessDraft, type PieceDraft, type PieceLineKind, type YarnMixDraft } from "@/lib/sales/sample-costing/types";
 import { changeText } from "@/lib/sales/sample-costing/revision-history";
 import { withTrailingRows } from "@/lib/sales/sample-costing/trailing-rows";
 
@@ -123,9 +122,6 @@ export type CostSheetEdit = {
      hands in its own controls for the few things a revision never edits. */
   /** Details tab: SMP Number, Style, Costing Date, Revision — above the facts. */
   details?: ReactNode;
-  /** Past rates per fabric / trim / process (0944, plan Part C) — an amber line under a
-   *  rate far from what this company usually pays. Advisory; absent = no alerts. */
-  benchmarks?: RateBenchmarks;
   /** Fabric tab: the sizes the weights are costed in — above Component consumption. */
   sizes?: ReactNode;
   /** Size-Wise is Yes: the single Pcs Wgt column is not drawn while no size is added. */
@@ -542,16 +538,6 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
   const fabFold = useAccordion(edit?.draft.fabrics[0]?.key ?? null);
   // Fabric processing folds — one fabric open at a time, the first one to begin with.
   const setFabric = (key: string, patch: Partial<FabricDraft>) => edit?.onChange({ ...edit.draft, fabrics: patchBy(edit.draft.fabrics, key, patch) });
-  /* RATE ALERTS (plan Part C): the amber line under a rate box when it is far from the
-     usual — advisory only, never a hold (lib/sales/sample-costing/benchmarks.ts). */
-  const rateHint = (kind: RateKind, id: string | null | undefined, value: number | null) => {
-    const msg = id ? benchAlert(edit?.benchmarks?.[kind][id], value) : null;
-    return msg ? (
-      <span className="rate-hint" role="note">
-        {msg}
-      </span>
-    ) : null;
-  };
   const setPiece = (key: string, patch: Partial<PieceDraft>) => edit?.onChange({ ...edit.draft, pieces: patchBy(edit.draft.pieces, key, patch) });
   const eff = s.effectiveMarginPct;
   /** The FOB card's tone: under the floor, short of the target, or clear of it. */
@@ -700,10 +686,15 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
   /* NO LOSS % COLUMN AFTER THE SIZES (client 2026-10-17): the cutting-waste allowance is
      no longer shown or typed here, and since the same day it is not priced either —
      cutting waste is the summary's Garment Rejection % (see calc.ts `WeightInput`). */
+  /** A merged band's summary does not fold (see the note above `secTrims`). */
+  const fixedSum = merged ? { className: "cq-fixed", tabIndex: -1, onClick: (e: ReactMouseEvent) => e.preventDefault() } : {};
   const secConsumption = (
         <section className="blk cons" aria-label="Component consumption">
           <details open>
-            <summary data-tone="fabric">
+            {/* NEVER FOLDS ON THE MERGED SCREENS (2026-11-30, screenshot 4429): a click on the
+                FABRIC title shut the table and left an empty band, like every other band there
+                already refused (`fixedSum`). */}
+            <summary data-tone="fabric" {...fixedSum}>
               {showComp ? "Component consumption" : (
                 <>
                   Fabric <span>grams · {SYM} per kg typed</span>
@@ -831,7 +822,6 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                                     />
                                   )}
                                 </ShownAmount>
-                                {owns ? rateHint("fabric", fab.fabric_id, asRate(fab.direct_rate)) : null}
                               </>
                             );
                           })()}
@@ -1137,7 +1127,6 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                       {d.is_direct ? (
                         <>
                           <ShownAmount rate={rate} value={d.direct_rate} onChange={(v) => setFabric(f.key, { direct_rate: v })}>{(v, set) => <NumInput aria-label={`${f.name} price per kg`} aria-invalid={priceMissing || undefined} value={v} onChange={(e) => set(e.target.value)} />}</ShownAmount>
-                          {rateHint("fabric", d.fabric_id, asRate(d.direct_rate))}
                         </>
                       ) : (
                         <b className="bandprice" title={`Yarn ${money(f.yarn)} + Processes ${money(procs)} = ${money(sub)} · +${fx(f.lossPct)}% loss`}>
@@ -1369,7 +1358,6 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
     return line ? (
       <>
         <ShownAmount rate={rate} value={line.rate} onChange={(v) => setPiece(piece.key, { ...byOperation(line.kind), lines: patchBy(piece.lines, line.key, { rate: v }) })}>{(v, set) => <Ed label={label} value={v} onChange={set} />}</ShownAmount>
-        {rateHint("process", line.process_id, asRate(line.rate))}
       </>
     ) : (
       money(o.rate)
@@ -1523,12 +1511,75 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
   /* No of Items / No of Pcs only when a trim has a pack (one-page report, user 2026-10-22:
      "Items, Pcs only will show while applicable"). All direct → both columns are empty. */
   const itemCols = packCols && !(onePage && model.trims.every((t) => t.direct));
-  const trimCols = (model.pieceCount > 1 ? 1 : 0) + (packCols ? (itemCols ? 7 : 5) : 4) + (edit ? 1 : 0);
+  /* THE DIRECT RATE TICK IS CALCULATED'S (client 2026-11-30, screenshot 4434: "calculated
+     inside … in trims already we have one direct field option, we need to give that check").
+     On Calculated each trim still chooses: ticked = a ₹ / pc rate, unticked = its pack price.
+     On Direct every trim is ₹ / pc (`toDirectTrim`) and the lump-sum box sits under the
+     table, so the tick has nothing to choose there. */
+  const trimTick = !direct;
+  /* THE TRIMS LUMP SUM (client 2026-11-30, Direct): one "Direct Rate (Trims)" box under
+     the table, stored as one trim line (`isTrimsLump`). It is not a row of the table. */
+  const isLumpRow = (t: { key: string; name: string }) => {
+    const d = edit?.draft.trims.find((x) => x.key === t.key);
+    return d ? isTrimsLump(d) : t.name.trim().toUpperCase() === TRIMS_LUMP_NAME;
+  };
+  const trimLines = model.trims.filter((t) => !(direct && isLumpRow(t)));
+  const lumpDraft = direct ? edit?.draft.trims.find(isTrimsLump) : undefined;
+  const lumpRow = direct ? model.trims.find(isLumpRow) : undefined;
+  const setLump = (v: string) => {
+    if (!edit) return;
+    const others = edit.draft.trims.filter((t) => !isTrimsLump(t));
+    const piece = edit.draft.pieces[0]?.key ?? "";
+    const next = v.trim()
+      ? [...others, lumpDraft ? { ...lumpDraft, rate: v } : { key: `tl${crypto.randomUUID()}`, piece_key: piece, item_id: null, description: TRIMS_LUMP_NAME, qty: "", rate: v, is_direct: true, pack_price: "", pack_size: "" }]
+      : others;
+    edit.onChange({ ...edit.draft, trims: next });
+  };
+  /* THE SAME BOX UNDER CMT OPERATIONS (client 2026-11-30: "Trims, CMT operations under add
+     direct rate default word"). One CMT line on the first piece (`isCmtLump`). */
+  const isCmtLumpOp = (o: OpRow) => {
+    const pl = lineOf(o);
+    return pl ? isCmtLump(pl.line) : o.name.trim().toUpperCase() === CMT_LUMP_NAME;
+  };
+  const firstPieceDraft = edit?.draft.pieces[0];
+  const cmtLumpRate = firstPieceDraft?.lines.find(isCmtLump)?.rate ?? "";
+  const setCmtLump = (v: string) => {
+    if (!edit || !firstPieceDraft) return;
+    const others = firstPieceDraft.lines.filter((l) => !isCmtLump(l));
+    const lump = firstPieceDraft.lines.find(isCmtLump);
+    const lines = v.trim()
+      ? [{ ...(lump ?? { key: `cl${crypto.randomUUID()}`, kind: "cmt" as const, process_id: null, process_name: CMT_LUMP_NAME }), rate: v }, ...others]
+      : others;
+    setPiece(firstPieceDraft.key, { cmt_direct: false, cmt: "", lines });
+  };
+  /* "DIRECT RATE" IS THE TABLE'S FIRST ROW (client 2026-11-30: "under operation name, instead
+     of items, we will directly mention the price"). On the Direct screen, Trims and CMT
+     operations each open with a row named Direct Rate whose price is typed straight in — no
+     item or operation to pick. It is a line like any other (stored as `isTrimsLump` /
+     `isCmtLump`), so it adds to whatever items or operations follow it. */
+  const directRateRow = (key: string, value: string, onSet: (v: string) => void, cost: number | null, what: string) => (
+    <tr key={key} data-grid-row className="cq-drow">
+      {model.pieceCount > 1 ? <td /> : null}
+      <td className="font-semibold">Direct Rate</td>
+      <td className="r">
+        {edit ? (
+          <ShownAmount rate={rate} value={value} onChange={onSet}>
+            {(v, setV) => <Ed w="w-20" label={`Direct rate for ${what} ${SYM} per piece`} value={v} onChange={setV} />}
+          </ShownAmount>
+        ) : (
+          money(Number(value) || 0)
+        )}
+      </td>
+      {cost == null ? null : <td className="r c-cost">{money(cost)}</td>}
+      {edit ? <td className="act" /> : null}
+    </tr>
+  );
+  const trimCols = (model.pieceCount > 1 ? 1 : 0) + (packCols ? (itemCols ? 7 : 5) : 4) - (trimTick ? 0 : 1) + (edit ? 1 : 0);
 
   /* A merged band's summary does not fold (class `cq-fixed` — NEVER `fixed`, which is
      Tailwind's position:fixed and floated every band header off its band, screenshot 3630): nothing on Cost & Quote closes (user
      2026-10-21: "no closing, just scrolling"). Off the Tab path — Tab lands on fields. */
-  const fixedSum = merged ? { className: "cq-fixed", tabIndex: -1, onClick: (e: ReactMouseEvent) => e.preventDefault() } : {};
+  // `fixedSum` is declared above secConsumption, which reads it too.
   /* Trims is its own band in both layouts: inside "Operations & trims", and on the
      merged Cost & Quote screen's left side. */
   const packD = pack ? edit?.draft.trims.find((x) => x.key === pack.key) : undefined;
@@ -1601,7 +1652,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                       {model.pieceCount > 1 ? <th className="c-piece">Piece</th> : null}
                       <th className="c-name">Trim</th>
                       {/* The old RP labels, word for word (client 2026-10-17). */}
-                      <th className="c-tick">Direct Rate</th>
+                      {trimTick ? <th className="c-tick">Direct Rate</th> : null}
                       {packCols ? (
                         <>
                           {itemCols ? (
@@ -1621,7 +1672,8 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                     </tr>
                   </thead>
                   <tbody {...gridBody}>
-                    {[...model.trims, ...blankTrims].map((t) => (
+                    {direct ? directRateRow("trims-direct", lumpDraft?.rate ?? (lumpRow ? String(lumpRow.rate) : ""), setLump, lumpRow?.cost ?? 0, "trims") : null}
+                    {[...trimLines, ...blankTrims].map((t) => (
                       <tr key={t.key} data-grid-row data-line-key={t.key} {...tailIf(blankTrims.some((b) => b.key === t.key))}>
                         {model.pieceCount > 1 ? <td>{trimPiece(t)}</td> : null}
                         <td>{trimName(t)}</td>
@@ -1650,9 +1702,11 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                               {/* enterFlow: the tick changes what the row means, so it is reached on
                                   purpose (← from Rate, or the mouse), never by Enter's rhythm — Enter on
                                   a tick box toggles it, which would untick every trim walked past. */}
-                              <td className="c" data-focus-optional={enterFlow ? "" : undefined}>
-                                {edit && d ? <input type="checkbox" aria-label={`${t.name || "Trim"} — direct rate`} checked={direct} onChange={(e) => onTick(e.target.checked, e.currentTarget)} /> : t.direct ? "✓" : ""}
-                              </td>
+                              {trimTick ? (
+                                <td className="c" data-focus-optional={enterFlow ? "" : undefined}>
+                                  {edit && d ? <input type="checkbox" aria-label={`${t.name || "Trim"} — direct rate`} checked={direct} onChange={(e) => onTick(e.target.checked, e.currentTarget)} /> : t.direct ? "✓" : ""}
+                                </td>
+                              ) : null}
                               {!packCols ? null : trimsByTick && direct ? (
                                 <>
                                   {/* Hidden, not greyed (user 2026-10-21): a direct trim has no pack. */}
@@ -1698,13 +1752,10 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                                   direct ? (
                                     <>
                                       <ShownAmount rate={rate} value={d.rate} onChange={(v) => set({ rate: v })}>{(v, setV) => <Ed w="w-20" label={`${t.name} — rate ${SYM}`} value={v} onChange={setV} />}</ShownAmount>
-                                      {rateHint("trim", d.item_id, asRate(d.rate))}
                                     </>
                                   ) : (
                                     <>
                                       <ShownAmount rate={rate} value={d.pack_price} onChange={(v) => set({ pack_price: v })}>{(v, setV) => <Ed w="w-20" label={`${t.name} — rate ${SYM}`} value={v} onChange={setV} />}</ShownAmount>
-                                      {/* Per unit, as the benchmark is: pack price ÷ pack size. */}
-                                      {rateHint("trim", d.item_id, (() => { const pp = asRate(d.pack_price); return pp == null ? null : pp / Math.max(asRate(d.pack_size) ?? 1, 1); })())}
                                     </>
                                   )
                                 ) : (
@@ -1729,6 +1780,9 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                   </tbody>
                 </table>
               </div>
+              {/* DIRECT RATE, UNDER THE TABLE (client 2026-11-30): with no trim lines the typed lump
+                  sum is the trims cost per piece; once lines are entered their rates are the total
+                  and the box reads it (the lump line is dropped by the screen). */}
             </details>
           ) : null}
           {trimsByTick ? packBox : null}
@@ -1783,13 +1837,15 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                   <thead>
                     <tr>
                       {model.pieceCount > 1 ? <th className="c-piece">Piece</th> : null}
-                      <th className="c-name">Operation</th>
-                      <th className="r c-num">Rate {SYM}</th>
+                      <th className="c-name">Operation Name</th>
+                      {/* Each operation's own rate (client 2026-11-30): "Operation Name · Direct Rate ₹/pc". */}
+                      <th className="r c-num">Direct Rate {SYM} /pc</th>
                       {actHead}
                     </tr>
                   </thead>
                   <tbody {...gridBody}>
-                    {[...model.ops.filter((o) => o.kind === "CMT"), ...blankOps("cmt")].map((o, i) => (
+                    {direct ? directRateRow("cmt-direct", cmtLumpRate, setCmtLump, null, "CMT") : null}
+                    {[...model.ops.filter((o) => o.kind === "CMT" && !(direct && isCmtLumpOp(o))), ...blankOps("cmt")].map((o, i) => (
                       <tr key={o.lineKey ?? `${o.field}-${i}`} data-grid-row data-line-key={o.lineKey ?? undefined} {...tailIf(!!o.lineKey && blankLineKeys.has(o.lineKey))}>
                         {model.pieceCount > 1 ? <td>{opPiece(o)}</td> : null}
                         <td>{opName(o)}</td>
@@ -2023,7 +2079,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                       {termRow("Margin %", "margin_pct", model.terms.margin, true)}
                       {termRow(`Exchange rate ₹ / ${ccy || "FOB"}`, "exchange_rate", model.exchangeRate, true)}
                       {termRow("Commission %", "commission_pct", model.commissionPct)}
-                      {termRow("LC discount %", "discount_pct", model.terms.discount)}
+                      {termRow("Discount %", "discount_pct", model.terms.discount)}
                       {termRow("Freight / pc", "freight_per_pc", model.terms.freight)}
                       {termRow("Insurance / pc", "insurance_per_pc", model.terms.insurance)}
                     </tbody>
@@ -2477,7 +2533,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
         {termBox("Margin %", "margin_pct", model.terms.margin)}
         {termBox(`Exchange ₹ / ${ccy || "FOB"}`, "exchange_rate", model.exchangeRate, edit?.rateNote)}
         {termBox("Commission %", "commission_pct", model.commissionPct)}
-        {termBox("LC discount %", "discount_pct", model.terms.discount)}
+        {termBox("Discount %", "discount_pct", model.terms.discount)}
         {termBox(`Freight / pc ${SYM}`, "freight_per_pc", model.terms.freight)}
         {termBox(`Insurance / pc ${SYM}`, "insurance_per_pc", model.terms.insurance)}
       </div>
@@ -2716,7 +2772,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
             {ctTerm("Margin %", "margin_pct", model.terms.margin, undefined, amt(s.margin))}
             {ctTerm(`Exchange ₹ / ${ccy || "FOB"}`, "exchange_rate", model.exchangeRate, edit?.rateNote)}
             {ctTerm("Commission %", "commission_pct", model.commissionPct, undefined, amt((s.net * model.commissionPct) / 100))}
-            {ctTerm("LC discount %", "discount_pct", model.terms.discount, undefined, amt(s.discount, "+"))}
+            {ctTerm("Discount %", "discount_pct", model.terms.discount, undefined, amt(s.discount, "−"))}
             {ctTerm(`Freight ${SYM} / pc`, "freight_per_pc", model.terms.freight)}
             {ctTerm(`Insurance ${SYM} / pc`, "insurance_per_pc", model.terms.insurance)}
 
@@ -2879,7 +2935,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
             {pbRow("Total cost", (x) => money(x.grossCost), "sum")}
             {pbHead("Price")}
             {liveAmounts ? null : pbRow(<>{swatch("margin")}Margin {model.terms.margin}%</>, (x) => money(x.margin))}
-            {anyDisc && !liveAmounts ? pbRow("LC discount", (x) => `+${money(x.discount)}`) : null}
+            {anyDisc && !liveAmounts ? pbRow("Discount", (x) => `−${money(x.discount)}`) : null}
             {anyAdj ? pbRow("Price charges", (x) => money(otherAdj(x))) : null}
             {pbRow(`Selling price ${SYM}`, (x) => money(x.price), "sum")}
             {!narrowValues || anyFi ? pbRow("Freight & insurance", (x) => money(fiOf(x))) : null}
@@ -3078,27 +3134,23 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
      grams per size, one typed Price / Kg per fabric), then Garment processes · CMT ·
      Trims · Overheads exactly as on Cost & Quote. A Direct sheet's fabrics are all
      direct-rate (the screen saves them so), so there is no yarn + process build here. */
-  const fabDirect = (
-    <div className="cq-dfab">
-      {edit?.sizes ? <div className="cq-fabTop">{edit.sizes}</div> : null}
-      <div className="cq-dfab-row">
-        <div className="min-w-0">{secConsumption}</div>
-        {/* TRIMS BESIDE THE FABRIC TABLE (client 2026-11-28): the two material costs
-            read together, then processes, CMT and overheads. The separate Fabric
-            price table is gone — its Price / KG is a column of the Fabric table. */}
-        <div className="min-w-0 space-y-3">{secTrims}</div>
-      </div>
-    </div>
-  );
+  /* THE DIRECT SCREEN IN THREE PARTS (client 2026-11-30, screenshot 4435: "split the screen
+     into three part — one price build, next the 4 tables, per row 2 under two, then
+     overhead"). Price build | a 2 × 2 grid of the four entry tables at ONE width each —
+     Fabric · Trims over Garment processes · CMT operations | Overheads, terms & quote.
+     `.tri` (processes + CMT) is display:contents there, so its two tables are cells of the
+     same grid as Fabric and Trims and line up with them. */
   const directPane = (
     <section className="cq" aria-label="Costing">
       {cqBanner}
-      <div className="cq-split cq-narrow">
+      <div className="cq-d3">
         {cqValues}
-        <div className="cq-direct-r">
-          {fabDirect}
-          {cqWork}
+        <div className="cq-d4">
+          <div className="min-w-0">{secConsumption}</div>
+          <div className="min-w-0">{secTrims}</div>
+          {secTri}
         </div>
+        {cqOneTable}
       </div>
     </section>
   );
@@ -3353,7 +3405,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
         { label: "Details", tone: "trims" },
         { label: "Fabric", tone: "fabric" },
         // Direct: the one screen that carries Fabric too, so it is the costing itself.
-        { label: direct ? "Costing" : "Cost & Quote", tone: "margin" },
+        { label: direct ? "Costing" : "Sample Costing & Quotation", tone: "margin" },
         { label: "Revisions", tone: "over" },
         { label: "Charts", tone: "emb" },
       ]
@@ -3402,7 +3454,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
     { id: "cs-op-details", label: "Details", tone: "trims" },
     { id: "cs-op-fabric", label: "Fabric", tone: "fabric" },
     ...(merged
-      ? [{ id: "cs-op-cost", label: "Cost & Quote", tone: "margin" }]
+      ? [{ id: "cs-op-cost", label: "Sample Costing & Quotation", tone: "margin" }]
       : [
           { id: "cs-op-ops", label: "Operations & trims", tone: "cmt" },
           { id: "cs-op-over", label: "Cost & overheads", tone: "over" },
@@ -3645,12 +3697,12 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
           <div className={merged ? "op-page" : "op-page op-report"}>
             {merged ? (
             <nav className="ctabs op-jump" aria-label="Jump to section">
+              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {jumpDefs.map((j) => (
                 <button key={j.id} type="button" className="ctab" data-tone={j.tone} onClick={() => jumpTo(j.id)}>
                   <span>{j.label}</span>
                 </button>
               ))}
-              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {/* The merged layout's FOB card; the report's letterhead already carries one. */}
               {tabFob}
             </nav>
@@ -3743,12 +3795,15 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                 Details panel still took the strip's gap, a blank band under the title. */}
             {edit?.details || specGrid || photoRail ? <div className="tpanel">{detPane}</div> : null}
             <div className="ctabs" role="tablist" aria-label="Report sections" onKeyDown={onTabKey}>
+              {/* DIRECT | CALCULATED LEADS THE STRIP (client 2026-11-30, "move Direct &
+                  Calculated to the front"): the mode decides which tabs follow, so it is
+                  read before them — the same spot on both modes. */}
+              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {tabDefs.map((t, i) => tabHidden(i) ? null : (
                 <button key={t.label} type="button" role="tab" id={`cs-tab-${i}`} aria-selected={tab === i} aria-controls="cs-tabpanel" tabIndex={tab === i ? 0 : -1} className="ctab" data-tone={t.tone} onClick={() => setTab(i)}>
                   <span>{t.label}</span>
                 </button>
               ))}
-              {tabTools ? <div className="ctab-tools">{tabTools}</div> : null}
               {merged && tab === 2 ? tabFob : null}
             </div>
             <div ref={panelRef} className={merged && (tab === 1 || tab === 2) ? (direct && tab === 2 ? "tpanel cq-panel cq-directpanel" : "tpanel cq-panel") : "tpanel"} role="tabpanel" id="cs-tabpanel" aria-labelledby={`cs-tab-${tab}`}>
@@ -5081,7 +5136,7 @@ const CSS = `
 .cs-sheet .ctab-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
 .cs-sheet .ctab-thumb:focus-visible { outline:2px solid var(--ring, #037bb8); outline-offset:2px; }
 .cs-sheet .hdr-grid.inline .line-end { margin-left:auto; align-self:center; display:flex; align-items:center; }
-.cs-sheet .ctabs .ctab-tools { display:flex; align-items:center; gap:6px; align-self:center; margin-left:6px; padding-left:12px; border-left:1px solid var(--cs-rule); }
+.cs-sheet .ctabs .ctab-tools { display:flex; align-items:center; gap:6px; align-self:center; margin-right:6px; padding-right:12px; border-right:1px solid var(--cs-rule); }
 .cs-sheet .ctabs .cq-fob { --tone:var(--cs-rule); margin-left:auto; display:flex; align-items:center; gap:14px; padding:4px 12px 5px; background:#fff; border:1px solid var(--cs-rule); border-top:3px solid var(--tone); border-radius:8px; white-space:nowrap; }
 .cs-sheet .cq-fob[data-tone="good"] { --tone:var(--cs-good); } .cs-sheet .cq-fob[data-tone="warn"] { --tone:var(--cs-warn); } .cs-sheet .cq-fob[data-tone="bad"] { --tone:var(--cs-bad); }
 .cs-sheet .cq-fob-main { display:flex; flex-direction:column; line-height:1.15; }
@@ -5652,4 +5707,38 @@ const CSS = `
   .cs-sheet.cs-direct .cq-withcharges { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); }
   .cs-sheet.cs-direct .cq-row3.cq-opstack .tri { grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-areas:"proc cmt"; }
 }
+/* THE DIRECT SCREEN, COMPACT (client 2026-11-30, screenshot 4429: "compact the table size" —
+   both: shorter rows AND tables sized to their columns). Scoped to .cq-directpanel, so the
+   Calculated tabs and the printouts keep their sizes. It reverses, for this screen only, the
+   2026-10-22 rule that the name column claims a table's slack (.cq-opstack th.c-name 100%):
+   each table now ends where its columns end, and the rows stand 26px like an Excel sheet. */
+.cs-sheet .cq-directpanel :is(td, th):where(:not(.appgrid *)) { padding-top:0; padding-bottom:0; }
+.cs-sheet .cq-directpanel td:where(:not(.appgrid *)) { height:26px; }
+.cs-sheet .cq-directpanel th:where(:not(.appgrid *)) { height:24px; }
+.cs-sheet.cs-qtlook .cq-directpanel :is(details td, .qt td) :is(input:not([type="checkbox"]), select) { height:24px !important; min-height:0 !important; }
+.cs-sheet .cq-directpanel .cq-onetable .qt td.in :is(input, select) { height:24px !important; }
+.cs-sheet .cq-directpanel summary[data-tone] { padding-top:5px; padding-bottom:5px; }
+.cs-sheet .cq-directpanel .cq-pb td { height:23px; }
+/* THREE PARTS, FOUR EQUAL TABLES (client 2026-11-30, screenshot 4435). */
+.cs-sheet .cq-d3 { display:grid; grid-template-columns:max-content minmax(0,1fr) minmax(0,23.25rem); gap:12px; align-items:start; }
+.cs-sheet .cq-d4 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; min-width:0; }
+.cs-sheet .cq-d4 > .tri { display:contents; }
+.cs-sheet .cq-d4 > .tri > * { min-width:0; max-width:none; margin:0; }
+.cs-sheet .cq-d4 .scroll table { width:100% !important; table-layout:fixed; }
+.cs-sheet .cq-d4 th.c-name { width:auto !important; }
+.cs-sheet .cq-d4 :is(th.c-num, th.c-rate) { width:4.75rem !important; white-space:normal; }
+/* The Fabric table's figure columns are set inline (5.5rem a size, 8.5rem Price / KG); in a
+   half-width cell the fabric NAME needs that room more than the numbers do. */
+.cs-sheet .cq-d4 .cons col[style*="5.5rem"] { width:4.75rem !important; }
+.cs-sheet .cq-d4 .cons col[style*="8.5rem"] { width:5.5rem !important; }
+.cs-sheet .cq-d4 .cons th { white-space:normal; }
+.cs-sheet .cq-d4 th.c-piece { width:7rem; }
+.cs-sheet .cq-d3 > .cq-onetable { min-width:0; }
+@media (max-width:1280px){ .cs-sheet .cq-d3 { grid-template-columns:max-content minmax(0,1fr); } .cs-sheet .cq-d3 > .cq-onetable { grid-column:1 / -1; } }
+@media (max-width:900px){ .cs-sheet .cq-d3, .cs-sheet .cq-d4 { grid-template-columns:minmax(0,1fr); } }
+/* NO GAP AFTER PRICE BUILD (client 2026-11-30, item 5): Price build is fit-content, so a 1fr
+   track left ~90px of nothing between it and Garment processes. The track is now the panel's
+   own width, and the entry tables start right after it. */
+.cs-sheet .cq-split.cq-narrow { grid-template-columns:max-content minmax(0,1fr); }
+@media (max-width:1100px){ .cs-sheet .cq-split.cq-narrow { grid-template-columns:minmax(0,1fr); } }
 `;

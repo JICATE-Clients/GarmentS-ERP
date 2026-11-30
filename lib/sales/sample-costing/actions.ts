@@ -14,6 +14,7 @@ import { createClient } from "@/lib/supabase/server";
 import { can, getAppUser } from "@/lib/auth/server";
 import { writeAudit } from "@/lib/audit";
 import { getApprovalPanel } from "@/lib/approvals/actions";
+import { cancelRun, getRunForSubject } from "@/lib/approvals/service";
 import { WORKFLOWS } from "@/lib/approvals/workflows";
 import {
   costingDraftSchema,
@@ -273,7 +274,20 @@ export async function deleteSampleCosting(id: string): Promise<ActionResult> {
   const supabase = await createClient();
   const { data: row } = await supabase.from("cost_sheets").select("status").eq("id", id).maybeSingle();
   if (row && !isDeletableStatus(row.status as CostingStatus)) {
-    return { ok: false, error: `Only a Draft costing can be deleted — this one was sent to the buyer (${row.status}).` };
+    return { ok: false, error: `Only a Draft or Under Progress costing can be deleted — this one is ${row.status}; revise it instead.` };
+  }
+  /* AN UNDER PROGRESS COSTING MAY HOLD AN OPEN APPROVAL (the margin-floor run, 0688). It is
+     cancelled first, so nobody is left with a request for a costing that no longer exists;
+     a run that will not cancel keeps the costing rather than orphaning the request. */
+  if (row?.status === "submitted") {
+    const run = await getRunForSubject(WORKFLOWS.sample_costing.subjectTable, id).catch(() => null);
+    if (run && run.status === "in_progress") {
+      try {
+        await cancelRun(run.id, "Costing deleted");
+      } catch (e) {
+        return { ok: false, error: `Its approval could not be cancelled, so it was not deleted: ${e instanceof Error ? e.message : String(e)}` };
+      }
+    }
   }
   const { error, count } = await supabase.from("cost_sheets").delete({ count: "exact" }).eq("id", id);
   if (error?.code === "23503") {

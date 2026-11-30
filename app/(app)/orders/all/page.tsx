@@ -7,7 +7,6 @@ import {
   getLocations,
 } from "@/lib/orders/service";
 import { fmtMoney, fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { NewOrderForm } from "../new-order-form";
@@ -129,22 +128,15 @@ export default async function OrdersPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="All Orders"
-        description="Confirmed customer orders — create and track from an accepted quote."
-      />
-
-      {/* NewOrderForm manages its own open/close state and renders the "New order"
-          button when collapsed, and the full form card when expanded. */}
-      <NewOrderForm quotes={quotes} buyers={buyers} locations={locations} />
-
+    // THE SAMPLE ENTRY BAND (2026-11-30, Orders wave). NewOrderForm draws the band
+    // with its "New order" button while shut, and its open form replaces the list.
+    <NewOrderForm quotes={quotes} buyers={buyers} locations={locations}>
       <DataTable
         columns={withCreatedColumns(columns, orders)}
         rows={orders}
         getKey={(row) => row.id}
         empty="No orders yet. Use 'New order' above to create your first."
       />
-    </div>
+    </NewOrderForm>
   );
 }

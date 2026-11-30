@@ -1,8 +1,5 @@
-import Link from "next/link";
 import { requirePermission, can } from "@/lib/auth/server";
 import { getIncentiveFiles, getCurrencyOptions } from "@/lib/logistics/incentives/service";
-import { PageHeader } from "@/components/ui/page-header";
-import { Button } from "@/components/ui/button";
 import { IncentivesClient } from "./incentives-client";
 
 export default async function IncentivesPage() {
@@ -17,26 +14,13 @@ export default async function IncentivesPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Export Incentives"
-        description="Government export-incentive claims (RoDTEP / Drawback / RoSCTL)"
-        actions={
-          <Link href="/logistics">
-            <Button variant="outline" size="md">
-              ← Logistics
-            </Button>
-          </Link>
-        }
-      />
-
-      <IncentivesClient
-        files={files}
-        currencies={currencies}
-        canCreate={canCreate}
-        canEdit={canEdit}
-        canDelete={canDelete}
-      />
-    </div>
+    /* The header is the register's own band (2026-11-30); its Back replaces the old "← Logistics" button. */
+    <IncentivesClient
+      files={files}
+      currencies={currencies}
+      canCreate={canCreate}
+      canEdit={canEdit}
+      canDelete={canDelete}
+    />
   );
 }

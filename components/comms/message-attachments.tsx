@@ -42,12 +42,29 @@ import { ExcelThumb, FileViewer, PdfThumb, canPreview } from "./file-viewer";
 type Cached = { link: AttachmentLink; at: number };
 const cache = new Map<string, Cached>();
 const waiting = new Map<string, ((l: AttachmentLink | null) => void)[]>();
+// A path whose batch has been SENT and not answered: a second ask joins it.
+const inflight = new Map<string, Promise<AttachmentLink | null>>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 const TTL = 8 * 60 * 1000;
+// attachmentLinks signs at most 60 paths a call (it slices the rest off), so a
+// bigger batch goes as several calls side by side, never as one cut-short call.
+const PER_CALL = 60;
 
+/*
+ * SIGNED ON OPEN, DOWNLOADED ON SIGHT (2026-11-30, user: "check the speed and the
+ * file while loading … in mobile it's taking much to load"). Measured on a chat with
+ * 14 photos: scrolling it sent 19 separate link calls, 0.3–0.8 s each, and every
+ * photo waited for its own before it could start downloading. Thumbnails now ask for
+ * their link when they MOUNT — every attachment of the loaded page lands in the same
+ * 40 ms window, so a chat opens with ONE call (two past 60 files) — while the photo
+ * itself is still fetched only when it nears the screen. A signed link costs no
+ * download; only the photo does.
+ */
 function linkFor(path: string): Promise<AttachmentLink | null> {
   const hit = cache.get(path);
   if (hit && Date.now() - hit.at < TTL) return Promise.resolve(hit.link);
+  const pending = inflight.get(path);
+  if (pending) return pending;
   return new Promise((resolve) => {
     waiting.set(path, [...(waiting.get(path) ?? []), resolve]);
     if (!timer) {
@@ -55,14 +72,27 @@ function linkFor(path: string): Promise<AttachmentLink | null> {
         timer = null;
         const batch = new Map(waiting);
         waiting.clear();
-        void attachmentLinks(Array.from(batch.keys())).then((r) => {
-          const got = new Map(r.ok ? r.links.map((l) => [l.path, l] as const) : []);
-          for (const [p, fns] of batch) {
-            const l = got.get(p) ?? null;
-            if (l?.url) cache.set(p, { link: l, at: Date.now() });
-            for (const fn of fns) fn(l);
-          }
-        });
+        const keys = Array.from(batch.keys());
+        const calls: Promise<void>[] = [];
+        for (let i = 0; i < keys.length; i += PER_CALL) {
+          const chunk = keys.slice(i, i + PER_CALL);
+          // A failed call (offline) answers "no link": the thumbnail shows its fallback, never hangs.
+          const answer = attachmentLinks(chunk)
+            .then((r) => new Map(r.ok ? r.links.map((l) => [l.path, l] as const) : []))
+            .catch(() => new Map<string, AttachmentLink>());
+          for (const p of chunk) inflight.set(p, answer.then((got) => got.get(p) ?? null));
+          calls.push(
+            answer.then((got) => {
+              for (const p of chunk) {
+                inflight.delete(p);
+                const l = got.get(p) ?? null;
+                if (l?.url) cache.set(p, { link: l, at: Date.now() });
+                for (const fn of batch.get(p) ?? []) fn(l);
+              }
+            }),
+          );
+        }
+        void Promise.all(calls);
       }, 40);
     }
   });
@@ -367,6 +397,11 @@ function Thumb({
   const [state, setState] = useState<"idle" | "thumb" | "full" | "failed">("idle");
   // The photo has drawn: from here the frame IS the photo (below).
   const [loaded, setLoaded] = useState(false);
+
+  // Sign now, with every other attachment on the page (one call) — see linkFor.
+  useEffect(() => {
+    void linkFor(a.storage_path);
+  }, [a.storage_path]);
 
   useEffect(() => {
     const el = ref.current;

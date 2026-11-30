@@ -279,6 +279,7 @@ export function RequestsScreen({
   return (
     <>
       <MasterListShell<Requisition>
+        band={{ title: "Trip Requests" }}
         rows={rows}
         getKey={(r) => r.id}
         perms={perms}

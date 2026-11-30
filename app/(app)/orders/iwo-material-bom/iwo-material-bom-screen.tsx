@@ -48,7 +48,7 @@ import {
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { RecordPicker, type PickerItem } from "@/components/masters/record-picker";
@@ -1658,26 +1658,25 @@ export function IwoMaterialBomScreen({
         <EmbeddedEditorWait found={tasks.some((x) => x.bom?.id === embed.id)} returnHref={embed.returnHref} what="Accessories Plan" />
       )}
       <div className="space-y-4" hidden={!!embed}>
-        <PageHeader
+        {/* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave). */}
+        <ListBand
           title={sample ? "Accessories Plan" : "IWO Accessories Plan"}
-          description={
-            sample
-              ? "The trims and accessories plan for a sample work order — the same plan the Orders module opens as the IWO Accessories Plan, listing the work orders raised from Sample."
-              : "The Accessories Plan for an Internal Work Order For Accessories — no garment breakdown; the quantity is typed."
-          }
+          status={quick.segment}
           actions={perms.canCreate ? <Button onClick={() => openNew(null)}>+ New Accessories Plan</Button> : undefined}
-        />
-        <FilterBar
-          trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
-          leading={quick.segment}
-          search={listQuery}
-          onSearch={setListQuery}
-          searchPlaceholder={sample ? "Search SWO No…" : "Search I.WO No or RE No…"}
-          activeCount={listFacets.activeCount}
-          onReset={listFacets.activeCount ? listFacets.reset : undefined}
-          panel={listFacets.panel}
-          right={`${listed.length} of ${tasks.length}`}
-        />
+          toolbar={
+            <FilterBar
+              searchWide
+              trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
+              search={listQuery}
+              onSearch={setListQuery}
+              searchPlaceholder={sample ? "Search SWO No…" : "Search I.WO No or RE No…"}
+              activeCount={listFacets.activeCount}
+              onReset={listFacets.activeCount ? listFacets.reset : undefined}
+              panel={listFacets.panel}
+              right={`${listed.length} of ${tasks.length}`}
+            />
+          }
+        >
         {sample ? (
           /* SAMPLE ▸ ACCESSORIES PLAN AS CARDS (user 2026-10-12: "same for this
              too"; plan "Sample card queues") — one card per SWO, its SMP
@@ -1819,6 +1818,7 @@ export function IwoMaterialBomScreen({
           }
         />
         )}
+        </ListBand>
       </div>
 
       <MasterFullScreen

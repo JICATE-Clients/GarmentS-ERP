@@ -1,6 +1,5 @@
 import { requirePermission, can } from "@/lib/auth/server";
 import { today } from "@/lib/calendar";
-import { PageHeader } from "@/components/ui/page-header";
 import { getKnitOrderOptions } from "@/lib/production/knitting-service";
 import { listFabricCategories, listFinishingProcesses, listRateConfirmations, listRateVendors, listSubProcesses } from "@/lib/process/rate-confirmation-service";
 import { RateConfirmationScreen } from "@/components/process/rate-confirmation-screen";
@@ -23,21 +22,16 @@ export default async function RateConfirmationsPage() {
     can("stores", "delete"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Rate Confirmations"
-        description="Job-work vendors' agreed rates — by fabric category (knitting), shade group (dyeing) or process (finishing)"
-      />
-      <RateConfirmationScreen
-        rows={rows}
-        vendors={vendors}
-        categories={categories}
-        processes={processes}
-        subProcesses={subProcesses}
-        orders={choices.orders.map((o) => ({ id: o.id, order_number: o.order_number }))}
-        today={today()}
-        perms={{ canCreate, canEdit, canDelete }}
-      />
-    </div>
+    /* The header is the list's own band (2026-11-30). */
+    <RateConfirmationScreen
+      rows={rows}
+      vendors={vendors}
+      categories={categories}
+      processes={processes}
+      subProcesses={subProcesses}
+      orders={choices.orders.map((o) => ({ id: o.id, order_number: o.order_number }))}
+      today={today()}
+      perms={{ canCreate, canEdit, canDelete }}
+    />
   );
 }

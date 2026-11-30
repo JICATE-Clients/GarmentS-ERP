@@ -2,6 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useCreateIntent } from "@/lib/use-create-intent";
+import { useUnsavedGuard } from "@/lib/reload-guard";
+import type { ReactNode } from "react";
+import { ListBand } from "@/components/ui/list-band";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,10 +16,22 @@ import { useToast } from "@/components/ui/toast";
 import { createRun } from "@/lib/hr/payroll-actions";
 import type { LocationOption } from "@/lib/hr/payroll-service";
 
-export function NewRunForm({ locations }: { locations: LocationOption[] }) {
+/**
+ * Payroll runs' register AND its New run form (2026-11-30, the Sample Entry
+ * band): "New run" sits on the band, and the open form REPLACES the register
+ * (the CSP Receipts rule). `children` is the register the server page renders.
+ */
+export function NewRunForm({ locations, children }: { locations: LocationOption[]; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   useCreateIntent(() => setOpen(true));
   const [pending, startTransition] = useTransition();
+  // The form is uncontrolled, so any change to it marks it typed.
+  const [dirty, setDirty] = useState(false);
+  useUnsavedGuard((open && dirty) || pending);
+  function close() {
+    setOpen(false);
+    setDirty(false);
+  }
   const { success, error } = useToast();
   const router = useRouter();
 
@@ -36,7 +51,7 @@ export function NewRunForm({ locations }: { locations: LocationOption[] }) {
 
       if (result.ok) {
         success("Payroll run created");
-        setOpen(false);
+        close();
         router.push(`/hr/payroll/${result.runId}`);
       } else {
         error(result.error);
@@ -46,9 +61,9 @@ export function NewRunForm({ locations }: { locations: LocationOption[] }) {
 
   if (!open) {
     return (
-      <Button onClick={() => setOpen(true)} size="sm">
-        New run
-      </Button>
+      <ListBand title="Payroll runs" actions={<Button onClick={() => setOpen(true)}>New run</Button>}>
+        {children}
+      </ListBand>
     );
   }
 
@@ -56,12 +71,9 @@ export function NewRunForm({ locations }: { locations: LocationOption[] }) {
     <Card>
       <CardHeader>
         <CardTitle>New payroll run</CardTitle>
-        <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
       </CardHeader>
       <CardBody>
-        <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <form onSubmit={handleSubmit} onChange={() => setDirty(true)} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div className="flex flex-col gap-1">
             <Label htmlFor="run_kind">Run kind</Label>
             <Select id="run_kind" name="run_kind" required defaultValue="worker">
@@ -109,7 +121,7 @@ export function NewRunForm({ locations }: { locations: LocationOption[] }) {
             <Button type="submit" disabled={pending}>
               {pending ? "Creating…" : "Create run"}
             </Button>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+            <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>
           </div>

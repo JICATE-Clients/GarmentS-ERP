@@ -52,7 +52,7 @@ import { getPersonChildren } from "./person-children";
 import { loadMyStaffChildren } from "@/lib/hr/my-profile-actions";
 import { fmtMoney } from "@/lib/format";
 import { DataTable } from "@/components/ui/data-table";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import type { Column } from "@/components/ui/data-table";
@@ -6116,17 +6116,34 @@ export default function PersonClient({
   }
 
   return (
-    <div className="space-y-4">
-      {/* THE HEADER MOVED IN FROM `page.tsx` so this branch can own it: the edit
-         branch above replaces it with an identity band, and a server component
-         cannot know which mode the client is in. Order Entry keeps its own list
-         header inside the screen for the same reason. */}
-      <PageHeader title={copy.pageTitle} description={copy.pageDescription} />
-      <div className="flex flex-wrap items-center gap-2">
+    /* THE HEADER MOVED IN FROM `page.tsx` so this branch can own it: the edit
+       branch above replaces it with an identity band, and a server component
+       cannot know which mode the client is in. Order Entry keeps its own list
+       header inside the screen for the same reason. The Sample Entry band
+       since 2026-11-30. */
+    <ListBand
+      title={copy.pageTitle}
+      actions={
+        <>
+          <DataIoToolbar
+            entityKey={copy.ioKey}
+            rows={rows}
+            canImport={canCreate}
+            canExport={canExport}
+          />
+          {canCreate && (
+            <Button size="md" onClick={openAdd}>
+              + Add {copy.entity}
+            </Button>
+          )}
+        </>
+      }
+      toolbar={
         <FilterBar
           search={query}
           onSearch={setQuery}
           searchPlaceholder={`Search ${copy.lower} by code, name, designation…`}
+          searchWide
           activeCount={activeCount}
           dateFilter={dateFilter}
           onReset={reset}
@@ -6144,26 +6161,11 @@ export default function PersonClient({
             </Select>
           </div>
         </FilterBar>
-        <DataIoToolbar
-          entityKey={copy.ioKey}
-          rows={rows}
-          canImport={canCreate}
-          canExport={canExport}
-        />
-        {/* On a phone the Add button takes the rest of the wrapped row, so the
-            primary action is a full thumb-width target, not a stub at the edge. */}
-        <div className="ml-auto max-sm:flex-1">
-          {canCreate && (
-            <Button size="md" onClick={openAdd} className="max-sm:w-full">
-              + Add {copy.entity}
-            </Button>
-          )}
-        </div>
-      </div>
-
+      }
+    >
       {/* Ticked rows ▸ Transfer to unit (user 2026-11-23). */}
       {canCreate && sel.selectedIds.length > 0 && (
-        <div className="flex justify-end">
+        <div className="flex justify-end border-x border-border bg-surface px-3 py-2">
           <Button
             variant="outline"
             onClick={() =>
@@ -6210,7 +6212,7 @@ export default function PersonClient({
         onToggle={sel.toggle}
         onToggleAll={() => sel.toggleAll(filtered.map((r) => r.id))}
       />
-    </div>
+    </ListBand>
   );
 }
 

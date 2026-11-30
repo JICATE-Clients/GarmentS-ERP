@@ -2,7 +2,6 @@ import Link from "next/link";
 import { requirePermission } from "@/lib/auth/server";
 import { listRuns, getLocations } from "@/lib/hr/payroll-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { NewRunForm } from "./new-run-form";
@@ -93,13 +92,9 @@ export default async function PayrollPage() {
   const [runs, locations] = await Promise.all([listRuns(), getLocations()]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Payroll runs"
-        description="Manage worker and staff payroll"
-        actions={<NewRunForm locations={locations} />}
-      />
-
+    /* The band, the New run button and the form that replaces the register all
+       live in NewRunForm (2026-11-30, the Sample Entry band). */
+    <NewRunForm locations={locations}>
       <DataTable
         columns={withCreatedColumns(columns, runs)}
         rows={runs}
@@ -107,6 +102,6 @@ export default async function PayrollPage() {
         empty="No payroll runs yet. Use 'New run' to create one."
         onRowHref={(row) => `/hr/payroll/${row.id}`}
       />
-    </div>
+    </NewRunForm>
   );
 }

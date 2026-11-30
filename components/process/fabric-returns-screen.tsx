@@ -6,6 +6,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ToggleGroup } from "@/components/ui/segmented";
+import { ListBand } from "@/components/ui/list-band";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { statusTone } from "@/lib/ui/status-tone";
 import { fmtDate, fmtNumber } from "@/lib/format";
@@ -50,21 +51,27 @@ export function FabricReturnsScreen({ open, returns, canEdit }: { open: AtProces
     { header: "Returned (kg)", align: "right", cell: (r) => <span className="tabular-nums text-sm">{fmtNumber(r.returned_kg)}</span> },
   ];
   return (
-    <div className="space-y-3">
-      <ToggleGroup<View>
-        label="Show"
-        value={view}
-        onChange={setView}
-        options={[
-          { value: "out", label: `At a processor (${open.length})` },
-          { value: "returned", label: `Returned (${returns.length})` },
-        ]}
-      />
+    /* THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar … globally"): the
+       At a processor / Returned switch on the band, the table on its card. */
+    <ListBand
+      title="Fabric Returns"
+      status={
+        <ToggleGroup<View>
+          label="Show"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "out", label: `At a processor (${open.length})` },
+            { value: "returned", label: `Returned (${returns.length})` },
+          ]}
+        />
+      }
+    >
       {view === "out" ? (
         <DataTable columns={openColumns} rows={open} getKey={(d) => d.id} empty="Nothing is at a processor." />
       ) : (
         <DataTable columns={withCreatedColumns(returnColumns, returns)} rows={returns} getKey={(r) => r.id} empty="No fabric returned unprocessed yet." />
       )}
-    </div>
+    </ListBand>
   );
 }

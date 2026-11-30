@@ -10,7 +10,6 @@ import { getLocationsForPicker } from "@/lib/finance/gl-service";
 import { fmtMoney, fmtDate } from "@/lib/format";
 import { payableOutstanding } from "@/lib/finance/calc";
 import { summariseAging, AGING_BUCKETS } from "@/lib/finance/calc";
-import { PageHeader } from "@/components/ui/page-header";
 import { Stat } from "@/components/ui/stat";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
@@ -173,34 +172,34 @@ export default async function PayablesPage() {
   const aging = summariseAging(agingItems);
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Accounts Payable"
-        description="Vendor bills, aging, 3-way match."
-      />
-
-      {/* Aging stats */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {AGING_BUCKETS.map((bucket) => (
-          <Stat
-            key={bucket}
-            label={AGING_BUCKET_LABELS[bucket]}
-            value={fmtMoney(aging[bucket])}
-            tone={aging[bucket] > 0 ? AGING_BUCKET_TONES[bucket] : "neutral"}
-          />
-        ))}
-      </div>
-
-      {canCreate && (
-        <NewBillForm vendors={vendors} pos={pos} grns={grns} locations={locations} />
-      )}
-
+    /* The band, the New Bill button and the form that replaces the register all
+       live in NewBillForm (2026-11-30, the Sample Entry band); the aging tiles
+       ride the card's top row. */
+    <NewBillForm
+      vendors={vendors}
+      pos={pos}
+      grns={grns}
+      locations={locations}
+      canCreate={canCreate}
+      summary={
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {AGING_BUCKETS.map((bucket) => (
+            <Stat
+              key={bucket}
+              label={AGING_BUCKET_LABELS[bucket]}
+              value={fmtMoney(aging[bucket])}
+              tone={aging[bucket] > 0 ? AGING_BUCKET_TONES[bucket] : "neutral"}
+            />
+          ))}
+        </div>
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, payables)}
         rows={payables}
         getKey={(r) => r.id}
-        empty="No vendor bills yet. Create one above."
+        empty="No vendor bills yet."
       />
-    </div>
+    </NewBillForm>
   );
 }

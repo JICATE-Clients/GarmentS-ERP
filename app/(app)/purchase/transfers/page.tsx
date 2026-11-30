@@ -1,7 +1,7 @@
+import { ListBand } from "@/components/ui/list-band";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import { buttonClasses } from "@/components/ui/button";
 import { listStockTransfers } from "@/lib/stores/stock-transfer-service";
 import { StockTransfersList } from "./_components/stock-transfers-list";
@@ -20,10 +20,8 @@ export default async function StockTransfersPage() {
     can("stores", "delete"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Stock Transfer"
-        description="Move stock between General Stock and an order, between two orders, or between stores — lot, GRN, age and rate travel with it."
+    <ListBand
+      title="Stock Transfer"
         actions={
           canCreate ? (
             <Link href="/purchase/transfers/new" className={buttonClasses({ size: "md" })}>
@@ -32,8 +30,9 @@ export default async function StockTransfersPage() {
             </Link>
           ) : null
         }
-      />
+    >
+      {/* The list's header is the Sample Entry band (2026-11-30, Purchase wave). */}
       <StockTransfersList rows={rows} canEdit={canEdit} canDelete={canDelete} />
-    </div>
+    </ListBand>
   );
 }

@@ -14,6 +14,7 @@ import { forwardTargets, type ForwardTarget } from "@/lib/comms/forward-actions"
 import { loadMentionMembers, sendMessage } from "@/lib/comms/actions";
 import { verifyUpload, discardUpload } from "@/lib/comms/attachment-actions";
 import { uploadWithProgress } from "@/lib/comms/upload";
+import { shrinkImage } from "@/lib/files/shrink-image";
 import { nameCase } from "@/lib/comms/name-case";
 import {
   ATTACHMENTS_PER_MESSAGE,
@@ -232,9 +233,9 @@ export function ShareScreen() {
   }
 
   /** One chat: its own copy of each file, then the message. */
-  async function sendTo(convId: string): Promise<string | null> {
+  async function sendTo(convId: string, ready: File[]): Promise<string | null> {
     const uploaded: AttachmentInput[] = [];
-    for (const { file } of good) {
+    for (const file of ready) {
       const path = attachmentPath(convId, file.name, crypto.randomUUID());
       const up = await uploadWithProgress(supabase, path, file, () => {});
       if (!up.ok) return `${file.name}: ${up.error}`;
@@ -263,10 +264,14 @@ export function ShareScreen() {
     setError(null);
     const failures: string[] = [];
     const done: string[] = [];
+    // Photos shared from the phone's gallery are shrunk ONCE, before the first
+    // chat, and the same copies go to every chat picked (lib/files/shrink-image.ts).
+    setBusy("…");
+    const ready = await Promise.all(good.map(({ file }) => shrinkImage(file)));
     for (const tid of picked) {
       const t = byId.get(tid);
       setBusy(t ? labelOf(t) : "…");
-      const why = await sendTo(tid);
+      const why = await sendTo(tid, ready);
       if (why) failures.push(`${t ? labelOf(t) : "A chat"}: ${why}`);
       else done.push(tid);
     }

@@ -1,14 +1,13 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
@@ -278,27 +277,10 @@ export function PrepareQuoteClient({ rows, data, perms, masterPerms }: Props) {
   const cur = form.currency_code || "";
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Quote Preparation"
-        description="Garment costing sheets — cost buckets roll up to Gross, Waste, Total, Margin & FOB, by Costing No."
-        actions={
-          <div className="flex items-center gap-2">
-            <Link href="/sales">
-              <Button variant="outline" size="md">
-                ← Sample Pipeline
-              </Button>
-            </Link>
-            {perms.canCreate && (
-              <Button size="md" onClick={() => (open ? setOpen(false) : openAdd())}>
-                {open ? "Cancel" : "Prepare Quote"}
-              </Button>
-            )}
-          </div>
-        }
-      />
-
-      {open && perms.canCreate && (
+    /* THE SAMPLE ENTRY BAND (2026-11-30): the form REPLACES the register while
+       open (the CSP Receipts / Raise PO rule), so the band wraps the list only.
+       "← Sample Pipeline" is the band's derived Back (button plan Rule 4). */
+    open && perms.canCreate ? (
         <Card>
           <CardHeader>
             <CardTitle>{editId ? `Edit Costing ${editCode ?? ""}` : "New Costing"}</CardTitle>
@@ -392,58 +374,64 @@ export function PrepareQuoteClient({ rows, data, perms, masterPerms }: Props) {
             </div>
           </CardBody>
         </Card>
-      )}
-
-      <FilterBar
-        search={search}
-        onSearch={setSearch}
-        searchPlaceholder="Search costing no, customer, style, enquiry…"
-        activeCount={activeCount}
-        dateFilter={dt.bind}
-        onReset={() => {
-          dt.reset();
-          setStatusF("all");
-          setCustomerF("all");
-          setCurrencyF("all");
-        }}
-        right={`${filtered.length} of ${rows.length}`}
+      ) : (
+      <ListBand
+        title="Quote Preparation"
+        actions={perms.canCreate ? <Button onClick={openAdd}>Prepare Quote</Button> : undefined}
+        toolbar={
+          <FilterBar
+            search={search}
+            onSearch={setSearch}
+            searchPlaceholder="Search costing no, customer, style, enquiry…"
+            searchWide
+            activeCount={activeCount}
+            dateFilter={dt.bind}
+            onReset={() => {
+              dt.reset();
+              setStatusF("all");
+              setCustomerF("all");
+              setCurrencyF("all");
+            }}
+            right={`${filtered.length} of ${rows.length}`}
+          >
+            <div>
+              <Label htmlFor="flt-status">Status</Label>
+              <Select id="flt-status" value={statusF} onChange={(e) => setStatusF(e.target.value)}>
+                <option value="all">All</option>
+                {QC_STATUSES.map((s) => (
+                  <option key={s} value={s}>{QC_STATUS_LABELS[s]}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="flt-cust">Customer</Label>
+              <Select id="flt-cust" value={customerF} onChange={(e) => setCustomerF(e.target.value)}>
+                <option value="all">All</option>
+                {data.buyers.map((b) => (
+                  <option key={b.id} value={b.id}>{buyerName.get(b.id) ?? b.name}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="flt-cur">Currency</Label>
+              <Select id="flt-cur" value={currencyF} onChange={(e) => setCurrencyF(e.target.value)}>
+                <option value="all">All</option>
+                {data.currencies.map((c) => (
+                  <option key={c.code} value={c.code}>{c.code}</option>
+                ))}
+              </Select>
+            </div>
+          </FilterBar>
+        }
       >
-        <div>
-          <Label htmlFor="flt-status">Status</Label>
-          <Select id="flt-status" value={statusF} onChange={(e) => setStatusF(e.target.value)}>
-            <option value="all">All</option>
-            {QC_STATUSES.map((s) => (
-              <option key={s} value={s}>{QC_STATUS_LABELS[s]}</option>
-            ))}
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="flt-cust">Customer</Label>
-          <Select id="flt-cust" value={customerF} onChange={(e) => setCustomerF(e.target.value)}>
-            <option value="all">All</option>
-            {data.buyers.map((b) => (
-              <option key={b.id} value={b.id}>{buyerName.get(b.id) ?? b.name}</option>
-            ))}
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="flt-cur">Currency</Label>
-          <Select id="flt-cur" value={currencyF} onChange={(e) => setCurrencyF(e.target.value)}>
-            <option value="all">All</option>
-            {data.currencies.map((c) => (
-              <option key={c.code} value={c.code}>{c.code}</option>
-            ))}
-          </Select>
-        </div>
-      </FilterBar>
-
-      <DataTable
-        columns={withCreatedColumns(columns, filtered)}
-        rows={filtered}
-        getKey={(r) => r.id}
-        empty="No costings yet. Use 'Prepare Quote' to create the first."
-      />
-    </div>
+        <DataTable
+          columns={withCreatedColumns(columns, filtered)}
+          rows={filtered}
+          getKey={(r) => r.id}
+          empty="No costings yet. Use 'Prepare Quote' to create the first."
+        />
+      </ListBand>
+    )
   );
 }
 

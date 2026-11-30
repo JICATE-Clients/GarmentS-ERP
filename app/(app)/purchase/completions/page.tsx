@@ -1,8 +1,7 @@
 import { requirePermission, can } from "@/lib/auth/server";
 import { CompletionForm } from "./completion-form";
 import { createClient } from "@/lib/supabase/server";
-import { PageHeader } from "@/components/ui/page-header";
-import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { fmtDate } from "@/lib/format";
@@ -68,26 +67,15 @@ export default async function PoCompletionsPage() {
   ];
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="PO Completions"
-        description="Mark purchase orders as completed -- no more receipts expected"
-        actions={canCreate ? <CompletionForm /> : undefined}
+    <ListBand title="PO Completions" actions={canCreate ? <CompletionForm /> : undefined}>
+      {/* The list's header is the Sample Entry band (2026-11-30, Purchase wave); the
+          "Completion Records" card around the table is gone — the band's card is its frame. */}
+      <DataTable
+        columns={withCreatedColumns(columns, completions)}
+        rows={completions}
+        getKey={(r) => r.id}
+        empty="No completion records yet."
       />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Completion Records</CardTitle>
-        </CardHeader>
-        <CardBody>
-          <DataTable
-            columns={withCreatedColumns(columns, completions)}
-            rows={completions}
-            getKey={(r) => r.id}
-            empty="No completion records yet."
-          />
-        </CardBody>
-      </Card>
-    </div>
+    </ListBand>
   );
 }

@@ -41,7 +41,7 @@ import {
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { RecordPicker, type PickerItem } from "@/components/masters/record-picker";
@@ -1568,13 +1568,13 @@ export function IwoBudgetScreen({
   return (
     <>
       <div className="space-y-4">
-        <PageHeader
+        <ListBand
           title="IWO Budget"
-          description="Rates and cost for an Internal Work Order — its lines pulled from the work order's BOM."
+          status={quick.segment}
           actions={perms.canCreate ? <Button onClick={() => openNew(null)}>+ New IWO Budget</Button> : undefined}
-        />
-        <FilterBar
-          leading={quick.segment}
+          toolbar={
+          <FilterBar
+          searchWide
           search={listQuery}
           onSearch={setListQuery}
           searchPlaceholder="Search I.WO No, RE No or Entry No…"
@@ -1583,6 +1583,8 @@ export function IwoBudgetScreen({
           panel={listFacets.panel}
           right={`${listed.length} of ${tasks.length}`}
         />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, tasks)}
           rows={listed}
@@ -1595,6 +1597,7 @@ export function IwoBudgetScreen({
                 : "No work orders match these filters."
           }
         />
+        </ListBand>
       </div>
 
       <MasterFullScreen

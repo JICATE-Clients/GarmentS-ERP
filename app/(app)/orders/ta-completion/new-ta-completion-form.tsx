@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useUnsavedGuard } from "@/lib/reload-guard";
@@ -17,9 +17,12 @@ import type { OrderOption, BuyerOption } from "@/lib/orders/ta-completion/servic
 interface Props {
   orders: OrderOption[];
   buyers: BuyerOption[];
+  /** The register, drawn with this form's "New" button on its band while the
+   *  form is shut; an open form REPLACES it (Sample Entry band, 2026-11-30). */
+  list: (newButton: ReactNode) => ReactNode;
 }
 
-export function NewTaCompletionForm({ orders, buyers }: Props) {
+export function NewTaCompletionForm({ orders, buyers, list }: Props) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
@@ -102,11 +105,7 @@ export function NewTaCompletionForm({ orders, buyers }: Props) {
   }
 
   if (!open) {
-    return (
-      <div className="flex justify-end">
-        <Button onClick={() => setOpen(true)}>New TA completion</Button>
-      </div>
-    );
+    return list(<Button onClick={() => setOpen(true)}>New TA completion</Button>);
   }
 
   return (

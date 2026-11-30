@@ -1,14 +1,13 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Sheet } from "@/components/ui/sheet";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
@@ -204,63 +203,51 @@ export function SamplesClient({ samples, opportunities, styles, uoms, perms }: P
   ];
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Samples"
-        description="Sample requests across enquiries — proto / fit / SMS / PP / TOP, tracked to approval."
-        actions={
-          <div className="flex items-center gap-2">
-            <Link href="/sales">
-              <Button variant="outline" size="md">
-                ← Sample Pipeline
-              </Button>
-            </Link>
-            {perms.canCreate && (
-              <Button size="md" onClick={openCreate}>
-                Add Sample
-              </Button>
-            )}
-          </div>
-        }
-      />
-
-      <FilterBar
-        search={search}
-        onSearch={setSearch}
-        searchPlaceholder="Search sample no, enquiry, customer, style, ref…"
-        activeCount={activeCount}
-        dateFilter={dt.bind}
-        onReset={() => {
-          dt.reset();
-          setType("all");
-          setStatus("all");
-        }}
-        right={`${filtered.length} of ${samples.length}`}
-      >
-        <div>
-          <Label htmlFor="flt-type">Sample Type</Label>
-          <Select id="flt-type" value={type} onChange={(e) => setType(e.target.value as "all" | SampleType)}>
-            <option value="all">All</option>
-            {SAMPLE_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t.toUpperCase()}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="flt-status">Status</Label>
-          <Select id="flt-status" value={status} onChange={(e) => setStatus(e.target.value as "all" | SampleStatus)}>
-            <option value="all">All</option>
-            {SAMPLE_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {titleCase(s)}
-              </option>
-            ))}
-          </Select>
-        </div>
-      </FilterBar>
-
+    /* THE SAMPLE ENTRY BAND (2026-11-30). "← Sample Pipeline" is the band's
+       derived Back (button plan Rule 4). */
+    <ListBand
+      title="Samples"
+      actions={perms.canCreate ? <Button onClick={openCreate}>Add Sample</Button> : undefined}
+      toolbar={
+          <FilterBar
+            search={search}
+            onSearch={setSearch}
+            searchPlaceholder="Search sample no, enquiry, customer, style, ref…"
+            searchWide
+            activeCount={activeCount}
+            dateFilter={dt.bind}
+            onReset={() => {
+              dt.reset();
+              setType("all");
+              setStatus("all");
+            }}
+            right={`${filtered.length} of ${samples.length}`}
+          >
+            <div>
+              <Label htmlFor="flt-type">Sample Type</Label>
+              <Select id="flt-type" value={type} onChange={(e) => setType(e.target.value as "all" | SampleType)}>
+                <option value="all">All</option>
+                {SAMPLE_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t.toUpperCase()}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="flt-status">Status</Label>
+              <Select id="flt-status" value={status} onChange={(e) => setStatus(e.target.value as "all" | SampleStatus)}>
+                <option value="all">All</option>
+                {SAMPLE_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {titleCase(s)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </FilterBar>
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, filtered)}
         rows={filtered}
@@ -374,6 +361,6 @@ export function SamplesClient({ samples, opportunities, styles, uoms, perms }: P
           </div>
         </div>
       </Sheet>
-    </div>
+    </ListBand>
   );
 }

@@ -1,12 +1,9 @@
-import Link from "next/link";
 import { requirePermission, can } from "@/lib/auth/server";
 import {
   getOrderCategoryAssignments,
   getActiveCategories,
   getOrderOptions,
 } from "@/lib/logistics/export-categories/service";
-import { PageHeader } from "@/components/ui/page-header";
-import { Button } from "@/components/ui/button";
 import { OrderCategoriesClient } from "./order-categories-client";
 
 export default async function OrderCategoriesPage() {
@@ -22,26 +19,13 @@ export default async function OrderCategoriesPage() {
     ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Order Category Assignment"
-        description="Assign export categories to orders"
-        actions={
-          <Link href="/logistics">
-            <Button variant="outline" size="md">
-              ← Logistics
-            </Button>
-          </Link>
-        }
-      />
-
-      <OrderCategoriesClient
-        assignments={assignments}
-        categories={categories}
-        orders={orders}
-        canCreate={canCreate}
-        canDelete={canDelete}
-      />
-    </div>
+    /* The header is the register's own band (2026-11-30); its Back replaces the old "← Logistics" button. */
+    <OrderCategoriesClient
+      assignments={assignments}
+      categories={categories}
+      orders={orders}
+      canCreate={canCreate}
+      canDelete={canDelete}
+    />
   );
 }

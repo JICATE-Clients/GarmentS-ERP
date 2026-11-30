@@ -12,6 +12,7 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { useToast } from "@/components/ui/toast";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { fmtDate } from "@/lib/format";
@@ -203,12 +204,12 @@ export function TaDepartmentAssignScreen({ rows, data, perms }: Props) {
     ];
     return (
       <div className="space-y-4">
-        <PageHeader
+        <ListBand
           title="TA Department Assign"
-          description="Assign Time & Action activities to a department at a location, flagging the owner."
           actions={perms.canCreate ? <Button onClick={openAdd}>New Assignment</Button> : undefined}
-        />
-        <FilterBar
+          toolbar={
+          <FilterBar
+          searchWide
           search={query}
           onSearch={setQuery}
           searchPlaceholder="Search Entry No, location or department…"
@@ -216,12 +217,15 @@ export function TaDepartmentAssignScreen({ rows, data, perms }: Props) {
           onReset={facets.activeCount ? facets.reset : undefined}
           panel={facets.panel}
         />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, rows)}
           rows={filtered}
           getKey={(r) => r.id}
           empty={rows.length ? "No assignments match these filters." : "No assignments yet."}
         />
+        </ListBand>
       </div>
     );
   }

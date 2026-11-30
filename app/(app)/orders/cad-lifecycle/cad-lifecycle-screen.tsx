@@ -27,7 +27,6 @@ import { useMemo } from "react";
 import { CalendarRange, Layers } from "lucide-react";
 import { MasterListShell } from "@/components/masters/master-list-shell";
 import { useQuickStatus, type QuickWord } from "@/components/orders/bom-queue";
-import { PageHeader } from "@/components/ui/page-header";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Truncated } from "@/components/ui/truncated";
 import type { Column } from "@/components/ui/data-table";
@@ -209,11 +208,8 @@ export function CadLifecycleScreen({
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="CAD Queue"
-        description="Each style's pattern: set its Pattern Status and fill the Pattern Sheet. Marking it Ready tells the merchandiser, who sends the CAD to the buyer from Order Entry ▸ CAD."
-      />
       <MasterListShell<CadStyleRow>
+        band={{ title: "CAD Queue" }}
         rows={shown}
         filterPanel={facets.panel}
         filterLeading={quick.segment}

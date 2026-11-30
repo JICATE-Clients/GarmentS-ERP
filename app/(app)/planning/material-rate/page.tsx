@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listMaterialRates } from "@/lib/planning/material-planning-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -69,28 +69,25 @@ export default async function MaterialRatePage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Material Rate"
-        description="Rate fixing for sewing thread and tape items."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/material-rate/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Material Rate"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/material-rate/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, rates)}
         rows={rates}
         getKey={(r) => r.id}
         empty="No material rate records yet."
       />
-    </div>
+    </ListBand>
   );
 }

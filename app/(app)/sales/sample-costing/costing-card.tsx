@@ -308,7 +308,7 @@ export function CostingQueueCard({
                 ? "Not costed — nothing to delete"
                 : isDeletableStatus(r.status)
                   ? null
-                  : `${STATUS_LABEL[r.status]} — only a Draft can be deleted; revise it instead.`,
+                  : `${STATUS_LABEL[r.status]} — only a Draft or Under Progress costing can be deleted; revise it instead.`,
               onClick: onDelete,
             }
           : null

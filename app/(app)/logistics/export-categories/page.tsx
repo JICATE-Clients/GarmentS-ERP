@@ -1,8 +1,5 @@
-import Link from "next/link";
 import { requirePermission, can } from "@/lib/auth/server";
 import { getExportCategories } from "@/lib/logistics/export-categories/service";
-import { PageHeader } from "@/components/ui/page-header";
-import { Button } from "@/components/ui/button";
 import { ExportCategoriesClient } from "./export-categories-client";
 
 export default async function ExportCategoriesPage() {
@@ -16,25 +13,12 @@ export default async function ExportCategoriesPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Export Categories"
-        description="Commodity category master for export documentation"
-        actions={
-          <Link href="/logistics">
-            <Button variant="outline" size="md">
-              ← Logistics
-            </Button>
-          </Link>
-        }
-      />
-
-      <ExportCategoriesClient
-        categories={categories}
-        canCreate={canCreate}
-        canEdit={canEdit}
-        canDelete={canDelete}
-      />
-    </div>
+    /* The header is the register's own band (2026-11-30); its Back replaces the old "← Logistics" button. */
+    <ExportCategoriesClient
+      categories={categories}
+      canCreate={canCreate}
+      canEdit={canEdit}
+      canDelete={canDelete}
+    />
   );
 }

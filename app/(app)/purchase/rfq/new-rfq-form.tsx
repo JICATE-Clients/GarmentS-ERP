@@ -2,7 +2,6 @@
 
 import { RowHoverRemove } from "@/components/ui/row-hover-remove";
 import { useState, useTransition } from "react";
-import { useCreateIntent } from "@/lib/use-create-intent";
 import { useRouter } from "next/navigation";
 import { createRfq } from "@/lib/purchase/po-actions";
 import type { RfqInput, RfqLineInput } from "@/lib/purchase/types";
@@ -25,12 +24,12 @@ function emptyLine(): LineFields {
   return { description: "", quantity: "1" };
 }
 
-export function NewRfqForm({ budgets }: { budgets: BudgetForPicker[] }) {
+/** The New RFQ form itself. Whether it is open is RfqRegister's (rfq-register.tsx):
+ *  an open form replaces the register (2026-11-30, Purchase wave). */
+export function NewRfqForm({ budgets, onClose }: { budgets: BudgetForPicker[]; onClose: () => void }) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
-  const [show, setShow] = useState(false);
-  useCreateIntent(() => setShow(true));
   const [title, setTitle] = useState("");
   const [budgetId, setBudgetId] = useState("");
   const [notes, setNotes] = useState("");
@@ -55,7 +54,7 @@ export function NewRfqForm({ budgets }: { budgets: BudgetForPicker[] }) {
     setBudgetId("");
     setNotes("");
     setLines([emptyLine()]);
-    setShow(false);
+    onClose();
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -88,16 +87,6 @@ export function NewRfqForm({ budgets }: { budgets: BudgetForPicker[] }) {
         toastError(result.error);
       }
     });
-  }
-
-  if (!show) {
-    return (
-      <div className="flex justify-end">
-        <Button size="sm" onClick={() => setShow(true)}>
-          + New RFQ
-        </Button>
-      </div>
-    );
   }
 
   return (

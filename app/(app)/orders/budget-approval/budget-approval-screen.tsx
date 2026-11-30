@@ -29,7 +29,7 @@ import { FilterBar } from "@/components/ui/filter-bar";
 import { createdGroup, flagFacet, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
 import { Textarea } from "@/components/ui/textarea";
 import { FIELD_WIDTH, Field } from "@/components/ui/field";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { Sheet } from "@/components/ui/sheet";
 import { DetailSection } from "@/components/masters/detail-section";
@@ -596,11 +596,24 @@ export function BudgetApprovalScreen({
   return (
     <>
       <div className="space-y-4">
-        <PageHeader
+        {/* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): the Pending / Updated
+            box is the band's status, search and Filters on the card. */}
+        <ListBand
           title="Approval"
-          description="Step 6 — approve or reject a submitted order budget. The last gate before purchase may act on it."
-        />
-
+          status={quick.segment}
+          toolbar={
+            <FilterBar
+              search={search}
+              onSearch={setSearch}
+              searchWide
+              searchPlaceholder="Search RE No, customer, style or merchandiser…"
+              activeCount={facets.activeCount}
+              onReset={facets.activeCount ? facets.reset : undefined}
+              panel={facets.panel}
+              right={`${filtered.length} of ${rows.length}`}
+            />
+          }
+        >
         {!canApprove && (
           // SAID, NOT HIDDEN. A queue with no buttons and no explanation reads as
           // broken; the permission is real and the client decides who holds it.
@@ -614,20 +627,6 @@ export function BudgetApprovalScreen({
             permission, which is granted on the Roles screen.
           </p>
         )}
-
-        {/* THE GROUPED DRAWER (user, 2026-09-23) — the box first, then the
-            search box, as on Material BOM; the Status select moved into the
-            panel. */}
-        <FilterBar
-          search={search}
-          onSearch={setSearch}
-          searchPlaceholder="Search RE No, customer, style or merchandiser…"
-          leading={quick.segment}
-          activeCount={facets.activeCount}
-          onReset={facets.activeCount ? facets.reset : undefined}
-          panel={facets.panel}
-          right={`${filtered.length} of ${rows.length}`}
-        />
 
         {/* FULL WIDTH since 2026-10-16 (user: "the sample entry table … over all
             application"). WAS: as wide as its columns (erp-table-fit skill, client
@@ -649,6 +648,7 @@ export function BudgetApprovalScreen({
           }
         />
         </div>
+        </ListBand>
       </div>
 
 

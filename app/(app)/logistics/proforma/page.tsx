@@ -11,10 +11,8 @@ import {
   proformaStatusTone,
 } from "@/lib/logistics/proforma/types";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
-import { Button } from "@/components/ui/button";
 import { NewProformaForm } from "./new-proforma-form";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 
@@ -65,27 +63,17 @@ export default async function ProformaPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Proforma Invoices"
-        description="Pre-shipment proforma invoices to buyers"
-        actions={
-          <Link href="/logistics">
-            <Button variant="outline" size="md">
-              ← Logistics
-            </Button>
-          </Link>
-        }
-      />
-
-      <NewProformaForm buyers={buyers} currencies={currencies} />
-
+    /* The register's header is the Sample Entry band (2026-11-30), drawn by the
+       form component so its New proforma button and the open form share one state.
+       The old "← Logistics" button went with PageHeader: the band's own Back is
+       the way out (one job, one button). */
+    <NewProformaForm buyers={buyers} currencies={currencies}>
       <DataTable
         columns={withCreatedColumns(columns, invoices)}
         rows={invoices}
         getKey={(row) => row.id}
         empty="No proforma invoices yet. Use 'New proforma' above to create the first."
       />
-    </div>
+    </NewProformaForm>
   );
 }

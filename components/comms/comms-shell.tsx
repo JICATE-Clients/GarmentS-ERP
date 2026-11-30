@@ -1,10 +1,9 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { useCreateIntent } from "@/lib/use-create-intent";
-import { createClient } from "@/lib/supabase/client";
 import type { ChannelListing, CommunitySummary, ConversationSummary } from "@/lib/comms/types";
 import { Plus } from "lucide-react";
 import { rememberPulsePlace } from "@/lib/comms/analytics-back";
@@ -16,10 +15,34 @@ import { NewConversationSheet } from "./new-conversation-sheet";
 import { PhotosProvider } from "./person-photo";
 import { ShareSetupStrip } from "@/components/pwa/share-setup-strip";
 import { READ_SYNC_EVENT } from "./read-sync";
-import { loadMyChats } from "@/lib/comms/live-reads";
+import { loadChatOpen, loadMyChats } from "@/lib/comms/live-reads";
+import { useQueryClient } from "@tanstack/react-query";
+import { readChat, writeChat } from "@/lib/comms/chat-cache";
+import dynamic from "next/dynamic";
+
+/*
+ * THE CHAT VIEW LOADS WHEN IT IS NEEDED, NOT WITH THE LIST (2026-11-30, user: "in mobile
+ * it's taking much to load"). Measured on the production build: a first visit to Pulse
+ * downloads ~731 KB of JavaScript, and 75 KB of it is the rich-text editor (TipTap /
+ * ProseMirror) — pulled onto the chat LIST through this one import, used only to draw a
+ * chat kept in memory. Loaded on demand, the list no longer carries the editor; it is
+ * fetched quietly a moment after Pulse opens (the chat warm-up below), so switching to
+ * a chat in memory does not wait for it. The chat page (/comms/c/[id]) imports the view
+ * itself, so opening a chat directly is unchanged.
+ */
+const loadConversationView = () => import("./conversation-view");
+const ConversationView = dynamic(() => loadConversationView().then((m) => m.ConversationView), {
+  loading: () => <p className="m-auto text-sm text-muted-foreground" aria-busy="true">Loading…</p>,
+});
 import { LIST_REFRESH_EVENT } from "@/lib/comms/list-refresh";
 import { rememberPlace } from "@/lib/comms/recent";
+import { knownNames, mentionsUser, patchChatList, patchChatRead, type IncomingMessage } from "@/lib/comms/list-patch";
+import { LiveChatsContext } from "./live-chats";
+import { listenForMessages } from "@/lib/comms/message-feed";
 import type { MyFavorite } from "@/lib/favorites/service";
+
+/** The chat on screen, from the address (its uuid). */
+const OPEN_CHAT = /^\/comms\/c\/([0-9a-f-]{36})/i;
 
 /**
  * ## PULSE IS TWO PANES (user 2026-10-29, "apply this design … in the same way")
@@ -47,10 +70,15 @@ import type { MyFavorite } from "@/lib/favorites/service";
  *
  * One Realtime listener on `comm_messages` INSERT, unfiltered — Supabase
  * applies the table's SELECT policy per subscriber, so it delivers only rows
- * this person may read — and a debounced re-read of the list (unread counts
- * come from the database, never counted in the browser). A tab returning to
- * view or the network coming back refreshes too, which is what covers an event
- * missed while disconnected.
+ * this person may read. A tab returning to view or the network coming back
+ * re-reads the list, which is what covers an event missed while disconnected.
+ *
+ * THE ROW, NOT THE LIST (2026-11-30, "Pulse speed"). A new message used to
+ * re-read the whole list in every open Pulse tab. It now patches the one row
+ * in the browser from the Realtime row itself (lib/comms/list-patch.ts — the
+ * database's own counting rules, with vectors in scripts/check-list-patch.mts),
+ * and re-reads only where a patch cannot be exact, plus one confirming re-read
+ * at most every 30 s while messages keep coming.
  *
  * THE LIST ALONE, NOT THE ROUTE (2026-11-24, artifact "Make Pulse fast",
  * change 1). That re-read used to be `router.refresh()`: every message anyone
@@ -58,9 +86,16 @@ import type { MyFavorite } from "@/lib/favorites/service";
  * about ten database reads per message, per person — and the list flickered.
  * On the chat list and in a chat, where nothing else on screen depends on a
  * new message (the open chat fetches its own), only `loadMyChats()` runs now
- * and its answer replaces the list in place. Other hub pages (Home, Mentions,
- * Saved …) show message-derived data of their own, so they keep the full
- * refresh. A fresh `chats` prop from any later full refresh still wins.
+ * and its answer replaces the list in place. A fresh `chats` prop from any
+ * later full refresh still wins.
+ *
+ * NO ROUTE REFRESH ON THE OTHER PAGES EITHER (2026-11-30). They kept
+ * `router.refresh()` because they "show message-derived data of their own" —
+ * checked page by page, only two do: Home, whose feed is built from this same
+ * list (it now reads the live list, components/comms/live-chats.tsx), and
+ * Mentions, which is refreshed only for a message that mentions the reader.
+ * Saved, Search, People, Channels, Reminders, Notifications, Files and the
+ * community pages show nothing a new message changes.
  *
  * `top` is the workspace bar (0750), drawn by the server layout above every view.
  */
@@ -104,7 +139,6 @@ export function CommsShell({
   const pathname = usePathname();
   const router = useRouter();
   const user = useAppUser();
-  const instance = useId().replace(/[^A-Za-z0-9]/g, "");
   const [composing, setComposing] = useState(false);
   // The list as last read — from the layout, or from loadMyChats() since.
   const [liveChats, setLiveChats] = useState(chats);
@@ -113,11 +147,15 @@ export function CommsShell({
     setChatsProp(chats);
     setLiveChats(chats);
   }
-  // Where a new message changes nothing but the list (see the note above).
-  const listOnly = useRef(false);
+  // The list and the address as they are NOW, for the Realtime handlers below
+  // (they run outside render). Written eagerly where the list is replaced, so a
+  // burst of messages patches one row after another, never the same stale copy.
+  const chatsRef = useRef<ConversationSummary[]>(liveChats ?? chats ?? []);
+  const pathRef = useRef(pathname);
   useEffect(() => {
-    listOnly.current = pathname === "/comms" || pathname.startsWith("/comms/c/");
-  }, [pathname]);
+    chatsRef.current = liveChats ?? chats ?? [];
+    pathRef.current = pathname;
+  }, [liveChats, chats, pathname]);
   // Analytics' "← Back" returns here (lib/comms/analytics-back.ts).
   useEffect(() => rememberPulsePlace(pathname), [pathname]);
   // Drafts (lib/comms/drafts.ts, 0875): whose drafts the list marks, the
@@ -152,56 +190,195 @@ export function CommsShell({
   });
 
   useEffect(() => {
-    const supabase = createClient();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    let mentionsTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastSettle = 0;
     let dropped = false;
     let seq = 0;
-    const refresh = () => {
+    const show = (next: ConversationSummary[]) => {
+      chatsRef.current = next;
+      setLiveChats(next);
+    };
+    // The whole list, read again — only when a patch cannot be exact.
+    const reread = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (!listOnly.current) {
-          router.refresh();
-          return;
-        }
         // Only the newest answer lands: a slow read never overwrites a newer one.
         const mine = ++seq;
         void loadMyChats().then((r) => {
-          if (r.ok && mine === seq) setLiveChats(r.chats);
+          if (r.ok && mine === seq) show(r.chats);
         });
       }, 300);
     };
-    const channel = supabase
-      .channel(`comms-list:${user.id}:${instance}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comm_messages" }, refresh)
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          if (dropped) refresh(); // back after a drop: catch up on what was missed
-          dropped = false;
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          dropped = true;
-        }
-      });
-    const onVisible = () => {
-      if (document.visibilityState === "visible") refresh();
+    // A patched list is confirmed by ONE re-read once things settle — at most
+    // every 30 s however busy Pulse is — which is what corrects the one field a
+    // message row cannot tell us (a file attached beside text).
+    const confirmLater = () => {
+      if (settle) return;
+      settle = setTimeout(() => {
+        settle = undefined;
+        lastSettle = Date.now();
+        reread();
+      }, Math.max(5_000, lastSettle + 30_000 - Date.now()));
     };
-    window.addEventListener("online", refresh);
-    // 0871: a chat read (or marked unread) on ANOTHER device of this person —
-    // the list's counts and the Pulse badge follow (components/comms/read-sync.tsx).
-    window.addEventListener(READ_SYNC_EVENT, refresh);
+    const onInsert = (row: IncomingMessage) => {
+      // Mentions is the one other Pulse page a message changes, and only a
+      // message that mentions the reader.
+      if (pathRef.current.startsWith("/comms/mentions") && mentionsUser(row, user.id)) {
+        clearTimeout(mentionsTimer);
+        mentionsTimer = setTimeout(() => router.refresh(), 300);
+      }
+      const visible = document.visibilityState === "visible";
+      const open = visible ? (OPEN_CHAT.exec(pathRef.current)?.[1]?.toLowerCase() ?? null) : null;
+      const names = knownNames(chatsRef.current);
+      if (user.fullName) names.set(user.id, user.fullName);
+      const next = patchChatList(chatsRef.current, row, user.id, names, open);
+      if (next === null) return reread();
+      if (next !== chatsRef.current) {
+        show(next);
+        confirmLater();
+      }
+    };
+    // 0871: a read marker on any device of this person. Read past the newest
+    // message → the row's count is 0, patched; anything else is re-read.
+    const onRead = (e: Event) => {
+      const d = (e as CustomEvent<{ conversation_id?: string | null; last_read_at?: string | null } | null>).detail;
+      const next = patchChatRead(chatsRef.current, d?.conversation_id ?? null, d?.last_read_at ?? null);
+      if (next === null) reread();
+      else if (next !== chatsRef.current) show(next);
+    };
+    // The tab's ONE new-message listener, shared with the app badge
+    // (lib/comms/message-feed.ts) — not a second subscription of our own.
+    const stopFeed = listenForMessages(user.id, {
+      onMessage: onInsert,
+      onStatus: (status) => {
+        if (status === "live") {
+          if (dropped) reread(); // back after a drop: catch up on what was missed
+          dropped = false;
+        } else dropped = true;
+      },
+    });
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reread();
+    };
+    window.addEventListener("online", reread);
+    window.addEventListener(READ_SYNC_EVENT, onRead);
     // A Pulse screen saying only the list's rows changed (lib/comms/list-refresh.ts).
-    window.addEventListener(LIST_REFRESH_EVENT, refresh);
+    window.addEventListener(LIST_REFRESH_EVENT, reread);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("online", refresh);
-      window.removeEventListener(READ_SYNC_EVENT, refresh);
-      window.removeEventListener(LIST_REFRESH_EVENT, refresh);
+      clearTimeout(settle);
+      clearTimeout(mentionsTimer);
+      window.removeEventListener("online", reread);
+      window.removeEventListener(READ_SYNC_EVENT, onRead);
+      window.removeEventListener(LIST_REFRESH_EVENT, reread);
       document.removeEventListener("visibilitychange", onVisible);
-      void supabase.removeChannel(channel);
+      stopFeed();
     };
-  }, [router, user.id, instance]);
+  }, [router, user.id, user.fullName]);
+
+  /* ═══ SLACK-SPEED SWITCHING (2026-11-28, "make Pulse as fast as Slack") ═══
+     1. WARM AHEAD OF THE CLICK. A moment after Pulse opens, the first eight chats of
+        the list are read into memory (lib/comms/chat-cache.ts) two at a time, and
+        any chat row the pointer or keyboard reaches is read too. Each read is the
+        chat page's own (`/api/comms/live?op=open`, RLS as on the page).
+     2. SWITCH IN THE BROWSER. A plain click on a chat that is in memory does not
+        navigate: the address bar moves (`history.pushState`, which Next follows —
+        usePathname updates) and this pane draws the chat from memory at once, then
+        reads its latest page behind it (`syncOnMount`). A chat not in memory, a
+        click with a modifier key, or any link with more than the chat's address
+        (?m= to a message) navigates exactly as before.
+     3. ONLY ADDRESSES SWITCHED HERE ARE DRAWN FROM MEMORY (`inBrowser`). Back /
+        Forward over such an entry restore the server page that was showing when it
+        was pushed (Next copies that tree into the entry), so those addresses must
+        keep coming from memory; every other address is the server page, as before.
+        If memory has since dropped one, the page is re-read for that address. */
+  const qc = useQueryClient();
+  const [inBrowser, setInBrowser] = useState<ReadonlySet<string>>(() => new Set());
+  const warming = useRef(new Set<string>());
+  const warm = (id: string) => {
+    if (readChat(qc, id) || warming.current.has(id)) return Promise.resolve();
+    warming.current.add(id);
+    return loadChatOpen(id).then((r) => {
+      warming.current.delete(id);
+      if (r.ok && !readChat(qc, id)) {
+        writeChat(qc, id, { conversation: r.conversation, meId: r.meId, abilities: r.abilities, messages: r.page.messages, cursor: r.page.next_cursor });
+      }
+    });
+  };
+  // Opened chats outlive TanStack's 5-minute default: a Pulse tab is open all day.
+  useEffect(() => {
+    qc.setQueryDefaults(["pulse", "chat"], { gcTime: 30 * 60_000 });
+  }, [qc]);
+  const firstChats = (liveChats ?? chats ?? []).slice(0, 8).map((c) => c.id).join(",");
+  useEffect(() => {
+    if (!firstChats) return;
+    let stop = false;
+    const t = setTimeout(() => {
+      // The chat view's code too, so a switch to a chat in memory never waits for it.
+      void loadConversationView();
+      const ids = firstChats.split(",");
+      const next = (): Promise<void> => {
+        const id = ids.shift();
+        return stop || !id ? Promise.resolve() : warm(id).then(next);
+      };
+      void Promise.all([next(), next()]);
+    }, 1500);
+    return () => {
+      stop = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `warm` reads refs and the query client only
+  }, [firstChats]);
+  const CHAT_HREF = /^\/comms\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  const chatLinkOf = (target: EventTarget | null) => {
+    const a = (target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a || (a.target && a.target !== "_self")) return null;
+    const m = CHAT_HREF.exec(a.getAttribute("href") ?? "");
+    return m ? { a, id: m[1].toLowerCase() } : null;
+  };
+  const warmFrom = (target: EventTarget | null) => {
+    const hit = chatLinkOf(target);
+    if (hit) void warm(hit.id);
+  };
+  const switchInBrowser = (e: React.MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const hit = chatLinkOf(e.target);
+    if (!hit || !readChat(qc, hit.id)) return;
+    e.preventDefault(); // `Link` stands down for a click already handled
+    window.history.pushState(null, "", `/comms/c/${hit.id}`);
+    setInBrowser((s) => (s.has(hit.id) ? s : new Set(s).add(hit.id)));
+  };
 
   const openId = /^\/comms\/c\/([0-9a-f-]{36})/i.exec(pathname)?.[1]?.toLowerCase() ?? null;
+  const fromMemory = openId && inBrowser.has(openId) ? readChat(qc, openId) : null;
+  const memoryLost = !!openId && inBrowser.has(openId) && !fromMemory;
+  // Memory dropped a chat this pane must draw (30 idle minutes): read it back in, then
+  // draw it. Only if that read fails does the address go back to the server page.
+  const [, setRefilled] = useState(0);
+  useEffect(() => {
+    if (!memoryLost || !openId) return;
+    let live = true;
+    void warm(openId).then(() => {
+      if (!live) return;
+      if (readChat(qc, openId)) {
+        setRefilled((n) => n + 1);
+        return;
+      }
+      setInBrowser((s) => {
+        const next = new Set(s);
+        next.delete(openId);
+        return next;
+      });
+      router.refresh();
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `warm` reads refs and the query client only
+  }, [memoryLost, openId, router, qc]);
   const isHome = pathname === "/comms" || pathname === "/comms/home";
   // /comms/new: the New message screen (moved off /comms on 2026-11-05, when
   // /comms became the Home feed). A pane like a conversation.
@@ -243,9 +420,13 @@ export function CommsShell({
   // WhatsApp Web does.
   return (
     <PhotosProvider photos={photos ?? {}} channelPhotos={channelPhotos ?? {}}>
+    <LiveChatsContext.Provider value={liveChats ?? chats ?? null}>
     <div
       data-focus-scope="off"
       data-comms-frame=""
+      onClickCapture={switchInBrowser}
+      onPointerOverCapture={(e) => warmFrom(e.target)}
+      onFocusCapture={(e) => warmFrom(e.target)}
       className="@container/comms flex min-h-[22rem] flex-1 flex-col overflow-hidden bg-surface md:min-h-[30rem]"
     >
       {top}
@@ -318,7 +499,20 @@ export function CommsShell({
           {/* `data-pulse`: a conversation shown here has the sidebar beside it
               when wide, so it hides its own back arrow (conversation-view.tsx). */}
           <div data-pulse="" className={cn(PANE, "group/pulse flex-1 bg-surface", isHome && phoneList ? "hidden @3xl/comms:flex" : "flex")}>
-            {children}
+            {fromMemory && openId ? (
+              <ConversationView
+                key={openId}
+                conversation={fromMemory.conversation}
+                initialPage={{ messages: fromMemory.messages, next_cursor: fromMemory.cursor }}
+                meId={fromMemory.meId}
+                abilities={fromMemory.abilities}
+                syncOnMount
+              />
+            ) : memoryLost ? (
+              <p className="m-auto text-sm text-muted-foreground" aria-busy="true">Loading…</p>
+            ) : (
+              children
+            )}
           </div>
           {/* The phone's + on the Home feed: it opens New chat over the list pane. */}
           {pathname === "/comms/home" && newChat === null && (
@@ -339,6 +533,7 @@ export function CommsShell({
       )}
       <NewConversationSheet key={composeGroup ? "group" : "direct"} startGroup={composeGroup} open={composing} meId={user.id} onClose={() => setComposing(false)} />
     </div>
+    </LiveChatsContext.Provider>
     </PhotosProvider>
   );
 }
