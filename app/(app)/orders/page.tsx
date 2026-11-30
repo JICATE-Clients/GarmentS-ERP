@@ -1,5 +1,4 @@
-import { redirect } from "next/navigation";
-import { MousePointerClick } from "lucide-react";
+﻿import { redirect } from "next/navigation";
 import { requirePermission } from "@/lib/auth/server";
 import { MODULE_GROUPS } from "@/lib/nav/module-groups";
 
@@ -8,12 +7,12 @@ import { MODULE_GROUPS } from "@/lib/nav/module-groups";
  * (`/orders/overview`, first in `lib/nav/module-groups.ts`, user 2026-11-06).
  *
  * A link carrying a query (`/orders?who=…`) is a deep link to the overview and still goes
- * there with it. A BARE /orders OPENS NOTHING (user 2026-11-28: "order entry open pannalum
- * overview open aaga kudathu, namba open panna than overview open aaganum"; mock
- * https://claude.ai/artifact/4tK4xF8yWpibwZ3juqjYgP): clicking Orders in the rail used to
- * redirect to the overview, which opened its tab unasked. Now the Orders menu shows beside a
- * quiet page and the overview opens only from its own row. `/orders` is a hub route
- * (`isHubRoute`), so landing here adds no workspace tab. Same shape as `/sales`.
+ * there with it. A bare /orders used to redirect to the overview, which opened its tab
+ * unasked; from 2026-11-28 it was a quiet "pick a screen" page instead (user: "order entry
+ * open pannalum overview open aaga kudathu, namba open panna than overview open aaganum";
+ * mock https://claude.ai/artifact/4tK4xF8yWpibwZ3juqjYgP). The overview still opens only
+ * from its own row. `/orders` is a hub route (`isHubRoute`), so the rail click adds no tab
+ * of its own. Same shape as `/sales`.
  */
 export default async function OrdersRootPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
@@ -22,13 +21,9 @@ export default async function OrdersRootPage({ searchParams }: { searchParams: P
   const s = q.toString();
   if (s) redirect(`/orders/overview?${s}`);
 
+  /* A BARE /orders OPENS ORDER ENTRY (user 2026-11-30, mock
+     https://claude.ai/artifact/HoyXsdcLQKbUDJ3qSxVKDH, "apply"). Clicking Orders in
+     the rail now lands on Order Entry instead of the blank page. */
   await requirePermission(MODULE_GROUPS["/orders"].module, "view");
-  return (
-    <div className="grid min-h-[50vh] place-items-center p-6 text-center">
-      <div className="grid justify-items-center gap-2 text-muted-foreground">
-        <MousePointerClick className="h-8 w-8" aria-hidden />
-        <p className="text-sm">Pick a screen from the Orders menu on the left.</p>
-      </div>
-    </div>
-  );
+  redirect("/orders/garment-orders");
 }

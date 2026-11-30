@@ -1,5 +1,4 @@
-import { redirect } from "next/navigation";
-import { MousePointerClick } from "lucide-react";
+﻿import { redirect } from "next/navigation";
 import { requirePermission } from "@/lib/auth/server";
 import { MODULE_GROUPS } from "@/lib/nav/module-groups";
 
@@ -25,19 +24,14 @@ export default async function SalesRootRedirectPage({
   const qs = q.toString();
   if (qs) redirect(`/sales/sample-entry?${qs}`);
 
-  /* A BARE /sales OPENS NOTHING (user 2026-11-28: "sample open panna udaney intha overview
-     open aaga vendam … overview touch panna than open aaganum"; mock
-     https://claude.ai/artifact/1mr6pQA2nqZ17mKV99RYF7). Clicking Sample in the rail used to
-     redirect here to the Overview, which opened its tab unasked. Now the module root is a
-     quiet page: the Sample menu shows beside it, and the Overview opens only from its own
-     row. `/sales` is a hub route (`isHubRoute`), so landing here adds no workspace tab. */
+  /* A BARE /sales OPENS SAMPLE ENTRY (user 2026-11-30, mock
+     https://claude.ai/artifact/HoyXsdcLQKbUDJ3qSxVKDH, "apply"). From 2026-11-28 it was a
+     quiet "pick a screen" page, so that the Overview stopped opening unasked
+     (mock https://claude.ai/artifact/1mr6pQA2nqZ17mKV99RYF7). That decision still holds:
+     the Overview opens only from its own row. What changed is that clicking Sample in the
+     rail now lands on the screen the work starts on, not on a blank page. `/sales` is a hub
+     route (`isHubRoute`), so the rail click adds no tab of its own, and the tab bar
+     registers Sample Entry where it lands. */
   await requirePermission(MODULE_GROUPS["/sales"].module, "view");
-  return (
-    <div className="grid min-h-[50vh] place-items-center p-6 text-center">
-      <div className="grid justify-items-center gap-2 text-muted-foreground">
-        <MousePointerClick className="h-8 w-8" aria-hidden />
-        <p className="text-sm">Pick a screen from the Sample menu on the left.</p>
-      </div>
-    </div>
-  );
+  redirect("/sales/sample-entry");
 }
