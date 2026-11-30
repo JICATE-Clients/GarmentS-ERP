@@ -44,9 +44,15 @@ export async function GET(req: NextRequest) {
       if (!user || !hasPermission(user, "communication", "view")) {
         return NextResponse.json({ ok: false, error: "Not allowed." }, { status: 403, headers: NO_STORE });
       }
-      const [conversation, page] = await Promise.all([getConversation(conv), getMessages(conv, null)]);
+      // Abilities start with the other two, as on the chat page (2026-11-30): the RPC
+      // answers NO_ABILITIES for a non-channel, and is used only for a channel.
+      const [conversation, page, channelAb] = await Promise.all([
+        getConversation(conv),
+        getMessages(conv, null),
+        channelAbilities(conv).catch(() => null),
+      ]);
       if (!conversation) return NextResponse.json({ ok: false, error: "Not found." }, { status: 404, headers: NO_STORE });
-      const abilities = conversation.kind === "channel" ? await channelAbilities(conv).catch(() => null) : null;
+      const abilities = conversation.kind === "channel" ? channelAb : null;
       return NextResponse.json({ ok: true, conversation, page, abilities, meId: user.id }, { headers: NO_STORE });
     }
     if (op === "byId") {

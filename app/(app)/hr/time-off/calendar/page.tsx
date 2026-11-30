@@ -66,6 +66,7 @@ async function myTiming(
      own lookup: the session's staff id when there is one, else the staff row with this
      login's e-mail (case only; %, _ and  escaped, the same match self-service.ts makes). */
   const mail = email?.trim().toLowerCase();
+  // unbounded-read: exempt -- always narrowed below (by id or e-mail, else return) and read with .limit(1)
   let q = a.from("staff").select("id, category_id");
   if (staffId) q = q.eq("id", staffId);
   else if (mail) q = q.ilike("email", mail.replace(/[\\%_]/g, (c) => "\\" + c));
