@@ -66,7 +66,9 @@ export const STATUS_LABEL: Record<CostingStatus, string> = {
  */
 export const isEditableStatus = (s: CostingStatus) => s === "draft" || s === "submitted";
 /** Only a sheet never sent to the buyer may be deleted — a sent quote is a record of what was offered. */
-export const isDeletableStatus = (s: CostingStatus) => s === "draft";
+/** A Draft, or an Under Progress one (`submitted`, client 2026-11-30: "allow deletion of
+ *  Under Progress costings"). Approved and Rejected are the buyer's answer — revise those. */
+export const isDeletableStatus = (s: CostingStatus) => s === "draft" || s === "submitted";
 /** Revise (version + 1) is offered from these three (0725 `save_sample_costing`). */
 export const isRevisableStatus = (s: CostingStatus) => s === "submitted" || s === "approved" || s === "rejected";
 
@@ -305,14 +307,21 @@ export const isBlankWeight = (w: WeightDraft) =>
   !filled(w.gsm);
 
 /**
- * THE TRIMS LUMP SUM (client 2026-11-30, Direct costing): one "Direct Rate (Trims)
- * ₹ / pc" box under the Trims table, used when no trim lines are entered. It is kept
- * as ONE ordinary trim line under this name — no item, `is_direct`, the box's figure
- * as its rate — so the pricing, the save, the reports and every revision read it with
- * no new column. Once a real trim line is entered the lines are the total and this
- * line is dropped (the screen does that, `dropTrimsLump`).
+ * "DIRECT RATE" — THE FIRST ROW OF THE DIRECT TRIMS TABLE (client 2026-11-30): a price
+ * typed straight in, with no item picked. It is ONE ordinary trim line under this name —
+ * no item, `is_direct`, the typed figure as its rate — so the pricing, the save, the
+ * reports and every revision read it with no new column, and it adds to any trim lines
+ * listed under it.
  */
 export const TRIMS_LUMP_NAME = "TRIMS (DIRECT RATE)";
+/**
+ * "DIRECT RATE" — THE FIRST ROW OF THE DIRECT CMT OPERATIONS TABLE (client 2026-11-30): one
+ * CMT line under this name, no operation picked, the typed figure as its rate; it adds to
+ * the operations under it. A sheet's old flat CMT rate lands here too (`toPerOperation`).
+ */
+export const CMT_LUMP_NAME = "CMT (DIRECT RATE)";
+export const isCmtLump = (l: Pick<PieceLineDraft, "kind" | "process_id" | "process_name">) =>
+  l.kind === "cmt" && !l.process_id && l.process_name.trim().toUpperCase() === CMT_LUMP_NAME;
 export const isTrimsLump = (t: Pick<TrimDraft, "item_id" | "description">) =>
   !t.item_id && t.description.trim().toUpperCase() === TRIMS_LUMP_NAME;
 

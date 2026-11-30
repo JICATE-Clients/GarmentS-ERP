@@ -18,10 +18,11 @@
  *                        + Testing & FOB + Bank charges
  *   Margin / Wastage / Overhead / Discount = Net × their %
  *   Gross cost (INR)   = Net + Wastage + Overhead + Σ Overhead charges  (UI/UX spec §3 rail)
- *   Price (INR)        = Gross cost + Margin + LC discount ± Σ Price charges
- *                        LC discount is ADDED (user 2026-10-26: "lc discount now minusing
- *                        … make it plus"): the bank keeps it out of the LC proceeds, so the
- *                        price carries it to recover it — a cost, never a rebate.
+ *   Price (INR)        = Gross cost + Margin − Discount ± Σ Price charges
+ *                        Discount is DEDUCTED (client 2026-11-30, superseding 2026-10-26's
+ *                        "make it plus"): typing a discount takes it off the price, so it
+ *                        comes out of the margin earned — the effective margin and the
+ *                        target solver read it that way (neither adds it back as a cost).
  *                                                             (= the costing spec's
  *                                                             "Gross Price", §4.1)
  *
@@ -358,7 +359,7 @@ export type PieceFigures = {
   priceAdj: number;
   /** Net + Wastage + Overhead + extra overheads — what the piece COSTS before any margin. */
   grossCost: number;
-  /** The INR selling price: Gross cost + Margin + LC discount. */
+  /** The INR selling price: Gross cost + Margin − Discount. */
   gross: number;
   /** In the target currency; null while the exchange rate is missing. */
   calc: number | null;
@@ -409,14 +410,15 @@ function effectiveMargin(
   quotedOrCalc: number | null,
   net: number,
   costAdds: number,
-  discount: number,
   freight: number,
   insurance: number,
   rate: number | null,
 ): number | null {
   if (quotedOrCalc == null || rate == null || rate <= 0 || net <= 0) return null;
   const priceFromQuote = quotedOrCalc * rate - freight - insurance;
-  return round(((priceFromQuote - net - costAdds - discount) / net) * 100, 2);
+  // The discount is already off the price (2026-11-30), so it is not a cost here: the
+  // margin earned is what the price leaves over net and the costs on it.
+  return round(((priceFromQuote - net - costAdds) / net) * 100, 2);
 }
 
 /** Every figure the summary rail, the quotation matrix and Submit read. */
@@ -451,7 +453,7 @@ export function costingSummary(input: CostingInput): CostingSummary {
       const extraOverhead = extrasOf(input.extras, "overhead", net);
       const priceAdj = extrasOf(input.extras, "price", net);
       const grossCost = round(net + wastage + overhead + extraOverhead, 4);
-      const gross = round(grossCost + margin + discount + priceAdj, 4);
+      const gross = round(grossCost + margin - discount + priceAdj, 4);
       const calc = rate ? round((gross + freight + insurance) / rate, 4) : null;
       const quoted = num(input.quotes[quoteKey(p.key, size)]);
       const delta = quoted != null && calc != null ? round(quoted - calc, 4) : null;
@@ -478,7 +480,7 @@ export function costingSummary(input: CostingInput): CostingSummary {
         delta,
         deltaPct,
         // A price charge passes through the margin like freight and insurance do.
-        effectiveMarginPct: effectiveMargin(quoted ?? calc, net, wastage + overhead + extraOverhead, discount, freight + priceAdj, insurance, rate),
+        effectiveMarginPct: effectiveMargin(quoted ?? calc, net, wastage + overhead + extraOverhead, freight + priceAdj, insurance, rate),
       };
     });
 
@@ -519,7 +521,7 @@ export function costingSummary(input: CostingInput): CostingSummary {
         delta,
         deltaPct: delta != null && calc ? round((delta / calc) * 100, 2) : null,
         // Freight and insurance are per PIECE, so a set carries them n times.
-        effectiveMarginPct: effectiveMargin(quoted ?? calc, net, wastage + overhead + extraOverhead, discount, freight * n + priceAdj, insurance * n, rate),
+        effectiveMarginPct: effectiveMargin(quoted ?? calc, net, wastage + overhead + extraOverhead, freight * n + priceAdj, insurance * n, rate),
       },
     };
   })();
@@ -564,15 +566,16 @@ export type TargetSolve = {
  * the price covers (freight and insurance are per piece).
  *
  *   target INR      = target × rate − freight × n − insurance × n
- *   margin %        = (target INR − net − wastage − overhead − LC discount) ÷ net
- *   net that clears = target INR ÷ (1 + wastage% + overhead% + LC discount% + floor%)
+ *   margin %        = (target INR − net − wastage − overhead) ÷ net   (the margin EARNED —
+ *                     a discount is taken off the price, so it is not a cost to add back)
+ *   net that clears = target INR ÷ (1 + wastage% + overhead% + floor%)
  *   cost cut        = net − net that clears
  */
 /**
  * THE TARGET IN RUPEES, AND WHAT RIDES ON NET (shared by `solveTarget` and
  * `targetLevers`, so the two can never price a target differently). A price P in the
  * quoted currency covers:  net × (load + margin%)  =  P × rate − pass-throughs,
- * where `load` is 1 + wastage% + overhead% + LC discount% + the percent extras, and
+ * where `load` is 1 + wastage% + overhead% + the percent extras, and
  * the pass-throughs are freight, insurance and the flat extras.
  */
 export function targetBasis(
@@ -598,8 +601,9 @@ export function targetBasis(
   const targetInr = target * rate - z(terms.freight_per_pc) * n - z(terms.insurance_per_pc) * n - priceFlat - ohFlat;
   const w = z(terms.garment_waste_pct) / 100;
   const o = z(terms.overhead_pct) / 100;
-  const d = z(terms.discount_pct) / 100;
-  return { targetInr, load: 1 + w + o + ohPct + pricePct + d, rate };
+  // No discount term (2026-11-30): a discount is off the price, so it is not part of what
+  // the price must cover — the margin the target leaves is the margin earned.
+  return { targetInr, load: 1 + w + o + ohPct + pricePct, rate };
 }
 
 export function solveTarget(
