@@ -50,6 +50,7 @@ import { cn } from "@/lib/utils";
 import { discardUpload, verifyUpload } from "@/lib/comms/attachment-actions";
 import { ACCEPT_ATTR, ATTACHMENT_TYPES_LABEL } from "@/lib/comms/attachments";
 import { uploadWithProgress } from "@/lib/comms/upload";
+import { shrinkImage } from "@/lib/files/shrink-image";
 import { ComposerEmojiPanel } from "./emoji-picker";
 import { fileSize } from "./message-body";
 import { RecordPickerSheet } from "./record-picker-sheet";
@@ -549,7 +550,10 @@ export function Composer({
   const patchUpload = (key: string, next: Partial<Upload>) =>
     setUploads((u) => u.map((x) => (x.key === key ? { ...x, ...next } : x)));
 
-  async function addFiles(files: FileList | File[] | null) {
+  /** `original`: 📎 ▸ Document — the operator chose the file itself, so it is
+   *  sent as it is. Every other way in (gallery, drop, paste) shrinks a photo
+   *  first (lib/files/shrink-image.ts). */
+  async function addFiles(files: FileList | File[] | null, { original = false }: { original?: boolean } = {}) {
     if (!files || files.length === 0) return;
     const list = Array.from(files);
     if (uploads.length + list.length > ATTACHMENTS_PER_MESSAGE) {
@@ -559,7 +563,8 @@ export function Composer({
     setProblem(null);
     // Files upload side by side; each chip follows its own progress.
     await Promise.all(
-      list.map(async (file) => {
+      list.map(async (picked) => {
+        const file = original ? picked : await shrinkImage(picked);
         const bad = attachmentProblem(file);
         if (bad) {
           setProblem(`${file.name}: ${bad}`);
@@ -648,7 +653,9 @@ export function Composer({
   }
 
   /** A recorded clip: uploaded, checked (0761) and posted on its own, like a sticker. */
-  async function sendClip(file: File, caption: string | null = null): Promise<boolean> {
+  async function sendClip(shot: File, caption: string | null = null): Promise<boolean> {
+    // A camera photo is shrunk like a gallery one; a video clip passes through.
+    const file = await shrinkImage(shot);
     const bad = attachmentProblem(file);
     if (bad) {
       setProblem(`${file.name}: ${bad}`);
@@ -1060,7 +1067,7 @@ export function Composer({
             multiple
             accept={ACCEPT_ATTR}
             className="hidden"
-            onChange={(e) => void addFiles(e.target.files)}
+            onChange={(e) => void addFiles(e.target.files, { original: true })}
             aria-hidden
             tabIndex={-1}
           />

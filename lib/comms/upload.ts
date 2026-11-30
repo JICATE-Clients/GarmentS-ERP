@@ -36,7 +36,10 @@ export async function uploadWithProgress(
     xhr.setRequestHeader("apikey", anon);
     xhr.setRequestHeader("x-upsert", "false");
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
-    xhr.setRequestHeader("cache-control", "max-age=3600");
+    // A YEAR, NOT AN HOUR (2026-11-30): a key is generated per upload and never
+    // overwritten (x-upsert false), so the bytes behind it can never change —
+    // a photo opened again is served from the browser, not downloaded again.
+    xhr.setRequestHeader("cache-control", "max-age=31536000");
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(Math.min(e.loaded / e.total, 1));
     };
