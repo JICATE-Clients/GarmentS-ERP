@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useTabResume } from "@/lib/workspace-tabs";
 import {
   AlertTriangle,
   CalendarClock,
@@ -103,6 +104,14 @@ export function TaHubScreen({
   const [pile, setPile] = useState<Pile>("all");
   const [q, setQ] = useState("");
   const [linesOpen, setLinesOpen] = useState(false);
+  /* THE TAB REMEMBERS THE OPEN ORDER AND ITS TAB (user 2026-12-01, screenshot
+     092945, "Keep My Place Audit" A). This page keeps `?open=&tab=` in the address
+     and the server renders from it, but the tab store drops `open` from a
+     remembered query (it is a one-shot link everywhere else), so coming back
+     landed on the list. `useTabResume` alone — never `useOpenIntent`, which
+     would strip the parameter this page is drawn from. Above the early return. */
+  const tabPath = usePathname();
+  useTabResume(tabPath, openId ? `?open=${openId}${tab === "all" ? "" : `&tab=${tab}`}` : null);
 
   const searched = useMemo(() => {
     const t = q.trim().toLowerCase();

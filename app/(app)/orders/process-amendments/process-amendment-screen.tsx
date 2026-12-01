@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { ClipboardList, Shirt, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -112,6 +113,12 @@ export function ProcessAmendmentScreen({ rows, data, perms }: Props) {
     setDirty(false);
     setMode("edit");
   }
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = rows.find((x) => x.id === id);
+    if (hit) openEdit(hit);
+  });
 
   function openEdit(r: GarmentProcessAmendment) {
     setEditId(r.id);

@@ -158,4 +158,13 @@ const OPENS_FULL_EDITOR = new Set<string>([
   "/orders/iwo-material-bom",
   "/hr/staff",
   "/hr/workers",
+  // The Orders editors that joined on 2026-12-01 ("Keep My Place Audit", A) —
+  // each a MasterFullScreen. The inline editors (TA Plan, TA Style …) and the
+  // Sheet screens (Approval, PD Request …) are deliberately not here.
+  "/orders/cad",
+  "/orders/fabric-plan",
+  "/orders/internal-work-orders",
+  "/orders/packing-advice",
+  "/orders/process-amendments",
+  "/orders/styles",
 ]);

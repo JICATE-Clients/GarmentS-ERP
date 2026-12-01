@@ -17,6 +17,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { Route, Layers, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -293,6 +294,9 @@ export function FabricPlanScreen({
     setDirty(false);
     setMode("edit");
   }
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => openExisting(id));
 
   function openTask(t: FabricPlanTaskRow) {
     if (t.plan_id) openExisting(t.plan_id);

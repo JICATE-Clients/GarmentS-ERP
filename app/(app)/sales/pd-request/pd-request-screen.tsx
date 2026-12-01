@@ -3,6 +3,7 @@
 import { ViewToggle, useViewMode } from "@/components/ui/view-toggle";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, Layers, Plus, Users } from "lucide-react";
 import { ListBand } from "@/components/ui/list-band";
 import { Button } from "@/components/ui/button";
@@ -117,6 +118,10 @@ export function PdRequestScreen({
   }, [rows, options]);
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(openId, (id) => {
+    if (rows.some((r) => r.id === id)) setOpenId(id);
+  });
   const groups = useMemo(() => pdQueueFacets(options), [options]);
   const facets = useFacetFilter(queue, groups);
   const facetMatch = facets.matches;

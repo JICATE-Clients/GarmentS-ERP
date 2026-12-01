@@ -21,6 +21,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, Check, FileText, Layers, RotateCcw, Users, X, Undo2 } from "lucide-react";
 import { RowIconAction } from "@/components/ui/row-actions";
 import { findOrderReport, orderReportHref } from "@/lib/orders/order-reports";
@@ -239,6 +240,10 @@ export function BudgetApprovalScreen({
      order card, the budget and the Approve · Request Rework bar together. The
      small side panel the icons used to open is gone. */
   const [openId, setOpenId] = useState<string | null>(initialOpenId);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(openId, (id) => {
+    if (budgets.some((b) => b.id === id)) setOpenId(id);
+  });
   const [remark, setRemark] = useState("");
 
   /**

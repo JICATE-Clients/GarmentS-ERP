@@ -47,6 +47,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { Ruler, Scale, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1094,6 +1095,12 @@ export function CadScreen({
     setDirty(false);
     setMode("edit");
   }
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = markers.find((x) => x.id === id);
+    if (hit) openMarker(hit);
+  });
 
   function openTask(t: CadTaskRow) {
     const existing = markers.find((m) => m.garment_order_id === t.id);
