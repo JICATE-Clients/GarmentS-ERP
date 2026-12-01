@@ -92,6 +92,7 @@
     "check:transport": "node --no-warnings --experimental-strip-types scripts/check-transport-logic.mts",
     "check:timing-calc": "npx --yes tsx scripts/check-timing-calc.mts",
     "check:order-document": "node --no-warnings --experimental-strip-types scripts/check-order-document.mts",
+    "check:mba-open-one": "node --no-warnings --experimental-strip-types scripts/check-mba-open-one.mts",
     "check:order-reports": "node --no-warnings --experimental-strip-types scripts/check-order-reports.mts",
     "check:nav-paths": "npx --yes tsx scripts/check-nav-paths.mts",
     "check:approval-tree": "npx --yes tsx scripts/check-approval-tree.mts",

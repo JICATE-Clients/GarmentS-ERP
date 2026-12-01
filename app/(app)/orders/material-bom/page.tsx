@@ -2,7 +2,6 @@ import { requirePermission, can } from "@/lib/auth/server";
 import {
   getMbaFormData,
   listBomCopySources,
-  listMaterialBomAmendments,
   listMaterialBomTasks,
 } from "@/lib/orders/material-bom-amendment/service";
 import { orderLocks } from "@/lib/orders/order-locks";
@@ -23,10 +22,13 @@ import { MbaMasterScreen } from "./mba-master-screen";
 export default async function MaterialBomPage() {
   await requirePermission("orders", "view");
 
-  const [tasks, boms, copySources, data, canCreate, canEdit, canDelete, mCreate, mEdit, locks, overrideState] =
+  /* NOT EVERY PLAN (2026-12-01, "every child is getting loading … previously it worked").
+     The plans themselves used to be read here, every one with every child, only so a
+     click could find one — ~0.5 MB by December, growing weekly, timing out at times.
+     The screen reads a plan when it is opened (`loadMaterialBomAmendment`). */
+  const [tasks, copySources, data, canCreate, canEdit, canDelete, mCreate, mEdit, locks, overrideState] =
     await Promise.all([
       listMaterialBomTasks(),
-      listMaterialBomAmendments(),
       listBomCopySources(),
       getMbaFormData(),
       can("orders", "create"),
@@ -45,7 +47,6 @@ export default async function MaterialBomPage() {
   return (
     <MbaMasterScreen
       tasks={tasks}
-      boms={boms}
       copySources={copySources}
       data={data}
       perms={{ canCreate, canEdit, canDelete }}

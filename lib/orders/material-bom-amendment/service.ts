@@ -14,6 +14,7 @@ import type { MaterialBomAmendment, BomCopySource } from "./types";
 import { isInactive } from "@/lib/masters/inactive";
 import { isAccessoryClass, type MaterialOption } from "./material-options";
 import { withCreators } from "@/lib/created-by";
+import { MBA_DOC_SELECT, shapeMba } from "./doc-select";
 // The order-reading half of this service moved to `bom-order-basis.ts` when
 // Fabric BOM (0426) needed the same reader — see that file's header for why it
 // was extracted rather than copied.
@@ -120,64 +121,42 @@ export async function listMaterialBomStatus(): Promise<
 // The documents
 // ---------------------------------------------------------------------------
 
-/** All BOM documents with their order, customer and child grids. */
+/**
+ * Every BOM document with its order, customer and child grids.
+ *
+ * NO LONGER READ BY ANY SCREEN (2026-12-01). The Accessories Plan page used to call
+ * this on every visit only to find the one plan the operator opened — see
+ * `doc-select.ts` for the measurements. Screens read ONE plan with
+ * `getMaterialBomAmendment`; this stays for a caller that genuinely needs every plan
+ * (an export, a report) and pages through `fetchAll` if it ever outgrows one read.
+ */
 export async function listMaterialBomAmendments(): Promise<MaterialBomAmendment[]> {
   const s = await createClient();
   const { data } = await s
     .from("material_bom_amendments")
-    .select(
-      "*, garment_order:garment_order_amendments(id, code, po_no, amend_date, delivery_date, " +
-        "excess_pct, rejection_rule_id, customer:customers(id,code,name), " +
-        "sales_order:sales_orders(id,order_number)), " +
-        "customer:customers(id,code,name), " +
-        // THE CHILD IS EMBEDDED, and `(*)` does NOT pull nested relations — so a
-        // table that is typed, validated and carried in form state stays
-        // invisible without a line here, reading as "the operator entered none"
-        // rather than as an error. `material_bom_amendment_item_components` sat
-        // in exactly that state from 0436 until 2026-08-22: declared everywhere,
-        // selected nowhere. It is the line below; do not lose it again.
-        //
-        // THE ITEM'S OWN COLUMNS ARE `(*)`, so `send_out` (0466) and `is_foc`
-        // (0474) arrive without an edit here. Worth stating because the reverse
-        // is this repo's quietest failure — AGENTS.md records 143 list functions
-        // whose hand-written select named a column's neighbour and not the
-        // column, reading as correct with nothing to resolve. If this ever
-        // becomes a named list, both booleans have to be in it.
-        "items:material_bom_amendment_items(*, " +
-        "components:material_bom_amendment_item_components(*), " +
-        "slices:material_bom_amendment_item_slices(*)), " +
-        "processes:material_bom_amendment_processes(*), " +
-        /* THE CHALLANS RAISED FROM THIS BOM (0446), so the Processes tab can say
-           which rows have already gone out and stop offering to send them twice.
-           Reached by `dc_line_items.mba_amendment_id`, the FK that migration
-           added for exactly this. */
-        "dc_lines:dc_line_items(mba_process_row_uid, sent_qty, returned_qty, " +
-        "delivery_challan_id, challan:delivery_challans(code, dc_date, status, stock_posted_at)), " +
-        "requirements:material_bom_amendment_requirements(*)",
-    )
+    .select(MBA_DOC_SELECT)
     // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22: "in every module the listing … I need like 1,2,3 order wise"). Newest-first was the default before; queues, pickers, logs and "latest" lookups keep their own order.
     .order("created_at", { ascending: true });
+  return withCreators(((data ?? []) as unknown as MaterialBomAmendment[]).map(shapeMba));
+}
 
-  return withCreators(
-    ((data ?? []) as unknown as MaterialBomAmendment[]).map((r) => ({
-      ...r,
-      // The overrides carry their own `sno` and PostgREST makes no ordering
-      // promise on an embed — the same reason the three children are sorted.
-      items: [...(r.items ?? [])]
-        .sort((a, b) => a.sno - b.sno)
-        .map((it) => ({
-          ...it,
-          // The Combination sheet's row order is the requirement's row order —
-          // `colourSplits` is insertion-ordered on purpose — so the panels are
-          // sorted for the same reason the overrides beside them are: PostgREST
-          // makes no ordering promise on an embed.
-          components: [...(it.components ?? [])].sort((x, y) => x.sno - y.sno),
-          slices: [...(it.slices ?? [])].sort((x, y) => x.sno - y.sno),
-        })),
-      processes: [...(r.processes ?? [])].sort((a, b) => a.sno - b.sno),
-      requirements: [...(r.requirements ?? [])].sort((a, b) => a.sno - b.sno),
-    })),
-  );
+/**
+ * ONE BOM DOCUMENT, read when it is opened (2026-12-01). The same select and the same
+ * shaping as the list it replaces (`doc-select.ts`), so an opened plan is identical to
+ * what the screen used to find in that list — `scripts/check-mba-open-one.mts` proves it
+ * plan by plan on the live database.
+ *
+ * A FAILED READ IS AN ERROR, NOT "NO PLAN": `null` means the plan is not there for this
+ * caller; a database error is thrown, so the screen says "didn't load" rather than
+ * opening a blank NEW plan for an order that has one (the 2026-12-01 bug in openTask).
+ */
+export async function getMaterialBomAmendment(id: string): Promise<MaterialBomAmendment | null> {
+  const s = await createClient();
+  const { data, error } = await s.from("material_bom_amendments").select(MBA_DOC_SELECT).eq("id", id).maybeSingle();
+  if (error) throw new Error(`material plan ${id}: ${error.message}`);
+  if (!data) return null;
+  const [one] = await withCreators([shapeMba(data as unknown as MaterialBomAmendment)]);
+  return one;
 }
 
 /**

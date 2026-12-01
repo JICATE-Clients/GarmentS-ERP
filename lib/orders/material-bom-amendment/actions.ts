@@ -13,8 +13,9 @@ import {
   type MaterialBomAmendmentInput,
   type MbaItemInput,
   type BomCopyPayload,
+  type MaterialBomAmendment,
 } from "./types";
-import { getOrderProduction } from "./service";
+import { getMaterialBomAmendment, getOrderProduction } from "./service";
 import { saveUnderOverride, type OverrideSave } from "@/lib/orders/overrides/commit";
 import {
   basisFingerprint,
@@ -2006,4 +2007,29 @@ export async function copyMaterialBomFrom(
       (row.processes ?? []).some((p) => !!p.vendor_id));
 
   return { ok: true, payload: { items, processes, vendorsDropped } };
+}
+
+/**
+ * OPEN ONE PLAN (2026-12-01, "every child is getting loading"). The Accessories Plan
+ * screen no longer receives every plan with the page; it reads the one being opened,
+ * here. Same permission the page itself asks (`orders:view`), and RLS decides the rows.
+ *
+ *   { ok: true, bom }        the plan, shaped exactly as the old full list shaped it
+ *   { ok: true, bom: null }  no such plan for this caller (deleted, another unit's)
+ *   { ok: false, error }     the read FAILED — never reported as "no plan", or the
+ *                            screen would open a blank new plan over a real one
+ */
+export async function loadMaterialBomAmendment(
+  id: string,
+): Promise<{ ok: true; bom: MaterialBomAmendment | null } | { ok: false; error: string }> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return { ok: false, error: "That plan could not be found." };
+  }
+  if (!(await can("orders", "view"))) return { ok: false, error: "You do not have access to Accessories Plans." };
+  try {
+    return { ok: true, bom: await getMaterialBomAmendment(id) };
+  } catch (e) {
+    console.error("[mba] loadMaterialBomAmendment", e);
+    return { ok: false, error: "This plan didn't load. Try opening it again." };
+  }
 }
