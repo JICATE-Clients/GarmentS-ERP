@@ -1511,17 +1511,20 @@ export function SampleCostingScreen({
             Could not read
           </button>
         ) : null}
-        <button
-          type="button"
-          className="ai-pill"
+        {/* GLOW, THEN SETTLE (user 2026-12-01, artifact "Costing Fill-from Buttons", option
+            E): the AI button glows while the sheet still waits for its tech pack, and once
+            a read has filled it, it drops to a plain outline "Read again" so the result
+            chips beside it carry the attention. */}
+        <Button
+          variant={readReport && !readState.busy ? "outline" : "ai"}
           data-busy={readState.busy || undefined}
           disabled={readState.busy}
           aria-label={readState.busy ? "Reading the tech pack" : "Read a tech pack into this costing"}
           onClick={() => readInputRef.current?.click()}
         >
-          <Sparkles aria-hidden className="ai-pill-spark" />
-          <span className="ai-pill-text">{readState.busy ? "Reading tech pack…" : readReport ? "Read again" : "Read tech pack"}</span>
-        </button>
+          <Sparkles aria-hidden className={readReport && !readState.busy ? "text-[#7c5cff]" : undefined} />
+          {readState.busy ? "Reading tech pack…" : readReport ? "Read again" : "Read tech pack"}
+        </Button>
         <input
           ref={readInputRef}
           type="file"
@@ -1990,9 +1993,11 @@ export function SampleCostingScreen({
                 artifact "Costing Header Placement", option A): the buyer's tech pack, read
                 by the AI, or another costing's structure. Two real buttons, no ▾ menu
                 (user 2026-11-27: no "More…"). Each shows only where it applies. */}
+            {/* NO TRAY (user 2026-12-01, option E): the grey box and its wide-screen-only
+                "Fill from" label were a third frame around two buttons. The button words
+                already say where the data comes from. */}
             {sheetAiAction || (editable && copyCandidates.length) ? (
-              <div role="group" aria-label="Fill this costing from" className="flex items-center gap-2 rounded-lg border border-border bg-surface-muted/60 py-0.5 pl-3 pr-0.5">
-                <span className="hidden text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground 2xl:inline">Fill from</span>
+              <div role="group" aria-label="Fill this costing from" className="flex items-center gap-2">
                 {sheetAiAction}
                 {editable && copyCandidates.length ? (
                   <Button variant="outline" onClick={() => setCopyOpen(true)}>

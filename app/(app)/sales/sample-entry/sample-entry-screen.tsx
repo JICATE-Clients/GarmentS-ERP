@@ -563,6 +563,7 @@ export function SampleEntryScreen({
     merchandiser_id: null,
     order_date: today(),
     fabric_structure_id: null,
+    style_category_id: null,
     fabric_id: null,
     gsm: "",
     structures: [blankStructure()],
@@ -989,6 +990,27 @@ export function SampleEntryScreen({
           aria-label="Style Description"
           value={r.description}
           onChange={(e) => patchStyle(r.key, { description: e.target.value })}
+        />
+      ),
+    },
+    {
+      /* STYLE CATEGORY (client 2026-12-01, 0951): "add a Style Category field
+         inside Sample Entry so that selecting an Approved Sample in Order Entry
+         automatically populates the Style Category". The GARMENT-class
+         categories — the very list Order Entry's own Style Category picks
+         from, so the id carries across unchanged. Optional here: a sample may
+         be entered before anyone has classed it, and Order Entry still holds
+         its own copy mandatory. */
+      header: "Style Category",
+      // pick-once: exempt -- a category is an attribute of the style; several styles share one
+      width: FIELD_WIDTH_CSS.code,
+      cell: (r) => (
+        <RecordPicker
+          label="Style Category"
+          compact
+          items={data.styleCategories.filter((o) => !isInactive(o) || o.id === r.style_category_id)}
+          value={r.style_category_id}
+          onChange={(id) => patchStyle(r.key, { style_category_id: id })}
         />
       ),
     },

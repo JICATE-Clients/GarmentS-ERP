@@ -63,6 +63,9 @@ export type SampleEntryFormData = {
   coordinates: PickerRow[];
   /** Fabric Structure = a FABRIC-class category (Order Entry's Structure, 0405). */
   fabricStructures: PickerRow[];
+  /** Style Category = a GARMENT-class category (0951) — the same list Order
+   *  Entry's Style Category picks from, so the id carries straight across. */
+  styleCategories: PickerRow[];
   /** Composition per structure (0726) — the FABRIC-class Composition master (0225). */
   compositions: PickerRow[];
   /** Fabric Code — FABRIC-class items, narrowed on the screen by the Structure. */
@@ -272,6 +275,20 @@ async function getFabricCompositions(): Promise<PickerRow[]> {
   return ((data ?? []) as (PickerRow & { name: string | null })[]).map((r) => ({ ...r, name: r.name ?? r.code ?? "" }));
 }
 
+/** GARMENT-class categories — Order Entry's Style Category list (0951). */
+async function getStyleCategories(): Promise<PickerRow[]> {
+  const ids = await classIds("GAR");
+  if (ids.size === 0) return [];
+  const s = await createClient();
+  const { data, error } = await s
+    .from("categories")
+    .select("id, code:short_name, name, inactive")
+    .in("item_class_id", [...ids])
+    .order("name");
+  if (error) throw new Error(`Could not load style categories: ${error.message}`);
+  return (data ?? []) as PickerRow[];
+}
+
 async function getFabricStructures(): Promise<PickerRow[]> {
   const ids = await classIds("FABRIC");
   if (ids.size === 0) return [];
@@ -286,7 +303,7 @@ async function getFabricStructures(): Promise<PickerRow[]> {
 }
 
 export async function getSampleEntryFormData(): Promise<SampleEntryFormData> {
-  const [customers, merchandisers, countries, currencies, lookups, consignees, ports, coordinates, fabricStructures, fabrics, seasons, agents, articles, processes, components, compositions] =
+  const [customers, merchandisers, countries, currencies, lookups, consignees, ports, coordinates, fabricStructures, fabrics, seasons, agents, articles, processes, components, compositions, styleCategories] =
     await Promise.all([
       getCustomers(),
       getMerchandisers(),
@@ -304,6 +321,7 @@ export async function getSampleEntryFormData(): Promise<SampleEntryFormData> {
       getEmbellishmentProcesses(),
       getComponents(),
       getFabricCompositions(),
+      getStyleCategories(),
     ]);
   return {
     customers,
@@ -315,6 +333,7 @@ export async function getSampleEntryFormData(): Promise<SampleEntryFormData> {
     ports,
     coordinates: coordinates.map(({ id, code, name, is_active }) => ({ id, code, name, is_active })),
     fabricStructures,
+    styleCategories,
     compositions,
     fabrics,
     seasons,
@@ -710,6 +729,7 @@ export async function getSampleEntryRecord(id: string): Promise<SampleEntryRecor
       merchandiser_id: vid("merchandiser_id"),
       order_date: v("order_date"),
       fabric_structure_id: vid("fabric_structure_id"),
+      style_category_id: vid("style_category_id"), // 0951
       fabric_id: vid("fabric_id"),
       gsm: v("gsm"),
       // 0715's rows; a line saved before them reads its one structure + GSM.

@@ -106,11 +106,11 @@ export async function listApprovedSampleCostings(
  * Field by field (the screen fills BLANKS only):
  *
  *  - style_name / description ← the sample STYLE (`styles.name`, `.description`).
- *  - style_category_id        ← the Garment master category of the ORDER-SIDE
- *    style of the same name (`garment_styles.style_name`, unblocked), and only
- *    when exactly ONE such style exists. A sample style carries no category of
- *    its own, so this is the one honest route to one; two same-named masters
- *    abstain.
+ *  - style_category_id        ← the sample style's OWN category (Sample Entry's
+ *    Style Category, 0951). Only when it has none (a sample entered before
+ *    2026-12-01): the Garment master category of the ORDER-SIDE style of the
+ *    same name (`garment_styles.style_name`, unblocked), and only when exactly
+ *    ONE such style exists — two same-named masters abstain.
  *  - sizes                    ← Sample Entry's ticked sizes (`style_sizes`, by
  *    NAME, entry order), else the size names the costing weighed. The screen
  *    resolves names against its own size list.
@@ -137,7 +137,9 @@ export async function loadSampleOrderSeed(
     .select(
       "id, costing_type, status, currency_code, target_fob, style_id, " +
         "opp:opportunities!opportunity_id(code, customer_id, merchandiser_id, season_year, season:seasons!season_id(season, season_name)), " +
-        "style:styles!style_id(name, description, article_no, unit_kind, order_qty, image_url, sizes:style_sizes(sno, garment_size), " +
+        "style:styles!style_id(name, description, article_no, unit_kind, order_qty, image_url, style_category_id, " +
+        // `!style_category_id`: `styles` has TWO FKs to categories since 0951 (check-embeds.mjs).
+        "scat:categories!style_category_id(name), sizes:style_sizes(sno, garment_size), " +
         "structures:sample_style_fabric_structures(sno, structure_id, gsm, composition_id), " +
         "coordinates:sample_style_coordinates(sno, coordinate_id), combos:style_combos(sno, combo), " +
         "files:sample_style_files(sno, doc_kind, file_name, storage_path, mime_type, size_bytes, is_primary, print_on_report)), " +
@@ -174,6 +176,9 @@ export async function loadSampleOrderSeed(
       article_no: string | null;
       unit_kind: string | null;
       order_qty: number | string | null;
+      /** 0951 — the sample's own Style Category, when Sample Entry set one. */
+      style_category_id: string | null;
+      scat: One<{ name: string | null }>;
       image_url: string | null;
       sizes: { sno: number | null; garment_size: string | null }[] | null;
       structures:
@@ -505,8 +510,15 @@ export async function loadSampleOrderSeed(
           is_primary: !!f.is_primary,
           print_on_report: !!f.print_on_report,
         })),
-        style_category_id: gs?.style_category_id ?? null,
-        style_category_name: gs?.style_category_id ? ((one(gs.category)?.name ?? "").trim() || null) : null,
+        /* THE SAMPLE'S OWN CATEGORY FIRST (0951, client 2026-12-01); the
+           same-named Style master's only for a sample entered before Sample
+           Entry had the field. */
+        style_category_id: style?.style_category_id ?? gs?.style_category_id ?? null,
+        style_category_name: style?.style_category_id
+          ? ((one(style.scat)?.name ?? "").trim() || null)
+          : gs?.style_category_id
+            ? ((one(gs.category)?.name ?? "").trim() || null)
+            : null,
         sizes,
         fob_price: numOrNull(r.target_fob),
         currency_code: r.currency_code,

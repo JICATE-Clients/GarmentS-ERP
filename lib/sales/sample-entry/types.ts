@@ -233,6 +233,9 @@ export type StyleDraft = {
   order_date: string;
   /** Mirrors `structures[0]` (0715) — what Costing / Grouping still read. */
   fabric_structure_id: string | null;
+  /** The garment Style Category (0951, client 2026-12-01) — seeds Order
+   *  Entry's Style Category when this sample is picked. Optional here. */
+  style_category_id: string | null;
   fabric_id: string | null;
   /** Mirrors `structures[0].gsm`. */
   gsm: string;
@@ -593,6 +596,7 @@ export const sampleEntryInput = z
           merchandiser_id: optUuid,
           order_date: optDate,
           fabric_structure_id: optUuid,
+          style_category_id: optUuid, // 0951
           fabric_id: optUuid,
           gsm: optNum,
           sample_type: enumOf(SAMPLE_TYPE_OPTIONS),
@@ -765,6 +769,7 @@ export function toSampleEntryPayload(h: SampleHeaderDraft, all: StyleDraft[], is
         sample_type: orNull(h.sample_type),
         order_date: orNull(s.order_date),
         fabric_structure_id: structures[0]?.structure_id ?? null,
+        style_category_id: s.style_category_id ?? null, // 0951
         fabric_id: s.fabric_id,
         gsm: orNull(structures[0]?.gsm ?? ""),
         structures: structures.map((x, xi) => ({ sno: xi + 1, structure_id: x.structure_id as string, gsm: orNull(x.gsm), composition_id: x.composition_id ?? null })),
