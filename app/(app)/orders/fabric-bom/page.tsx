@@ -1,8 +1,8 @@
 import { requirePermission, can } from "@/lib/auth/server";
 import {
   getFabricBomFormData,
+  listFabricBomCopySources,
   listFabricBomTasks,
-  listFabricBoms,
 } from "@/lib/orders/fabric-bom/service";
 import { orderLocks } from "@/lib/orders/order-locks";
 import { overrideEditState } from "@/lib/orders/overrides/editor-state";
@@ -21,9 +21,12 @@ import { FabricBomScreen } from "./fabric-bom-screen";
 export default async function FabricBomPage() {
   await requirePermission("orders", "view");
 
-  const [tasks, boms, data, canCreate, canEdit, canDelete, locks, overrideState] = await Promise.all([
+  /* NOT EVERY PLAN (2026-12-01, "every child is getting loading … previously it worked").
+     The plans used to be read here in full, only to open one or list Copy-from sources;
+     the menu gets a light list and a plan is read when it is opened (`loadFabricBom`). */
+  const [tasks, copySourceList, data, canCreate, canEdit, canDelete, locks, overrideState] = await Promise.all([
     listFabricBomTasks(),
-    listFabricBoms(),
+    listFabricBomCopySources(),
     getFabricBomFormData(),
     can("orders", "create"),
     can("orders", "edit"),
@@ -39,7 +42,7 @@ export default async function FabricBomPage() {
   return (
     <FabricBomScreen
       tasks={tasks}
-      boms={boms}
+      copySourceList={copySourceList}
       data={data}
       perms={{ canCreate, canEdit, canDelete }}
       orderLocks={locks.messages}

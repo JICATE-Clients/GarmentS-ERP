@@ -14,6 +14,7 @@ import {
   type BudgetReopenInput,
   type BudgetStatus,
   type CopyableBudget,
+  type OrderBudget,
   type OrderBudgetInput,
 } from "./types";
 import {
@@ -1135,5 +1136,31 @@ export async function loadFabricProcessBreakdown(
     return { ok: true, groups, refusals };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "The Fabric BOMs could not be read" };
+  }
+}
+
+/**
+ * OPEN ONE BUDGET, WHOLE (2026-12-01, "every child is getting loading"). The Budget
+ * screen now receives every budget's HEADER with the page (`listOrderBudgetHeads`, no
+ * cost lines); the one being opened is read whole here, by the same `getOrderBudget`
+ * the submit, the report and the approval sheet already use. Same permission the page
+ * asks (`orders:view`); RLS decides the rows.
+ *
+ *   { ok: true, budget }        the budget with its lines, orders and revisions
+ *   { ok: true, budget: null }  no such budget for this caller
+ *   { ok: false, error }        the read FAILED — never reported as "no budget"
+ */
+export async function loadOrderBudget(
+  id: string,
+): Promise<{ ok: true; budget: OrderBudget | null } | { ok: false; error: string }> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return { ok: false, error: "That budget could not be found." };
+  }
+  if (!(await can("orders", "view"))) return { ok: false, error: "You do not have access to budgets." };
+  try {
+    return { ok: true, budget: await getOrderBudget(id) };
+  } catch (e) {
+    console.error("[budget] loadOrderBudget", e);
+    return { ok: false, error: "This budget didn't load. Try again." };
   }
 }

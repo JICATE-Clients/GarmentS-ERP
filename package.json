@@ -93,6 +93,8 @@
     "check:timing-calc": "npx --yes tsx scripts/check-timing-calc.mts",
     "check:order-document": "node --no-warnings --experimental-strip-types scripts/check-order-document.mts",
     "check:mba-open-one": "node --no-warnings --experimental-strip-types scripts/check-mba-open-one.mts",
+    "check:fabric-bom-open-one": "node --no-warnings --experimental-strip-types scripts/check-fabric-bom-open-one.mts",
+    "check:budget-heads": "node --no-warnings --experimental-strip-types scripts/check-budget-heads.mts",
     "check:order-reports": "node --no-warnings --experimental-strip-types scripts/check-order-reports.mts",
     "check:nav-paths": "npx --yes tsx scripts/check-nav-paths.mts",
     "check:approval-tree": "npx --yes tsx scripts/check-approval-tree.mts",
