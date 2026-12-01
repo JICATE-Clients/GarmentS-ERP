@@ -192,6 +192,7 @@ import { currencySymbol, fmtDate, fmtFixed, fmtMoney, fmtNumber } from "@/lib/fo
 import { addDays } from "@/lib/calendar";
 import { seasonChoice } from "@/lib/masters/season-options";
 import { useUnsavedGuard } from "@/lib/reload-guard";
+import { useKeptTyping } from "@/lib/use-kept-typing";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { useEditorPresence } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
@@ -3239,7 +3240,57 @@ export function GarmentOrderScreen({
      veliya poromo athe menu la than irukkanum") — not here: the section rail
      (`MasterFullScreen`) reports and restores it for every editor, this one
      included. */
-  useTabResume(tabPath, !embed && mode === "edit" && editId ? `?open=${editId}` : null);
+  /* A NEW ORDER IS A PLACE TOO (user 2026-12-01, screenshot 105745, artifact
+     "New Order Comes Back", A · 2: "thiruba order screen ku varumpothu new
+     garment order la than kattanum"). The tab only knew a SAVED order, so New
+     Garment Order came back as the list. Three cases now:
+       - a saved order            -> `?open=<id>`, as before;
+       - a new order the auto-save has parked as a draft -> `?open=<draft id>`,
+         so coming back continues THAT draft and never starts a second one;
+       - a new order not parked yet (even untouched) -> `?new=1`.
+     The Amend door cannot create and the T&A Hub embeds, so neither says "new". */
+  const [parkedDraftId, setParkedDraftId] = useState<string | null>(null);
+  useTabResume(
+    tabPath,
+    embed || mode !== "edit"
+      ? null
+      : editId
+        ? `?open=${editId}`
+        : parkedDraftId
+          ? `?open=${parkedDraftId}`
+          : amending || taOnly
+            ? null
+            : "?new=1",
+  );
+  /* ORDER INFO TYPED BEFORE THE FIRST AUTO-SAVE COMES BACK. The auto-save needs
+     the four mandatory fields before it can park a draft; until then the header
+     lived nowhere, and leaving the page lost it. Only the HEADER, and only until
+     a draft exists: the grids arrive with the draft the auto-save writes, which
+     is the one loader (`applyRows`) that knows how to rebuild them. */
+  useKeptTyping({
+    storageKey: "order-entry:new",
+    open: !embed && !amending && !taOnly && !viewOnly && mode === "edit" && !editId && !parkedDraftId,
+    dirty: touched,
+    value: { form },
+    onRestore: (v) => {
+      setForm(v.form);
+      setTouched(true);
+    },
+  });
+  /* LEAVING THE PAGE SAVES THE DRAFT'S LAST FEW SECONDS — the same flush that
+     Back to list runs, for an order that already HAS a draft row. Never for one
+     that has none: that would park a draft the tab does not know about, and
+     coming back through `?new=1` would start a second. */
+  const hasDraftRow = useRef(false);
+  useEffect(() => {
+    hasDraftRow.current = mode === "edit" && !!(editId || parkedDraftId);
+  });
+  useEffect(
+    () => () => {
+      if (hasDraftRow.current) autoRunRef.current(true);
+    },
+    [],
+  );
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23) — above the list return. */
   useEmbeddedEditor({
     embed,
@@ -4422,6 +4473,7 @@ export function GarmentOrderScreen({
     // A new order starts with no CAD typed (cad-pending.ts, NEW_ORDER_CAD).
     clearPendingCad(NEW_ORDER_CAD);
     setEditId(null);
+    setParkedDraftId(null);
     setSavedOrderNo(null);
     // The server's number stands while it is for this very Unit and date; the
     // preview effect then skips re-asking (see `seededNoFor`).
@@ -5338,6 +5390,7 @@ export function GarmentOrderScreen({
         }
         if (res.ok && !targetId && "id" in res && res.id) {
           autoDraftRef.current = res.id;
+          setParkedDraftId(res.id);
           /* A DRAFT TAKES NO RE No (0700, user 2026-10-09). It used to be
              numbered here, which pushed the next RECORDED order to 6 while the
              draft sat on 5. The header keeps peeking the next free number, and
