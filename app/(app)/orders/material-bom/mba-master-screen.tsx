@@ -49,6 +49,7 @@ import type { CardStat } from "@/components/masters/mobile-card-list";
 import { useToast } from "@/components/ui/toast";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { useUnsavedGuard } from "@/lib/reload-guard";
+import { maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { useTabResume } from "@/lib/workspace-tabs";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
@@ -1547,6 +1548,25 @@ export function MbaMasterScreen({
   /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
   const tabPath = usePathname();
   useTabResume(tabPath, !embed && mode === "edit" && form.garment_order_id ? `?open=${form.garment_order_id}` : null);
+  /* UNSAVED TYPING COMES BACK WITH THE PLAN (user 2026-12-01, "New Order Comes
+     Back" A · 2). Keyed by the order, which is what the tab reopens — a plan not
+     saved yet has no id of its own. Off inside a Revision's workspace, which
+     has its own way back. */
+  useKeptTyping({
+    storageKey: form.garment_order_id ? `${tabPath}:${form.garment_order_id}` : null,
+    open: !embed && mode === "edit",
+    dirty,
+    value: { form, items, procs },
+    onRestore: (v) => {
+      // Row keys come from a counter that restarts with the page.
+      keySeq.current = Math.max(keySeq.current, maxRowKey(v, "k") + 1);
+      setForm(v.form);
+      setItems(v.items);
+      setProcs(v.procs);
+      setDirty(true);
+      success("Your unsaved changes are back");
+    },
+  });
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23). */
   useEmbeddedEditor({
     embed,

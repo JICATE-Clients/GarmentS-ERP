@@ -106,6 +106,7 @@ import {
 import { cn } from "@/lib/utils";
 import { today as calendarToday } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
+import { maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { useTabResume } from "@/lib/workspace-tabs";
 import { useEditorPresence } from "@/lib/editor-presence";
@@ -1459,6 +1460,31 @@ export function FabricBomScreen({
      Leaving and coming back through the menu lands in the plan, not the list. */
   const tabPath = usePathname();
   useTabResume(tabPath, !embed && mode === "edit" && form.garment_order_id ? `?open=${form.garment_order_id}` : null);
+  /* UNSAVED TYPING COMES BACK WITH THE PLAN (user 2026-12-01, "New Order Comes
+     Back" A · 2). Keyed by the order, which is what the tab reopens — a plan not
+     saved yet has no id of its own. Off inside a Revision's workspace, which
+     has its own way back. */
+  useKeptTyping({
+    storageKey: form.garment_order_id ? `${tabPath}:${form.garment_order_id}` : null,
+    open: !embed && mode === "edit",
+    dirty,
+    value: { form, lines, dias, ydRepeats, ydCombinations, entries, procs, procScopes, yarnAnswers },
+    onRestore: (v) => {
+      // Row keys come from a counter that restarts with the page.
+      keySeq = Math.max(keySeq, maxRowKey(v, "k") + 1);
+      setForm(v.form);
+      setLines(v.lines);
+      setDias(v.dias);
+      setYdRepeats(v.ydRepeats);
+      setYdCombinations(v.ydCombinations);
+      setEntries(v.entries);
+      setProcs(v.procs);
+      setProcScopes(v.procScopes);
+      setYarnAnswers(v.yarnAnswers);
+      setDirty(true);
+      success("Your unsaved changes are back");
+    },
+  });
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23). */
   useEmbeddedEditor({
     embed,

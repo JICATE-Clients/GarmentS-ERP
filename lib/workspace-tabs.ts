@@ -448,7 +448,9 @@ export function useTabSection(href: string, section: string | null): void {
 // `section` — the open record's section (2026-11-30): it rides with `open` in
 // `placeQuery`, and kept as a list's query it would land the NEXT record opened
 // there on the wrong section.
-const ONE_SHOT = ["new", "open", "costFor", "draft", "show", "section"];
+// `reviseFrom` — Costing's "open this Rev for revising" (2026-12-01): it rides in
+// the tab's `resume`, and kept as a list query it would start a revise on every return.
+const ONE_SHOT = ["new", "open", "costFor", "reviseFrom", "draft", "show", "section"];
 
 function setTabSearch(href: string, query: string): void {
   const tab = findByHref(href);

@@ -89,6 +89,7 @@ import { fmtDate, fmtMoney, fmtNumber } from "@/lib/format";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useCreateIntent } from "@/lib/use-create-intent";
+import { maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
 import Link from "next/link";
 import { sectionValidity, type Problem } from "@/lib/screens/validity";
 import { isInactive } from "@/lib/masters/inactive";
@@ -639,7 +640,25 @@ export function SampleEntryScreen({
      opens an enquiry the list does not hold. */
   useOpenIntent((id) => openRecord({ id } as SampleEntryListRow));
   const tabPath = usePathname();
-  useTabResume(tabPath, mode === "edit" && editId ? `?open=${editId}` : null);
+  /* A NEW entry with typing in it is a place too (user 2026-12-01, "Keep My
+     Typing" A): the tab comes back through `?new=1`, and the kept form below
+     is put back over the blank one. */
+  useTabResume(tabPath, mode !== "edit" ? null : editId ? `?open=${editId}` : dirty ? "?new=1" : null);
+  useKeptTyping({
+    storageKey: `sample-entry:${editId ?? "new"}`,
+    open: mode === "edit" && !viewOnly,
+    dirty,
+    value: { header, styles, activeKey },
+    onRestore: (v) => {
+      // Row keys come from a counter that restarts with the page.
+      keySeq.current = Math.max(keySeq.current, maxRowKey(v, "n") + 1);
+      setHeader(v.header);
+      setStyles(v.styles);
+      setActiveKey(v.styles.some((st) => st.key === v.activeKey) ? v.activeKey : (v.styles[0]?.key ?? null));
+      setDirty(true);
+      success("Your unsaved changes are back");
+    },
+  });
 
   /** The number link's door: an editor edits, anyone else reads (OE). */
   const openRecord = (r: SampleEntryListRow) => (perms.canEdit ? openEdit(r) : openView(r));

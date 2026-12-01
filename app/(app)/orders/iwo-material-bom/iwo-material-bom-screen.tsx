@@ -77,6 +77,7 @@ import { cn } from "@/lib/utils";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
 import { useTabResume } from "@/lib/workspace-tabs";
 import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import type { ApprovalRun, CanActVerdict } from "@/lib/approvals/types";
@@ -714,6 +715,25 @@ export function IwoMaterialBomScreen({
   /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
   const tabPath = usePathname();
   useTabResume(tabPath, !embed && mode === "edit" && form.iwo_id ? `?open=${form.iwo_id}` : null);
+  /* UNSAVED TYPING COMES BACK WITH THE PLAN (user 2026-12-01, "Keep My Typing"
+     A · 2). Keyed by the work order, which is what the tab reopens — a plan not
+     saved yet has no id of its own. Off for a read-only viewer and inside a
+     Revision's workspace, which has its own way back. */
+  useKeptTyping({
+    storageKey: form.iwo_id ? `${tabPath}:${form.iwo_id}` : null,
+    open: !embed && mode === "edit" && (!editId || perms.canEdit),
+    dirty,
+    value: { form, items, procs },
+    onRestore: (v) => {
+      // Row keys come from a counter that restarts with the page.
+      keySeq = Math.max(keySeq, maxRowKey(v, "k") + 1);
+      setForm(v.form);
+      setItems(v.items);
+      setProcs(v.procs);
+      setDirty(true);
+      success("Your unsaved changes are back");
+    },
+  });
   /* EMBEDDED IN SAMPLE ▸ REVISION'S WORKSPACE (2026-10-15) — the plan id the
      revision reopened. Above every branch, like every hook. */
   useEmbeddedEditor({

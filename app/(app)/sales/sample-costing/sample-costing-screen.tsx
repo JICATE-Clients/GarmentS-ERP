@@ -101,7 +101,7 @@ import { createdByFacet, createdDateFacet, useFacetFilter, type FacetGroup } fro
 import { fmtDate } from "@/lib/format";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
-import { useFormDraft } from "@/lib/use-form-draft";
+import { hasKeptTyping, maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { costingRevisionOf } from "@/lib/sales/sample-revisions/actions";
@@ -874,7 +874,12 @@ export function SampleCostingScreen({
     prefillFromBuyer(pick.id);
   }
   useCreateIntent(() => {
-    if (perms.canCreate) openNew();
+    if (!perms.canCreate) return;
+    // A new sheet with kept typing opens BLANK and is filled from the copy
+    // (`useKeptTyping` below) — `openNew` would pick the newest sample and
+    // pre-fill from its customer over what the operator had chosen.
+    if (hasKeptTyping("sample-costing:new")) openAdd();
+    else openNew();
   });
 
   /* THE COSTING'S OWN REVISE (0725, spec v8 §1 / §8.1: "Revise" for the
@@ -959,7 +964,13 @@ export function SampleCostingScreen({
   const params = useSearchParams();
   const pathname = usePathname();
   // The top-navigation tab reopens THIS costing, not the list (user 2026-10-09).
-  useTabResume(pathname, mode === "edit" && editId ? `?open=${editId}` : null);
+  /* A Rev being REVISED comes back as that working copy (`?reviseFrom=`), and a
+     new sheet with typing in it through `?new=1` (user 2026-12-01, "Keep My
+     Typing" A · 2). */
+  useTabResume(
+    pathname,
+    mode !== "edit" ? null : revisingFrom ? `?reviseFrom=${revisingFrom}` : editId ? `?open=${editId}` : dirty ? "?new=1" : null,
+  );
   const startFor = useEffectEvent((oppId: string) => {
     const existing = rows.filter((r) => r.opportunity_id === oppId && r.status !== "superseded");
     if (existing.length) {
@@ -1045,17 +1056,23 @@ export function SampleCostingScreen({
   }, [mode, header.currency_code, header.costing_date]);
 
   /**
-   * A DRAFT IS NEVER LOST (UX plan P1.4): the app's `useFormDraft` keeps the
-   * sheet in this browser while it is edited, and offers it back when the same
-   * sheet is opened again. One slot per sheet (a revision being written has
-   * its own). Cleared on a successful save.
+   * UNSAVED TYPING IS PUT BACK, NOT OFFERED (user 2026-12-01, "Keep My Typing"
+   * A · 2). This sheet used to keep a draft and ASK (Restore · Discard, UX plan
+   * P1.4); the operator chose the same behaviour as Sample Entry — leave the
+   * page, come back, and the sheet is as it was. One slot per sheet (a Rev
+   * being written has its own); Save and Cancel drop it (`useKeptTyping`).
    */
-  const formDraft = useFormDraft({
-    // "-2": the shape changed in 0693 (sizes are names, Loss % is per size) — an older saved draft is not offered back.
-    storageKey: `sample-costing-copy-7:${revisingFrom ? `rev-${revisingFrom}` : (editId ?? "new")}`,
-    enabled: mode === "edit" && (isEditableStatus(meta.status) || !!revisingFrom),
+  useKeptTyping({
+    storageKey: `sample-costing:${revisingFrom ? `rev-${revisingFrom}` : (editId ?? "new")}`,
+    open: mode === "edit" && (isEditableStatus(meta.status) || !!revisingFrom),
+    dirty,
     value: { header, pieces, fabrics, weights, trims, quotes, extras },
     onRestore: (v) => {
+      // "Start costing" on ANOTHER sample is a different new sheet: the copy kept
+      // for the first one is not laid over it.
+      if (!editId && header.opportunity_id && header.opportunity_id !== v.header.opportunity_id) return;
+      // Row keys come from a counter that restarts with the page.
+      keySeq.current = Math.max(keySeq.current, maxRowKey(v, "n") + 1);
       setHeader(v.header);
       setPieces(v.pieces.map(seedPiece));
       setFabrics(v.fabrics);
@@ -1064,6 +1081,7 @@ export function SampleCostingScreen({
       setExtras(v.extras ?? []);
       setQuotes(v.quotes);
       setDirty(true);
+      success("Your unsaved changes are back");
     },
   });
 
@@ -1163,7 +1181,6 @@ export function SampleCostingScreen({
               ? "Costing updated"
               : `Costing created — ${res.code ?? ""}`,
       );
-      formDraft.clear();
       router.refresh();
       // SAVE CLOSES THE EDITOR (user 2026-10-16: "after saving costing it needs to
       // automatically close"). It used to re-open the saved record; the list now
@@ -2050,23 +2067,6 @@ export function SampleCostingScreen({
             // Saved and untouched: Submit stands where Save stood (user 2026-10-14).
             // 0725: Draft → Under Progress. The quote goes to the BUYER; no MD step.
             submit: null,
-            // THE DRAFT OFFER LIVES IN THE BOTTOM BAR (user 2026-10-07), beside
-            // the buttons that act on the whole sheet — not as a banner taking
-            // the top of the canvas. LINKS, NOT BUTTONS (user 2026-10-09,
-            // button plan Rule 5): a one-time notice drawn as two more buttons
-            // read as part of the bar, and Discard sat beside Cancel. The bar
-            // keeps the same three buttons on every visit.
-            extra: formDraft.hasDraft ? (
-              <span className="flex items-center gap-3 text-xs">
-                <span className="text-warning">Unsaved changes from an earlier visit —</span>
-                <button type="button" className="font-semibold text-primary hover:underline" onClick={formDraft.restore}>
-                  Restore
-                </button>
-                <button type="button" className="font-semibold text-muted-foreground hover:text-foreground hover:underline" onClick={formDraft.discard}>
-                  Discard
-                </button>
-              </span>
-            ) : undefined,
             isPending,
           }}
         />
