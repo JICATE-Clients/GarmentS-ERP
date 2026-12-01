@@ -486,6 +486,17 @@ export function withMemberMentions(
   meId?: string,
 ): string {
   if (!text.includes("@")) return text;
+  let out = text;
+  for (const { re, id } of memberMentionPatterns(members, meId)) {
+    out = out.replace(re, (_, lead: string) => `${lead}${mentionToken(id)}`);
+  }
+  return out;
+}
+
+type MentionMember = Pick<CommMember, "user_id" | "full_name" | "removed_at" | "mentionable">;
+
+/** One pattern per mentionable name, longest first — the rule above, in one place. */
+function memberMentionPatterns(members: MentionMember[], meId?: string): { re: RegExp; id: string }[] {
   const byName = new Map<string, Set<string>>();
   for (const m of members) {
     if (m.removed_at || m.mentionable === false || m.user_id === meId) continue;
@@ -494,15 +505,35 @@ export function withMemberMentions(
     if (!byName.has(name)) byName.set(name, new Set());
     byName.get(name)!.add(m.user_id.toLowerCase());
   }
-  let out = text;
+  const out: { re: RegExp; id: string }[] = [];
   for (const [name, ids] of [...byName].sort((a, b) => b[0].length - a[0].length)) {
     if (ids.size !== 1) continue;
     const words = name.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     const re = new RegExp(`(^|[^\\p{L}\\p{N}<])@${words.join("[ \\u00A0]+")}(?![\\p{L}\\p{N}])`, "giu");
-    const [id] = ids;
-    out = out.replace(re, (_, lead: string) => `${lead}${mentionToken(id)}`);
+    out.push({ re, id: [...ids][0] });
   }
   return out;
+}
+
+/**
+ * WHERE `withMemberMentions` WOULD PUT A MENTION, as character ranges of `text`
+ * (user 2026-12-01, artifact "Blue Mentions"). The message box paints these
+ * blue while the operator types, so it reads the SAME patterns the send does:
+ * what is blue is what will alert, and nothing else. Longest name first, and a
+ * range inside one already taken is skipped — the replace above cannot match
+ * inside a token it has just written, and this is that rule for ranges.
+ */
+export function memberMentionSpans(text: string, members: MentionMember[], meId?: string): { from: number; to: number }[] {
+  if (!text.includes("@")) return [];
+  const spans: { from: number; to: number }[] = [];
+  for (const { re } of memberMentionPatterns(members, meId)) {
+    for (const m of text.matchAll(re)) {
+      const from = m.index + m[1].length;
+      const to = m.index + m[0].length;
+      if (!spans.some((s) => from < s.to && to > s.from)) spans.push({ from, to });
+    }
+  }
+  return spans.sort((a, b) => a.from - b.from);
 }
 
 // ---------------------------------------------------------------------------

@@ -82,7 +82,10 @@ interface WorkspaceTabsState {
   activeId: string | null;
 }
 
-const STORAGE_KEY = "raagam.workspaceTabs.v1";
+// v2 (2026-12-01): a list saved under the one-tab-per-module rule holds tabs
+// titled "Sample" / "Orders" standing on one child screen; read back under the
+// tab-per-child rule they would keep the module's name. Start clean instead.
+const STORAGE_KEY = "raagam.workspaceTabs.v2";
 const EMPTY_STATE: WorkspaceTabsState = { tabs: [], activeId: null };
 
 function readStorage(): WorkspaceTabsState {
@@ -192,27 +195,20 @@ function getServerSnapshot(): WorkspaceTabsState {
  * (`components/shell/nav.ts`), Home and Favourites aside. Transport is a module
  * of its own that lives UNDER `/logistics`, so `oneTabRoot` takes the LONGEST
  * root that matches — `/logistics/transport/x` is Transport, not Logistics.
+ *
+ * REVERSED 2026-12-01 (user, screenshot 150752, artifact "Child Menu Tabs":
+ * "all modules same child menus are separate tab" → "apply"). Every CHILD MENU
+ * is a tab of its own again — Sample Entry, Costing, Grouping … each named by
+ * the sidebar — in every module, Orders and Sample included; the user was told
+ * this undoes the two 11-30 decisions above and chose it. A plain tab is keyed
+ * by its href and keeps its own `resume` / `search` / `section`, so "Keep My
+ * Place" and "Menu First" still hold per screen. PULSE STAYS ONE TAB: its
+ * screens are channels, not child menus, and a tab per channel was the
+ * 11-28 complaint. The one-tab machinery below (`followTo`, `places`) is kept
+ * for it, and for any module asked back onto this list.
  */
 const ONE_TAB_MODULES: Readonly<Record<string, string>> = {
   "/comms": "Pulse",
-  "/orders": "Orders",
-  "/sales": "Sample",
-  "/purchase": "Purchase",
-  "/process": "Process",
-  "/planning": "Planning",
-  "/stores": "Stores",
-  "/production": "Production",
-  "/hr": "HR & Payroll",
-  "/logistics": "Logistics",
-  "/logistics/transport": "Transport",
-  "/finance": "Finance",
-  "/integration": "Integration",
-  "/reports": "Reports",
-  "/analytics": "Analytics",
-  "/approvals": "Approvals",
-  "/resolve": "Help & Repairs",
-  "/masters": "Master Data",
-  "/admin": "Administration",
 };
 
 /** The one-tab module `href` belongs to (the longest matching root), or null. */
