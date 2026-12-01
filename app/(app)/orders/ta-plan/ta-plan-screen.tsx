@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, ListChecks, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
@@ -255,6 +256,12 @@ export function TaPlanScreen({ rows, data, perms }: Props) {
   }
 
   useCreateIntent(() => openAdd());
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = rows.find((x) => x.id === id);
+    if (hit) openEdit(hit);
+  });
 
   function openEdit(r: TaPlanDoc) {
     setEditId(r.id);

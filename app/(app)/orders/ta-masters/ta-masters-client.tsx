@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import {
   createTaActivity,
   updateTaActivity,
@@ -150,6 +151,12 @@ export function TaMastersClient({
   }
 
   useCreateIntent(() => openCreate());
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(formOpen ? editingId : null, (id) => {
+    const hit = activities.find((x) => x.id === id);
+    if (hit) openEdit(hit);
+  });
 
   function openEdit(a: TaActivity) {
     setEditingId(a.id);

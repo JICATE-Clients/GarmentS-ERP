@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, Check, FileText, Layers, Package, RotateCcw, Scissors, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
@@ -103,6 +104,10 @@ export function PlanApprovalScreen({
   /* ONE WAY IN, AND IT IS THE FULL PAGE (the order screen's rule): the SWO No,
      both decision icons and a deep link (`?open=`) all open the sheet. */
   const [openKey, setOpenKey] = useState<string | null>(initialOpen);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(openKey, (key) => {
+    if (rows.some((r) => r.key === key)) setOpenKey(key);
+  });
   /** WHICH PLAN THIS REVIEW DESCRIBES — keyed so a late answer can never paint
    *  the previous plan's trail under this one (the order screen's `forId`). */
   const [loaded, setLoaded] = useState<{ forKey: string; data: Review } | null>(null);

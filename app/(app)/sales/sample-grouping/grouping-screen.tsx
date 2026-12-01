@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, CheckSquare, Layers, Plus, Square, Users } from "lucide-react";
 import { ListBand } from "@/components/ui/list-band";
 import { Button } from "@/components/ui/button";
@@ -110,6 +111,10 @@ export function GroupingScreen({
   // Opens on the work still to do; a season with nothing left opens on its SWOs.
   const [tab, setTab] = useState<Tab>(() => (data.candidates.some((c) => !c.group_id) ? "ungrouped" : "grouped"));
   const [openId, setOpenId] = useState<string | null>(null);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(openId, (id) => {
+    if (data.groups.some((g) => g.id === id)) setOpenId(id);
+  });
   const sel = useRowSelection();
   // Card View / List View, as the other Sample queues (PD Request, Costing).
   const viewMode = useViewMode("sample-grouping", "cards");

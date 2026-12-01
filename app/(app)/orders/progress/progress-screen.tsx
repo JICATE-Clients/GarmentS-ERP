@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { usePref } from "@/lib/ui/use-pref";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { BarChart3, List } from "lucide-react";
 import { fmtDate } from "@/lib/format";
 import type { ProgressRow } from "@/lib/orders/progress/service";
@@ -68,6 +69,12 @@ export function ProgressScreen({ rows, today, openId }: { rows: ProgressRow[]; t
     sort: "urgent",
     group: "",
     open: openId,
+  });
+
+  /* The tab remembers the expanded order (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(view === "orders" ? list.open : null, (id) => {
+    setArrivedOpen(true);
+    setList((f) => ({ ...f, open: id }));
   });
 
   const customers = useMemo(() => [...new Set(items.map((i) => i.row.customer).filter((v): v is string => !!v))].sort(), [items]);

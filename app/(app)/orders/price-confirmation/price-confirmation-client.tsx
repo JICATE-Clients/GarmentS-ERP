@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { Tabs } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -193,6 +194,10 @@ export function PriceConfirmationClient({
   const [isPending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(selectedId, (id) => {
+    if (rows.some((r) => r.id === id)) setSelectedId(id);
+  });
   const [form, setForm] = useState({ sales_order_id: "", notes: "" });
 
   function submit() {
