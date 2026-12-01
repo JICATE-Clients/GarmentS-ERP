@@ -9,13 +9,13 @@
 -- ## WHAT HAPPENED BEFORE THIS
 --
 --   Edit             `comm_edit_message` (0737) overwrote `body`. The old text was gone.
---   Delete for       `comm_delete_message` (0873) set `body = null`, deleted the
---   everyone         attachment rows, and handed their keys to the app, which then
+--   Delete for       `comm_delete_message` (live version; see §4) set `body = null`, deleted
+--   everyone         the attachment rows, and handed their keys to the app, which then
 --                    removed the FILES from storage (lib/comms/actions.ts deleteMessage).
 --                    Text and files were gone.
---   Daily sweep      `comm_orphan_files` (0761) deletes any comm-files object older than
---                    24 h with no attachment row — so merely keeping the bytes would not
---                    have been enough: the next morning's housekeeping would remove them.
+--   Daily sweep      `comm_orphan_files` (0761 in the repo — NOT live, see §5) deletes any
+--                    comm-files object older than 24 h with no attachment row, so merely
+--                    keeping the bytes would not be enough once it exists.
 --
 -- ## WHAT THIS DOES
 --
@@ -24,11 +24,11 @@
 --      that changes a body (today's RPC, any future one) is covered without asking it.
 --   2. `comm_attachment_archive` — the attachment rows a delete takes off the message,
 --      kept whole (name, type, size, key). Keyed by `storage_path`.
---   3. `comm_delete_message` — the SAME function as 0873, line for line, plus: it writes
+--   3. `comm_delete_message` — the function AS IT IS LIVE (see §4: not 0873), plus: it writes
 --      the history row (text + files) before clearing, and returns NO paths, so the app's
 --      existing "remove these files" step has nothing to remove. No app change is needed
 --      and none was made: before this migration the app behaves exactly as today.
---   4. `comm_orphan_files` — the 0761 sweep, now also skipping any archived key.
+--   4. `comm_orphan_files` — where it exists, also skips any archived key (§5).
 --
 -- ## WHO CAN READ IT
 --
@@ -105,7 +105,14 @@ create trigger trg_comm_message_history_on_edit
   before update of body on public.comm_messages
   for each row execute function public.comm_message_history_on_edit();
 
--- 4. Delete for everyone: 0873's body, keeping what it clears -----------------
+-- 4. Delete for everyone: the LIVE body, keeping what it clears ---------------
+-- STARTS FROM WHAT IS LIVE, NOT FROM 0873 (checked against the database 2026-12-01).
+-- 0873_comm_channel_delete_sender_only ("in a channel only the sender may delete") was
+-- never applied: its number was already taken in the ledger by 0873_reverse_delete_lifo.
+-- The live rule is the older one — the author, a chat manager, or in a channel anyone
+-- holding communication:delete. That rule is kept exactly; changing who may delete is
+-- not this migration's business. If 0873 is applied later it must ALSO carry 0954's
+-- archiving, or a delete goes back to destroying the text and files.
 create or replace function public.comm_delete_message(p_message uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -122,13 +129,10 @@ begin
   end if;
 
   select c.kind into v_kind from public.comm_conversations c where c.id = v_msg.conversation_id;
-  if v_kind = 'channel' then
-    if v_msg.author_id is distinct from v_me then
-      raise exception 'In a channel, only the person who sent a message can delete it for everyone.' using errcode = '42501';
-    end if;
-  elsif not (
+  if not (
        v_msg.author_id = v_me
        or public.comm_can_manage(v_msg.conversation_id)
+       or (v_kind = 'channel' and public.has_permission('communication', 'delete'))
      ) then
     raise exception 'You can only delete your own messages.' using errcode = '42501';
   end if;
@@ -165,19 +169,31 @@ end $$;
 revoke all on function public.comm_delete_message(uuid) from public, anon;
 grant execute on function public.comm_delete_message(uuid) to authenticated;
 
--- 5. The daily sweep leaves archived files alone ------------------------------
-create or replace function public.comm_orphan_files(p_hours integer default 24, p_limit integer default 500)
-returns setof text language sql stable security definer set search_path = '' as $$
-  select o.name
-    from storage.objects o
-   where o.bucket_id = 'comm-files'
-     and o.created_at < clock_timestamp() - make_interval(hours => greatest(coalesce(p_hours, 24), 1))
-     and not exists (select 1 from public.comm_attachments a where a.storage_path = o.name)
-     and not exists (select 1 from public.comm_attachment_archive k where k.storage_path = o.name)
-   order by o.created_at
-   limit least(greatest(coalesce(p_limit, 500), 1), 1000);
-$$;
-revoke all on function public.comm_orphan_files(integer, integer) from public, anon, authenticated;
+-- 5. The daily sweep leaves archived files alone — ONLY IF THE SWEEP EXISTS -----
+-- 0761_comms_attachment_checks (which creates `comm_orphan_files`) was never applied
+-- either: its number went to 0761_po_budget_variance. Live, the sweep does not exist and
+-- lib/comms/orphans.ts treats that as "nothing to do". Creating it here would SWITCH ON a
+-- job that deletes files, which nobody asked for — so it is replaced only where it already
+-- exists. When 0761 is finally applied, its sweep must carry the archive test below.
+do $do$
+begin
+  if to_regprocedure('public.comm_orphan_files(integer,integer)') is not null then
+    execute $f$
+      create or replace function public.comm_orphan_files(p_hours integer default 24, p_limit integer default 500)
+      returns setof text language sql stable security definer set search_path = '' as $$
+        select o.name
+          from storage.objects o
+         where o.bucket_id = 'comm-files'
+           and o.created_at < clock_timestamp() - make_interval(hours => greatest(coalesce(p_hours, 24), 1))
+           and not exists (select 1 from public.comm_attachments a where a.storage_path = o.name)
+           and not exists (select 1 from public.comm_attachment_archive k where k.storage_path = o.name)
+         order by o.created_at
+         limit least(greatest(coalesce(p_limit, 500), 1), 1000);
+      $$;
+    $f$;
+    execute 'revoke all on function public.comm_orphan_files(integer, integer) from public, anon, authenticated';
+  end if;
+end $do$;
 
 -- 6. Self-check: no API role reaches the history, and the sweep stays service-only --
 do $$
@@ -189,7 +205,8 @@ begin
     raise exception '0954: an API role can read the Pulse history tables';
   end if;
   if has_function_privilege('anon', 'public.comm_delete_message(uuid)', 'EXECUTE')
-     or has_function_privilege('authenticated', 'public.comm_orphan_files(integer,integer)', 'EXECUTE')
+     or (to_regprocedure('public.comm_orphan_files(integer,integer)') is not null
+         and has_function_privilege('authenticated', 'public.comm_orphan_files(integer,integer)', 'EXECUTE'))
      or has_function_privilege('authenticated', 'public.comm_message_history_on_edit()', 'EXECUTE') then
     raise exception '0954: a Pulse function is executable by a role that must not run it';
   end if;
