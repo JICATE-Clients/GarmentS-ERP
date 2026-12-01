@@ -1140,6 +1140,19 @@ export type BomCopySource = {
   customer_id: string | null;
   amend_date: string;
   line_count: number;
+  /* THE CARD (user 2026-12-01: Copy from drawn like Sample Costing's — picture ·
+     SMP No · Style · Customer · status). Read off the order's FIRST style line;
+     the SMP No and picture only exist where that line names its approved sample
+     costing (0850), and are null otherwise — the card then shows the faint
+     "no picture yet" square, as the costing list does. */
+  garment_order_id: string | null;
+  /** The order's first style line's Style No; `style_count` says how many more. */
+  style_ref_no: string | null;
+  style_count: number;
+  /** SMP/26-27/… — the linked sample costing's enquiry. */
+  smp_no: string | null;
+  /** The sample style's cover in `sample-docs`, for `SampleThumb`. */
+  cover_path: string | null;
 };
 
 /** The rows `copyMaterialBomFrom` hands back, shaped for the form. Quantities

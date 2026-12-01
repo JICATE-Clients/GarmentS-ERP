@@ -27,6 +27,7 @@ import {
   type BomTaskRow,
 } from "@/lib/orders/bom-order-basis";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { coverOf } from "@/lib/orders/amendments/style-gallery";
 
 // `getOrderProduction` is re-exported because `./actions.ts` and this file are
 // one module in every practical sense — moving the reader out should not make
@@ -188,37 +189,76 @@ export async function listMaterialBomAmendments(): Promise<MaterialBomAmendment[
  */
 export async function listBomCopySources(): Promise<BomCopySource[]> {
   const s = await createClient();
-  const { data } = await s
-    .from("material_bom_amendments")
-    .select(
-      "id, code, amend_date, customer_id, " +
-        "garment_order:garment_order_amendments(customer:customers(id,name), sales_order:sales_orders(order_number)), " +
-        "items:material_bom_amendment_items(id)",
-    )
-    .eq("is_draft", false)
-    .order("amend_date", { ascending: false });
+  /* THE CARD'S FIELDS COME IN THE SAME READ (user 2026-12-01: Copy from drawn
+     like Sample Costing's). The order's style lines, and through the one that
+     names its approved sample costing (0850) the SMP No and the sample's
+     picture. `garment_order_amendment_styles.style_id` points at
+     `garment_styles`, not at the sample's `styles`, so the picture is reachable
+     only through the costing — an order with no linked sample has none. */
+  const RICH =
+    "id, code, amend_date, customer_id, garment_order_id, " +
+    "garment_order:garment_order_amendments(customer:customers(id,name), sales_order:sales_orders(order_number), " +
+    "styles:garment_order_amendment_styles(sno, style_ref_no, " +
+    "sheet:cost_sheets!sample_cost_sheet_id(opp:opportunities!opportunity_id(code), " +
+    "style:styles!style_id(files:sample_style_files(storage_path, mime_type, doc_kind, is_primary, file_name))))), " +
+    "items:material_bom_amendment_items(id)";
+  const PLAIN =
+    "id, code, amend_date, customer_id, garment_order_id, " +
+    "garment_order:garment_order_amendments(customer:customers(id,name), sales_order:sales_orders(order_number)), " +
+    "items:material_bom_amendment_items(id)";
+  const read = (cols: string) =>
+    s.from("material_bom_amendments").select(cols).eq("is_draft", false).order("amend_date", { ascending: false });
+  let { data, error } = await read(RICH);
+  /* A CARD IS NOT WORTH THE LIST. Should the extra embed ever fail (a renamed
+     FK, a policy), the plain read is what Copy from shipped with — the cards lose
+     their picture and SMP No, and every plan stays copyable. */
+  if (error) {
+    console.error(`Copy from: the card details could not be read (${error.message}); listing plans without them.`);
+    ({ data, error } = await read(PLAIN));
+  }
+  if (error) throw new Error(`Could not list the Accessories Plans to copy from: ${error.message}`);
 
+  type FileRow = { storage_path: string; mime_type: string | null; doc_kind: string | null; is_primary: boolean | null; file_name: string | null };
+  type One<T> = T | T[] | null;
+  const one = <T,>(v: One<T> | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
   return ((data ?? []) as unknown as {
     id: string;
     code: string | null;
     amend_date: string;
     customer_id: string | null;
+    garment_order_id: string | null;
     garment_order: {
       customer: { id: string; name: string } | null;
       sales_order: { order_number: string | null } | null;
+      styles?: {
+        sno: number;
+        style_ref_no: string | null;
+        sheet: One<{ opp: One<{ code: string | null }>; style: One<{ files: FileRow[] | null }> }>;
+      }[] | null;
     } | null;
     items: { id: string }[] | null;
   }[])
     .filter((r) => (r.items ?? []).length > 0)
-    .map((r) => ({
-      bom_id: r.id,
-      code: r.code,
-      sc_no: r.garment_order?.sales_order?.order_number ?? null,
-      customer_name: r.garment_order?.customer?.name ?? null,
-      customer_id: r.garment_order?.customer?.id ?? r.customer_id ?? null,
-      amend_date: r.amend_date,
-      line_count: (r.items ?? []).length,
-    }));
+    .map((r) => {
+      const styles = [...(r.garment_order?.styles ?? [])].sort((a, b) => a.sno - b.sno);
+      const first = styles[0];
+      const sheet = one(first?.sheet);
+      const files = one(sheet?.style)?.files ?? [];
+      return {
+        bom_id: r.id,
+        code: r.code,
+        sc_no: r.garment_order?.sales_order?.order_number ?? null,
+        customer_name: r.garment_order?.customer?.name ?? null,
+        customer_id: r.garment_order?.customer?.id ?? r.customer_id ?? null,
+        amend_date: r.amend_date,
+        line_count: (r.items ?? []).length,
+        garment_order_id: r.garment_order_id ?? null,
+        style_ref_no: first?.style_ref_no?.trim() || null,
+        style_count: styles.length,
+        smp_no: one(sheet?.opp)?.code ?? null,
+        cover_path: coverOf(files.map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null,
+      };
+    });
 }
 
 // ---------------------------------------------------------------------------

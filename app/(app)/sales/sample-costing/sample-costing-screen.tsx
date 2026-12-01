@@ -138,6 +138,7 @@ import {
   summaryOf,
   type CostingDraft,
   type CostingHeaderDraft,
+  directBreakupMissing,
   type CostingRecord,
   type CostingListRow,
   type CostingProblem,
@@ -511,6 +512,11 @@ export function SampleCostingScreen({
   const buyerFilled = useRef<{ lines: Set<string>; trims: Set<string> } | null>(null);
   const trimsNow = useRef(trims);
   const sheetSeq = useRef(0);
+  /* THE TRIMS & CMT BREAKUP SHEET of a Direct costing (client 2026-12-01). `asking`: Save
+     opened it and waits on Skip / Save with breakup. `breakupDone`: answered once for this
+     sheet, so a later Save in the same visit does not ask again. Reset when an editor opens. */
+  const [breakup, setBreakup] = useState<{ open: boolean; asking: boolean }>({ open: false, asking: false });
+  const breakupDone = useRef(false);
   useEffect(() => {
     piecesNow.current = pieces;
     trimsNow.current = trims;
@@ -1099,6 +1105,8 @@ export function SampleCostingScreen({
   });
 
   function closeEditor() {
+    setBreakup({ open: false, asking: false });
+    breakupDone.current = false;
     setMode("list");
     setDirty(false);
     setCopyOpen(false);
@@ -1169,6 +1177,11 @@ export function SampleCostingScreen({
       }
     } else if (!validity.canSave) {
       revealFirstProblem();
+      return;
+    } else if (!breakupDone.current && directBreakupMissing(draft)) {
+      /* A DIRECT SHEET WITH A TYPED CMT / TRIMS FIGURE AND NOTHING ITEMISED: offer the
+         breakup first (client 2026-12-01). Optional — Skip saves as it is. */
+      setBreakup({ open: true, asking: true });
       return;
     }
     // AN UNDER PROGRESS COSTING'S CHANGE IS THE NEXT REV (user 2026-11-03: "costing rev is not
@@ -1784,6 +1797,27 @@ export function SampleCostingScreen({
         fabricAlign
         // 0941: Direct = one screen (Fabric on the Cost & Quote screen); Calculated = the tabs.
         direct={header.costing_mode === "direct"}
+        // The Trims & CMT breakup sheet (2026-12-01): Save opens it on a Direct sheet with a
+        // typed figure and nothing itemised; Price build's "Breakup" link opens it any time.
+        breakup={
+          editable
+            ? {
+                ...breakup,
+                onOpen: () => setBreakup({ open: true, asking: false }),
+                onClose: () => setBreakup({ open: false, asking: false }),
+                onSkip: () => {
+                  breakupDone.current = true;
+                  setBreakup({ open: false, asking: false });
+                  submit(false);
+                },
+                onConfirm: () => {
+                  breakupDone.current = true;
+                  setBreakup({ open: false, asking: false });
+                  submit(false);
+                },
+              }
+            : undefined
+        }
         // ONE ROW (2026-11-28): Files, Read tech pack and Direct | Calculated in the tab strip.
         tabTools={editable ? sheetTools : undefined}
         // The photo and the AI pill are in the title band (option A); the sheet draws neither.

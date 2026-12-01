@@ -17,10 +17,7 @@ import {
   ChevronRight,
   ChevronDown,
   Layers,
-  CalendarClock,
-  Sparkles,
 } from "lucide-react";
-import { TaHubPointer } from "@/components/orders/ta/ta-hub-pointer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -158,6 +155,7 @@ import {
   combinationNames,
   consumptionFor,
   crossCombinations,
+  floorFor,
   overrideFor,
   sliceKey,
 } from "@/lib/orders/material-bom/slice-consumption";
@@ -653,7 +651,9 @@ const WEIGHT_CLASS: Record<Weight, string | undefined> = {
   final: "[&_input]:border-transparent",
 };
 
-type GroupCell = { header: string; w: FieldWidth; weight: Weight; align?: "end" };
+/** `fit` — as wide as the control and its label, no step: for a SWITCH, which
+ *  shows no value (TBA · Process · FOC on the line's one compact row, 0953). */
+type GroupCell = { header: string; w: FieldWidth; weight: Weight; align?: "end"; fit?: true };
 
 /**
  * GRID DENSITY, and it is the difference between the mockup and the screen.
@@ -1231,7 +1231,13 @@ const FIELD_GROUPS: readonly (readonly GroupCell[])[] = [
        says clips soonest: it holds the long slashed spec, and the 08-27 pass
        recorded it dropping to ~132px as "the trade the client chose". A switch
        needs none of that width and this does. */
-    { header: H.material, w: "name", weight: "key" },
+    /* `party` (200), not `name` (288), SINCE 2026-12-01: the row now also
+       carries TBA · Process · FOC (user: "move to near the combination in a
+       single row … compact that row"), and 88px off the widest field is what
+       keeps all nine on one line in the ~995px pane at 1536. The full name is
+       the line's heading right above the row, and the picker reveals a
+       clipped value on hover. */
+    { header: H.material, w: "party", weight: "key" },
     /* A GRAIN READS "Style / Order Color / Order Size" — the longest
        value on the row after Material, and a native `<Select>` with no reveal
        bubble to rescue it, so it does not go below `md`. */
@@ -1256,6 +1262,17 @@ const FIELD_GROUPS: readonly (readonly GroupCell[])[] = [
        the two on 2026-08-28, so the cells are no longer neighbours and the
        shared `xs` is still right, because it was never a matching exercise. */
     { header: H.combination, w: "hug", weight: "quiet" },
+    /* TBA · PROCESS · FOC JOIN THE ROW, BESIDE COMBINATION (user 2026-12-01:
+       "TBA, Process, FOC — move to near the combination in a single row,
+       compact that row"). They stood after the Final quantity since 2026-09-21;
+       MOQ and Round To, which stood with them, went into the per-attribute
+       table as each row's own (0953). Switches show no value, so each is as
+       wide as its label (`fit`). Pending Reason follows TBA as before and wraps
+       onto the next line only while TBA is on. */
+    { header: H.tba, w: "num", weight: "quiet", fit: true },
+    { header: H.process, w: "num", weight: "plain", fit: true },
+    { header: H.foc, w: "num", weight: "plain", fit: true },
+    { header: H.pendingReason, w: "name", weight: "plain" },
   ],
   /*
    * ADVISED ITEMS (0588) — a run of their own, after the line it describes.
@@ -1319,38 +1336,13 @@ const FIELD_GROUPS: readonly (readonly GroupCell[])[] = [
  * the eleven-field row could not.
  */
 const FIELD_GROUPS_AFTER_FINAL: readonly (readonly GroupCell[])[] = [
-  [
-    /* THE TWO NUMERIC BOXES, and they now follow the units directly (client
-       2026-08-28: "cons.uom - moq - round to - combination - tba this order").
-       Both 08-28 instructions agree on this pair and on where it sits — the
-       amendment that followed ("TBA next to the Round To, remaining all the
-       same") moved only the cell AFTER them. 3-4 digits in an `xs` cell,
-       right-aligned; the labels ("MOQ" ~18px, "Round To" ~47px) are the
-       smallest on the row and clear their 50px at 1366@110% with room. Nothing
-       about them changed except where they sit. */
-    { header: H.moq, w: "num", weight: "plain" },
-    { header: H.roundTo, w: "num", weight: "plain" },
-    /* A SWITCH SINCE 2026-08-28, so it takes the smallest span like every other
-       control on this row that shows no value — the `md` it held was bought
-       specifically to fit the words "Available Item", and there are no words
-       any more.
-
-       THE TWO COLUMNS GO TO MATERIAL, above. The run's whole contract is that
-       it still totals 32; a cell that shrinks without saying where its span
-       went is how the sums drifted to 28 and 36 once already.
-
-       IT IS HERE BECAUSE THE CLIENT PUT IT HERE, "next to the Round To"
-       (2026-08-28), amending their own chain of minutes earlier which had it
-       one place further along. That placement is unaffected by the resize. */
-    { header: H.tba, w: "num", weight: "quiet" },
-    /* THE TWO SWITCHES, AND THEY CLOSE THE LINE. A `Toggle` draws a ~36px
-       switch and shows no value, so 76px is the control with room to spare and
-       the widest label ("Process", ~42px) sits on one line. Do not reach for
-       `xs` for anything that holds a typed or picked value. */
-    { header: H.process, w: "num", weight: "plain" },
-    { header: H.foc, w: "num", weight: "plain" },
-    { header: H.pendingReason, w: "name", weight: "plain" },
-  ],
+  /* EMPTY SINCE 2026-12-01 (user: "MOQ / Round To for each attribute item …
+     TBA, Process, FOC move to near the combination in a single row"). MOQ and
+     Round To are columns of the per-attribute table now, one pair per row
+     (0953); TBA · Process · FOC · Pending Reason are on the line's first row,
+     beside Combination. Kept, empty, so a field that is ever asked to sit after
+     the Final quantity again has its place — the renderer draws nothing for an
+     empty run. */
 ];
 
 export function MbaMasterScreen({
@@ -1366,7 +1358,7 @@ export function MbaMasterScreen({
   embed = null,
 }: Props) {
   const router = useRouter();
-  const { success, error: toastError } = useToast();
+  const { success, warning, error: toastError } = useToast();
   const [isPending, start] = useTransition();
   /* PERMISSION OVERRIDE (0653) — the "Commit Changes (Override)" dialog. */
   const overrideCommit = useOverrideCommit();
@@ -2260,6 +2252,25 @@ export function MbaMasterScreen({
   };
 
   /**
+   * WHAT A ROW BUYS AT — its MOQ and Round To, through the same three levels
+   * (size box, row, line), by `floorFor`, which `requirementRows` on the server
+   * calls too (0953, user 2026-12-01: "MOQ / Round To for each attribute item").
+   * The line's own pair is no longer on screen; a line saved before today still
+   * carries one, and it is every untyped row's default.
+   */
+  const floorChain = (r: ItemRow, slice: ProductionSlice) => {
+    const lineFloor = { moq: numOrNull(r.moq), round_to: numOrNull(r.round_to) };
+    const parent = slice.size_id
+      ? floorFor(lineFloor, r.slices, {
+          combo: slice.combo,
+          size_id: null,
+          country_id: slice.country_id ?? null,
+        })
+      : lineFloor;
+    return floorFor(parent, r.slices, slice);
+  };
+
+  /**
    * WHY THIS LINE'S COMBINATION SHEET CANNOT BE OPENED, or null when it can.
    *
    * ONE DERIVATION, read by the button's `disabled` and by the sentence that
@@ -2705,23 +2716,19 @@ export function MbaMasterScreen({
      * also not a common value, which is also attribute based").
      *
      * `calc` is the ratio applied to this slice, `needs` adds the row's own
-     * Excess %, and `final` runs the LINE's MOQ and Round To over that one row.
+     * Excess %, and `final` runs THE ROW'S OWN MOQ and Round To over it.
      *
-     * ## MOQ AND ROUND TO STAY ON THE LINE, AND THAT IS NOT AN OVERSIGHT
+     * ## MOQ AND ROUND TO ARE THE ROW'S SINCE 2026-12-01 (0953)
      *
-     * 0437 settled it with the client on 2026-08-19 with a worked example: a
-     * minimum is a fact about what may be BOUGHT of a material, so six colour
-     * rows each floored at 500 buys 3,000 where one purchase of 500 covers the
-     * lot. Same argument 0418 makes for keeping MOQ off the requirement table.
-     * So a row shows what the line's minimum does to IT, and the line owns the
-     * number.
-     *
-     * The rows therefore need not sum to the line's Final Quantity, and visibly
-     * do not once an MOQ bites — which is honest: the line buys one quantity, and
-     * this says how it lands on each attribute value.
+     * They stood on the LINE from 0452 (2026-08-19) to today: a minimum is a fact
+     * about what may be BOUGHT, so six colour rows each floored at 500 buy 3,000
+     * where one purchase of 500 covers the lot. The user was shown exactly that
+     * and chose per row anyway ("MOQ / Round To for each attribute item"), so
+     * the rows now DO sum to the line's Final Quantity — each row's floor is
+     * part of what the line buys. A blank row inherits the line's stored pair
+     * (`floorChain`), so a plan saved before today reads as it did per row.
      */
     const figuresOf = (sl: ProductionSlice) => {
-      const o = stored(sl);
       // THE SAME CHAIN THE LINE TOTALS AND THE SERVER READ — see
       // `consumptionChain`, and why it is a function rather than a third copy.
       const use = consumptionChain(r, sl);
@@ -2756,12 +2763,15 @@ export function MbaMasterScreen({
        * is for form fields, which have a box saying "a value goes here".
        */
       const needs = isRefusal(withExcess) ? null : withExcess;
+      /* THE ROW'S OWN FLOOR (0953) — row, then the line's stored default, by the
+         same chain the line total and the server read. */
+      const floor = floorChain(r, sl);
       const q = isRefusal(withExcess)
         ? null
         : lineQuantity(
             [needs],
-            o?.moq ?? numOrNull(r.moq),
-            o?.round_to ?? numOrNull(r.round_to),
+            floor.moq,
+            floor.round_to,
             unitKnown,
             undefined,
             /* THE MINIMUM AND THE STEP ARE PURCHASE FACTS (0451), so they run
@@ -2802,6 +2812,9 @@ export function MbaMasterScreen({
         items: o?.no_of_items != null ? String(o.no_of_items) : "",
         pieces: o?.per_pieces != null ? String(o.per_pieces) : "",
         excess: o?.excess_pct != null ? String(o.excess_pct) : "",
+        // The row's own floor as typed (0953); "" shows the line's as placeholder.
+        moq: o?.moq != null ? String(o.moq) : "",
+        roundTo: o?.round_to != null ? String(o.round_to) : "",
       };
     };
 
@@ -3006,6 +3019,10 @@ export function MbaMasterScreen({
             items: r.no_of_items || "",
             pieces: r.per_pieces || "",
             excess: r.excess_pct || "",
+            /* A line saved before 0953 carries one MOQ / Round To; every row
+               that types none inherits it (`floorChain`), and shows it here. */
+            moq: r.moq || "",
+            roundTo: r.round_to || "",
           }}
           renderColour={(rowKey) => {
             const sl = byKey.get(rowKey);
@@ -3033,7 +3050,7 @@ export function MbaMasterScreen({
                     field style draws nothing on `data-required-empty` (only
                     the "lines" style colours the edge). The same ring the IWO
                     Fabric Consumption grid put on its owed boxes. */}
-                <span className="block [&_[data-required-empty]]:ring-1 [&_[data-required-empty]]:ring-danger">
+                <span className="block [&_[data-required-empty]]:ring-1 [&_[data-required-empty]]:ring-inset [&_[data-required-empty]]:ring-danger">
                   <LookupDialogPicker
                     kind="fabric_color"
                     label="Item Color"
@@ -3071,13 +3088,19 @@ export function MbaMasterScreen({
             if (!sl) return;
             setSlice(r.key, sl, patch);
           }}
-          onSet={(cellKey: string, patch: { items?: string; pieces?: string; excess?: string }) => {
+          onSet={(
+            cellKey: string,
+            patch: { items?: string; pieces?: string; excess?: string; moq?: string; roundTo?: string },
+          ) => {
             const sl = byKey.get(cellKey);
             if (!sl) return;
             setSlice(r.key, sl, {
               ...(patch.items !== undefined ? { no_of_items: numOrNull(patch.items) } : {}),
               ...(patch.pieces !== undefined ? { per_pieces: numOrNull(patch.pieces) } : {}),
               ...(patch.excess !== undefined ? { excess_pct: numOrNull(patch.excess) } : {}),
+              // 0953 — the row's own floor; blank returns it to the line's.
+              ...(patch.moq !== undefined ? { moq: numOrNull(patch.moq) } : {}),
+              ...(patch.roundTo !== undefined ? { round_to: numOrNull(patch.roundTo) } : {}),
             });
           }}
         />
@@ -3243,6 +3266,13 @@ export function MbaMasterScreen({
   function openTask(t: BomTaskRow) {
     const bom = t.bom_id ? boms.find((b) => b.id === t.bom_id) : null;
     if (bom) openEdit(bom);
+    /* THE ROW SAYS A PLAN EXISTS AND THE DOCUMENTS DID NOT ARRIVE (seen
+       2026-12-01): `listMaterialBomAmendments` reads every plan with every
+       child and intermittently hits the statement timeout, and its
+       `data ?? []` turns that into "no plans" — so a click on a PLANNED order
+       opened a blank NEW plan, and Save would have created a second plan for
+       it. Refuse instead; a reload reads them again. */
+    else if (t.bom_id) toastError("This plan didn't load. Refresh the page and open it again.");
     else if (perms.canCreate) openAdd(t.id);
     else toastError("You cannot create a material BOM");
   }
@@ -3475,14 +3505,20 @@ export function MbaMasterScreen({
         return;
       }
       if (parts.length) {
+        /* HEADLINE FIRST, DETAIL ON A NEW LINE (user 2026-12-01: "large notification … clean
+           notification"). The toast shows the first line and folds the rest under More. */
         success(
-          `From the approved sample: ${parts.join(" · ")}. Left for you: Attribute, Supply Type / Vendor, Colour, Size, Brand` +
+          `Filled from the approved sample — ${parts.join(" · ")}.\n` +
+            `Left for you: Attribute, Supply Type / Vendor, Colour, Size, Brand` +
             (plan.pieces.length ? ` (trims from ${plan.pieces.join(", ")} are combined per material)` : "") +
-            " — check and Save",
+            ". Check and Save.",
         );
       }
+      /* ORANGE, NOT RED (user 2026-11-16, on Fabric BOM's fill: a red list after
+         an AUTOMATIC fill reads as "something broke"). This fill is automatic
+         only since 2026-12-01 — the button is gone — so the same rule reaches it. */
       if (plan.skipped.length) {
-        toastError(
+        warning(
           `Not filled: ${plan.skipped.slice(0, 4).join("; ")}${plan.skipped.length > 4 ? ` and ${plan.skipped.length - 4} more` : ""}`,
         );
       }
@@ -3988,24 +4024,17 @@ export function MbaMasterScreen({
     }
     if (t.excessCalc == null || t.final == null) return null;
 
-    const moq = numOrNull(r.moq);
-    const step = numOrNull(r.round_to);
-    const moqBit = moq != null && moq > 0;
-    /* ASKED OF THE FIGURE THE STEP ACTUALLY MOVED. It used to compare `final`
-       against `excessCalc`, which are now in DIFFERENT UNITS once a pack is
-       named — 12 CONE against 20,000 MTR is unequal for the wrong reason, and
-       the badge would have claimed the step bit on every converted line. */
-    const stepBit = step != null && step > 0;
     /* THE UNIT CHANGES HERE, AND IT IS SAID OUT LOUD. Everything left of this
        is what the order consumes; everything right of it is what is bought.
-       0451: the minimum and the step are properties of the PURCHASE. Silent
-       would be worse than absent — the reader would take the MOQ as having been
-       compared against the metres, which is precisely the bug being fixed. */
+       0451: the minimum and the step are properties of the PURCHASE. */
     const converted =
       t.needsPurchase != null && t.finalUom !== t.uom ? t.needsPurchase : null;
-    /* BOTH IN THE PURCHASE UNIT, or both in the consumption one. Never one of
-       each. */
-    const needsForMoq = converted ?? t.excessCalc;
+    /* WHAT THE ROWS' OWN MOQ / ROUND TO ADDED (0953). They are typed per row in
+       the table above now, so the strip names their effect once, in the
+       purchase unit, rather than one label per row. Compared in ONE unit — the
+       pre-floor purchase figure against the Final, both in `finalUom`. */
+    const before = t.needsPurchase ?? t.excessCalc;
+    const lifted = t.final - before;
 
     return (
       <div className="mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 rounded-md bg-surface-muted px-3 py-2">
@@ -4013,18 +4042,9 @@ export function MbaMasterScreen({
         {converted != null && (
           <Step label={`= ${fmtQty(converted, t.finalDecimals)} ${t.finalUom}`} />
         )}
-        {moqBit && (
-          <Step
-            /* DIMMED, NOT DROPPED, when the order already needs more than the
-               supplier's minimum — see the header. Compared against the figure
-               in the MOQ'S OWN UNIT: a minimum is typed in the unit the material
-               is bought in, so on a line naming a pack that is the converted
-               figure and never the metres beside it. */
-            faded={needsForMoq >= (moq as number)}
-            label={`MOQ ${fmtNumber(moq as number)} ${t.finalUom}${needsForMoq >= (moq as number) ? " · not binding" : ""}`}
-          />
+        {lifted > 1e-9 && (
+          <Step label={`+ ${fmtQty(lifted, t.finalDecimals)} ${t.finalUom} from row MOQ / Round To`} />
         )}
-        {stepBit && <Step label={`round up to ${fmtNumber(step as number)}`} />}
         <div className="ml-auto flex flex-col items-end rounded-md bg-accent-soft px-3 py-1">
           <span className="text-[9px] uppercase tracking-wider text-accent/85">Final quantity</span>
           <span className="text-lg font-semibold tabular-nums leading-tight text-accent">
@@ -4466,19 +4486,23 @@ export function MbaMasterScreen({
          `purchase_qty` rows, which are exactly that. Converting the sum instead
          is more accurate and disagrees, and a control that disagrees with the
          screen that fed it is a control the operator learns to dismiss. */
+      /* `floors` RIDES WITH `qtys`, index for index (0953): each row's own MOQ
+         and Round To, so `lineQuantity` lifts each row before the sum. */
+      type Floor = { moq: number | null; round_to: number | null };
       const colourTotals = new Map<
         string,
-        { qty: number; base: number; qtys: number[] }
+        { qty: number; base: number; qtys: number[]; floors: Floor[] }
       >();
-      const addTo = (colour: string | null, qty: number, base: number) => {
+      const addTo = (colour: string | null, qty: number, base: number, floor: Floor) => {
         const k = colour ?? "";
         const at = colourTotals.get(k);
         if (at) {
           at.qty += qty;
           at.base += base;
           at.qtys.push(qty);
+          at.floors.push(floor);
         } else {
-          colourTotals.set(k, { qty, base, qtys: [qty] });
+          colourTotals.set(k, { qty, base, qtys: [qty], floors: [floor] });
         }
       };
 
@@ -4577,6 +4601,7 @@ export function MbaMasterScreen({
             rowFlags.colour(slice) ?? r.item_color_id,
             qty as number,
             isRefusal(baseValue) ? 0 : baseValue,
+            floorChain(r, slice),
           );
         }
         push({
@@ -4596,15 +4621,13 @@ export function MbaMasterScreen({
         });
       }
 
-      // MOQ AND ROUND TO ARE APPLIED PER TRIM COLOUR, never to a slice. A
-      // COLOURWAY explosion makes six rows for one material; an MOQ of 500 per
-      // row orders 3,000 of something the order needs 100 of, and six rows each
-      // rounded up to the next 500 buys the rounding error six times. A TRIM
-      // colour is the other case — navy thread and red thread are two things to
-      // buy, so each clears the minimum on its own (client 2026-08-22).
-      // `lineQuantityByColour` owns the grouping; `lineQuantity` beneath it owns
-      // the order the two run in — MOQ first, and 0437's header records the
-      // worked example where the two orders differ by nearly double.
+      // MOQ AND ROUND TO ARE APPLIED PER ROW SINCE 2026-12-01 (0953, user: "MOQ /
+      // Round To for each attribute item"). Each row is lifted to its own floor
+      // and the rows are summed — so a COLOURWAY explosion with MOQ 500 on six
+      // rows buys 3,000, which the user was shown before choosing it. Grouping
+      // per trim colour (0436) is kept for the two consumption figures; with no
+      // line-level floor it no longer changes the purchase total.
+      // `lineQuantity` owns the order within a row — MOQ first, then the step.
       const unitKnown = !!r.purchase_uom_id || !!r.consumption_uom_id;
       if (lineTotal == null) {
         totals.set(r.key, {
@@ -4633,9 +4656,14 @@ export function MbaMasterScreen({
                consumption figures — the same fallback `bomCeilingForOrder`
                takes with `purchase_qty ?? required_qty`, so the two agree in
                that case too. */
+            /* PER ROW EVEN WITHOUT A PACK (0953): the row floors are aligned with
+               this list, so the consumption figures stand in for it. Their sum
+               is `v.qty` to the digit — the same numbers added in the same
+               order — so a line with no floor totals exactly as before. */
             purchaseQuantities: packUsable
               ? toPurchaseSlices(v.qtys, pack, uomDecimals(pack?.alt_uom_id ?? null))
-              : undefined,
+              : v.qtys,
+            sliceFloors: v.floors,
             /* NULL WHERE THE BASE REFUSED ANYWHERE ON THE LINE. The two columns
                must be summed over the same slice set — the reason they are
                accumulated in one pass — so a base that could not be answered
@@ -4644,12 +4672,10 @@ export function MbaMasterScreen({
             baseQuantities: [baseTotal == null ? null : v.base],
           }))
         : [{ item_color_id: null, quantities: [lineTotal], baseQuantities: [baseTotal] }];
-      const chain = lineQuantityByColour(
-        groups,
-        numOrNull(r.moq),
-        numOrNull(r.round_to),
-        unitKnown,
-      );
+      /* NO LINE-LEVEL FLOOR (0953): the line's stored pair is already inside every
+         untyped row's floor (`floorChain`), so applying it again over the sum
+         would floor twice. */
+      const chain = lineQuantityByColour(groups, null, null, unitKnown);
       totals.set(
         r.key,
         isRefusal(chain)
@@ -5277,21 +5303,17 @@ export function MbaMasterScreen({
         />
       ),
     },
-    {
-      header: H.moq,
-      align: "right",
-      className: "min-w-[6rem]",
-      cell: (r) => (
-        <Input
-          type="number"
-          min="0"
-          step="0.001"
-          value={r.moq}
-          onChange={(e) => updItem(r.key, { moq: e.target.value })}
-          className="h-8 text-right"
-        />
-      ),
-    },
+    /* MOQ AND ROUND TO LEFT THE LINE (user 2026-12-01: "MOQ / Round To for each
+       attribute item, which means we need to move it [into the] table for each
+       attribute item"). They are two columns of the per-attribute table now
+       (`BomSliceGrid`), one pair per row, and a blank row inherits the line's
+       stored value — which is why `moq` / `round_to` stay in `ItemRow` and the
+       save payload: a line saved before today keeps its figure as every row's
+       default instead of losing it. 0953.
+
+       A row floor buys once PER ROW (MOQ 500 on seven size rows is 3,500). The
+       user was shown that before choosing it; 0451/0452 are the first round
+       trip, 0953 the second. */
     /* THE COMPONENT CELL WAS HERE AND CAME OUT (client 2026-08-20, "remove
        from only material bom is enough" — the Style Components tab keeps its
        own, which is where a panel list belongs).
@@ -5309,35 +5331,6 @@ export function MbaMasterScreen({
        holding is a field the next save NULLS — the same trap `alternate_uom_id`
        and `required_by` are written up for above. Stored panels survive, and a
        restore is this block again. */
-    {
-      header: H.roundTo,
-      align: "right",
-      className: "min-w-[6rem]",
-      /**
-       * THE OPERATOR'S ROUNDING STEP (0437), not the answer itself.
-       *
-       * Client: "sometimes that excess field will show 567 kind of number value,
-       * that time user will use round to field for round the value." So the box
-       * takes 50, or 144 for a gross, or 12 for a dozen — and Final Quantity
-       * becomes the next multiple UP. A step rather than an override, because an
-       * override is a hand-typed number entering the figure a purchase order is
-       * written from with nothing checking it still covers the requirement.
-       *
-       * BLANK IS THE ORDINARY STATE and passes the figure through untouched. Not
-       * `required`, and never defaulted to 1 — the same call `per_pieces` makes
-       * one column along.
-       */
-      cell: (r) => (
-        <Input
-          type="number"
-          min="0"
-          step="0.001"
-          value={r.round_to}
-          onChange={(e) => updItem(r.key, { round_to: e.target.value })}
-          className="h-8 text-right"
-        />
-      ),
-    },
     {
       /**
        * HOW SETTLED THIS MATERIAL IS — the `type` column, and its THIRD shape in
@@ -6783,7 +6776,7 @@ export function MbaMasterScreen({
                   if (b.header === H.pendingReason && row.type !== TBA_MATERIAL_TYPE) return [];
                   const col = itemColumns.find((c) => c.header === b.header);
                   return col
-                    ? [{ col, w: b.w, weight: b.weight, align: b.align }]
+                    ? [{ col, w: b.w, weight: b.weight, align: b.align, fit: b.fit }]
                     : [];
                 });
                 /* A RUN CAN NOW BE EMPTY. Run 2 is Style alone since Item Color,
@@ -6816,6 +6809,7 @@ export function MbaMasterScreen({
                   w: "code" as FieldWidth,
                   weight: "plain" as Weight,
                   align: undefined as "end" | undefined,
+                  fit: undefined as true | undefined,
                 }));
               const withCells = groups.filter((g) => g.length > 0);
               const runs = orphans.length ? [...withCells, orphans] : withCells;
@@ -6849,8 +6843,10 @@ export function MbaMasterScreen({
                      quieter than that or the record stops being one thing. */
                   className={cn("py-3", (gi > 0 || after) && "border-t border-border", after && "mt-2")}
                 >
-                  <FieldRow>
-                    {g.map(({ col, w, weight, align }, ci) => (
+                  {/* THE FIRST RUN IS ONE COMPACT ROW (user 2026-12-01) — nine
+                      fields at 10px apart fit the ~995px pane at 1536. */}
+                  <FieldRow gap={gi === 0 && !after ? "tight" : undefined}>
+                    {g.map(({ col, w, weight, align, fit }, ci) => (
                       <Field
                         key={ci}
                         label={col.header}
@@ -6872,6 +6868,8 @@ export function MbaMasterScreen({
                           DENSE,
                           WEIGHT_CLASS[weight],
                           align === "end" && "text-right",
+                          // A switch is as wide as itself and its label (`GroupCell.fit`).
+                          fit && "w-auto",
                         )}
                       >
                         {col.cell(row, i)}
@@ -7241,27 +7239,10 @@ export function MbaMasterScreen({
         </SectionBody>
       ),
     },
-    {
-      /*
-       * TRIMS T&A — steps 12–17 of doc/order/materialbomtana.md (0608). A
-       * section of THIS editor, not a screen of its own (client 2026-09-21:
-       * "not a separate child — move it inside Material BOM as a tab"). It is
-       * read-mostly: its per-step edits save on their own and never touch this
-       * BOM's dirty state, and it is not in `sectionValidity` — nothing in it
-       * can block the BOM's Save.
-       */
-      key: "trims-ta",
-      label: "Trims T&A",
-      icon: CalendarClock,
-      content: (
-        <SectionBody title="Trims T&A">
-          {/* ENTERED ON THE T&A HUB SINCE 2026-11-26 (user: "enter all the T&A
-              in the separate T&A hub, not inside the entries") — the same
-              `TrimTaSection`, on the order's Trims tab there. */}
-          <TaHubPointer garmentOrderId={form.garment_order_id} tab="trims" what="trims T&A steps (12–17)" />
-        </SectionBody>
-      ),
-    },
+    /* NO TRIMS T&A SECTION (user 2026-12-01: "remove … T&A from the Accessories
+       Plan"). It had been a pointer to the T&A Hub since 2026-11-26, where trims
+       T&A steps 12–17 are entered (`TrimTaSection`, the order's Trims tab), so
+       nothing that could be entered here is lost. */
   ];
 
   return (
@@ -7349,10 +7330,9 @@ export function MbaMasterScreen({
            figure the document exists to produce, so the save sits under it.
            Ctrl+S and Enter still save from the other two. */
         footerOnLastSection
-        /* …and on Requirement, as Cancel · Next to Trims T&A (user 2026-10-22,
-           "requirement sub module kku next button add pannu"). Trims T&A came
-           after the 08-28 call, so Requirement was left with no bar at all. */
-        footerAlsoOn={["requirement"]}
+        /* Requirement is the LAST section again since Trims T&A left (2026-12-01),
+           so the bar there is Cancel · Save, not the "Next to Trims T&A" that
+           `footerAlsoOn` gave it from 2026-10-22. */
         open={mode === "edit"}
         onClose={() => setMode("list")}
         modeLabel={
@@ -7421,21 +7401,13 @@ export function MbaMasterScreen({
                 <Copy className="h-4 w-4" aria-hidden />
                 Copy from…
               </Button>
-              {/* FILL FROM APPROVED SAMPLE (spec 2026-11-16) — the linked sample
-                  costing's trims, blank cells only; nothing saved until Save. */}
-              {form.garment_order_id && (!lockMessage || bomOverride) && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fillFromSample()}
-                  disabled={isPending}
-                  title="Add the approved sample costing's trims to this BOM — blank cells only"
-                >
-                  <Sparkles className="h-4 w-4" aria-hidden />
-                  Fill from Approved Sample
-                </Button>
-              )}
+              {/* NO "FILL FROM APPROVED SAMPLE" BUTTON (user 2026-12-01: "remove the
+                  manual action button … selecting the approved sample pre-fills in
+                  the background"). The fill runs by itself, the same rule the
+                  button ran (`autoFillFromSample` → `fillFromSample`): on picking
+                  the order — whose style lines name their approved sample on Order
+                  Entry — and on opening a plan that holds no line yet. A plan that
+                  already has lines is never touched. */}
             </div>
           ),
         }}
@@ -7446,7 +7418,7 @@ export function MbaMasterScreen({
           status: dirty ? "Unsaved changes" : editId ? "All changes saved" : "New material BOM",
           onCancel: () => setMode("list"),
           onSave: () => submit(false),
-          // Next on Requirement (see `footerAlsoOn`); the last section saves.
+          // Next on the sections before Requirement; the last section saves.
           stepper: true,
           saveLabel: bomOverride ? "Commit Changes (Override)" : "Save material BOM",
           canSave: validity.canSave,
@@ -7521,6 +7493,8 @@ export function MbaMasterScreen({
         onPick={pickCopySource}
         isPending={isPending}
         customerId={customerId}
+        /* The queue's own Approved test (`isApproved` on `BomQueue`). */
+        isApproved={(s) => !!s.garment_order_id && !!raiseFor[s.garment_order_id]}
       />
     </>
   );

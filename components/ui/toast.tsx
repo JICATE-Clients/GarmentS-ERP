@@ -9,7 +9,7 @@ import {
   type Context,
   type ReactNode,
 } from "react";
-import { X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** `warning` (user 2026-11-16: "if that message shows, show it in ORANGE") — a
@@ -143,6 +143,29 @@ function ToastRegion({
 }
 
 /**
+ * ONE LINE, THE REST ON ASK (user 2026-12-01: "i am getting always kind of large
+ * notification … clean notification type globally"). A toast is read in the half
+ * second the eye leaves the work, so it says ONE thing: the first sentence (or the
+ * first line, where a caller already broke it with a newline) is the headline, and
+ * anything after it folds under "More". Fixed HERE, in the one primitive, so every
+ * screen's long message is cleaned at once — never by re-wording 200 call sites.
+ *
+ * A sentence ends at . ! ? followed by space and a capital, digit or quote, so a
+ * decimal ("1.5") or "e.g. this" does not split. A headline that would be a stub
+ * (under 12 characters) keeps the whole message instead.
+ */
+export function splitToast(message: string): { head: string; rest: string } {
+  const t = message.trim();
+  const nl = t.indexOf("\n");
+  const m = /[.!?]\s+(?=[A-Z0-9"'(])/.exec(t);
+  const cut = [nl === -1 ? Infinity : nl, m ? m.index + 1 : Infinity].reduce((a, b) => Math.min(a, b));
+  if (!Number.isFinite(cut) || cut < 12) return { head: t, rest: "" };
+  return { head: t.slice(0, cut).trim(), rest: t.slice(cut).trim() };
+}
+
+const TONE_ICON = { success: CheckCircle2, error: AlertCircle, info: Info, warning: AlertTriangle } as const;
+
+/**
  * One toast, owning its own expiry.
  *
  * The timer sits here rather than in `toast()` for two reasons: it is cancelled
@@ -167,7 +190,10 @@ function ToastItem({
   onDismiss: (id: number) => void;
 }) {
   const [paused, setPaused] = useState(false);
+  const [open, setOpen] = useState(false);
   const { id, tone } = toast;
+  const { head, rest } = splitToast(toast.message);
+  const Icon = TONE_ICON[tone];
 
   useEffect(() => {
     if (paused) return;
@@ -186,8 +212,28 @@ function ToastItem({
         className,
       )}
     >
-      {/* `pre-line`: a message that lists things (a "Check these" list) keeps its lines. */}
-      <span className="min-w-0 flex-1 whitespace-pre-line">{toast.message}</span>
+      <Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+      <div className="min-w-0 flex-1">
+        {/* Two lines at most; the full text is in the More fold and in `title`. */}
+        <p className="line-clamp-2 font-medium" title={rest ? undefined : toast.message}>
+          {head}
+        </p>
+        {rest ? (
+          open ? (
+            /* `pre-line`: a detail that lists things keeps its lines. */
+            <p className="mt-1 whitespace-pre-line text-xs font-normal opacity-90">{rest}</p>
+          ) : null
+        ) : null}
+        {rest ? (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className="mt-0.5 text-xs font-semibold underline-offset-2 opacity-80 hover:underline hover:opacity-100"
+          >
+            {open ? "Less" : "More"}
+          </button>
+        ) : null}
+      </div>
       {/* Still worth keeping now that toasts expire: it clears a stack of them
           at once, and it is the only way out for a keyboard user who has paused
           the timer by focusing the toast. */}

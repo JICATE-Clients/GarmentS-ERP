@@ -25,6 +25,7 @@ import {
   combinationNames,
   consumptionFor,
   crossCombinations,
+  floorFor,
   liveOverrides,
   orphanedOverrides,
   overrideFor,
@@ -178,9 +179,35 @@ check(
     no_of_items: null,
     per_pieces: null,
     excess_pct: null,
+    moq: null,
+    round_to: null,
   },
 );
 check("a null store is an empty list, never a throw", toOverrides(null), []);
+
+/*
+ * PER-ROW MOQ AND ROUND TO (0953) — the row's own, else the line's, PER FIELD.
+ * The same shape as the ratio: a row that types only a step still inherits the
+ * line's minimum.
+ */
+const LINE_F = { moq: 100, round_to: 5 };
+const rowM = { combo: null, size_id: "M", country_id: null };
+check("an untyped row inherits the line's minimum and step", floorFor(LINE_F, [], rowM), LINE_F);
+check(
+  "a typed row floor wins, field by field",
+  floorFor(LINE_F, toOverrides([{ combo: null, size_id: "M", round_to: 12 }]), rowM),
+  { moq: 100, round_to: 12 },
+);
+check(
+  "a row floor for ANOTHER row does not leak",
+  floorFor(LINE_F, toOverrides([{ combo: null, size_id: "L", moq: 999 }]), rowM),
+  LINE_F,
+);
+check(
+  "0 is a typed answer (no step), not a blank that inherits",
+  floorFor(LINE_F, toOverrides([{ combo: null, size_id: "M", round_to: 0 }]), rowM).round_to,
+  0,
+);
 
 const usaRow = { combo: "WHITE", size_id: null, country_id: US_D };
 

@@ -49,7 +49,8 @@ export async function copyAttachments(
       console.error("[comms] copyAttachments: copy refused", p.storage_path, "→", dest, cpErr.message);
       const { data: blob, error: dlErr } = await admin.storage.from(COMM_BUCKET).download(p.storage_path);
       const { error: upErr } = blob
-        ? await admin.storage.from(COMM_BUCKET).upload(dest, blob, { contentType: p.mime_type, upsert: false })
+        ? // A sent file never changes, so it is cached for a year, as on a first upload (upload.ts).
+          await admin.storage.from(COMM_BUCKET).upload(dest, blob, { contentType: p.mime_type, upsert: false, cacheControl: "31536000" })
         : { error: dlErr };
       if (upErr) {
         console.error("[comms] copyAttachments: re-upload failed", p.storage_path, "→", dest, upErr.message);

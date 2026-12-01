@@ -161,7 +161,8 @@ async function loadTrimTaInto(sb: SB, result: TrimTaResult, opts: { salesOrderId
       .in("amendment_id", bomIds),
     sb
       .from("material_bom_amendment_requirements")
-      .select("amendment_id, item_id, item_line_id, item_color_id, required_qty, purchase_qty, refusal_reason")
+      // `moq, round_to` (0953): the row's own floor, read by finalQuantityByItem.
+      .select("amendment_id, item_id, item_line_id, item_color_id, required_qty, purchase_qty, refusal_reason, moq, round_to")
       .in("amendment_id", bomIds),
     sb.from("material_bom_amendment_processes").select("amendment_id, item_id").in("amendment_id", bomIds),
     sb.from("material_bom_amendments").select("id, garment_order_id").in("garment_order_id", allGoIds),

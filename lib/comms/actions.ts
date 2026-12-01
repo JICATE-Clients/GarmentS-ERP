@@ -514,6 +514,12 @@ export async function editMessage(messageId: string, body: string): Promise<Resu
  * attachment keys; only THEN are the bytes removed — with the service role,
  * because the bucket deliberately has no DELETE policy. A key reaches the admin
  * client only after Postgres has confirmed this caller may delete its message.
+ *
+ * FROM 0954 THE RPC HANDS BACK NO KEYS: nothing sent is ever lost (user 2026-12-01).
+ * The text goes to `comm_message_history` and the files to `comm_attachment_archive`
+ * before the row is cleared, so the removal below runs over an empty list and the files
+ * stay — unreachable to members (no attachment row), kept for the record. Left in place so
+ * this action works unchanged on either side of the migration.
  */
 export async function deleteMessage(messageId: string): Promise<Result> {
   const s = await createClient();
