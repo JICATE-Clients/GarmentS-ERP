@@ -506,11 +506,15 @@ export function SampleCostingScreen({
   /* THE SHEET AS IT STANDS NOW, for work that lands after a fetch (`prefillFromBuyer`): a
      closure made when the sheet opened still holds the rows from before it opened. */
   const piecesNow = useRef(pieces);
+  const modeNow = useRef(header.costing_mode);
+  /** The CMT lines and trims the buyer fill put in, so a switch to Direct can take them out. */
+  const buyerFilled = useRef<{ lines: Set<string>; trims: Set<string> } | null>(null);
   const trimsNow = useRef(trims);
   const sheetSeq = useRef(0);
   useEffect(() => {
     piecesNow.current = pieces;
     trimsNow.current = trims;
+    modeNow.current = header.costing_mode;
   });
   /* NO RATE ALERTS (client 2026-11-30): the "35% below usual · ₹ 5 – ₹ 68 over 20
      costings" line under a rate is gone. Stitch counts, artwork and the style itself make a
@@ -688,6 +692,7 @@ export function SampleCostingScreen({
     setQuotes(releaseCalculatedQuotes(d).quotes);
     setCopiedFrom(null);
     setBuyerFill(null);
+    buyerFilled.current = null;
     sheetSeq.current += 1;
     setSizeWiseAsked(false);
     setCompare(null);
@@ -771,15 +776,23 @@ export function SampleCostingScreen({
     if (!prev) return;
     const seq = sheetSeq.current;
     void loadSampleCosting(prev.id).then((res) => {
-      if (!res.ok || sheetSeq.current !== seq) return;
+      // CALCULATED ONLY (client 2026-11-30, screenshot 4440): a Direct costing is typed
+      // fresh, so a sheet that is Direct by the time the answer lands is left alone.
+      if (!res.ok || sheetSeq.current !== seq || modeNow.current === "direct") return;
       const d = res.record.draft;
       const ps = piecesNow.current;
       const cmtEmpty = ps.every((p) => !(Number(p.cmt) > 0) && !p.lines.some((l) => l.kind === "cmt" && !isBlankPieceLine(l)));
       const trimsEmpty = trimsNow.current.every(isBlankTrim);
       if (!cmtEmpty && !trimsEmpty) return;
       const { pieces: nextPieces, pieceMap } = cmtFrom(d, ps);
+      const had = new Set(ps.flatMap((p) => p.lines.map((l) => l.key)));
+      const filledTrims = trimsEmpty ? trimsFrom(d, pieceMap, ps[0]?.key ?? "") : [];
+      buyerFilled.current = {
+        lines: new Set(cmtEmpty ? nextPieces.flatMap((p) => p.lines.filter((l) => l.kind === "cmt" && !had.has(l.key)).map((l) => l.key)) : []),
+        trims: new Set(filledTrims.filter((t) => !isBlankTrim(t)).map((t) => t.key)),
+      };
       if (cmtEmpty) setPieces(nextPieces);
-      if (trimsEmpty) setTrims(trimsFrom(d, pieceMap, ps[0]?.key ?? ""));
+      if (trimsEmpty) setTrims(filledTrims);
       setBuyerFill(`${prev.code ?? "an earlier costing"} · ${revisionShort(prev.version)}`);
     });
   }
@@ -1452,6 +1465,20 @@ export function SampleCostingScreen({
                   disabled={!editable}
                   onChange={(mode) => {
                     setH({ costing_mode: mode });
+                    /* THE BUYER FILL IS CALCULATED'S (client 2026-11-30, screenshot 4440): going
+                       Direct takes out the CMT lines and trims it put in, and its banner; a line
+                       added by hand stays. Back to Calculated on a new sheet fills again. */
+                    const filled = buyerFilled.current;
+                    if (mode === "direct" && filled) {
+                      buyerFilled.current = null;
+                      setBuyerFill(null);
+                      setPieces((ps) => ps.map((p) => ({ ...p, lines: p.lines.filter((l) => !filled.lines.has(l.key)) })));
+                      setTrims((ts) => {
+                        const left = ts.filter((t) => !filled.trims.has(t.key));
+                        return left.length ? left : [blankTrim(pieces[0]?.key ?? "")];
+                      });
+                    }
+                    if (mode === "calculated" && !editId && !revisingFrom) prefillFromBuyer(header.opportunity_id);
                     if (mode === "direct") {
                       setFabrics((fs) => fs.map(toDirectFabric));
                       setTrims((ts) => ts.map(toDirectTrim));
@@ -1501,17 +1528,20 @@ export function SampleCostingScreen({
             Could not read
           </button>
         ) : null}
-        <button
-          type="button"
-          className="ai-pill"
+        {/* GLOW, THEN SETTLE (user 2026-12-01, artifact "Costing Fill-from Buttons", option
+            E): the AI button glows while the sheet still waits for its tech pack, and once
+            a read has filled it, it drops to a plain outline "Read again" so the result
+            chips beside it carry the attention. */}
+        <Button
+          variant={readReport && !readState.busy ? "outline" : "ai"}
           data-busy={readState.busy || undefined}
           disabled={readState.busy}
           aria-label={readState.busy ? "Reading the tech pack" : "Read a tech pack into this costing"}
           onClick={() => readInputRef.current?.click()}
         >
-          <Sparkles aria-hidden className="ai-pill-spark" />
-          <span className="ai-pill-text">{readState.busy ? "Reading tech pack…" : readReport ? "Read again" : "Read tech pack"}</span>
-        </button>
+          <Sparkles aria-hidden className={readReport && !readState.busy ? "text-[#7c5cff]" : undefined} />
+          {readState.busy ? "Reading tech pack…" : readReport ? "Read again" : "Read tech pack"}
+        </Button>
         <input
           ref={readInputRef}
           type="file"
@@ -1980,9 +2010,11 @@ export function SampleCostingScreen({
                 artifact "Costing Header Placement", option A): the buyer's tech pack, read
                 by the AI, or another costing's structure. Two real buttons, no ▾ menu
                 (user 2026-11-27: no "More…"). Each shows only where it applies. */}
+            {/* NO TRAY (user 2026-12-01, option E): the grey box and its wide-screen-only
+                "Fill from" label were a third frame around two buttons. The button words
+                already say where the data comes from. */}
             {sheetAiAction || (editable && copyCandidates.length) ? (
-              <div role="group" aria-label="Fill this costing from" className="flex items-center gap-2 rounded-lg border border-border bg-surface-muted/60 py-0.5 pl-3 pr-0.5">
-                <span className="hidden text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground 2xl:inline">Fill from</span>
+              <div role="group" aria-label="Fill this costing from" className="flex items-center gap-2">
                 {sheetAiAction}
                 {editable && copyCandidates.length ? (
                   <Button variant="outline" onClick={() => setCopyOpen(true)}>

@@ -843,7 +843,17 @@ export function enterAdvances(e: NavKeyEvent, root: HTMLElement | null, hooks?: 
   // table. Typing into the row makes it a line and the marker comes off, so from then on
   // Enter walks it like any row. Opt-in by marker; nothing else changes.
   const tail = t instanceof HTMLElement ? t.closest<HTMLElement>(ROW_TAIL) : null;
-  const next = itemsAfter(items, t).find((el) => isFieldLike(el) && !isOffTabPath(el) && !tail?.contains(el));
+  /* A ROW'S "OPEN THIS" BUTTON (`data-row-open`) IS A STOP FOR ENTER TOO (client
+     2026-12-01, screenshots 4446/4447: Combos ▸ Enter on the Combo cell "moving
+     to the next row instead of the next cell"). `cycleTab` has counted it since
+     2026-08-19 and `ROW_FIELDS` puts it on the arrow axis, but this search asked
+     `isFieldLike` alone — so Tab stopped on Detail and Enter walked past it to the
+     next row's Combo, the Tab/Enter disagreement AGENTS.md says must not happen.
+     Enter ON the button then needs no code: this function stands down on a
+     non-input, so the browser's native click opens the row's detail. */
+  const next = itemsAfter(items, t).find(
+    (el) => (isFieldLike(el) || isRowOpen(el)) && !isOffTabPath(el) && !tail?.contains(el),
+  );
   if (
     enterTicks({
       tickBox: !!tickBox,

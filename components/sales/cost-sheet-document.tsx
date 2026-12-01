@@ -2772,7 +2772,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
             {ctTerm("Margin %", "margin_pct", model.terms.margin, undefined, amt(s.margin))}
             {ctTerm(`Exchange ₹ / ${ccy || "FOB"}`, "exchange_rate", model.exchangeRate, edit?.rateNote)}
             {ctTerm("Commission %", "commission_pct", model.commissionPct, undefined, amt((s.net * model.commissionPct) / 100))}
-            {ctTerm("Discount %", "discount_pct", model.terms.discount, undefined, amt(s.discount, "−"))}
+            {ctTerm("Discount %", "discount_pct", model.terms.discount, undefined, amt(s.discount))}
             {ctTerm(`Freight ${SYM} / pc`, "freight_per_pc", model.terms.freight)}
             {ctTerm(`Insurance ${SYM} / pc`, "insurance_per_pc", model.terms.insurance)}
 
@@ -2935,7 +2935,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
             {pbRow("Total cost", (x) => money(x.grossCost), "sum")}
             {pbHead("Price")}
             {liveAmounts ? null : pbRow(<>{swatch("margin")}Margin {model.terms.margin}%</>, (x) => money(x.margin))}
-            {anyDisc && !liveAmounts ? pbRow("Discount", (x) => `−${money(x.discount)}`) : null}
+            {anyDisc && !liveAmounts ? pbRow("Discount", (x) => money(x.discount)) : null}
             {anyAdj ? pbRow("Price charges", (x) => money(otherAdj(x))) : null}
             {pbRow(`Selling price ${SYM}`, (x) => money(x.price), "sum")}
             {!narrowValues || anyFi ? pbRow("Freight & insurance", (x) => money(fiOf(x))) : null}

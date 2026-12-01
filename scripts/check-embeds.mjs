@@ -68,6 +68,10 @@ const AMBIGUOUS = {
   // an FK to a table that already has one to the same target, and this entry is
   // that rule being followed rather than a bug being cleaned up after.
   workers: { departments: ["department_id", "prod_dept_id"] },
+  // 0951 put `style_category_id` on the sample `styles`, which already had
+  // `fabric_structure_id` (0683) to `categories`. Declared the day the second
+  // FK lands, per the rule in the header.
+  styles: { categories: ["fabric_structure_id", "style_category_id"] },
   // 0620 put `over_receipt_authorized_by` on `grns`, which already had
   // `created_by` to `profiles`. Nothing embeds either today; declared the day
   // the second FK lands, per the rule in the header.

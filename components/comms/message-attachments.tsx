@@ -23,7 +23,7 @@ import { useToast } from "@/components/ui/toast";
 import { attachmentDownloadUrl, attachmentLinks, type AttachmentLink } from "@/lib/comms/attachment-actions";
 import { prepareForShare, shareAttachment, useCanShareFiles } from "@/lib/comms/share-file";
 import { fileKind, isAudioMime, isImageMime, isOpenableMime, isVideoMime } from "@/lib/comms/attachments";
-import type { CommAttachment } from "@/lib/comms/types";
+import { LINK_FRESH_MS, type CommAttachment } from "@/lib/comms/types";
 import { useModalGuard } from "@/lib/reload-guard";
 import { cn } from "@/lib/utils";
 import { fileSize } from "./message-body";
@@ -393,17 +393,43 @@ function Thumb({
   label?: string;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const [link, setLink] = useState<AttachmentLink | null>(null);
-  const [state, setState] = useState<"idle" | "thumb" | "full" | "failed">("idle");
+  /* THE LINK THAT CAME WITH THE PAGE (2026-11-30, user: "the file first shows loading,
+     then only it loads"). The message loader signs a chat page's photos with the page
+     (lib/comms/attachment-links.ts), so a photo near the screen starts downloading at once —
+     no link request, no extra wait behind the grey placeholder. Taken only while fresh
+     (LINK_FRESH_MS): a page held in memory longer asks again, as before. Read once, when
+     the thumbnail first draws. */
+  const [pageLink] = useState<AttachmentLink | null>(() =>
+    a.links?.url && Date.now() - a.links.at < LINK_FRESH_MS
+      ? { path: a.storage_path, url: a.links.url, thumb: a.links.thumb }
+      : null,
+  );
+  // A page link that failed to load (expired, a clock out by minutes) is asked for afresh ONCE.
+  const askedAgain = useRef(false);
+  // With a page link the <img> is in the FIRST render — the server's HTML — so the browser
+  // starts the download while it parses the page, before any script has run.
+  const [link, setLink] = useState<AttachmentLink | null>(pageLink);
+  const [state, setState] = useState<"idle" | "thumb" | "full" | "failed">(() =>
+    pageLink ? (pageLink.thumb ? "thumb" : "full") : "idle",
+  );
   // The photo has drawn: from here the frame IS the photo (below).
   const [loaded, setLoaded] = useState(false);
-
-  // Sign now, with every other attachment on the page (one call) — see linkFor.
+  // A photo that finished BEFORE the page's script started fired its load event to nobody;
+  // read it off the element once the script is running, or it would stay invisible.
+  const imgRef = useRef<HTMLImageElement>(null);
   useEffect(() => {
-    void linkFor(a.storage_path);
-  }, [a.storage_path]);
+    const img = imgRef.current;
+    if (img?.complete && img.naturalWidth > 0) setLoaded(true);
+  }, []);
+
+  // No page link: sign now, with every other attachment on the page (one call) — see linkFor.
+  useEffect(() => {
+    if (!pageLink) void linkFor(a.storage_path);
+  }, [a.storage_path, pageLink]);
 
   useEffect(() => {
+    // A page link needs no observer: the browser's own lazy loading fetches it (below).
+    if (pageLink) return;
     const el = ref.current;
     if (!el) return;
     let live = true;
@@ -424,9 +450,11 @@ function Thumb({
       live = false;
       io.disconnect();
     };
-  }, [a.storage_path]);
+  }, [a.storage_path, pageLink]);
 
   const src = state === "thumb" ? link?.thumb : state === "full" ? link?.url : null;
+  // The 24 px blur that came IN the page (lib/comms/photo-preview.ts): on screen with the text.
+  const preview = a.links?.preview ?? null;
   return (
     <button
       ref={ref}
@@ -442,28 +470,51 @@ function Thumb({
       // has drawn, a small shimmer holds the place; then nothing is around it.
       className={cn(
         "relative block max-w-full overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        tile && "flex h-full w-full cursor-zoom-in items-center justify-center border border-border bg-surface-muted",
-        !tile && !loaded && "flex h-28 w-40 items-center justify-center bg-surface-muted",
-        !loaded && state !== "failed" && "animate-pulse",
+        /* NO GREY BOX WHILE A PHOTO LOADS (2026-11-30, user: "again one grey shade is
+           appearing … after only the file is loading"). The frame used to be a pulsing grey
+           block until the photo drew. It now holds its place EMPTY and the photo fades in;
+           the grey is kept only for the "could not load" fallback, where it frames the icon. */
+        tile && "flex h-full w-full cursor-zoom-in items-center justify-center border border-border",
+        !tile && !loaded && "flex h-28 w-40 items-center justify-center",
+        state === "failed" && "bg-surface-muted",
       )}
     >
+      {preview && !loaded && state !== "failed" && (
+        /* THE PHOTO, BLURRED, WITH THE TEXT (2026-11-30, user: "the text appears — the same,
+           the file also needs to"). Drawn from the page itself, no download; the sharp photo
+           fades in over it and this goes once that has drawn. */
+        // eslint-disable-next-line @next/next/no-img-element -- an inline data URI, nothing to optimise
+        <img src={preview} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-110 object-cover blur-md" />
+      )}
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed storage link; next/image would proxy and cache a private file
         <img
+          ref={imgRef}
           src={src}
           alt={a.file_name}
-          // Not `loading="lazy"`: the observer above already waits for the
-          // screen, and a lazy image kept hidden at 0×0 may never be fetched.
+          // A page link is in the first HTML, so the BROWSER waits for the screen
+          // (`lazy`). While loading it fills the frame invisibly — not 0×0, which a lazy
+          // image would never fetch — and fades in once it has drawn.
+          loading={pageLink ? "lazy" : undefined}
           decoding="async"
           className={cn(
             tile ? "block h-full w-full object-cover" : "block h-auto max-h-80 w-auto max-w-[min(280px,100%)]",
-            !loaded && "absolute h-0 w-0 opacity-0",
+            "transition-opacity duration-200",
+            !loaded && "absolute inset-0 h-full w-full object-cover opacity-0",
           )}
           onLoad={() => setLoaded(true)}
           // No thumbnail service on this project → the original; the original
           // failing too → the fallback below. Never a broken-image icon.
           onError={() => {
             setLoaded(false);
+            if (link === pageLink && pageLink && !askedAgain.current) {
+              askedAgain.current = true;
+              void linkFor(a.storage_path).then((l) => {
+                setLink(l);
+                setState(l?.thumb ? "thumb" : l?.url ? "full" : "failed");
+              });
+              return;
+            }
             setState((s) => (s === "thumb" && link?.url ? "full" : "failed"));
           }}
         />
@@ -472,9 +523,7 @@ function Thumb({
           <ImageOff className="h-5 w-5" aria-hidden />
           <span className="break-all">{a.file_name}</span>
         </span>
-      ) : (
-        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
-      )}
+      ) : null}
     </button>
   );
 }
