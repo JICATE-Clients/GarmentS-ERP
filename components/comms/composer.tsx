@@ -59,6 +59,7 @@ import { ClipRecorder, type ClipKind } from "./clip-recorder";
 import { CameraScreen, type CameraMode } from "./camera-screen";
 import { ContactSheet, EventSheet, PollSheet } from "./attach-sheets";
 import { STICKER_TOKEN, contactBody } from "@/lib/comms/cards";
+import { blockText, MentionHighlight, mentionHighlightKey, mentionSource, mentionSpans, setMentionSource } from "./mention-highlight";
 
 type FormatKey = "b" | "i" | "u" | "s" | "link" | "ol" | "ul" | "quote" | "code" | "codeblock";
 
@@ -318,6 +319,8 @@ export function Composer({
           link: { openOnClick: false, autolink: true, defaultProtocol: "https", protocols: ["http", "https"] },
         }),
         Placeholder.configure({ placeholder: chat ? chatPlaceholder : placeholder }),
+        // Blue @mentions while typing (mention-highlight.ts).
+        MentionHighlight,
       ],
       editorProps: {
         attributes: {
@@ -361,6 +364,17 @@ export function Composer({
     // Once per box: it is keyed by conversation.
     [],
   );
+  // The members or the picks changed: hand them to the highlighter and have it
+  // repaint (a meta-only transaction — the document and the caret do not move).
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    setMentionSource(editor, { members, meId, labels: [...picked.keys()] });
+    try {
+      editor.view.dispatch(editor.state.tr.setMeta(mentionHighlightKey, true));
+    } catch {
+      /* the editor's view is not mounted yet: its first draw reads the ref */
+    }
+  }, [editor, members, meId, picked]);
   // 0876: a swipe-to-reply puts the caret in the box, as WhatsApp does.
   useEffect(() => {
     if (focusKey > 0) editor?.commands.focus("end");
@@ -730,6 +744,19 @@ export function Composer({
         e.stopPropagation();
         setMention(null);
         return true;
+      }
+    }
+    // ONE BACKSPACE TAKES A WHOLE MENTION (artifact "Blue Mentions"): with the
+    // caret right after a blue name, the name goes at once, as in Slack.
+    if (editor && e.key === "Backspace" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && editor.state.selection.empty) {
+      const { $from } = editor.state.selection;
+      if ($from.parent.isTextblock) {
+        const hit = mentionSpans(blockText($from.parent), mentionSource(editor)).find((s) => s.to === $from.parentOffset);
+        if (hit) {
+          e.preventDefault();
+          editor.chain().focus().deleteRange({ from: $from.start() + hit.from, to: $from.start() + hit.to }).run();
+          return true;
+        }
       }
     }
     // Ctrl+B / I / U are the editor's own keys. ENTER NEVER SENDS (user
