@@ -43,6 +43,10 @@ export type SliceOverride = {
   per_pieces: number | null;
   /** The wastage buffer for this row (0450). NULL inherits the line's. */
   excess_pct?: number | null;
+  /** This row's minimum and rounding step (0953). NULL inherits the line's —
+   *  resolved by `floorFor`, never by `consumptionFor`. */
+  moq?: number | null;
+  round_to?: number | null;
 };
 
 /** The slice being asked about — `ProductionSlice` satisfies this. */
@@ -185,6 +189,8 @@ export function toOverrides(
         no_of_items?: number | null;
         per_pieces?: number | null;
         excess_pct?: number | null;
+        moq?: number | null;
+        round_to?: number | null;
       }[]
     | null
     | undefined,
@@ -198,6 +204,8 @@ export function toOverrides(
     no_of_items: sl.no_of_items ?? null,
     per_pieces: sl.per_pieces ?? null,
     excess_pct: sl.excess_pct ?? null,
+    moq: sl.moq ?? null,
+    round_to: sl.round_to ?? null,
   }));
 }
 
@@ -216,6 +224,8 @@ export const OVERRIDE_FIELDS = [
   "no_of_items",
   "per_pieces",
   "excess_pct",
+  "moq",
+  "round_to",
 ] as const;
 
 /**
@@ -256,6 +266,36 @@ export function consumptionFor(
        its neighbours: a row that types a buffer and no ratio still inherits the
        ratio. */
     excess_pct: o?.excess_pct ?? line.excess_pct ?? null,
+  };
+}
+
+/** The line's own minimum and step — what an untyped row inherits (0953). */
+export type LineFloor = { moq: number | null; round_to: number | null };
+
+/**
+ * THE MINIMUM AND THE STEP FOR ONE ROW — the row's own where typed, the line's
+ * elsewhere, PER FIELD (0953, user 2026-12-01: "MOQ / Round To for each
+ * attribute item").
+ *
+ * The same composition `consumptionFor` makes for the ratio and the buffer, and
+ * composed twice the same way for a size box under a row. A separate function
+ * rather than two more fields on `consumptionFor`: that one answers what a row
+ * CONSUMES, this one what it may BUY, and the requirement engine keeps those two
+ * apart (`lineQuantity`).
+ *
+ * A row floor buys once PER ROW — MOQ 500 on seven size rows is 3,500. The user
+ * was shown that before choosing it (0953's header); do not "fix" it back to a
+ * line rollup without a new decision.
+ */
+export function floorFor(
+  line: LineFloor,
+  overrides: readonly SliceOverride[] | null | undefined,
+  slice: SliceKey,
+): LineFloor {
+  const o = overrideFor(overrides, slice);
+  return {
+    moq: o?.moq ?? line.moq ?? null,
+    round_to: o?.round_to ?? line.round_to ?? null,
   };
 }
 
