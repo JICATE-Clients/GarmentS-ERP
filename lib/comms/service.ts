@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { foldReactions } from "./reactions";
 import { signAttachmentLinks, type SignedAttachmentLink } from "./attachment-links";
+import { photoPreviews } from "./photo-preview";
 import { cardKind, type EventData, type PollData, type RsvpAnswer } from "./cards";
 import { mentionIds, previewText } from "./format";
 import {
@@ -537,7 +538,7 @@ async function hydrate(
     ? rows.flatMap((r) => (r.deleted_at ? [] : (r.comm_attachments ?? []).filter((a) => a.mime_type?.startsWith("image/")).map((a) => a.storage_path)))
     : [];
   const signedAt = Date.now();
-  const [names, savedR, hiddenR, sentR, lastR, quotes, threadRefs, cards, links] = await Promise.all([
+  const [names, savedR, hiddenR, sentR, lastR, quotes, threadRefs, cards, links, previews] = await Promise.all([
     resolveNames(s, rows.map((r) => r.author_id)),
     me
       ? s.from("comm_saved").select("message_id").eq("user_id", me).in("message_id", ids)
@@ -562,6 +563,9 @@ async function hydrate(
     cardData(s, rows, me),
     // Never a reason the page fails: no links means the thumbnail asks for its own.
     imagePaths.length ? signAttachmentLinks(s, imagePaths).catch(() => new Map<string, SignedAttachmentLink>()) : Promise.resolve(new Map<string, SignedAttachmentLink>()),
+    // A 24 px blur of each photo, IN the page, so it is on screen with the text
+    // (lib/comms/photo-preview.ts). Waits at most 250 ms; cached across requests.
+    imagePaths.length ? photoPreviews(imagePaths).catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
   ]);
   if (lastR.error) fail("thread replies", lastR.error);
   if (sentR.error) fail("thread replies sent to the chat", sentR.error);
@@ -596,7 +600,7 @@ async function hydrate(
       saved: saved.has(r.id),
       attachments: (r.comm_attachments ?? []).map((a) => {
         const l = links.get(a.storage_path);
-        return l?.url ? { ...a, links: { url: l.url, thumb: l.thumb, at: signedAt } } : a;
+        return l?.url ? { ...a, links: { url: l.url, thumb: l.thumb, at: signedAt, preview: previews.get(a.storage_path) ?? null } } : a;
       }),
       forwarded: r.forwarded === true,
       thread_ref: threadRefs.get(r.id) ?? null,

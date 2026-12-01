@@ -277,7 +277,13 @@ export interface CommAttachment {
    * older than LINK_FRESH_MS as gone and asks again. Absent on rows that did not come
    * through the message loader (Realtime inserts, search hits …).
    */
-  links?: { url: string | null; thumb: string | null; at: number } | null;
+  links?: {
+    url: string | null;
+    thumb: string | null;
+    at: number;
+    /** A 24 px blur of the photo as a data URI, drawn at once while the photo loads (photo-preview.ts). */
+    preview?: string | null;
+  } | null;
 }
 
 /** A signed link is good for 10 min; it is reused for 8, leaving room for a slow download. */

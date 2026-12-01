@@ -453,6 +453,8 @@ function Thumb({
   }, [a.storage_path, pageLink]);
 
   const src = state === "thumb" ? link?.thumb : state === "full" ? link?.url : null;
+  // The 24 px blur that came IN the page (lib/comms/photo-preview.ts): on screen with the text.
+  const preview = a.links?.preview ?? null;
   return (
     <button
       ref={ref}
@@ -477,6 +479,13 @@ function Thumb({
         state === "failed" && "bg-surface-muted",
       )}
     >
+      {preview && !loaded && state !== "failed" && (
+        /* THE PHOTO, BLURRED, WITH THE TEXT (2026-11-30, user: "the text appears — the same,
+           the file also needs to"). Drawn from the page itself, no download; the sharp photo
+           fades in over it and this goes once that has drawn. */
+        // eslint-disable-next-line @next/next/no-img-element -- an inline data URI, nothing to optimise
+        <img src={preview} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-110 object-cover blur-md" />
+      )}
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed storage link; next/image would proxy and cache a private file
         <img
