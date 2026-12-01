@@ -286,8 +286,10 @@ export interface CommAttachment {
   } | null;
 }
 
-/** A signed link is good for 10 min; it is reused for 8, leaving room for a slow download. */
-export const LINK_FRESH_MS = 8 * 60 * 1000;
+/** A signed link is handed out with at least 1 h of life left (attachment-links.ts: 3 h
+ *  links, each reused for 2 h); the browser keeps using one for 45 min, which leaves room
+ *  for a slow download and for a page held open in memory. */
+export const LINK_FRESH_MS = 45 * 60 * 1000;
 
 export interface CommReaction {
   emoji: string;
