@@ -5335,7 +5335,8 @@ export function FabricBomScreen({
         parts.push(`${plan.unstaged} route step${plan.unstaged === 1 ? " needs" : "s need"} a Stage`);
       }
       if (parts.length) {
-        success(`From the approved sample: ${parts.join(" · ")}. Left for you: Dia and each step's Loss % — check and Save`);
+        // Headline, then the detail on its own line — the toast folds it under More (2026-12-01).
+        success(`Filled from the approved sample — ${parts.join(" · ")}.\nLeft for you: Dia and each step's Loss %. Check and Save.`);
       } else if (!auto && plan.notes.length === 0) {
         success("Everything the approved sample can fill is already on this BOM");
       }

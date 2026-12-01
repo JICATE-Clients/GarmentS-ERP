@@ -167,6 +167,22 @@ function NumInput(props: React.ComponentProps<typeof Input>) {
   );
 }
 
+/**
+ * THE TRIMS & CMT BREAKUP SHEET of a Direct costing (client 2026-12-01). Owned by the
+ * screen, because Save decides when it asks; drawn by the sheet, because its two tables
+ * are the sheet's own CMT operations and Trims tables.
+ *  - `asking`: opened by Save — the footer offers Skip / Save with breakup.
+ *  - otherwise: opened from Price build's "Breakup" link — the footer is Done.
+ */
+export type BreakupControl = {
+  open: boolean;
+  asking: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  onSkip: () => void;
+  onConfirm: () => void;
+};
+
 export function CostSheetDocument({
   model,
   currencyCodes,
@@ -194,6 +210,7 @@ export function CostSheetDocument({
   thumbInHeader = false,
   tab,
   onTabChange,
+  breakup,
 }: {
   model: CostSheetModel;
   /** An UNSAVED revision is on screen: nothing may be downloaded or printed from it. */
@@ -278,6 +295,8 @@ export function CostSheetDocument({
    *  sheet tools — Files, Read tech pack, Direct | Calculated — drawn in the tab strip
    *  after the tabs, so they and the Quoted FOB card share the strip's single row. */
   tabTools?: ReactNode;
+  /** A Direct costing's Trims & CMT breakup sheet — see `BreakupControl`. */
+  breakup?: BreakupControl;
   /** The RIGHT end of the fact line (Buyer · SMP · … · photo), in the blank space above
    *  the tab strip — the page's headline sheet action (Read tech pack, user 2026-11-28,
    *  screenshot 4420). It rode the tab strip's end for an hour. */
@@ -471,7 +490,7 @@ export function CostSheetDocument({
         </div>
       </div>
       ) : null}
-      <Sheet model={model} s={s} edit={edit} view={view} cur={cur} show={show} onSize={setIdx} letterhead={!entry} merged={merged} narrowValues={narrowValues} opsRow={opsRow} opsStack={opsStack} trimsByTick={trimsByTick} chargesTable={chargesTable} fabricFold={fabricFold} enterFlow={enterFlow} liveAmounts={liveAmounts} fabricAlign={fabricAlign} direct={direct} onePage={onePage} chartsOnly={chartsOnly} tabTools={tabTools} lineEnd={lineEnd} thumbInHeader={thumbInHeader} tab={tab} onTabChange={onTabChange} />
+      <Sheet model={model} s={s} edit={edit} view={view} cur={cur} show={show} onSize={setIdx} letterhead={!entry} merged={merged} narrowValues={narrowValues} opsRow={opsRow} opsStack={opsStack} trimsByTick={trimsByTick} chargesTable={chargesTable} fabricFold={fabricFold} enterFlow={enterFlow} liveAmounts={liveAmounts} fabricAlign={fabricAlign} direct={direct} onePage={onePage} chartsOnly={chartsOnly} tabTools={tabTools} lineEnd={lineEnd} thumbInHeader={thumbInHeader} tab={tab} onTabChange={onTabChange} breakup={breakup} />
     </div>
   );
 }
@@ -494,7 +513,7 @@ type ShowIn = {
   fob: { code: string; rate: number | null; today: TodayRate | null; waiting: boolean; onPick: (c: string) => void };
 };
 
-function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = true, merged = false, narrowValues = false, opsRow = false, opsStack = false, trimsByTick = false, chargesTable = false, fabricFold = false, enterFlow = false, liveAmounts = false, fabricAlign = false, direct: directIn = false, onePage: onePageIn = false, chartsOnly = false, tabTools, lineEnd, thumbInHeader = false, tab: tabIn, onTabChange }: { model: CostSheetModel; s: SizeFigures; edit?: CostSheetEdit; view: SheetView; cur: ShownCurrency; show: ShowIn; /** The Charts tab's size rows drive the toolbar's size switch. */ onSize?: (i: number) => void; /** See `CostSheetDocument`'s `letterhead`. */ letterhead?: boolean; /** See `CostSheetDocument`'s `merged`. */ merged?: boolean; /** See `CostSheetDocument`'s `narrowValues`. */ narrowValues?: boolean; /** See `CostSheetDocument`'s `opsRow`. */ opsRow?: boolean; /** See `CostSheetDocument`'s `opsStack`. */ opsStack?: boolean; /** See `CostSheetDocument`'s `trimsByTick`. */ trimsByTick?: boolean; /** See `CostSheetDocument`'s `chargesTable`. */ chargesTable?: boolean; /** See `CostSheetDocument`'s `fabricFold`. */ fabricFold?: boolean; /** See `CostSheetDocument`'s `enterFlow`. */ enterFlow?: boolean; /** See `CostSheetDocument`'s `liveAmounts`. */ liveAmounts?: boolean; /** See `CostSheetDocument`'s `fabricAlign`. */ fabricAlign?: boolean; /** See `CostSheetDocument`'s `direct`. */ direct?: boolean; /** See `CostSheetDocument`'s `onePage`. */ onePage?: boolean; /** See `CostSheetDocument`'s `chartsOnly`. */ chartsOnly?: boolean; /** See `CostSheetDocument`'s `tabTools`. */ tabTools?: ReactNode; /** See `CostSheetDocument`'s `lineEnd`. */ lineEnd?: ReactNode; /** See `CostSheetDocument`'s `thumbInHeader`. */ thumbInHeader?: boolean; /** See `CostSheetDocument`'s `tab`. */ tab?: number; onTabChange?: (tab: number) => void }) {
+function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = true, merged = false, narrowValues = false, opsRow = false, opsStack = false, trimsByTick = false, chargesTable = false, fabricFold = false, enterFlow = false, liveAmounts = false, fabricAlign = false, direct: directIn = false, onePage: onePageIn = false, chartsOnly = false, tabTools, lineEnd, thumbInHeader = false, tab: tabIn, onTabChange, breakup }: { model: CostSheetModel; s: SizeFigures; edit?: CostSheetEdit; view: SheetView; cur: ShownCurrency; show: ShowIn; /** The Charts tab's size rows drive the toolbar's size switch. */ onSize?: (i: number) => void; /** See `CostSheetDocument`'s `letterhead`. */ letterhead?: boolean; /** See `CostSheetDocument`'s `merged`. */ merged?: boolean; /** See `CostSheetDocument`'s `narrowValues`. */ narrowValues?: boolean; /** See `CostSheetDocument`'s `opsRow`. */ opsRow?: boolean; /** See `CostSheetDocument`'s `opsStack`. */ opsStack?: boolean; /** See `CostSheetDocument`'s `trimsByTick`. */ trimsByTick?: boolean; /** See `CostSheetDocument`'s `chargesTable`. */ chargesTable?: boolean; /** See `CostSheetDocument`'s `fabricFold`. */ fabricFold?: boolean; /** See `CostSheetDocument`'s `enterFlow`. */ enterFlow?: boolean; /** See `CostSheetDocument`'s `liveAmounts`. */ liveAmounts?: boolean; /** See `CostSheetDocument`'s `fabricAlign`. */ fabricAlign?: boolean; /** See `CostSheetDocument`'s `direct`. */ direct?: boolean; /** See `CostSheetDocument`'s `onePage`. */ onePage?: boolean; /** See `CostSheetDocument`'s `chartsOnly`. */ chartsOnly?: boolean; /** See `CostSheetDocument`'s `tabTools`. */ tabTools?: ReactNode; /** See `CostSheetDocument`'s `lineEnd`. */ lineEnd?: ReactNode; /** See `CostSheetDocument`'s `thumbInHeader`. */ thumbInHeader?: boolean; /** See `CostSheetDocument`'s `tab`. */ tab?: number; onTabChange?: (tab: number) => void; breakup?: BreakupControl }) {
   /* enterFlow: the sheet draws (and every edit writes back) the draft with one blank row at
      the end of each table. Same draft in, same blanks out — the keys are deterministic. */
   const edit = enterFlow && editIn ? { ...editIn, draft: withTrailingRows(editIn.draft) } : editIn;
@@ -1789,8 +1808,11 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
         </>
   );
 
-  const secTri = (
-        <section className="tri" aria-label="Processes, CMT and trims">
+  /* SPLIT INTO ITS PARTS (2026-12-01) so the Direct screen can show Garment processes
+     without CMT, and the Trims & CMT breakup sheet can show CMT on its own. `secTri`
+     still composes all three exactly as before. */
+  const secProc = (
+        <>
           {model.ops.some((o) => o.kind === "Embellishment") || edit?.options ? (
             <details open className="cq-op-proc">
               <summary data-tone="fabric" {...fixedSum}>
@@ -1827,6 +1849,10 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
               </div>
             </details>
           ) : null}
+        </>
+  );
+  const secCmt = (
+        <>
           {model.ops.some((o) => o.kind === "CMT") || edit?.options ? (
             <details open className="cq-op-cmt">
               <summary data-tone="cmt" {...fixedSum}>
@@ -1862,6 +1888,12 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
             </details>
           ) : null}
           {/* On the Direct screen Trims sits under the Fabric price instead (`fabDirect`). */}
+        </>
+  );
+  const secTri = (
+        <section className="tri" aria-label="Processes, CMT and trims">
+          {secProc}
+          {secCmt}
           {direct ? null : secTrims}
         </section>
   );
@@ -2779,7 +2811,8 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
             {ctBand(`Quoted price · ${ccy || "FOB"}`, "", undefined, "quote")}
             {/* Buyer target sits with the price it is read against (user 2026-10-26: "Buyer
                 target usd field from terms table to quoted price table move it"). */}
-            {ctTerm(`Buyer target ${ccy || "FOB"}`, "buyer_target_price", model.targetPrice)}
+            {/* Not on a Direct sheet: typed on the top card there (2026-12-01). */}
+            {direct ? null : ctTerm(`Buyer target ${ccy || "FOB"}`, "buyer_target_price", model.targetPrice)}
             {model.sizes.flatMap((x, i) => {
               const sizeName = model.sizes.length > 1 ? `${x.label} · ` : "";
               const cur = i === idx && model.sizes.length > 1 ? "cur" : undefined;
@@ -2889,6 +2922,24 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
      when there are sizes to count. */
   const kvTarget = target != null && (!narrowValues || model.sizes.length > 1);
   const showKv = !narrowValues || model.sizes.length > 1 || kvTarget || !!(thisRev && model.history.length > 1);
+  /* CMT AND TRIMS ARE TYPED IN PRICE BUILD ON A DIRECT SHEET (client 2026-12-01: "Trims
+     Cost and CMT Cost are simple, directly typeable numeric fields inside the Price Build";
+     the two tables are off the Direct screen). The box writes the same Direct Rate line the
+     tables used (`setCmtLump` / `setLump`), so totals, exports and the Order link read it
+     unchanged. ONCE A BREAKUP EXISTS the row shows the worked-out total instead: the lines
+     and the balance are edited in the breakup sheet, where the Direct Rate row IS the
+     balance — so the typed price is never silently re-split by a keystroke here. */
+  const directEdit = direct && !!edit;
+  const cmtItemised = !!edit && edit.draft.pieces.some((p) => p.lines.some((l) => l.kind === "cmt" && !isCmtLump(l) && !isBlankPieceLine(l)));
+  const trimsItemised = !!edit && edit.draft.trims.some((t) => !isTrimsLump(t) && !isBlankTrim(t));
+  const pbTypeCmt = directEdit && !cmtItemised && !!firstPieceDraft;
+  const pbTypeTrims = directEdit && !trimsItemised;
+  const pbBreakupLink =
+    directEdit && breakup ? (
+      <button type="button" tabIndex={-1} className="cq-bk" onClick={breakup.onOpen} title="Itemise CMT and Trims">
+        Breakup
+      </button>
+    ) : null;
   const cqValues = (
     <aside className="cq-values" aria-label="Worked-out values">
       <div className="qt cq-pb">
@@ -2923,9 +2974,9 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
           <tbody>
             {pbHead("Cost")}
             {pbRow(<>{swatch("fabric")}Fabric</>, (x) => money(x.fabric))}
-            {pbRow(<>{swatch("cmt")}CMT</>, (x) => money(x.cmt))}
+            {pbRow(<>{swatch("cmt")}CMT{pbBreakupLink}</>, (x) => (pbTypeCmt ? <Ed w="w-20" label={`CMT ${SYM} / pc`} value={cmtLumpRate} onChange={setCmtLump} /> : money(x.cmt)))}
             {pbRow(<>{swatch("emb")}Process &amp; testing</>, (x) => money(x.process + x.testing))}
-            {pbRow(<>{swatch("trims")}Trims</>, (x) => money(x.trims))}
+            {pbRow(<>{swatch("trims")}Trims{pbBreakupLink}</>, (x) => (pbTypeTrims ? <Ed w="w-20" label={`Trims ${SYM} / pc`} value={lumpDraft?.rate ?? ""} onChange={setLump} /> : money(x.trims)))}
             {pbRow(<>{swatch("over")}Bank charges</>, (x) => money(x.bank))}
             {model.sizes.some((x) => x.sample) ? pbRow(<>{swatch("over")}Sampling cost</>, (x) => money(x.sample)) : null}
             {pbRow("Factory base cost", (x) => money(x.net), "sum")}
@@ -3140,6 +3191,52 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
      Fabric · Trims over Garment processes · CMT operations | Overheads, terms & quote.
      `.tri` (processes + CMT) is display:contents there, so its two tables are cells of the
      same grid as Fabric and Trims and line up with them. */
+  /* THE TRIMS & CMT BREAKUP SHEET (client 2026-12-01: "prompts the merchandiser to
+     optionally enter the detailed Trims & CMT item breakup using the exact breakdown
+     component already built for the Calculated screen"). The SAME two tables — `secCmt`
+     and `secTrims` — in a side sheet, so there is one CMT table and one Trims table in the
+     code, not a copy for Direct.
+     THE PRICE DOES NOT MOVE. Each table opens with its Direct Rate row, which is the
+     typed figure: lines entered below it ADD to it, so the operator lowers the Direct Rate
+     row by what they itemise and it stands as the balance. The totals in the band say
+     what CMT and Trims add up to right now, so the drift is visible before saving. */
+  const breakupBox =
+    direct && breakup ? (
+      <Overlay
+        open={breakup.open}
+        // ✕ / Escape only close — they never save. Saving is Skip or Save with breakup.
+        onClose={breakup.onClose}
+        size="md"
+        alignToPane
+        title="Trims & CMT breakup"
+        footer={
+          breakup.asking ? (
+            <div className="flex w-full items-center justify-end gap-2">
+              <Button type="button" variant="outline" onClick={breakup.onSkip}>
+                Skip
+              </Button>
+              <Button type="button" onClick={breakup.onConfirm}>
+                Save with breakup
+              </Button>
+            </div>
+          ) : (
+            <SubSheetFooter onDone={breakup.onClose} parent="costing" />
+          )
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <p className="text-sm text-muted-foreground">
+            Optional. Itemise what the typed CMT and Trims figures are made of. The Direct Rate row
+            in each table is the typed figure; lower it by what you add below it so the total stays
+            the same. Now: CMT {SYM} {money(s.cmt)} · Trims {SYM} {money(s.trims)} per {model.unitWord}.
+          </p>
+          <div className="cs-sheet cq-bkgrid">
+            <section className="tri" aria-label="CMT operations">{secCmt}</section>
+            {secTrims}
+          </div>
+        </div>
+      </Overlay>
+    ) : null;
   const directPane = (
     <section className="cq" aria-label="Costing">
       {cqBanner}
@@ -3147,11 +3244,14 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
         {cqValues}
         <div className="cq-d4">
           <div className="min-w-0">{secConsumption}</div>
-          <div className="min-w-0">{secTrims}</div>
-          {secTri}
+          {/* TRIMS AND CMT ARE NOT TABLES HERE (client 2026-12-01): they are typed as one
+              figure each in Price build, and itemised, if at all, in the breakup sheet
+              (`breakupSheet`). Fabric and Garment processes share the row. */}
+          <section className="tri" aria-label="Garment processes">{secProc}</section>
         </div>
         {cqOneTable}
       </div>
+      {breakupBox}
     </section>
   );
 
@@ -3170,8 +3270,15 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
       {/* The buyer's target beside the quote (user 2026-10-26, screenshot 135023: "target
           quoted also near quoted fob") — read live from the Quoted price table's entry. */}
       <div className="cq-fob-main cq-fob-tgt">
-        <span className="cq-k">Buyer target</span>
-        <b className={target == null ? "nil" : undefined}>{target == null ? "—" : `${ccy} ${fx(target, 2)}`.trim()}</b>
+        <span className="cq-k">Buyer target{direct && edit && ccy ? ` ${ccy}` : ""}</span>
+        {/* TYPED HERE ON A DIRECT SHEET (client 2026-12-01: "Buyer Target moved to the top
+            header card, alongside Quoted FOB, and made directly typeable"). Its row in the
+            Quoted price table is dropped on Direct, so there is one place to type it. */}
+        {direct && edit ? (
+          <Ed w="w-20" label={`Buyer target ${ccy || "FOB"}`} value={edit.draft.header.buyer_target_price} onChange={(v) => setHeader("buyer_target_price", v)} />
+        ) : (
+          <b className={target == null ? "nil" : undefined}>{target == null ? "—" : `${ccy} ${fx(target, 2)}`.trim()}</b>
+        )}
       </div>
       <div className="cq-fob-side">
         <span className={`cq-chip ${marginTone(eff)}`} title={`Floor ${FLOOR_PCT}% · target ${MARGIN_TARGET_PCT}%`}>
@@ -5723,6 +5830,13 @@ const CSS = `
 .cs-sheet .cq-d3 { display:grid; grid-template-columns:max-content minmax(0,1fr) minmax(0,23.25rem); gap:12px; align-items:start; }
 .cs-sheet .cq-d4 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; min-width:0; }
 .cs-sheet .cq-d4 > .tri { display:contents; }
+/* Price build's "Breakup" link beside CMT / Trims on a Direct sheet (2026-12-01). */
+.cs-sheet .cq-bk { margin-left:6px; font-size:11px; font-weight:600; color:var(--color-primary); background:none; border:0; padding:0; cursor:pointer; }
+.cs-sheet .cq-bk:hover { text-decoration:underline; }
+/* The breakup sheet: CMT operations beside Trims, one width each. */
+.cs-sheet.cq-bkgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
+.cs-sheet.cq-bkgrid > .tri { display:contents; }
+@media (max-width:900px){ .cs-sheet.cq-bkgrid { grid-template-columns:minmax(0,1fr); } }
 .cs-sheet .cq-d4 > .tri > * { min-width:0; max-width:none; margin:0; }
 .cs-sheet .cq-d4 .scroll table { width:100% !important; table-layout:fixed; }
 .cs-sheet .cq-d4 th.c-name { width:auto !important; }

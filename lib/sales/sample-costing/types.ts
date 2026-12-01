@@ -325,6 +325,24 @@ export const isCmtLump = (l: Pick<PieceLineDraft, "kind" | "process_id" | "proce
 export const isTrimsLump = (t: Pick<TrimDraft, "item_id" | "description">) =>
   !t.item_id && t.description.trim().toUpperCase() === TRIMS_LUMP_NAME;
 
+/**
+ * DOES A DIRECT SHEET STILL HOLD A TYPED CMT / TRIMS FIGURE WITH NOTHING ITEMISED UNDER
+ * IT? (client 2026-12-01: on a Direct costing, Trims and CMT are typed as one figure each in
+ * Price build, and saving offers an optional breakup.) True when the Direct Rate line of
+ * either carries a rate and no other line of that kind exists — the moment the breakup
+ * sheet is worth offering. A Calculated sheet never asks.
+ */
+export function directBreakupMissing(d: Pick<CostingDraft, "header" | "trims" | "pieces">): boolean {
+  if (d.header.costing_mode !== "direct") return false;
+  const rated = (v: string) => Number(v) > 0;
+  const trimLump = d.trims.find(isTrimsLump);
+  const trimLines = d.trims.filter((t) => !isTrimsLump(t) && !isBlankTrim(t)).length;
+  const cmt = d.pieces.flatMap((p) => p.lines).filter((l) => l.kind === "cmt");
+  const cmtLump = cmt.find(isCmtLump);
+  const cmtLines = cmt.filter((l) => !isCmtLump(l) && !isBlankPieceLine(l)).length;
+  return (!!trimLump && rated(trimLump.rate) && !trimLines) || (!!cmtLump && rated(cmtLump.rate) && !cmtLines);
+}
+
 export const isBlankTrim = (t: TrimDraft) =>
   !t.item_id && !filled(t.description) && !filled(t.qty) && !filled(t.rate) && !filled(t.pack_price) && !filled(t.pack_size);
 
