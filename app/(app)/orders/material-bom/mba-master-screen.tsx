@@ -43,6 +43,7 @@ import { HUG } from "@/components/ui/created-columns";
    drawn a second time there. See the header comment on that file. */
 import { BomQueue } from "@/components/orders/bom-queue";
 import { SourceTag } from "@/components/orders/source-tag";
+import { StatusPill } from "@/components/ui/status-pill";
 import type { CardStat } from "@/components/masters/mobile-card-list";
 import { useToast } from "@/components/ui/toast";
 import { fmtDate, fmtNumber } from "@/lib/format";
@@ -1231,7 +1232,11 @@ const FIELD_GROUPS: readonly (readonly GroupCell[])[] = [
    * whole contract of this array.
    */
   [
-    { header: H.category, w: "code", weight: "key" },
+    /* `range` (112), was `code` (144) — user 2026-12-02 (screenshot 4468): FOC had dropped to a
+       second row once the open line scrolls inside its own pane (its scrollbar takes ~10px).
+       Categories are one or two words (LABEL, STICKER, SEWING THREAD); a longer one
+       truncates with the hover reveal every picker has. */
+    { header: H.category, w: "range", weight: "key" },
     /* IT TAKES THE TWO COLUMNS TBA GAVE UP (2026-08-28). The run must total 32
        or the last field drops to a line of its own, so a cell that shrinks has
        to hand its span somewhere — and this is the field every note on this row
@@ -2012,6 +2017,8 @@ export function MbaMasterScreen({
           // at all — defaulting it to null here would merge every style's typed
           // figure back onto one row, which is the defect 0464 fixed.
           style_ref_no: slice.style_ref_no ?? null,
+          // And the Pack Type (0956) — the only axis a Pack Ref No row has.
+          pack_type: slice.pack_type ?? null,
           chosen: found?.chosen ?? true,
           size_wise: found?.size_wise ?? false,
           item_color_id: found?.item_color_id ?? null,
@@ -6461,6 +6468,14 @@ export function MbaMasterScreen({
               a DD/MM/YYYY box and its calendar glyph; Garment Order `name` 288 —
               an SC No plus a customer name. 144 + 12 + 288 = 444px, packed left,
               instead of two twelfths-of-the-pane boxes. */}
+          {/* ONE ROW: Date · Garment Order · Planning against (user 2026-12-02: "this into
+              single row"). The fields stay FIRST in the DOM, so Tab still starts on Date and
+              the strip (no fields) is passed over. Garment Order is `term` (176) — it shows an
+              RE No, and it is locked once named. A narrow pane wraps the strip under.
+              THE STRIP IS A CHILD OF THE FieldRow, NOT ITS SIBLING: `FieldRow`'s outer box is a
+              container (`@container/section`), and a container has no width of its own — set
+              shrink-wrapped beside the strip it collapsed to 0 and Date / Garment Order drew
+              as slivers (screenshot 4469). Inside the row it is one more flex item. */}
           <FieldRow>
             <Field label="Date" required w="code" htmlFor="mba-date">
               <Input
@@ -6470,7 +6485,7 @@ export function MbaMasterScreen({
                 onChange={(e) => set({ amend_date: e.target.value })}
               />
             </Field>
-            <Field w="name">
+            <Field w="term">
               <RecordPicker
                 id="mba-order"
                 label="Garment Order (RE No)"
@@ -6488,19 +6503,20 @@ export function MbaMasterScreen({
                 disabled={!!form.garment_order_id}
               />
             </Field>
-          </FieldRow>
 
           {/* THE MULTIPLIER, STATED. Every requirement on this screen is this
               number times a ratio, so leaving it off-screen makes each figure
               look like it came from nowhere — and a refusal here explains every
               blank on the Requirement tab at once. */}
           <ProductionStrip
+            className="min-w-0 flex-[1_1_40rem]"
             loading={loadingOrder}
             error={orderProdError}
             order={orderProd}
             picked={!!form.garment_order_id}
             progress={lineProgress}
           />
+          </FieldRow>
 
           {copyBar}
 
@@ -6583,6 +6599,11 @@ export function MbaMasterScreen({
                Plan has passed `railAlways` since its own client ask. */
             railAlways
             railWidthPx={280}
+            /* THIN LIST + PANES THAT FIT (user 2026-12-02: "why that accessories plan screen
+               still looks same" — the v2 mock-up's list was rows, not boxes, and the page did
+               not scroll). 15rem = app bar + title band + the Planning-against strip + footer. */
+            railThin
+            fitHeight="calc(100dvh - 15rem)"
             /* ALL / TO FILL / DONE (user 2026-12-02, v2 mock-up, "do"). The same three-state
                test as the dots and `lineProgress`: Done is a green dot; To fill is grey
                (no material) or amber (started, cannot answer). */
@@ -6638,15 +6659,16 @@ export function MbaMasterScreen({
                  invisible on a folded line that shows no figure. */
               const state = !name ? "idle" : t?.refusal ? "warn" : "ok";
               return (
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2">
                   <span
                     className={cn(
-                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      "h-2 w-2 shrink-0 rounded-full",
                       state === "ok" && "bg-success",
                       state === "warn" && "bg-warning",
                       state === "idle" && "bg-border-strong opacity-50",
                     )}
                   />
+                  {/* NO LINE NUMBER (user 2026-12-02: "1, 2, 3 … no need, remove it and compact"). */}
                   <span className="min-w-0 flex-1">
                     <Truncated
                       className={cn(
@@ -6990,7 +7012,7 @@ export function MbaMasterScreen({
                        row now draw their own edges, so this was a second boundary
                        above boxes that already had one. `pb-1.5` goes with it — the
                        padding existed to hold the name off the rule. */}
-                  <div className="mb-2 flex items-baseline gap-3 pr-9">
+                  <div className="mb-2 flex items-center gap-2.5 pr-9">
                     {/* THE LINE'S NAME IS SET LIKE THE SECTION'S (client 2026-08-28:
                         "make the new material heading bolder and bigger like material
                         bom"). Same three values as `SectionBody`'s <h2> —
@@ -6999,9 +7021,18 @@ export function MbaMasterScreen({
                         that one is restyled. It was 13px semibold, which read as a
                         caption under the heading above it rather than as the name of
                         the record being edited. */}
+                    {/* "NAME  SAMPLE  To fill" (user 2026-12-02, plans v2): the name,
+                        who wrote the line, and its state as a word — the list's
+                        dot, said where the fields are. The refusal itself is the ribbon below. */}
                     <Truncated className="min-w-0 text-[15px] font-bold tracking-tight text-foreground">
                       {lineLabel(row)}
                     </Truncated>
+                    {row.item_id && <SourceTag sample={row.from_sample} />}
+                    <span className="shrink-0" title={t?.refusal ?? undefined}>
+                      <StatusPill tone={!row.item_id ? "neutral" : t?.refusal ? "warning" : "success"}>
+                        {!row.item_id ? "Not started" : t?.refusal ? "To fill" : "Complete"}
+                      </StatusPill>
+                    </span>
                     {/* "Line 1 of 1" REMOVED (client 2026-08-28: "remove the line 1
                         of 1 wodings"). On a one-line BOM it stated the obvious, and
                         `ChildGrid` already numbers the rows it renders. `i` is still
@@ -7606,12 +7637,14 @@ export function MbaMasterScreen({
  * Cascading filters, where an empty report reads as a real result.
  */
 function ProductionStrip({
+  className,
   loading,
   error,
   order,
   picked,
   progress,
 }: {
+  className?: string;
   loading: boolean;
   error: string | null;
   order: OrderProductionInput | null;
@@ -7670,28 +7703,32 @@ function ProductionStrip({
        total — the number every requirement below multiplies — read last. Each term is a
        figure with its word under it; the total is the theme colour. Same terms, same
        order, same arithmetic as before. */
+    /* ONE LINE AT FIELD HEIGHT (user 2026-12-02: "this into single row") — the strip
+       now sits beside Date and Garment Order, so each term is the figure with its word
+       BESIDE it, not under it, and the strip is a 36px band like the fields. */
     const fig = (n: number, label: string, total = false) => (
-      <span className="flex flex-col leading-tight">
-        <span className={cn("tabular-nums font-semibold", total ? "text-[17px] text-primary" : "text-[15px] text-foreground")}>{fmtNumber(n)}</span>
+      <span className="flex items-baseline gap-1 whitespace-nowrap">
+        <span className={cn("tabular-nums font-semibold", total ? "text-[16px] text-primary" : "text-[14px] text-foreground")}>{fmtNumber(n)}</span>
         <span className="text-[10.5px] text-muted-foreground">{label}</span>
       </span>
     );
-    const op = (c: string) => <span className="self-start pt-0.5 font-semibold text-muted-foreground">{c}</span>;
+    const op = (c: string) => <span className="font-semibold text-muted-foreground">{c}</span>;
+    const meta =
+      `${order.approvals.length} approval ${order.approvals.length === 1 ? "line" : "lines"} · ` +
+      `${order.combos.length} ${order.combos.length === 1 ? "combo" : "combos"}`;
     body = (
-      <span className="flex flex-wrap items-start gap-x-2.5 gap-y-1">
+      <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1" title={meta}>
         {fig(po, "PO pcs")}
         {exc > 0 && <>{op("+")}{fig(exc, `excess ${order.excessPct}%`)}</>}
         {appr > 0 && <>{op("+")}{fig(appr, "approval")}</>}
         {rej > 0 && <>{op("+")}{fig(rej, "rejection")}</>}
         {op("=")}
         {fig(target, "pcs to make", true)}
-        <span className="ml-1 self-center text-[11px] text-muted-foreground">
-          {order.approvals.length} approval {order.approvals.length === 1 ? "line" : "lines"} ·{" "}
-          {order.combos.length} {order.combos.length === 1 ? "combo" : "combos"}
-          {/* Said only when it is NOT applied. With a rule chosen its contribution
-              is a term above, which says so better than a label can. */}
-          {!order.rejectionRuleChosen && " · no rejection rule"}
-        </span>
+        {/* "n approval lines · n combos" is the hover title now (exact wording only); a
+            MISSING rejection rule is still said, because it changes the figure. */}
+        {!order.rejectionRuleChosen && (
+          <span className="text-[11px] text-warning">no rejection rule</span>
+        )}
       </span>
     );
   }
@@ -7701,13 +7738,13 @@ function ProductionStrip({
   const total = progress ? progress.ok + progress.warn + progress.idle : 0;
   const pct = (n: number) => `${total ? (n / total) * 100 : 0}%`;
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Planning against</span>
+    <div className={cn("flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border bg-surface px-3 py-1 text-xs", className)}>
+      <span className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Planning against</span>
       {body}
       {progress && total > 0 ? (
         <span className="ml-auto flex items-center gap-2">
           <span
-            className="flex h-2 w-40 overflow-hidden rounded-full bg-muted"
+            className="flex h-2 w-28 overflow-hidden rounded-full bg-muted"
             role="img"
             aria-label={`${progress.ok} complete, ${progress.warn} need attention, ${progress.idle} not started`}
           >
@@ -7715,10 +7752,12 @@ function ProductionStrip({
             <span className="h-full bg-warning" style={{ width: pct(progress.warn) }} />
             <span className="h-full bg-border-strong" style={{ width: pct(progress.idle) }} />
           </span>
-          <span className="tabular-nums font-semibold text-foreground">
-            {progress.ok} of {total}
+          <span className="whitespace-nowrap">
+            <span className="tabular-nums font-semibold text-foreground">
+              {progress.ok} of {total}
+            </span>{" "}
+            <span className="text-muted-foreground">complete</span>
           </span>
-          <span className="text-muted-foreground">complete</span>
         </span>
       ) : null}
     </div>

@@ -61,6 +61,31 @@ export function coverOf<F extends GalleryFile>(files: readonly F[]): F | null {
   );
 }
 
+/**
+ * THE ORDER'S OWN PICTURE FOR A CARD (Copy from, user 2026-12-02: "why image is not
+ * coming"). The cards looked for a picture only through a linked approved sample costing
+ * — 2 style lines in the whole system have one — while every order with a plan has its
+ * style sketch in `garment_order_amendment_files`. So: the cover of `styleRef`'s own
+ * files, else the cover of any file on the order. Returns the storage path in
+ * `garment-order-docs`, or null.
+ */
+export function orderCover(
+  files: readonly {
+    storage_path: string;
+    mime_type: string | null;
+    doc_kind: string | null;
+    is_primary: boolean | null;
+    file_name: string | null;
+    style_ref_no: string | null;
+  }[],
+  styleRef: string | null,
+): string | null {
+  const norm = (v: string | null) => (v ?? "").trim().toUpperCase();
+  const all = files.map((f) => ({ ...f, is_primary: !!f.is_primary }));
+  const mine = styleRef ? all.filter((f) => norm(f.style_ref_no) === norm(styleRef)) : [];
+  return (coverOf(mine) ?? coverOf(all))?.storage_path ?? null;
+}
+
 export type StyleGallery<F> = {
   /** Null = files filed against the ORDER rather than a style. */
   styleRef: string | null;

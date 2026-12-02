@@ -65,12 +65,13 @@ import {
 } from "@/lib/orders/bom-explosion/exploder";
 
 /**
- * The axes an ORDER can be split by. `trim_colour` and `pack` are excluded for
- * the two different reasons the header gives — one belongs to the BOM line, the
- * other has no column — and excluding them here is what lets a caller pass a
- * full grain without having to strip it first.
+ * The axes an ORDER can be split by. `trim_colour` is excluded because it
+ * belongs to the BOM line, and excluding it here is what lets a caller pass a
+ * full grain without having to strip it first. `pack` was excluded too, for want
+ * of a column, until 2026-12-02 — it now reads each Quantities row's Pack Type.
  */
-export const ORDER_AXES = ["style_ref", "colour", "size", "country"] as const satisfies
+/* `pack` JOINED ON 2026-12-02 — it now reads the Quantities row's Pack Type. */
+export const ORDER_AXES = ["style_ref", "colour", "size", "country", "pack"] as const satisfies
   readonly Axis[];
 
 export function orderAxesOf(axes: readonly Axis[]): Axis[] {
@@ -177,6 +178,20 @@ export function slicesForAxes(
   const ok = axesAvailable(axes);
   if (isRefusal(ok)) return ok;
 
+  /* PACK REF NO (user 2026-12-02: "pack ref not working — fix it"). The pack is the
+     Pack Type on each Quantities row, so it divides the finest table the engine builds
+     — Style × Color × Size × Country, every row already through the rejection tiers —
+     and the result is SUMMED onto the grain asked for, exactly as `COARSENED` does for
+     colour. Summing keeps the order total; a pack split never re-derives a figure. */
+  if (canonicalAxes(axes).includes("pack")) {
+    /* AN ORDER WITH NO PACK TYPE TYPED STILL BUILDS (user 2026-12-02: "all attribute
+       should work without failure") — one "(no pack type)" bucket per row, labelled so,
+       summing to the order. The label is the signal; a refusal was a dead Attribute. */
+    const base = slicesForAxes(FULL_MATRIX, order, rule);
+    if (isRefusal(base)) return base;
+    return coarsenTo(orderAxesOf(axes), refineByPack(base, order), order);
+  }
+
   const want = orderAxesOf(axes);
   const key = serializeAxes(want);
 
@@ -229,7 +244,20 @@ export function slicesForAxes(
    * A MULTI-STYLE ORDER IS STILL REFUSED, with the same sentence as before —
    * that is the client's #26 and it needs a decision, not an implementation.
    */
-  if (want.includes("colour") && !want.includes("style_ref") && soleStyleOf(order)) {
+  /* ONLY WHEN THE WIDENED GRAIN IS ONE THE ENGINE BUILDS DIRECTLY (user 2026-12-02:
+     "check every attribute, some attribute not working"). #15 Country / Order Color
+     widened to {style_ref, colour, country} — no plan and not the country matrix — so it
+     came back refused on EVERY order ("Style / Order Color / Country is not a split this
+     order can be exploded by yet"). That grain now falls through to `COARSENED` below,
+     which sums the full matrix onto it. Nothing was ever stored against the refused
+     path, so no override key moves. */
+  const widenedKey = serializeAxes(canonicalAxes([...want, "style_ref"]));
+  if (
+    want.includes("colour") &&
+    !want.includes("style_ref") &&
+    soleStyleOf(order) &&
+    (PLANS.some((p) => serializeAxes(p.axes) === widenedKey) || widenedKey === COUNTRY_MATRIX)
+  ) {
     return slicesForAxes(canonicalAxes([...want, "style_ref"]), order, rule);
   }
 
@@ -312,6 +340,7 @@ function coarsenTo(
           : "(no destination)",
       );
     }
+    if (want.has("pack")) parts.push(first.pack_type ?? "(no pack type)");
     return {
       key,
       label: parts.join(" · ") || "Whole order",
@@ -320,8 +349,64 @@ function coarsenTo(
       combo: want.has("colour") ? first.combo : null,
       size_id: want.has("size") ? first.size_id : null,
       country_id: want.has("country") ? (first.country_id ?? null) : null,
+      ...(want.has("pack") ? { pack_type: first.pack_type ?? null } : {}),
     };
   });
+}
+
+/** A Pack Type as the engine compares it: trimmed, upper-cased, blank = none. */
+function packOf(v: string | null | undefined): string | null {
+  const t = (v ?? "").trim().toUpperCase();
+  return t || null;
+}
+
+/**
+ * Split each full-matrix slice across the Pack Types ITS OWN pieces are packed under.
+ *
+ * The mirror of `refineByCountry`: the slice is already correct and the parts sum
+ * back to it through the same `apportion`. Matched on style, colour, size AND
+ * destination — the pack belongs to the Quantities row, which is one destination.
+ * A slice no assort row matches stays whole under "(no pack type)" rather than
+ * refusing: it was matched one step earlier, so this cannot invent a division.
+ */
+function refineByPack(
+  slices: readonly ProductionSlice[],
+  order: OrderProductionInput,
+): ProductionSlice[] {
+  const out: ProductionSlice[] = [];
+  for (const sl of slices) {
+    const byPack = new Map<string, number>();
+    for (const r of order.assortSizes) {
+      if (
+        styleKey(r.style_ref_no) !== styleKey(sl.style_ref_no) ||
+        comboKey(r.combo) !== comboKey(sl.combo) ||
+        r.size_id !== sl.size_id ||
+        (r.country_id ?? null) !== (sl.country_id ?? null)
+      ) {
+        continue;
+      }
+      const k = packOf(r.pack_type) ?? "";
+      const q = typeof r.qty === "number" && Number.isFinite(r.qty) ? r.qty : 0;
+      byPack.set(k, (byPack.get(k) ?? 0) + q);
+    }
+    const ids = [...byPack.keys()];
+    const weights = ids.map((k) => byPack.get(k) ?? 0);
+    if (ids.length === 0 || weights.every((w) => w <= 0)) {
+      out.push({ ...sl, key: `${sl.key}${SLICE_SEP}`, pack_type: null });
+      continue;
+    }
+    const shares = apportion(sl.qty, weights);
+    ids.forEach((k, i) => {
+      out.push({
+        ...sl,
+        key: `${sl.key}${SLICE_SEP}${k}`,
+        label: `${sl.label} · ${k || "(no pack type)"}`,
+        qty: shares[i],
+        pack_type: k || null,
+      });
+    });
+  }
+  return out;
 }
 
 /**
@@ -370,8 +455,15 @@ function refineByCountry(
         comboKey(r.combo) === comboKey(sl.combo) &&
         r.size_id === sl.size_id,
     );
+    /* NEVER A REFUSAL (user 2026-12-02: "all attribute should work without failure").
+       A slice with no destination row, or one whose sizes carry no quantity, stays WHOLE
+       under a visible "(no destination)" — the pieces are kept and the total holds; the
+       label, not a dead Attribute, tells the operator what Quantities is missing. */
+    const keepWhole = () =>
+      out.push({ ...sl, key: `${sl.key}${SLICE_SEP}`, label: `${sl.label} · (no destination)`, country_id: null });
     if (rows.length === 0) {
-      return { refused: `No destination on Quantities for ${sl.label}` };
+      keepWhole();
+      continue;
     }
 
     /* FIRST-APPEARANCE ORDER, so the rows read down the screen in the order the
@@ -388,7 +480,8 @@ function refineByCountry(
     const ids = [...byCountry.keys()];
     const weights = ids.map((id) => byCountry.get(id) ?? 0);
     if (weights.every((w) => w <= 0)) {
-      return { refused: `Size break-up has no quantities for ${sl.label}` };
+      keepWhole();
+      continue;
     }
 
     const shares = apportion(sl.qty, weights);
@@ -427,5 +520,10 @@ export function producibleGrains(): Axis[][] {
        module can produce is a grain the screen may show, and the vectors assert
        the two lists are the same set in both directions. */
     ...COARSENED,
+    /* THE FOUR PACK REF NO GRAINS (2026-12-02) — served by `refineByPack`. */
+    ...PACKED,
   ];
 }
+
+/** The client's #19–#22, in the matrix's own axis sets. */
+const PACKED: Axis[][] = [["pack"], ["colour", "pack"], ["size", "pack"], ["colour", "size", "pack"]];

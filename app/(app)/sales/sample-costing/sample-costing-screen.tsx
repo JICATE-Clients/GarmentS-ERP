@@ -90,7 +90,7 @@ import {
 } from "@/components/masters/master-full-screen";
 import { RecordPicker } from "@/components/masters/record-picker";
 import { SubDetailSheet} from "@/components/orders/sub-detail-sheet";
-import { CopySourceChooser } from "@/components/orders/copy-source-chooser";
+import { CopySourceCard, CopySourceChooser } from "@/components/orders/copy-source-chooser";
 import { CustomerDecisionSheet, type CustomerDecision } from "@/components/sales/customer-decision-sheet";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -2156,20 +2156,14 @@ export function SampleCostingScreen({
             { key: "approved", label: "Approved", test: (r: CostingListRow) => r.status === "approved" },
           ]}
           renderRow={(r) => (
-            <span className="flex min-w-0 items-center gap-3">
-              <SampleThumb path={r.cover_path} label={r.style_name} />
-              {/* THE ROW SELECTS ON CLICK, so `touch={false}`: a press-and-hold
-                  meant to read a long style would reveal it and pick the row. */}
-              <span className="min-w-0 flex-1">
-                <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="shrink-0 font-mono text-xs font-semibold text-primary">{r.enquiry_no ?? "—"}</span>
-                  <Truncated touch={false} text={r.style_name || "—"} className="block text-sm font-semibold text-foreground" />
-                </span>
-                <Truncated touch={false} text={r.customer_name || "—"} className="mt-0.5 block text-xs text-muted-foreground" />
-              </span>
-              {/* PROGRESS STATUS (client 2026-11-30): the word the costing list files it under. */}
-              <SampleQueuePill state={COPY_STATE[costingTabOf(r)]}>{TAB_LABEL[costingTabOf(r)]}</SampleQueuePill>
-            </span>
+            /* THE SHARED CARD (2026-12-02) — this screen's own design, now every Copy from's. */
+            <CopySourceCard
+              picture={r.cover_path}
+              lead={r.enquiry_no}
+              title={r.style_name}
+              meta={r.customer_name ?? ""}
+              status={{ state: COPY_STATE[costingTabOf(r)], label: TAB_LABEL[costingTabOf(r)] }}
+            />
           )}
           loadPreview={async (id) => {
             const res = await loadSampleCosting(id);

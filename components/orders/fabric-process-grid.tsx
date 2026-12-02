@@ -876,9 +876,14 @@ export function FabricProcessGrid({
           label="Loss for"
           compact
           options={lookups.lossFor}
-          value={r.loss_for_id}
+          /* SHOWN FROM THE FIRST PAINT (user 2026-12-02: "not reflected in the UI clearly").
+             The value is still STAMPED only when the step is started (see `processWiseId`),
+             so the untouched blank row is not saved as a phantom step — but the cell reads
+             PROCESS WISE from the moment the tab opens, on that row too. Clearing the cell
+             returns it to the default rather than to a blank it would not show. */
+          value={r.loss_for_id ?? processWiseId}
           onChange={(id) => {
-            const next = id || null;
+            const next = id || processWiseId || null;
             /* THE Loss for FIELD IS THE SWITCH (client 2026-09-21): COLOR WISE
                turns the Loss % box into the [Color Loss] list, seeded with the
                step's current loss for every colour; PROCESS WISE empties it. */

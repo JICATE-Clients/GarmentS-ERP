@@ -18,6 +18,7 @@ import {
   type OrderBudgetInput,
 } from "./types";
 import { sampleBaselineOf } from "@/lib/orders/sample-link/baseline";
+import { coverOf, orderCover } from "@/lib/orders/amendments/style-gallery";
 import type { SampleComparison } from "@/lib/orders/sample-link/baseline-calc";
 import {
   budgetFiguresOf,
@@ -987,16 +988,28 @@ export async function listCopyableBudgets(): Promise<
 > {
   if (!(await can("orders", "view"))) return { ok: false, error: "Forbidden" };
   const s = await createClient();
-  const { data, error } = await s
-    .from("order_budgets")
-    .select(
-      "id, code, budget_date, description, status, " +
-        "lines:order_budget_lines(id), " +
-        "orders:order_budget_orders(sno, garment_order:garment_order_amendments(" +
-        "customer:customers(name), sales_order:sales_orders(order_number)))",
-    )
-    .order("budget_date", { ascending: false })
-    .order("created_at", { ascending: false });
+  /* THE CARD'S PICTURE, SMP No AND STYLE COME IN THE SAME READ (2026-12-02), by the path
+     Fabric Plan's Copy from uses: the order's own style files, else style line → its
+     approved sample costing (0850) → the sample style's files. If that richer embed
+     fails, the plain read still lists every budget — a card without its picture must
+     never cost the operator the list. */
+  const BASE =
+    "id, code, budget_date, description, status, lines:order_budget_lines(id), " +
+    "orders:order_budget_orders(sno, garment_order:garment_order_amendments(" +
+    "customer:customers(name), sales_order:sales_orders(order_number)";
+  const RICH =
+    BASE +
+    ", files:garment_order_amendment_files(storage_path, mime_type, doc_kind, is_primary, file_name, style_ref_no), " +
+    "styles:garment_order_amendment_styles(sno, style_ref_no, " +
+    "sheet:cost_sheets!sample_cost_sheet_id(opp:opportunities!opportunity_id(code), " +
+    "style:styles!style_id(files:sample_style_files(storage_path, mime_type, doc_kind, is_primary, file_name))))))";
+  const read = (cols: string) =>
+    s.from("order_budgets").select(cols).order("budget_date", { ascending: false }).order("created_at", { ascending: false });
+  let { data, error } = await read(RICH);
+  if (error) {
+    console.error(`Budget Copy from: card pictures could not be read (${error.message}); listing budgets without them.`);
+    ({ data, error } = await read(BASE + "))"));
+  }
   // A FAILED QUERY IS AN ERROR, NOT AN EMPTY LIST — an empty picker reads as
   // "there is nothing to copy from", which is believable and wrong.
   if (error) return { ok: false, error: `Could not read the budgets: ${error.message}` };
@@ -1014,14 +1027,35 @@ export async function listCopyableBudgets(): Promise<
           garment_order: {
             customer: { name: string } | null;
             sales_order: { order_number: string | null } | null;
+            files?: (CardFile & { style_ref_no: string | null })[] | null;
+            styles?: { sno: number; style_ref_no: string | null; sheet: One<{ opp: One<{ code: string | null }>; style: One<{ files: CardFile[] | null }> }> }[] | null;
           } | null;
         }[]
       | null;
   };
+  type CardFile = { storage_path: string; mime_type: string | null; doc_kind: string | null; is_primary: boolean | null; file_name: string | null };
+  type One<T> = T | T[] | null;
+  const one = <T,>(v: One<T> | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
 
   const budgets = ((data ?? []) as unknown as Row[]).map((b): CopyableBudget => {
     const first = [...(b.orders ?? [])].sort((a, c) => a.sno - c.sno)[0]?.garment_order ?? null;
+    // The first style line WITH a sample picture, as Fabric Plan's card picks it.
+    const styles = [...(first?.styles ?? [])].sort((a, c) => a.sno - c.sno);
+    const pick =
+      styles
+        .map((st) => {
+          const sheet = one(st.sheet);
+          const files = one(sheet?.style)?.files ?? [];
+          return { st, sheet, cover: coverOf(files.map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null };
+        })
+        .find((x) => x.cover) ?? null;
+    const line = pick?.st ?? styles[0];
+    const own = orderCover(first?.files ?? [], line?.style_ref_no ?? null);
     return {
+      cover_path: own ?? pick?.cover ?? null,
+      cover_bucket: own ? ("garment-order-docs" as const) : ("sample-docs" as const),
+      smp_no: one((pick?.sheet ?? one(styles[0]?.sheet))?.opp)?.code ?? null,
+      style_ref_no: line?.style_ref_no?.trim() || null,
       id: b.id,
       code: b.code,
       budget_date: b.budget_date,

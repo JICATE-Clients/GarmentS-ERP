@@ -213,7 +213,7 @@ const T_LABEL = "text-[11px] font-semibold uppercase tracking-wide text-muted-fo
 /* `px-2.5` — 10px either side of the value (user 2026-12-02, v2 mock-up: "give some
    breathing room" after the cells were cut too tight). Was `px-1.5`. */
 const BOX =
-  "h-[26px] @2xl/editor:h-[26px] text-[12.5px] md:text-[12.5px] rounded-none border-0 bg-transparent px-2.5";
+  "h-[26px] @2xl/editor:h-[26px] text-[12.5px] md:text-[12.5px] rounded-none border-0 bg-transparent px-2";
 
 /** Nine columns. Sums to ~840px, so it WRAPS rather than scrolling sideways —
  *  the operator had a sideways-scrolling grid removed on 2026-08-10 and
@@ -236,8 +236,6 @@ const BOX =
  * — and the grid's wrapper is `w-fit`, so the table ends where its last column does: 952px,
  * inside the ~983px pane left beside the 280px line list at 1536. A longer value truncates
  * in its cell (the box is an input; the whole value is still there to read and edit). */
-const COLS =
-  "grid-cols-[2rem_6.5rem_6.5rem_7rem_5rem_3.75rem_3.75rem_3.5rem_4.25rem_4.25rem_3.5rem_4.75rem_4.75rem]";
 
 /* `COLS_COMBO` WENT WITH THE COLUMN IT SIZED (2026-08-26). The combination is
    a GROUP HEADING or the row's own identity now, and neither needs a track —
@@ -352,7 +350,44 @@ export function BomSliceGrid({
   const identityMode = rows.length > 0 && rows.every((r) => !!(r.combination ?? "").trim())
     && new Set(rows.map((r) => r.label)).size === 1;
   const grouped = rows.some((r) => r.groupHead);
-  const cols = COLS;
+  /* EACH COLUMN AS WIDE AS ITS WIDEST VALUE (user 2026-12-02, screenshot 4468: "compact
+     the cell with value fit in table"). `COLS` gave every column a fixed width, so a
+     column holding "1" or "XS" was as wide as one holding "1,547". Now each track is the
+     widest of: its values on these rows (typed, or the placeholder the line supplies),
+     and its full heading, kept on one line. Estimated from character counts
+     (12.5px tabular figures ≈ 7px, capitals ≈ 8.2px, + the cell's 10px each side):
+     this is a layout hint, and an underestimate only truncates inside an input that
+     still holds the whole value. One template for the header and every row, so the
+     columns stay aligned. */
+  /* THE WHOLE HEADING ON ONE LINE (user 2026-12-02, screenshot 211420: "EXC / %" and
+     "ROUND / TO" broke over two lines — "give some space"). A column is at least its full
+     heading (11px capitals, tracking-wide ≈ 7.6px a character) plus 12px either side — SUPERSEDED below: the headings were shortened instead. */
+  /* COMPACTED TO THE VALUES (user 2026-12-02, same evening: "Size / Spec, Scope, Items,
+     Pcs, Round To, Specification — compact the widths, fit with values"). The long
+     headings are short words now (Spec · Size · Round, the full name on hover), so the
+     heading stops being what sets a column's width; it is 6px either side, a cell 8px. */
+  const head = (label: string) => Math.ceil(label.length * 7.4 + 12);
+  const fit = (label: string, values: string[], perChar: number, min = 0) =>
+    Math.max(min, head(label), ...values.map((v) => Math.ceil(v.length * perChar + 18)));
+  const q = (n: number | null, d?: number | null) => (n == null ? "—" : fmtQty(n, d ?? undefined));
+  const cellsOf = rows.map((r) => r.cell);
+  const tracks = [
+    28,
+    fit(identityMode ? "Combination" : axisHead, rows.map((r) => (identityMode ? (r.combination ?? "") : r.label)), 8.2, 40),
+    fit("Item Color", [], 8.2, 92),
+    fit("Spec", rows.map((r) => r.specification), 8.2, 56),
+    fit("Size", rows.map((r) => r.sizeSpec || (r.sizeSpecAuto ?? "")), 8.2),
+    fit("Items*", cellsOf.map((c) => c.items || linePlaceholder.items || ""), 7.2, 40),
+    fit("Pcs*", cellsOf.map((c) => c.pieces || linePlaceholder.pieces || ""), 7.2, 40),
+    fit("Exc %", cellsOf.map((c) => c.excess || linePlaceholder.excess || ""), 7.2, 40),
+    fit("Calc", cellsOf.map((c) => q(c.calc, decimals)), 7.2),
+    fit("+ Exc", cellsOf.map((c) => q(c.needs, decimals)), 7.6),
+    fit("MOQ", cellsOf.map((c) => c.moq || linePlaceholder.moq || ""), 7.2, 40),
+    fit("Round", cellsOf.map((c) => c.roundTo || linePlaceholder.roundTo || ""), 7.2, 40),
+    fit(finalUnit ? `Final (${finalUnit})` : "Final", cellsOf.map((c) => q(c.final, finalDecimals ?? decimals)), 7.8),
+  ];
+  const gridStyle = { gridTemplateColumns: tracks.map((w) => `${w}px`).join(" ") };
+  const cols = "";
 
   /*
    * ONE SPOKEN NAME FOR EVERY CONTROL ON A ROW.
@@ -402,7 +437,7 @@ export function BomSliceGrid({
     [row.label, row.combination, sizeLabel].filter((x) => !!x && String(x).trim()).join(", ");
 
   return (
-    /* `w-fit max-w-full`: the table hugs its fixed tracks (see `COLS`) instead of
+    /* `w-fit max-w-full`: the table hugs its tracks (see `tracks`) instead of
        stretching to the pane. */
     <div className="mt-4 w-fit max-w-full rounded-lg border border-border">
       {caption}
@@ -413,42 +448,42 @@ export function BomSliceGrid({
           file's own. The precedent and its warning are at
           `ta-department-assign-screen.tsx:184-201`. */}
       <div data-grid-body onKeyDown={(e) => gridKeyNav(e)}>
-        <div className={cn("grid border-b border-border-strong bg-surface-muted", cols)}>
+        <div className={cn("grid border-b border-border-strong bg-surface-muted", cols)} style={gridStyle}>
           <div className={cn("flex min-h-8 items-center justify-center px-1", T_LABEL)}>✓</div>
           {/* ONE IDENTITY COLUMN, NOT TWO. In identity mode it names the
               combination and the caption carries the axis; otherwise it names
               the axis and the bands carry the combination. */}
-          <div className={cn("flex min-h-8 items-center px-2", T_LABEL)}>
+          <div className={cn("flex min-h-8 items-center whitespace-nowrap px-1.5", T_LABEL)}>
             {identityMode ? "Combination" : axisHead}
           </div>
-          <div className={cn("flex min-h-8 items-center px-2", T_LABEL)}>
+          <div className={cn("flex min-h-8 items-center whitespace-nowrap px-1.5", T_LABEL)}>
             Item Color{colourRequired && <span className="ml-0.5 text-danger">*</span>}
           </div>
-          <div className={cn("flex min-h-8 items-center px-2", T_LABEL)}>Specification</div>
-          <div className={cn("flex min-h-8 items-center px-2", T_LABEL)}>Size / Spec</div>
+          <div className={cn("flex min-h-8 items-center whitespace-nowrap px-1.5", T_LABEL)} title="Specification">Spec</div>
+          <div className={cn("flex min-h-8 items-center whitespace-nowrap px-1.5", T_LABEL)} title="Size / Spec">Size</div>
           {/* THE RED STAR IS EARNED. Items and Pcs left the line on 2026-08-21
               and are typed HERE now, so the requiredness came with them. The
               caption refuses to close while one is blank, for the reason
               AGENTS.md gives: requiring a hidden field is a record that cannot
               be saved with nothing on screen to say why. */}
-          <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>
-            Items <span className="ml-0.5 text-danger">*</span>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>
+            Items<span className="text-danger">*</span>
           </div>
-          <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>
-            Pcs <span className="ml-0.5 text-danger">*</span>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>
+            Pcs<span className="text-danger">*</span>
           </div>
-          <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>Exc %</div>
-          <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>Calc</div>
-          <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>+ Exc</div>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>Exc %</div>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>Calc</div>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>+ Exc</div>
           {/* THE ROW'S OWN FLOOR (0953) — typed here, in the purchase unit, and
               applied to this row's Final beside it. */}
-          <div className={cn("flex min-h-8 items-center justify-end px-1.5", T_LABEL)}>MOQ</div>
-          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>Round To</div>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>MOQ</div>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)} title="Round To">Round</div>
           {/* THE UNIT IS IN THE HEADING BECAUSE THE COLUMN CHANGED UNITS. Three
               figures in a row, the last one in cones and the first two in
               metres, with one unlabelled heading over all three, is how a
               converted quantity gets read as a consumption quantity. */}
-          <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>
             {finalUnit ? `Final (${finalUnit})` : "Final"}
           </div>
         </div>
@@ -543,6 +578,7 @@ export function BomSliceGrid({
             <div
               data-grid-row
               className={cn("grid", cols, !row.chosen && "opacity-45")}
+              style={gridStyle}
             >
               <div className="flex min-h-9 items-center justify-center">
                 <input

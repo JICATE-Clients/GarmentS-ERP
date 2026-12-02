@@ -5130,6 +5130,7 @@ export function BudgetScreen({
         origin={copyOrigin}
         isPending={isPending}
         onCopy={copyFrom}
+        customerName={pickedFacts[0]?.customer_name ?? null}
       />
 
       {reopenOpen && (
