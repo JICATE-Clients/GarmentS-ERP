@@ -263,6 +263,9 @@ function normalizeItems(data: MaterialBomAmendmentInput) {
          `lib/purchase/types.ts`. Said here because a flag with no reader looks
          like a wiring bug to the next person who greps for one. */
       is_foc: c.is_foc ?? false,
+      // 0955 — named for the reason every column on this literal records.
+      // NOT in the blank-row filter below: it is not something an operator typed.
+      from_sample: c.from_sample ?? false,
       /* 0588 — the Advised Items facts, named here for the reason every column
          on this literal records: it is the whole write. The two stamps are
          sent back as read so the database (`stamp_advised_conversion`) can keep
@@ -1959,6 +1962,8 @@ export async function copyMaterialBomFrom(
        nobody buys, which is the exact state 0474 exists to end; the operator
        would meet it as "this line will not receive" long after the copy. */
     is_foc: (c.is_foc as boolean) ?? false,
+    // 0955. A copy is not the sample's work.
+    from_sample: false,
     moq: numOrNull(c.moq),
     // TRAVELS WITH THE RECIPE (0437). A rounding step is a property of how this
     // material is BOUGHT — a gross of buttons is a gross whichever order needs

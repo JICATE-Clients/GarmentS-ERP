@@ -4,6 +4,7 @@ import { PickOnceScope } from "@/components/ui/pick-once";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup } from "@/components/ui/segmented";
 import { ROW_HOVER_REVEAL, RowHoverRemove } from "@/components/ui/row-hover-remove";
 import { FIELD_SPAN, FIELD_TRACK, RequiredScope, useLocked } from "@/components/ui/field";
 import { LABEL_METRICS } from "@/components/ui/label";
@@ -1583,6 +1584,7 @@ export function ChildGrid<T extends { key: string }>({
   railBorder = false,
   renderListItem,
   railGroup,
+  railFilters,
   onOpenRow,
   canFold,
   renderFoldedRow,
@@ -2572,6 +2574,19 @@ export function ChildGrid<T extends { key: string }>({
    */
   railGroup?: (row: T) => { key: string; label: ReactNode; meta?: ReactNode } | null;
   /**
+   * WORDS ABOVE THE MASTER-DETAIL RAIL THAT NARROW IT — "To fill", "Done"
+   * (Accessories Plan, user 2026-12-02, mock-up "plans v2"). "All" is added
+   * in front and is the default, so a rail opens showing every line exactly
+   * as before. Each word carries its own count.
+   *
+   * THE OPEN LINE IS NEVER FILTERED OUT. The pane beside the rail is that
+   * line; hiding its entry would leave fields on screen with nothing in the
+   * list saying whose they are. It stays, even when it no longer matches.
+   *
+   * A VIEW, NEVER DATA: nothing is removed from `rows`, Save sees them all.
+   */
+  railFilters?: { key: string; label: string; match: (row: T) => boolean }[];
+  /**
    * Fires when the operator PICKS a line out of the master-detail list.
    *
    * Deliberately not "the open row changed": `openRowKey` also moves when a row
@@ -2679,6 +2694,24 @@ export function ChildGrid<T extends { key: string }>({
    * opening on add are two different questions and need two different values.
    */
   const [openRowKey, setOpenRowKey] = useState<string | null>(defaultOpenKey ?? ALL_FOLDED);
+  /* A STALE OPEN KEY FALLS BACK (2026-12-02). When the caller replaces its rows
+     (Accessories Plan's Copy from swaps the seeded blank line for the copied
+     ones) the open key can name a row that no longer exists — and then nothing
+     is open: the rail lights no entry and the pane is blank. Fall back to the
+     caller's `defaultOpenKey` if it is live, else to null ("the last row").
+     Set DURING RENDER, React's documented way to adjust state from props —
+     no effect, so there is no blank frame. `ALL_FOLDED` is a deliberate
+     "nothing open" and is left alone. */
+  if (
+    openRowKey !== null &&
+    openRowKey !== ALL_FOLDED &&
+    rows.length > 0 &&
+    !rows.some((r) => r.key === openRowKey)
+  ) {
+    setOpenRowKey(defaultOpenKey && rows.some((r) => r.key === defaultOpenKey) ? defaultOpenKey : null);
+  }
+  /** The rail word lit — see `railFilters`. Null is "All". */
+  const [railFilterKey, setRailFilterKey] = useState<string | null>(null);
   const seeded = useRef(false);
   /* ENTER-ONLY ENTRY — see `tailRow`. Declared here so the seed effect below can
      stand down for it: the tail effect already fills an empty grid, and both
@@ -2845,9 +2878,13 @@ export function ChildGrid<T extends { key: string }>({
      function, not a hook. Without `railGroup` it is one ungrouped run, so every
      other rail renders exactly as before. Consecutive runs only: rows arrive
      already ordered, and this never sorts. */
-  const railSegments = (list: T[]) => {
+  const railFilter = railFilters?.find((f) => f.key === railFilterKey) ?? null;
+  const railOpenKey = openRowKey ?? rows[rows.length - 1]?.key ?? null;
+  const railSegments = (all: T[]) => {
+    const list = railFilter ? all.filter((r) => r.key === railOpenKey || railFilter.match(r)) : all;
     const segs: { group: { key: string; label: ReactNode; meta?: ReactNode } | null; items: { row: T; localI: number }[] }[] = [];
-    list.forEach((row, localI) => {
+    list.forEach((row) => {
+      const localI = all.indexOf(row);
       const g = railGroup?.(row) ?? null;
       const last = segs[segs.length - 1];
       if (last && (last.group?.key ?? null) === (g?.key ?? null)) last.items.push({ row, localI });
@@ -3886,6 +3923,25 @@ export function ChildGrid<T extends { key: string }>({
                 railBorder && "md:border-r",
                 railBg && "bg-surface-muted/60",
               )}>
+            {railFilters && railFilters.length > 0 && (
+              /* ABOVE THE LIST, NOT INSIDE IT: inside `data-md-list` the words
+                 would join the ↑↓ walk. Buttons, so never a Tab stop (Tab lands
+                 on fields). */
+              <ToggleGroup<string>
+                quiet
+                label="Show lines"
+                className="mb-1.5 shrink-0 [&>button]:px-2"
+                value={railFilterKey ?? "__all"}
+                onChange={(k) => setRailFilterKey(k === "__all" ? null : k)}
+                options={[
+                  { value: "__all", label: <>All <span className="tabular-nums text-muted-foreground">{rows.length}</span></> },
+                  ...railFilters.map((f) => ({
+                    value: f.key,
+                    label: <>{f.label} <span className="tabular-nums text-muted-foreground">{rows.filter(f.match).length}</span></>,
+                  })),
+                ]}
+              />
+            )}
             <div
               /* THE SCOPE `mdListKeyNav` WALKS. Its entries are found within this
                  element rather than off `el.parentElement`, so wrapping the pane

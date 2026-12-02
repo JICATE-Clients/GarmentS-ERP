@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { isYarnDyedFabricType } from "@/lib/masters/fabric-name";
 import { withCreators } from "@/lib/created-by";
+import { coverOf } from "@/lib/orders/amendments/style-gallery";
 import { FABRIC_BOM_DOC_SELECT, shapeFabricBom } from "./doc-select";
 import {
   bomTaskRows,
@@ -129,6 +130,11 @@ export type FabricBomCopySource = {
   orderNo: string | null;
   dias: number;
   lines: number;
+  /** The card's picture and sample (client 2026-12-02: "restore photo in Copy from") —
+   *  the first style line whose linked approved sample has a picture. Null without one. */
+  cover_path: string | null;
+  smp_no: string | null;
+  style_ref_no: string | null;
 };
 
 /**
@@ -140,30 +146,70 @@ export type FabricBomCopySource = {
  */
 export async function listFabricBomCopySources(): Promise<FabricBomCopySource[]> {
   const s = await createClient();
-  const { data, error } = await s
-    .from("order_fabric_boms")
-    .select(
-      "id, code, garment_order:garment_order_amendments(code, po_no, customer:customers(name)), " +
-        "dias:order_fabric_bom_dias(count), lines:order_fabric_bom_lines(count)",
-    )
-    .order("created_at", { ascending: true });
+  /* THE PICTURE COMES IN THE SAME READ, by the path Accessories Plan's Copy from uses
+     (`listBomCopySources`): style line → its approved sample costing (0850) → the
+     sample style's files. A failure of that embed falls back to the plain read, so a
+     card without its picture never costs the operator the list. */
+  const BASE = "id, code, dias:order_fabric_bom_dias(count), lines:order_fabric_bom_lines(count), ";
+  const RICH =
+    BASE +
+    "garment_order:garment_order_amendments(code, po_no, customer:customers(name), " +
+    "styles:garment_order_amendment_styles(sno, style_ref_no, " +
+    "sheet:cost_sheets!sample_cost_sheet_id(opp:opportunities!opportunity_id(code), " +
+    "style:styles!style_id(files:sample_style_files(storage_path, mime_type, doc_kind, is_primary, file_name)))))";
+  const PLAIN = BASE + "garment_order:garment_order_amendments(code, po_no, customer:customers(name))";
+  /* THE NEWEST 500, shown oldest first as before — a chooser of every plan ever made would
+     stop silently at PostgREST's 1000 rows (AGENTS.md "A WHOLE-TABLE READ STOPS AT 1000
+     ROWS"), and the plans worth copying are the recent ones. */
+  const read = (cols: string) =>
+    s.from("order_fabric_boms").select(cols).order("created_at", { ascending: false }).limit(500);
+  let { data, error } = await read(RICH);
+  if (error) {
+    console.error(`Fabric Plan Copy from: card pictures could not be read (${error.message}); listing plans without them.`);
+    ({ data, error } = await read(PLAIN));
+  }
   if (error) throw new Error(`fabric copy sources: ${error.message}`);
+  type FileRow = { storage_path: string; mime_type: string | null; doc_kind: string | null; is_primary: boolean | null; file_name: string | null };
+  type One<T> = T | T[] | null;
+  const one = <T,>(v: One<T> | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
   type Row = {
     id: string;
     code: string | null;
-    garment_order: { code: string | null; po_no: string | null; customer: { name: string | null } | null } | null;
+    garment_order: {
+      code: string | null;
+      po_no: string | null;
+      customer: { name: string | null } | null;
+      styles?: { sno: number; style_ref_no: string | null; sheet: One<{ opp: One<{ code: string | null }>; style: One<{ files: FileRow[] | null }> }> }[] | null;
+    } | null;
     dias: { count: number }[] | null;
     lines: { count: number }[] | null;
   };
   return ((data ?? []) as unknown as Row[])
-    .map((r) => ({
-      id: r.id,
-      code: r.code ?? "(no code)",
-      customer: r.garment_order?.customer?.name ?? null,
-      orderNo: r.garment_order?.po_no ?? r.garment_order?.code ?? null,
-      dias: r.dias?.[0]?.count ?? 0,
-      lines: r.lines?.[0]?.count ?? 0,
-    }))
+    .reverse()
+    .map((r) => {
+      const styles = [...(r.garment_order?.styles ?? [])].sort((a, b) => a.sno - b.sno);
+      // The first line WITH a picture, not just the first line — a multi-style order
+      // whose first style was booked without a sample still has a face.
+      const pick = styles
+        .map((st) => {
+          const sheet = one(st.sheet);
+          const files = one(sheet?.style)?.files ?? [];
+          return { st, sheet, cover: coverOf(files.map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null };
+        })
+        .find((x) => x.cover) ?? null;
+      const first = styles[0];
+      return {
+        id: r.id,
+        code: r.code ?? "(no code)",
+        customer: r.garment_order?.customer?.name ?? null,
+        orderNo: r.garment_order?.po_no ?? r.garment_order?.code ?? null,
+        dias: r.dias?.[0]?.count ?? 0,
+        lines: r.lines?.[0]?.count ?? 0,
+        cover_path: pick?.cover ?? null,
+        smp_no: one((pick?.sheet ?? one(first?.sheet))?.opp)?.code ?? null,
+        style_ref_no: (pick?.st ?? first)?.style_ref_no?.trim() || null,
+      };
+    })
     .filter((r) => r.dias > 0 || r.lines > 0);
 }
 

@@ -6,10 +6,12 @@ import { useCallback, useMemo, useState, useTransition, type ReactNode } from "r
 import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
 import { BadgeCheck, Check, Clock, Hourglass, Pencil } from "lucide-react";
 import type { StatusTone } from "@/lib/ui/tone";
-import { fmtDate, fmtNumber } from "@/lib/format";
+import { fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CalendarRange, Factory, Users } from "lucide-react";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { Button } from "@/components/ui/button";
+import { CardAction, DUO } from "@/components/ui/card-action";
 import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ToggleGroup } from "@/components/ui/segmented";
@@ -89,28 +91,15 @@ export { DaysOut };
  * what its table showed and what an operator picking up a half-done BOM looks
  * for. Both come off the same `BomTaskRow`, so neither costs a query.
  */
-export function bomCardStats(t: BomTaskRow, middle: CardStat, sharedYear: string | null = null): CardStat[] {
+/* ORDER QTY, NOT PRODUCTION; NO DELIVERY (client 2026-12-02, Accessories / Fabric Plan:
+   "rename Production to Order Qty", "remove Delivery"). Order Qty is the buyer's pieces
+   (`order_qty`, the style lines' PO Qty) — the production figure adds excess and rejection
+   on top, so relabelling it would have put the wrong number under the client's word. The
+   Delivery Date filter and urgency facet stay; only the figure left the card. */
+export function bomCardStats(t: BomTaskRow, middle: CardStat, _sharedYear: string | null = null): CardStat[] {
   return [
-    {
-      label: "Production",
-      value:
-        t.production_qty != null
-          ? fmtNumber(t.production_qty)
-          : (t.production_refusal ?? "—"),
-    },
+    { label: "Order Qty", value: t.order_qty != null ? fmtNumber(t.order_qty) : "—" },
     middle,
-    {
-      label: "Delivery",
-      value: t.delivery_date ? (
-        <>
-          {/* DD/MM alone when every card shares the year (2026-10-23, "each word once"). */}
-          {sharedYear ? fmtDate(t.delivery_date).slice(0, 5) : fmtDate(t.delivery_date)}
-          <DaysOut iso={t.delivery_date} />
-        </>
-      ) : (
-        "—"
-      ),
-    },
   ];
 }
 
@@ -888,35 +877,22 @@ export function BomQueue({
              figures `bomCardStats` puts on the card, in the card's order. The
              middle one is the screen's (`stat`): Styles on Material BOM, Lines
              on Fabric BOM. No Status column: every row here reads Updated. */
+          /* STYLE NO BESIDE PO NO; ORDER QTY; NO BOM NO / DELIVERY (client 2026-12-02).
+             `OrderQueueTable` draws RE No · Customer · PO No, so the first module column
+             lands right after PO No. See `bomCardStats` for why Order Qty is its own
+             figure and not the production one renamed. */
           columns={[
             {
-              header: "BOM No",
-              cell: (t) => <span className="font-mono text-xs">{t.bom_code ?? "—"}</span>,
+              header: "Style No",
+              cell: (t) => <span className="text-xs">{t.style_nos.length ? t.style_nos.join(", ") : "—"}</span>,
             },
             {
-              header: "Production",
-              cell: (t) => (
-                <FigureCell
-                  value={t.production_qty != null ? fmtNumber(t.production_qty) : null}
-                  refusal={t.production_refusal}
-                />
-              ),
+              header: "Order Qty",
+              cell: (t) => <FigureCell value={t.order_qty != null ? fmtNumber(t.order_qty) : null} />,
             },
             {
               header: filtered[0] ? stat(filtered[0]).label : "",
               cell: (t) => <FigureCell value={stat(t).value} />,
-            },
-            {
-              header: "Delivery",
-              cell: (t) =>
-                t.delivery_date ? (
-                  <span className="whitespace-nowrap tabular-nums text-xs">
-                    {fmtDate(t.delivery_date)}
-                    <DaysOut iso={t.delivery_date} />
-                  </span>
-                ) : (
-                  <span className="text-xs">—</span>
-                ),
             },
           ]}
           onOpen={onOpen}
@@ -959,6 +935,8 @@ export function BomQueue({
           <>
             {t.customer_name ?? "—"}
             {t.po_no ? <span className="font-mono"> · {t.po_no}</span> : null}
+            {/* Style No beside the PO (client 2026-12-02). */}
+            {t.style_nos.length ? <span> · {t.style_nos.join(", ")}</span> : null}
           </>
         )}
         // An ICON on the card, the word in its tooltip — the tab already says it (components/ui/status-mark.tsx).
@@ -990,6 +968,21 @@ export function BomQueue({
            rule; on these queue cards it is removed on instruction, for every
            screen this component draws — Fabric Plan and Accessories Plan. */
         onEdit={onOpen}
+        /* THE CARD SAYS WHAT A TAP WILL DO (client 2026-12-02, Accessories / Fabric Plan:
+           "Pending shows a pencil to start entry; Under Progress shows an Edit button").
+           A Pending order has no plan yet, so its tile is a pencil named "Create"; a
+           plan that exists and is not locked gets an "Edit" button. A locked plan gets
+           neither — tapping the card still opens it to read, and its lock says why. The
+           card body stays the bigger target; these only name it. */
+        extraActions={(t) =>
+          !t.bom_id ? (
+            <CardAction label="Create" tone="primary" icon={DUO.edit} reason={lockReason?.(t) ?? null} onClick={() => onOpen(t)} />
+          ) : !lockReason?.(t) ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => onOpen(t)}>
+              Edit
+            </Button>
+          ) : null
+        }
         canDelete={canDelete}
         /* Only an order that HAS a BOM has anything to delete — that is the
            "Pending" case, and it is the whole reason the queue lists ORDERS.

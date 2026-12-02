@@ -602,7 +602,13 @@ export function YarnProcessGrid({
                colourways, as before. `yarnPurchase` applies each colour's
                loss to that colour's share (`stripeWiseOwnSteps`). */
             colours={lossColours.filter((c) => !takenByOthers(r).has(colourKey(c)))}
-            pickRows
+            /* NO "+ Add colour" (client 2026-12-02: "colours are not added by hand in the
+               dialog — they are already defined in the style combo; list every colour and
+               let the user enter the loss, then Next"). The fixed list Fabric Process
+               uses: one row per colour still free on this stage, each seeded with the
+               step's own Loss %. Was `pickRows` (2026-09-26), where the operator added
+               and picked rows; a colour a sibling step already holds stays out of this
+               list (`takenByOthers`), so splitting colours across steps still works. */
             baseLoss={r.loss_pct}
             wise
             losses={r.color_losses ?? {}}
