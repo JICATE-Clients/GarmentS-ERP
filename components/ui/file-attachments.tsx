@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import {
   CheckSquare,
   Crop,
@@ -21,6 +21,7 @@ import { Truncated } from "@/components/ui/truncated";
 import { SketchThumbnail, useSignedUrl } from "@/components/ui/sketch-thumbnail";
 import { usePdfThumbnail } from "@/components/ui/pdf-thumbnail";
 import { PdfImagePicker } from "@/components/ui/pdf-image-picker";
+import { UploadProgressList, useUploadQueue, type UploadItem } from "@/components/ui/upload-progress";
 import { createClient } from "@/lib/supabase/client";
 import { coverOf, isImageFile, normalizePrimary } from "@/lib/orders/amendments/style-gallery";
 import { cn } from "@/lib/utils";
@@ -302,7 +303,6 @@ export function FileAttachments({
   const locked = useLocked();
   const disabled = ownDisabled || locked;
   const inputRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** A file is being dragged over the add control — paints the drop ring. */
   const [dragging, setDragging] = useState(false);
@@ -325,6 +325,36 @@ export function FileAttachments({
   const [slide, setSlide] = useState<{ key: string; index: number } | null>(null);
   /** The PDF whose "Pick image" sheet is open (`primaryToggle` controls only). */
   const [pickFrom, setPickFrom] = useState<AttachmentRow | null>(null);
+  /**
+   * THE ROWS AS OF THE LAST CHANGE WE MADE. A queued upload lands long after the
+   * render that queued it, and two can land before the parent re-renders — so the
+   * landing appends to this, not to the `rows` its closure captured, or the second
+   * file would overwrite the first.
+   */
+  const rowsRef = useRef(rows);
+  useEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
+  /**
+   * EVERY FILE GOES THROUGH THE UPLOAD QUEUE (user 2026-12-02): name, size, bar,
+   * sent / left, speed, time left, status, and Retry on a failure — see
+   * `components/ui/upload-progress.tsx`. A file becomes a row only once it has
+   * landed, so a failed upload never leaves a row pointing at nothing.
+   */
+  const onUploaded = useCallback(
+    (item: UploadItem<AttachmentRow>) => {
+      const next = [...rowsRef.current, item.meta];
+      rowsRef.current = next;
+      onChange(next);
+      /* Land the carousel on what was just added — the operator's next
+         question is "is that the right file", and the answer should not be
+         behind a ›. */
+      setSlide({ key: item.meta.key, index: next.length - 1 });
+    },
+    [onChange],
+  );
+  const queue = useUploadQueue<AttachmentRow>(onUploaded);
+  const busy = queue.active;
   /** Where a touch swipe began; null while no swipe is being tracked. */
   const swipeFrom = useRef<{ x: number; y: number } | null>(null);
   /** A swipe just changed slide — swallow the click that ends it. */
@@ -347,7 +377,8 @@ export function FileAttachments({
   const maxBytes = maxSizeMb * 1024 * 1024;
 
   /**
-   * OPEN THE FILE DIALOG — unless an upload is already running.
+   * OPEN THE FILE DIALOG. While an upload runs, more files join the queue
+   * (2026-12-02) — this used to refuse the click until the first had finished.
    *
    * THE BUTTON IS NEVER `disabled` WHILE BUSY (client 2026-09-30,
    * doc/order/budgetupdate.md §4: "uploading … caused active cursor focus to
@@ -357,70 +388,45 @@ export function FileAttachments({
    * disabled element to `<body>`, so the next Tab or Enter started from
    * wherever `restoreFocusIfLost` guessed, usually the next row. Refusing the
    * click here keeps the same "one upload at a time" rule without ever
-   * taking focus away; `aria-busy` tells a screen reader why nothing happens.
+   * taking focus away; `aria-busy` tells a screen reader an upload is running.
    */
   function pickFiles() {
-    if (busy) return;
     inputRef.current?.click();
   }
 
-  async function handleFiles(files: FileList) {
+  function handleFiles(files: FileList) {
     setError(null);
-    const supabase = createClient();
-    const added: AttachmentRow[] = [];
-
-    setBusy(true);
-    try {
-      for (const file of Array.from(files)) {
-        if (!accepted.includes(file.type)) {
-          const words = acceptedWords(accepted);
-          setError(
-            `${file.name}: only ${words} ${words.includes(" ") ? "are" : "is"} accepted.`,
-          );
-          continue;
-        }
-        if (file.size > maxBytes) {
-          setError(`${file.name}: over the ${maxSizeMb} MB limit.`);
-          continue;
-        }
-        const ext = file.name.split(".").pop() ?? "bin";
-        const path = `${folder}/${crypto.randomUUID()}.${ext}`;
-        const { error: upErr } = await supabase.storage
-          .from(bucket)
-          .upload(path, file, { upsert: false, contentType: file.type });
-        if (upErr) {
-          setError(`${file.name}: ${upErr.message}`);
-          continue;
-        }
-        added.push({
-          key: crypto.randomUUID(),
-          // Guessed from the type and never final — the operator can re-label
-          // it. A PDF is far more often the order sheet than a sketch.
-          doc_kind:
-            file.type === "application/pdf"
-              ? (kinds.find((k) => k.value !== "sketch")?.value ?? "")
-              : (kinds.find((k) => k.value === "sketch")?.value ?? kinds[0]?.value ?? ""),
-          file_name: file.name,
-          storage_path: path,
-          mime_type: file.type,
-          size_bytes: file.size,
-          /* Decided HERE and nowhere else — see `styleRefNo`. An order-level
-             control leaves it null, which is what the three original variants
-             all do and what every row predating 0479 holds. */
-          style_ref_no: styleRefNo,
-        });
+    for (const file of Array.from(files)) {
+      if (!accepted.includes(file.type)) {
+        const words = acceptedWords(accepted);
+        setError(
+          `${file.name}: only ${words} ${words.includes(" ") ? "are" : "is"} accepted.`,
+        );
+        continue;
       }
-      if (added.length) {
-        onChange([...rows, ...added]);
-        /* Land the carousel on what was just added — the operator's next
-           question is "is that the right file", and the answer should not be
-           behind a ›. */
-        setSlide({ key: added[0].key, index: rows.length });
+      if (file.size > maxBytes) {
+        setError(`${file.name}: over the ${maxSizeMb} MB limit.`);
+        continue;
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
-    } finally {
-      setBusy(false);
+      const ext = file.name.split(".").pop() ?? "bin";
+      const path = `${folder}/${crypto.randomUUID()}.${ext}`;
+      queue.add(file, bucket, path, {
+        key: crypto.randomUUID(),
+        // Guessed from the type and never final — the operator can re-label
+        // it. A PDF is far more often the order sheet than a sketch.
+        doc_kind:
+          file.type === "application/pdf"
+            ? (kinds.find((k) => k.value !== "sketch")?.value ?? "")
+            : (kinds.find((k) => k.value === "sketch")?.value ?? kinds[0]?.value ?? ""),
+        file_name: file.name,
+        storage_path: path,
+        mime_type: file.type,
+        size_bytes: file.size,
+        /* Decided HERE and nowhere else — see `styleRefNo`. An order-level
+           control leaves it null, which is what the three original variants
+           all do and what every row predating 0479 holds. */
+        style_ref_no: styleRefNo,
+      });
     }
   }
 
@@ -432,11 +438,11 @@ export function FileAttachments({
    * checks is how the two would come to disagree.
    *
    * Only a drag carrying FILES is claimed (`types` includes "Files"): a text
-   * selection dragged across the row is not ours to swallow. Disabled or busy
-   * refuses the drop outright rather than queueing it — a disabled control
-   * that still takes a drop is a disabled control that is not disabled.
+   * selection dragged across the row is not ours to swallow. Disabled refuses
+   * the drop outright — a disabled control that still takes a drop is a
+   * disabled control that is not disabled. Busy no longer does: the file queues.
    */
-  const canDrop = !disabled && !busy;
+  const canDrop = !disabled;
   const carriesFiles = (e: DragEvent) =>
     Array.from(e.dataTransfer.types ?? []).includes("Files");
   const dropProps = {
@@ -596,6 +602,8 @@ export function FileAttachments({
       onPick={(picture, pageNo) => addPictureFromPdf(pickFrom, picture, pageNo)}
     />
   ) : null;
+  /** Each file on its way up: name, size, bar, left, speed, time left, Retry. */
+  const progress = <UploadProgressList queue={queue} className="mt-1.5" />;
   /** Offered on a PDF tile where the control has a cover to set. */
   const pickImage = primaryToggle && !disabled ? (r: AttachmentRow) => setPickFrom(r) : null;
 
@@ -621,7 +629,7 @@ export function FileAttachments({
         ) : (
           <Upload className="h-4 w-4 shrink-0" />
         )}
-        {busy ? "Uploading" : "+ Add file"}
+        {busy ? `Uploading ${queue.items.filter((it) => it.status === "waiting" || it.status === "uploading").length}…` : "+ Add file"}
       </Button>
       {fileInput}
       {picker}
@@ -636,6 +644,7 @@ export function FileAttachments({
     return (
       <>
         {addControl}
+        {progress}
         {error && <p className="mt-1 text-xs text-danger">{error}</p>}
       </>
     );
@@ -782,6 +791,7 @@ export function FileAttachments({
         </Button>
         {fileInput}
         {picker}
+        {progress}
         {error && <p className="text-xs text-danger">{error}</p>}
         {rows.length > 1 ? carousel() : tileList}
       </div>
@@ -804,6 +814,7 @@ export function FileAttachments({
           {/* toolbar-size: exempt -- in-editor add control, not a header row */}
           {addControl}
         </div>
+        {progress}
         {error && <p className="text-xs text-danger">{error}</p>}
       </div>
     );
@@ -830,6 +841,7 @@ export function FileAttachments({
         <ul className="space-y-1.5">{rows.map(fileRow)}</ul>
       )}
 
+      {progress}
       {error && <p className="text-xs text-danger">{error}</p>}
     </div>
   );
