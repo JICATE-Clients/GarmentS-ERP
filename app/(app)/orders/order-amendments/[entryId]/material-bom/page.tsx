@@ -5,7 +5,6 @@ import { AmendmentTabHeader } from "@/components/orders/amendment-tabs";
 import {
   getMbaFormData,
   listBomCopySources,
-  listMaterialBomAmendments,
   listMaterialBomTasks,
 } from "@/lib/orders/material-bom-amendment/service";
 import { orderLocks } from "@/lib/orders/order-locks";
@@ -20,10 +19,10 @@ export default async function AmendmentMaterialBomTab({ params }: { params: Prom
   const { entryId } = await params;
   const head = await getAmendmentHead(entryId);
   if (!head || !head.garment_order_id) notFound();
-  const [tasks, boms, copySources, data, canCreate, canEdit, canDelete, mCreate, mEdit, locks] =
+  // No full plan list: the embedded editor reads this order's plan when it opens (2026-12-01).
+  const [tasks, copySources, data, canCreate, canEdit, canDelete, mCreate, mEdit, locks] =
     await Promise.all([
       listMaterialBomTasks(),
-      listMaterialBomAmendments(),
       listBomCopySources(),
       getMbaFormData(),
       can("orders", "create"),
@@ -38,7 +37,6 @@ export default async function AmendmentMaterialBomTab({ params }: { params: Prom
       <AmendmentTabHeader head={head} current="material-bom" />
       <MbaMasterScreen
         tasks={tasks}
-        boms={boms}
         copySources={copySources}
         data={data}
         perms={{ canCreate, canEdit, canDelete }}

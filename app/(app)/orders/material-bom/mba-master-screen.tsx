@@ -107,9 +107,11 @@ import {
   copyMaterialBomFrom,
   createMaterialBomAmendment,
   deleteMaterialBomAmendment,
+  loadMaterialBomAmendment,
   loadOrderProduction,
   updateMaterialBomAmendment,
 } from "@/lib/orders/material-bom-amendment/actions";
+import { useRecordLanding } from "@/lib/editor-presence";
 import {
   // The one door out of To be advised — the save action refuses with the same
   // sentence, so the screen and the server say it in one voice.
@@ -180,8 +182,9 @@ interface Props {
   embed?: EmbedTarget | null;
   /** ONE ROW PER GARMENT ORDER — the work queue, not a list of documents. */
   tasks: BomTaskRow[];
-  /** The BOM documents themselves, for opening one. */
-  boms: MaterialBomAmendment[];
+  /* No `boms` (2026-12-01): every plan with every child used to ride in with the page
+     only so a click could find one — ~0.5 MB, growing weekly, and it timed out. A plan
+     is read when it is opened (`openTask` → `loadMaterialBomAmendment`). */
   copySources: BomCopySource[];
   data: MbaFormData;
   perms: Perms;
@@ -1347,7 +1350,6 @@ const FIELD_GROUPS_AFTER_FINAL: readonly (readonly GroupCell[])[] = [
 
 export function MbaMasterScreen({
   tasks,
-  boms,
   copySources,
   data,
   perms,
@@ -1537,6 +1539,14 @@ export function MbaMasterScreen({
     const t = tasks.find((x) => x.id === orderId);
     if (t) openTask(t);
   });
+  /* A PLAN ON ITS WAY (2026-12-01). A plan is read when it is opened (`openTask`), so
+     between the click and the editor the page shows "Opening the record…" — the same
+     line a remembered record reopens behind — instead of a list that does nothing.
+     `openSeq` drops a slow answer the operator has already clicked past. Declared here,
+     above every early return, like every hook in this file. */
+  const [openingPlan, setOpeningPlan] = useState(false);
+  useRecordLanding(openingPlan);
+  const openSeq = useRef(0);
   /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
   const tabPath = usePathname();
   useTabResume(tabPath, !embed && mode === "edit" && form.garment_order_id ? `?open=${form.garment_order_id}` : null);
@@ -3264,17 +3274,32 @@ export function MbaMasterScreen({
   /** Open the BOM this order already has, or start one for it. The dashboard row
    *  is an ORDER, so a click has to resolve to whichever it is. */
   function openTask(t: BomTaskRow) {
-    const bom = t.bom_id ? boms.find((b) => b.id === t.bom_id) : null;
-    if (bom) openEdit(bom);
-    /* THE ROW SAYS A PLAN EXISTS AND THE DOCUMENTS DID NOT ARRIVE (seen
-       2026-12-01): `listMaterialBomAmendments` reads every plan with every
-       child and intermittently hits the statement timeout, and its
-       `data ?? []` turns that into "no plans" — so a click on a PLANNED order
-       opened a blank NEW plan, and Save would have created a second plan for
-       it. Refuse instead; a reload reads them again. */
-    else if (t.bom_id) toastError("This plan didn't load. Refresh the page and open it again.");
-    else if (perms.canCreate) openAdd(t.id);
-    else toastError("You cannot create a material BOM");
+    if (!t.bom_id) {
+      if (perms.canCreate) openAdd(t.id);
+      else toastError("You cannot create a material BOM");
+      return;
+    }
+    /* READ THE ONE PLAN NOW (2026-12-01). It used to be found in `boms`, every plan with
+       every child, read with the page — slow, growing, and it intermittently hit the
+       statement timeout and came back empty.
+       A PLANNED ORDER NEVER OPENS AS A NEW PLAN: a failed read or a missing plan says
+       so and opens nothing. Opening a blank NEW plan there is how a second plan for the
+       same order would get saved (the bug seen 2026-12-01). */
+    const seq = ++openSeq.current;
+    setOpeningPlan(true);
+    loadMaterialBomAmendment(t.bom_id)
+      .then((r) => {
+        if (seq !== openSeq.current) return;
+        setOpeningPlan(false);
+        if (!r.ok) toastError(r.error);
+        else if (r.bom) openEdit(r.bom);
+        else toastError("This plan could not be found. It may have been deleted — refresh the page.");
+      })
+      .catch(() => {
+        if (seq !== openSeq.current) return;
+        setOpeningPlan(false);
+        toastError("This plan didn't load. Check the connection and open it again.");
+      });
   }
 
   // ---------------- COPY ----------------

@@ -37,9 +37,10 @@ import {
   getOrderPalette,
   getOrderProduction,
   getOrderStyleComponents,
+  getFabricBom,
   type BomYarnComposition,
 } from "./service";
-import type { OrderFabricSeedRow, OrderPalette } from "./types";
+import type { FabricBom, OrderFabricSeedRow, OrderPalette } from "./types";
 import type { StyleComponentDecl } from "./component-map";
 import { ydPartProblems } from "./yd-part";
 /* NO `fabricBasisOf` / `FabricBasis` ANY MORE (0494). They resolved a LINE's
@@ -3404,4 +3405,29 @@ export async function loadFabricBomEntryRegister(bomId: string) {
 export async function loadYarnFabricRequirementReport(bomId: string) {
   if (!(await can("orders", "view"))) return { refused: "Forbidden" };
   return yarnFabricRequirementReport(bomId);
+}
+
+/**
+ * OPEN (OR COPY FROM) ONE FABRIC PLAN (2026-12-01, "every child is getting loading").
+ * Fabric Plan no longer receives every plan with the page; it reads the one being
+ * opened or copied from, here. Same permission the page asks (`orders:view`); RLS
+ * decides the rows.
+ *
+ *   { ok: true, bom }        the plan, shaped exactly as the old full list shaped it
+ *   { ok: true, bom: null }  no such plan for this caller
+ *   { ok: false, error }     the read FAILED — never reported as "no plan"
+ */
+export async function loadFabricBom(
+  id: string,
+): Promise<{ ok: true; bom: FabricBom | null } | { ok: false; error: string }> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return { ok: false, error: "That plan could not be found." };
+  }
+  if (!(await can("orders", "view"))) return { ok: false, error: "You do not have access to Fabric Plans." };
+  try {
+    return { ok: true, bom: await getFabricBom(id) };
+  } catch (e) {
+    console.error("[fabric-bom] loadFabricBom", e);
+    return { ok: false, error: "This plan didn't load. Try again." };
+  }
 }

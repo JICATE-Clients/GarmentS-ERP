@@ -81,7 +81,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
-import { useEditorPresence } from "@/lib/editor-presence";
+import { useEditorPresence, useRecordLanding } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { LockScope } from "@/components/ui/field";
@@ -159,6 +159,7 @@ import {
   deleteOrderBudget,
   loadBudgetLinesForCopy,
   loadCostLines,
+  loadOrderBudget,
   loadRateHistory,
   loadFabricProcessBreakdown,
   reopenBudget,
@@ -680,6 +681,9 @@ export function BudgetScreen({
   embed = null,
   overrideState = null,
 }: {
+  /** Every budget's HEADER (2026-12-01, `listOrderBudgetHeads`): `lines` is always
+   *  EMPTY and each revision holds only its id and number. Never read lines or a
+   *  revision's contents from here — the open budget is read whole by `openExisting`. */
   budgets: OrderBudget[];
   data: BudgetFormData;
   perms: Perms;
@@ -836,6 +840,18 @@ export function BudgetScreen({
     return !embed && !!id && canOpen(id);
   });
   useEditorPresence(landing);
+  /* A BUDGET ON ITS WAY (2026-12-01). The page now carries every budget's HEADER only
+     (`listOrderBudgetHeads`); the one opened is read whole when it opens
+     (`loadOrderBudget`), and meanwhile the page shows "Opening the record…" rather than
+     a list that does nothing. `openSeq` drops a slow answer already clicked past.
+     Above every early return. */
+  const [openingBudget, setOpeningBudget] = useState(false);
+  useRecordLanding(openingBudget);
+  const openSeq = useRef(0);
+  /** The OPEN budget's revision history, from its whole read — the header list carries
+   *  only revision ids and numbers. Keyed to the budget it belongs to, so another
+   *  budget's history can never show under this one. */
+  const [openedRevisions, setOpenedRevisions] = useState<{ id: string; revisions: OrderBudget["revisions"] } | null>(null);
   useOpenIntent((id) => {
     if (id.startsWith(ORDER_PREFIX)) {
       const o = data.orders.find((x) => x.id === id.slice(ORDER_PREFIX.length));
@@ -1130,9 +1146,34 @@ export function BudgetScreen({
     setMode("edit");
   }
 
+  /**
+   * READ ONE BUDGET WHOLE, THEN OPEN IT (2026-12-01). `budgets` holds headers only (no
+   * cost lines), so the budget is read here. An id the header list does not hold opens
+   * nothing, exactly as before; a failed or missing read says so and opens nothing —
+   * never an empty grid that a Save would write back over the stored lines.
+   */
   function openExisting(id: string) {
-    const b = budgets.find((x) => x.id === id);
-    if (!b) return;
+    if (!budgets.some((x) => x.id === id)) return;
+    const seq = ++openSeq.current;
+    setOpeningBudget(true);
+    loadOrderBudget(id)
+      .then((r) => {
+        if (seq !== openSeq.current) return;
+        setOpeningBudget(false);
+        if (!r.ok) toastError(r.error);
+        else if (r.budget) openLoaded(r.budget);
+        else toastError("This budget could not be found. It may have been deleted — refresh the page.");
+      })
+      .catch(() => {
+        if (seq !== openSeq.current) return;
+        setOpeningBudget(false);
+        toastError("This budget didn't load. Check the connection and try again.");
+      });
+  }
+
+  /** Fill the editor from a budget already read whole (`openExisting`). */
+  function openLoaded(b: OrderBudget) {
+    setOpenedRevisions({ id: b.id, revisions: b.revisions ?? [] });
     setEditId(b.id);
     setEditCode(b.code);
     setStatus(b.status);
@@ -4008,11 +4049,11 @@ export function BudgetScreen({
 
   // ---- the Amendment Protocol's record --------------------------------------
 
-  /** The budget as last saved — its revision history lives there, not in the
-   *  editor's state, because only the reopen RPC ever writes a revision. */
-  const saved = editId ? (budgets.find((b) => b.id === editId) ?? null) : null;
-  /** Oldest first (service order). */
-  const revisions = saved?.revisions ?? [];
+  /** The budget's revision history, oldest first (service order) — never the editor's
+   *  state, because only the reopen RPC ever writes a revision. FROM THE BUDGET'S WHOLE
+   *  READ (2026-12-01), not the header list, whose revisions are cut to id + number; a
+   *  reopen re-reads it (`reopen` below) so the new revision shows. */
+  const revisions = editId && openedRevisions?.id === editId ? openedRevisions.revisions : [];
   const latestRevision = revisions.length > 0 ? revisions[revisions.length - 1] : null;
   /** What the latest reopen froze — the APPROVED figures the current ones are
    *  measured against in General. Absent until a budget has been reopened. */
@@ -4701,6 +4742,13 @@ export function BudgetScreen({
       success(
         `Budget reopened${res.revisionNo ? ` as Revision ${res.revisionNo}` : ""} — its orders are unlocked until it is approved again`,
       );
+      /* THE NEW REVISION'S BASELINE (2026-12-01). The history comes from the budget's
+         whole read, not the header list, so it is read again here; only the history is
+         taken — the grid the operator is looking at is left exactly as it is. */
+      const reopenedId = editId;
+      void loadOrderBudget(reopenedId).then((r) => {
+        if (r.ok && r.budget) setOpenedRevisions({ id: reopenedId, revisions: r.budget.revisions ?? [] });
+      });
       router.refresh();
     });
   }
