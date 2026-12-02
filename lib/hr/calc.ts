@@ -135,6 +135,71 @@ export function computeStaffSalary(
   return { gross, esi, pf, net: money(gross - esi - pf) };
 }
 
+/**
+ * A STAFF MONTH FROM ATTENDANCE (user 2026-12-02). One day's pay is the monthly
+ * salary ÷ 26 — every month, for everyone, whatever the month's length.
+ *
+ *   FULL month   : salary − (cut days × one day). Cut days are A, LOP and unpaid
+ *                  leave; a half day is 0.5. Week offs and holidays are not counted.
+ *   JOINED in the month (after the 1st) or LEFT in it (before the last day):
+ *                  present days × one day ("for joining first month people salary
+ *                  would be present days x one day salary"; leaving: the same, the
+ *                  user's choice on the suggestion).
+ *
+ * Allowances are added on top: a per-day one × present days, a per-month one in full.
+ * ESI / PF stay as before — the payroll settings' rates on the gross.
+ */
+export interface StaffMonthInput {
+  monthlySalary: number;
+  esiApplicable: boolean;
+  pfApplicable: boolean;
+  joinedDate: string | null;
+  leavingDate: string | null;
+  /** The month's first and last day, YYYY-MM-DD. */
+  monthStart: string;
+  monthEnd: string;
+  /** Present + On Duty days (half days 0.5). */
+  presentDays: number;
+  /** A + LOP + unpaid leave + still-pending days (half days 0.5). */
+  cutDays: number;
+  allowances: { label: string; amount: number; basis: "day" | "month" }[];
+}
+
+export interface StaffMonthResult {
+  rule: "full" | "joined" | "left";
+  dayRate: number;
+  salaryEarned: number;
+  allowanceTotal: number;
+  allowances: { label: string; amount: number }[];
+  gross: number;
+  esi: number;
+  pf: number;
+  net: number;
+}
+
+export const STAFF_DAYS_PER_MONTH = 26;
+
+export function computeStaffMonth(
+  input: StaffMonthInput,
+  settings: Pick<PayrollSettings, "esi_rate" | "pf_rate">,
+): StaffMonthResult {
+  const salary = Number(input.monthlySalary) || 0;
+  const day = salary / STAFF_DAYS_PER_MONTH;
+  const joined = !!input.joinedDate && input.joinedDate > input.monthStart && input.joinedDate <= input.monthEnd;
+  const left = !!input.leavingDate && input.leavingDate >= input.monthStart && input.leavingDate < input.monthEnd;
+  const rule: StaffMonthResult["rule"] = joined ? "joined" : left ? "left" : "full";
+  const salaryEarned = money(rule === "full" ? Math.max(0, salary - input.cutDays * day) : input.presentDays * day);
+  const allowances = input.allowances.map((a) => ({
+    label: a.label,
+    amount: money(a.basis === "day" ? a.amount * input.presentDays : a.amount),
+  }));
+  const allowanceTotal = money(allowances.reduce((t, a) => t + a.amount, 0));
+  const gross = money(salaryEarned + allowanceTotal);
+  const esi = input.esiApplicable ? money(gross * settings.esi_rate) : 0;
+  const pf = input.pfApplicable ? money(gross * settings.pf_rate) : 0;
+  return { rule, dayRate: money(day), salaryEarned, allowanceTotal, allowances, gross, esi, pf, net: money(gross - esi - pf) };
+}
+
 /** Convenience: full per-worker payroll line for any worker type. */
 export interface WorkerPayrollResult extends ActualWageResult {
   workerType: WorkerType;

@@ -136,7 +136,12 @@ export async function getAttendanceSheet(
     onlyBio = String((one.data as { biometric_id: string | null } | null)?.biometric_id ?? "").trim() || null;
   }
   const punchesOf = async (): Promise<{ rows: Punch[]; capped: boolean }> => {
-    if (!only) return readPunches<Punch>(s, "id, user_id, punch_time", fromIso, toIso);
+    /* A PERSON'S PUNCHES FROM EVERY DEVICE, WHATEVER ITS UNIT (user 2026-12-02). Since 0949 a punch
+       carries the unit it was taken in, and RLS shows only units the reader may see — so a Unit 3
+       person who punched at the HO device read as A / PD to a Unit 3-only HR login. Attendance is
+       about the PERSON: the people listed are still the reader's own (peopleQ, through RLS), and a
+       punch is only ever matched to one of them by card number, so nothing else is shown. */
+    if (!only) return readPunches<Punch>(createAdminClient(), "id, user_id, punch_time", fromIso, toIso);
     if (!onlyBio) return { rows: [], capped: false };
     const r = await s
       .from("punches")

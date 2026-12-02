@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { EncashmentScreen } from "@/components/hr/timeoff/encashment-screen";
 import { listEncashments, listLeaveTypes, listTimeoffPeople, ownRows, timeoffViewer } from "@/lib/hr/timeoff-service";
 
-export const metadata = { title: "Leave Encashment" };
+export const metadata = { title: "Encashment Requests" };
 
 export default async function Page() {
   await requirePermission("hr_payroll", "view");
@@ -13,7 +13,7 @@ export default async function Page() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Leave Encashment"
+        title="Encashment Requests"
         description="Turn unused leave into pay. Checked against the balance, approved, then marked paid."
       />
       <Suspense>

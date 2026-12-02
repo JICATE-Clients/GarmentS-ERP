@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { requirePermission } from "@/lib/auth/server";
-import { listRuns, getLocations } from "@/lib/hr/payroll-service";
+import { can, requirePermission } from "@/lib/auth/server";
+import { listRuns } from "@/lib/hr/payroll-service";
 import { fmtDate } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
-import { NewRunForm } from "./new-run-form";
+import { NewRunButton } from "./new-run-form";
 import type { RunRow } from "@/lib/hr/payroll-service";
 import type { PayrollStatus } from "@/lib/hr/types";
 import type { StatusTone } from "@/components/ui/status-pill";
@@ -90,14 +90,14 @@ const columns: Column<RunRow>[] = [
 export default async function PayrollPage() {
   await requirePermission("hr_payroll", "view");
 
-  const [runs, locations] = await Promise.all([listRuns(), getLocations()]);
+  const [runs, canCreate] = await Promise.all([listRuns(), can("hr_payroll", "create")]);
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Payroll runs"
         description="Manage worker and staff payroll"
-        actions={<NewRunForm locations={locations} />}
+        actions={canCreate ? <NewRunButton /> : undefined}
       />
 
       <DataTable

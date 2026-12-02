@@ -1535,10 +1535,13 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
           { href: "/hr/time-off/comp-off", label: "Comp Off Requests", description: "Claim credits for days worked, book them as leave" },
           // A late / early / missing punch explained after the day (0852, user 2026-11-17).
           { href: "/hr/time-off/regularise", label: "Regularise Requests", description: "Explain a late, early or missing punch so the day counts" },
+          // 0936 — an employee asks; HOD → HR Manager → ED approve (user 2026-11-24). Sits with the
+          // other requests, last of them (user 2026-12-02); the route stays /hr/advance-requests.
+          { href: "/hr/advance-requests", label: "Advance Requests", description: "Ask for a salary advance and follow its approval" },
+          // Leave Encashment sits after Advance Requests, as a request (user 2026-12-02).
+          { href: "/hr/time-off/encashment", label: "Encashment Requests", description: "Turn unused leave into pay" },
           { href: "/hr/time-off/approvals", label: "Time Off Approvals", description: "Approve or reject leave, permissions, claims and encashments" },
           { href: "/hr/time-off/calendar", label: "Calendar", description: "Holidays, week offs and who is on leave" },
-          { href: "/hr/time-off/balances", label: "Leave Balances", description: "Entitled, used, pending and available, per person" },
-          { href: "/hr/time-off/encashment", label: "Leave Encashment", description: "Turn unused leave into pay" },
           { href: "/hr/time-off/setup", label: "Time Off Setup", description: "Leave types, leave years and blackout dates" },
         ],
       },
@@ -1551,16 +1554,14 @@ export const MODULE_GROUPS: Record<string, ModuleGrouping> = {
         children: [
           { href: "/hr/payroll", label: "Payroll Runs", description: "Run payroll for a period" },
           { href: "/hr/payslip", label: "Payslips", description: "Generate and issue payslips" },
-          // 0936 — an employee asks; HOD → HR Manager → ED approve (user 2026-11-24).
-          { href: "/hr/advance-requests", label: "Advance Requests", description: "Ask for a salary advance and follow its approval" },
           { href: "/hr/advances", label: "Advances", description: "Advances and loans against pay" },
-          { href: "/hr/adjustments", label: "Allowances & Deductions", description: "One-off and recurring pay adjustments" },
-          // 0629 — doc/order/punishment fine.md. Beside Allowances & Deductions
-          // because it is a deduction, but a separate screen: a fine is a
-          // DOCUMENT with a lock and an MD / HR Manager approval, which a
-          // recurring adjustment is not.
-          { href: "/hr/fines", label: "Fines & Deductions", description: "Staff fines — draft, confirm, MD / HR Manager approval, then payroll" },
+          /* Allowances & Deductions (/hr/adjustments) and Fines & Deductions (/hr/fines) are OFF the
+             menu (user 2026-12-02: "remove both, if i wanna add, ill let u know"): recurring allowances
+             are set on the person's Salary section and Pay ▸ Amendments. Both routes and their data are
+             untouched; put the two rows back here to restore them. */
           { href: "/hr/comp-events", label: "Bonus & Increments", description: "Bonus, increment and compensation events" },
+          // Moved from Time Off to Pay, after Bonus & Increments (user 2026-12-02); the route stays.
+          { href: "/hr/time-off/balances", label: "Leave Balances", description: "Entitled, used, pending and available, per person" },
           // Allowance and Increment registers, read-only (user 2026-11-28).
           { href: "/hr/amendments", label: "Amendments", description: "Allowance and increment registers — every change, with what it replaced" },
           // 0936 — like Time Off Setup: the pay masters, edited by HR (user 2026-11-24).
