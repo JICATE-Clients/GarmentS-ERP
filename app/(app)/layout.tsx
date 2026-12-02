@@ -12,6 +12,7 @@ import { WorkspaceTabsBar } from "@/components/shell/workspace-tabs-bar";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { PushPrompt } from "@/components/pwa/push-prompt";
 import { AlertPopup } from "@/components/notifications/alert-popup";
+import { MessageChime } from "@/components/notifications/message-chime";
 import { SearchProvider } from "@/components/search/search-provider";
 import { ShortcutsProvider } from "@/components/shell/shortcuts-provider";
 import { KeyboardNavProvider } from "@/components/shell/keyboard-nav-provider";
@@ -155,6 +156,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                   <MobileNav stores={stores} />
                   <PushPrompt userId={user.id} />
                   <AlertPopup />
+                  <MessageChime />
                 </div>
               </div>
             </KeyboardNavProvider>
