@@ -53,6 +53,7 @@ export function MovementRegisterClient({
   departments,
   initial,
   notice,
+  otherUnitPeople = 0,
 }: {
   from: string;
   to: string;
@@ -60,6 +61,8 @@ export function MovementRegisterClient({
   departments: { id: string; name: string }[];
   initial: { who: Who; dept: string; q: string };
   notice: string | null;
+  /** Another unit's people who punched on this unit's devices — counted, listed in their own unit. */
+  otherUnitPeople?: number;
 }) {
   const router = useRouter();
   const [loading, startTransition] = useTransition();
@@ -111,7 +114,8 @@ export function MovementRegisterClient({
 
   const width = Math.max(MIN_TIME_COLUMNS, ...rows.map((r) => r.times.length));
   const columns: Column<RegisterLine>[] = [
-    { header: "Card No", cell: (r) => <span className="tabular-nums">{r.cardNo}</span> },
+    /* "Biometric ID" — the same words as the person's form, never "Card No" (user 2026-12-02). */
+    { header: "Biometric ID", cell: (r) => <span className="tabular-nums">{r.cardNo}</span> },
     {
       header: "Name",
       cell: (r) =>
@@ -204,7 +208,7 @@ export function MovementRegisterClient({
           <Field label="Search" w="term">
             <Input
               type="search"
-              placeholder="Name, code or card no"
+              placeholder="Name, code or biometric ID"
               value={q}
               onChange={(e) => {
                 setQ(e.target.value);
@@ -215,6 +219,12 @@ export function MovementRegisterClient({
         </FieldRow>
       }
     >
+      {otherUnitPeople > 0 && (
+        <p className="border-x border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground">
+          Also {otherUnitPeople} {otherUnitPeople === 1 ? "person" : "people"} from another unit punched on this unit&apos;s device -
+          they are listed in their own unit&apos;s register.
+        </p>
+      )}
       {notice && <p className="border-x border-border bg-surface px-3 py-1.5 text-sm text-amber-700 dark:text-amber-400">{notice}</p>}
       <p className="border-x border-border bg-surface px-3 py-1.5 text-sm text-muted-foreground">
         {loading

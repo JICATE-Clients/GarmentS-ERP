@@ -60,6 +60,7 @@ export default async function MovementRegisterPage({ searchParams }: Props) {
       departments={register.departments}
       initial={{ who, dept: sp.dept ?? "", q: sp.q ?? "" }}
       notice={notice}
+      otherUnitPeople={register.otherUnitPeople}
     />
   );
 }
