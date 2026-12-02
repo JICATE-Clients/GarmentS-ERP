@@ -3,8 +3,9 @@
 import { ViewToggle, useViewMode } from "@/components/ui/view-toggle";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, Layers, Plus, Users } from "lucide-react";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { Button } from "@/components/ui/button";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { Sheet } from "@/components/ui/sheet";
@@ -117,6 +118,10 @@ export function PdRequestScreen({
   }, [rows, options]);
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(openId, (id) => {
+    if (rows.some((r) => r.id === id)) setOpenId(id);
+  });
   const groups = useMemo(() => pdQueueFacets(options), [options]);
   const facets = useFacetFilter(queue, groups);
   const facetMatch = facets.matches;
@@ -202,30 +207,31 @@ export function PdRequestScreen({
   const held = options.length - raisable.length;
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="PD Request"
-        description="Hand a sample (SMP) to the Sample Department — they acknowledge it, or say why not."
-        actions={
-          canEdit ? (
-            <Button onClick={() => openForm()}>
-              <Plus className="h-4 w-4" />
-              New PD Request
-            </Button>
-          ) : undefined
-        }
-      />
-      <FilterBar
-        trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
-        leading={quick.segment}
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search SMP No, customer, season, style or remarks…"
-        activeCount={facets.activeCount}
-        onReset={facets.activeCount ? facets.reset : undefined}
-        panel={facets.panel}
-        right={`${shown.length} of ${queue.length}`}
-      />
+    <ListBand
+      title="PD Request"
+      status={quick.segment}
+      actions={
+        canEdit ? (
+          <Button onClick={() => openForm()}>
+            <Plus className="h-4 w-4" />
+            New PD Request
+          </Button>
+        ) : undefined
+      }
+      toolbar={
+        <FilterBar
+          trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search SMP No, customer, season, style or remarks…"
+          searchWide
+          activeCount={facets.activeCount}
+          onReset={facets.activeCount ? facets.reset : undefined}
+          panel={facets.panel}
+          right={`${shown.length} of ${queue.length}`}
+        />
+      }
+    >
       <SampleCards<PdQueueRow>
         rows={shown}
         getKey={(q) => q.key}
@@ -360,6 +366,6 @@ export function PdRequestScreen({
           </Field>
         </div>
       </Sheet>
-    </div>
+    </ListBand>
   );
 }

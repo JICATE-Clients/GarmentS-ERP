@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { ClipboardList, Shirt, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +17,7 @@ import {
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { useToast } from "@/components/ui/toast";
 import { fmtDate } from "@/lib/format";
 import { useUnsavedGuard } from "@/lib/reload-guard";
@@ -112,6 +113,12 @@ export function ProcessAmendmentScreen({ rows, data, perms }: Props) {
     setDirty(false);
     setMode("edit");
   }
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = rows.find((x) => x.id === id);
+    if (hit) openEdit(hit);
+  });
 
   function openEdit(r: GarmentProcessAmendment) {
     setEditId(r.id);
@@ -402,17 +409,18 @@ export function ProcessAmendmentScreen({ rows, data, perms }: Props) {
   return (
     <>
       <div className="space-y-4">
-        <PageHeader
+        {/* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave). */}
+        <ListBand
           title="Garment Process Amendment"
-          description="Amend the component / garment process of styles on an order."
           actions={perms.canCreate ? <Button onClick={openAdd}>New Amendment</Button> : undefined}
-        />
-        <DataTable
-          columns={withCreatedColumns(columns, rows)}
-          rows={rows}
-          getKey={(r) => r.id}
-          empty="No amendments yet."
-        />
+        >
+          <DataTable
+            columns={withCreatedColumns(columns, rows)}
+            rows={rows}
+            getKey={(r) => r.id}
+            empty="No amendments yet."
+          />
+        </ListBand>
       </div>
 
       {/* A FULL-SCREEN TAKEOVER, not a page pane: the module sidebar beside a

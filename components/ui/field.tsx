@@ -167,6 +167,27 @@ export function UnlockScope({ area, children }: { area: string; children: ReactN
 }
 
 /**
+ * A PART OF A SECTION THAT ANSWERS TO ITS OWN AREA KEY under a scoped lock.
+ *
+ * `MasterFullScreen` lifts a lock per SECTION (`UnlockScope area={key}`), so a
+ * section that holds two areas — Order Entry's "Order & Style Info" carries the
+ * header (`orderinfo`) and the style lines (`styles`), merged 2026-12-01 — would
+ * otherwise open or shut both as one. Inside a scoped lock (an open revision or
+ * override: `open` is non-empty) this makes the children follow `area` exactly:
+ * open when it is in the set, locked when it is not, whatever the section
+ * around it was given. Outside a scoped lock it changes nothing — an unlocked
+ * record stays unlocked, a plainly locked one stays locked.
+ */
+export function AreaScope({ area, children }: { area: string; children: ReactNode }) {
+  const outer = useContext(LockCtx);
+  const value = useMemo<LockState>(
+    () => (outer.open.size === 0 ? outer : { locked: !outer.open.has(area), open: outer.open }),
+    [outer, area],
+  );
+  return <LockCtx.Provider value={value}>{children}</LockCtx.Provider>;
+}
+
+/**
  * A SURFACE THAT WRITES A DIFFERENT DOCUMENT, hosted inside a locked one.
  *
  * The one deliberate exception to "a lock only ever adds". Order Entry ▸ CAD

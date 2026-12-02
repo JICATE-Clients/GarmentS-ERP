@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { RowHoverRemove, ROW_HOVER_REVEAL } from "@/components/ui/row-hover-remove";
 import { PenTool } from "lucide-react";
 import { OrderCadTab } from "@/components/orders/cad/order-cad-tab";
@@ -15,6 +14,7 @@ import type { OverrideEditState } from "@/lib/orders/overrides/types";
 import {
   Fragment,
   type FocusEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -154,7 +154,7 @@ import { sectionValidity, type Problem } from "@/lib/screens/validity";
 // The two flags a field the APP fills in has to carry, derived from one boolean
 // so a bypassed field can never also hold the cursor. See the note there.
 import { autoFilledField, focusField, focusFirstField } from "@/lib/focus";
-import { Field, FieldGrid, FieldRow, FIELD_SPAN, FIELD_WIDTH_CSS, RequiredScope, UnlockScope } from "@/components/ui/field";
+import { AreaScope, Field, FieldGrid, FieldRow, FIELD_SPAN, FIELD_WIDTH_CSS, RequiredScope, UnlockScope } from "@/components/ui/field";
 import { openAreasOf, type OrderAmendmentState } from "@/lib/orders/amendments/amendment-entry";
 import { MultiSelect } from "@/components/ui/multi-select";
 // `sortBySize` / `sizeFamily`: the Style master orders and bands its Sizes
@@ -192,6 +192,7 @@ import { currencySymbol, fmtDate, fmtFixed, fmtMoney, fmtNumber } from "@/lib/fo
 import { addDays } from "@/lib/calendar";
 import { seasonChoice } from "@/lib/masters/season-options";
 import { useUnsavedGuard } from "@/lib/reload-guard";
+import { useKeptTyping } from "@/lib/use-kept-typing";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { useEditorPresence } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
@@ -232,7 +233,8 @@ import { LookupDialogPicker } from "@/components/masters/lookup-dialog-picker";
 import { createLookupValue } from "@/lib/masters/lookup-quick";
 import { TypeOrPick } from "./type-or-pick";
 import { lookupLabel } from "@/lib/masters/extras-types";
-import { loadGarmentOrderEditorOptions } from "./editor-options-actions";
+import { lastOrderConsigneeFor, lastOrderMerchandiserFor, loadGarmentOrderEditorOptions } from "./editor-options-actions";
+import { defaultConsigneeFor } from "@/lib/orders/amendments/consignee-default";
 import { sharedCall } from "@/lib/shared-call";
 import type { GarmentOrderListRow } from "@/lib/orders/amendments/order-document";
 import { forgetOrderDocument, prefetchOrderDocument, readOrderDocument } from "@/lib/orders/order-document-read";
@@ -368,6 +370,8 @@ import {
      when the client reversed 08-29's "Style Price only". The pack branch above
      is unchanged, and the two pack modes are still excluded here. */
   NO_PACK_PRICE_MODES,
+  /* The default a new style's price group starts on (client 2026-12-01). */
+  STYLE_WISE_PRICE,
   isPackBranchMode,
   dyeTypeOptions,
   PAY_MODES,
@@ -1545,6 +1549,31 @@ function exRateMissing(v: string): boolean {
  * compared against `date` columns in queries and is deliberately not touched
  * here (AGENTS.md, "Dates").
  */
+/**
+ * ONE PANEL OF "ORDER INFO" (user 2026-12-01, screenshot 4445: "this screen
+ * look squeezed and no more proper spacing for the section"). The merged tab
+ * holds two subjects — the order header and its style lines — and with both
+ * flowing on one sheet nothing said where one ended. Each now sits in a bordered
+ * panel whose title band reads the SAME tokens as every table's title row
+ * (`--table-head-*`, AGENTS.md "Editable grids are Excel sheets"), so the band
+ * is tuned in globals.css once, never here. The header panel draws NO band:
+ * the rail row already says "Order Info", and at 1536×730 the band was 24 of
+ * the ~100px that pushed the tab into a scroll. Compact on purpose (user, same day:
+ * "without scrolling compact fit the screen"): a 24px band, 10px padding —
+ * measured at 1536×730, the laptop window the client works in.
+ */
+function OrderPanel({ title, aside, children }: { title?: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="overflow-hidden rounded-lg border border-[var(--table-head-border)]">
+      {title && <div className="flex min-h-6 items-center justify-between gap-3 bg-[var(--table-head-bg)] px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--table-head-fg)]">
+        <span>{title}</span>
+        {aside}
+      </div>}
+      <div className="px-3 py-2.5">{children}</div>
+    </section>
+  );
+}
+
 const today = () => {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
@@ -2294,6 +2323,14 @@ export function GarmentOrderScreen({
   const [approvalQtys, setApprovalQtys] = useState<ApprovalQtyRow[]>([]);
   const [packTypes, setPackTypes] = useState<PackTypeRow[]>([]);
   const [quantities, setQuantities] = useState<QuantityRow[]>([]);
+  /** The consignee on the picked customer's last order (client 2026-12-01),
+   *  keyed by the customer it was asked for so a late answer for a customer
+   *  since changed is ignored. Read by `defaultConsigneeId`. Up here with the
+   *  other state, above the `if (mode === "list")` return, like every hook. */
+  const [lastConsignee, setLastConsignee] = useState<{ customerId: string; id: string | null } | null>(null);
+  /** The customer the last-order consignee was last asked for — what a late
+   *  answer is checked against before it stamps any line. */
+  const consigneeAskedFor = useRef<string | null>(null);
   /**
    * T&A — the order's Time & Action ladder (0481).
    *
@@ -2672,13 +2709,70 @@ export function GarmentOrderScreen({
     unit: "",
     price: "",
   });
+  /* DECLARED ABOVE `blankQuantity`, AND THAT IS LOAD-BEARING (2026-12-01).
+     The factory runs inside `setQuantities` updaters, and React runs those
+     DURING the next render, at the `useState` line — so anything the factory
+     reads must already be initialised there. A `const` declared further down
+     this function is in its temporal dead zone at that moment: "Cannot access
+     'defaultConsigneeId' before initialization" is exactly what the first cut
+     threw. Only props and state are read here. */
+  /** Solid Colour / Solid Size's id — the same match as
+   *  `solidSolidAssortmentId` below (which `answerPack` uses), read straight
+   *  off `data.lookups` because `assortmentTypes` is declared later. */
+  const defaultAssortmentId = (): string | null => {
+    const hit = data.lookups.find(
+      (l) =>
+        l.kind === "assortment_type" &&
+        ((l.code ?? "").trim().toLowerCase() === "solid_solid" ||
+          (l.name ?? "").trim().toLowerCase() === "solid colour / solid size"),
+    );
+    return hit && !isInactive(hit) ? hit.id : null;
+  };
+  /**
+   * THE CONSIGNEE A NEW DESTINATION LINE STARTS ON (client 2026-12-01) — the
+   * rule itself is `defaultConsigneeFor`; this hands it the customer's ACTIVE
+   * links (a retired consignee is never offered, so never defaulted) and the
+   * last order's answer.
+   */
+  const consigneeDefaultFor = (cust: string | null, last: string | null): string | null => {
+    if (!cust) return null;
+    const linked = data.consignees.filter((c) => c.customer_id === cust && !isInactive(c));
+    return defaultConsigneeFor(linked, last);
+  };
+  const lastConsigneeId =
+    lastConsignee && lastConsignee.customerId === form.customer_id ? lastConsignee.id : null;
+  const defaultConsigneeId = consigneeDefaultFor(form.customer_id, lastConsigneeId);
+  /**
+   * A FACTORY DEFAULT IS NOT AN ANSWER. `quantityBlank` (the save's filter and
+   * the `tailRow` marker) and `destinationStarted` (which turns on the row's
+   * required cells) would otherwise read the pre-filled Consignee and Solid /
+   * Solid as "the operator started this line" — the untouched blank end row
+   * would refuse Save with "Ref No is required", or be saved as a phantom line
+   * (AGENTS.md "THE SEEDED ROW IS SAVED UNLESS THE SAVE SIDE DROPS IT"). Same
+   * shape as `dateTyped`: a value counts only once it differs from what the
+   * screen stamped. Both answers of the two-step consignee fill count as
+   * stamped, since a line may hold the first while the second is the current.
+   */
+  const consigneeTyped = (q: QuantityRow) =>
+    !!q.consignee_id &&
+    q.consignee_id !== defaultConsigneeId &&
+    q.consignee_id !== consigneeDefaultFor(form.customer_id, null);
+  const assortTyped = (q: QuantityRow) =>
+    !!q.assortment_type_id && q.assortment_type_id !== defaultAssortmentId();
+
   const blankQuantity = (): QuantityRow => ({
     key: newKey(),
     country_id: null,
     style_ref_no: "",
     style_no: "",
-    consignee_id: null,
-    assortment_type_id: null,
+    /* PRE-FILLED (client 2026-12-01: "Default Assortment: Solid Color / Solid
+       Size", "Consignee automatically fetches from the Customer Master /
+       previous buyer records"). Read at CALL time like the dates below. Both
+       are DEFAULTS, not answers — `consigneeTyped` / `assortTyped` keep this
+       row blank to the save until something else is typed. Null when the
+       lookup is missing or the customer has no default, never a guess. */
+    consignee_id: defaultConsigneeId,
+    assortment_type_id: defaultAssortmentId(),
     pack_type: "",
     po_no: "",
     po_qty: "",
@@ -3235,7 +3329,61 @@ export function GarmentOrderScreen({
      Above the list return, like every hook here. Not when embedded in an
      amendment — that page is not this route's tab. */
   const tabPath = usePathname();
-  useTabResume(tabPath, !embed && mode === "edit" && editId ? `?open=${editId}` : null);
+  /* …AND THE SECTION IT WAS LEFT ON (user 2026-11-30, "entha field la irunthu
+     veliya poromo athe menu la than irukkanum") — not here: the section rail
+     (`MasterFullScreen`) reports and restores it for every editor, this one
+     included. */
+  /* A NEW ORDER IS A PLACE TOO (user 2026-12-01, screenshot 105745, artifact
+     "New Order Comes Back", A · 2: "thiruba order screen ku varumpothu new
+     garment order la than kattanum"). The tab only knew a SAVED order, so New
+     Garment Order came back as the list. Three cases now:
+       - a saved order            -> `?open=<id>`, as before;
+       - a new order the auto-save has parked as a draft -> `?open=<draft id>`,
+         so coming back continues THAT draft and never starts a second one;
+       - a new order not parked yet (even untouched) -> `?new=1`.
+     The Amend door cannot create and the T&A Hub embeds, so neither says "new". */
+  const [parkedDraftId, setParkedDraftId] = useState<string | null>(null);
+  useTabResume(
+    tabPath,
+    embed || mode !== "edit"
+      ? null
+      : editId
+        ? `?open=${editId}`
+        : parkedDraftId
+          ? `?open=${parkedDraftId}`
+          : amending || taOnly
+            ? null
+            : "?new=1",
+  );
+  /* ORDER INFO TYPED BEFORE THE FIRST AUTO-SAVE COMES BACK. The auto-save needs
+     the four mandatory fields before it can park a draft; until then the header
+     lived nowhere, and leaving the page lost it. Only the HEADER, and only until
+     a draft exists: the grids arrive with the draft the auto-save writes, which
+     is the one loader (`applyRows`) that knows how to rebuild them. */
+  useKeptTyping({
+    storageKey: "order-entry:new",
+    open: !embed && !amending && !taOnly && !viewOnly && mode === "edit" && !editId && !parkedDraftId,
+    dirty: touched,
+    value: { form },
+    onRestore: (v) => {
+      setForm(v.form);
+      setTouched(true);
+    },
+  });
+  /* LEAVING THE PAGE SAVES THE DRAFT'S LAST FEW SECONDS — the same flush that
+     Back to list runs, for an order that already HAS a draft row. Never for one
+     that has none: that would park a draft the tab does not know about, and
+     coming back through `?new=1` would start a second. */
+  const hasDraftRow = useRef(false);
+  useEffect(() => {
+    hasDraftRow.current = mode === "edit" && !!(editId || parkedDraftId);
+  });
+  useEffect(
+    () => () => {
+      if (hasDraftRow.current) autoRunRef.current(true);
+    },
+    [],
+  );
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23) — above the list return. */
   useEmbeddedEditor({
     embed,
@@ -4418,6 +4566,7 @@ export function GarmentOrderScreen({
     // A new order starts with no CAD typed (cad-pending.ts, NEW_ORDER_CAD).
     clearPendingCad(NEW_ORDER_CAD);
     setEditId(null);
+    setParkedDraftId(null);
     setSavedOrderNo(null);
     // The server's number stands while it is for this very Unit and date; the
     // preview effect then skips re-asking (see `seededNoFor`).
@@ -4427,9 +4576,17 @@ export function GarmentOrderScreen({
     // The Yr prefill lived here (current year, editable — client 2026-08-11)
     // until the field was withdrawn on 2026-08-14; see the header comment on the
     // row it left. Nothing replaces it: the year comes from the linked style.
+    /* RECEIVED DATE AND YEAR ARRIVE FILLED (client 2026-12-01: "Receipt Date
+       defaults to today, Year to the current year"). A NEW order only — a saved
+       one opens on what it stored. Both stay ordinary editable boxes, and both
+       stay optional: nothing in `sectionValidity` reads them. A sample picked
+       afterwards may still replace the Year while it is untouched — see
+       `yearIsDefault` in `applySampleSeed`. */
     setForm({
       ...BLANK,
       amend_date: today(),
+      received_date: today(),
+      amend_year: today().slice(0, 4),
       location_id: startingLocationId,
     });
     setStyles([]);
@@ -5334,6 +5491,7 @@ export function GarmentOrderScreen({
         }
         if (res.ok && !targetId && "id" in res && res.id) {
           autoDraftRef.current = res.id;
+          setParkedDraftId(res.id);
           /* A DRAFT TAKES NO RE No (0700, user 2026-10-09). It used to be
              numbered here, which pushed the next RECORDED order to 6 while the
              draft sat on 5. The header keeps peeking the next free number, and
@@ -6646,6 +6804,10 @@ export function GarmentOrderScreen({
      * on — there is no `style_id` left to key on and the price rows never carried
      * one anyway.
      */
+    /* Read HERE, in the handler, never inside the updater below: React runs
+       updaters during the next render, at the `useState` line, where
+       `packPricingActive` (declared far below) is still in its dead zone. */
+    const startMode = packPricingActive ? "" : STYLE_WISE_PRICE;
     setPriceDetails((xs) => {
       const want = styleKey(ref);
       if (xs.some((x) => styleKey(x.style_ref_no) === want)) return xs;
@@ -6661,6 +6823,13 @@ export function GarmentOrderScreen({
            place the cell renders rather than copied off a master row that is no
            longer consulted. */
         unit: unitTextOf(row),
+        /* STYLE-WISE BY DEFAULT (client 2026-12-01: "Default Price Type:
+           Style-wise"). Only where the live list offers it — the pack branch
+           (`PACK_BRANCH_PRICE_MODES`) has no Style-wise, so a packed order's
+           group starts blank as before rather than on a tagged off-list mode.
+           Safe for the save: this row already names its style, so
+           `normalizePriceDetails` keeps it with or without a mode. */
+        price_type: startMode,
       };
       const blankAt = xs.findIndex((x) => !x.style_ref_no.trim());
       if (blankAt === -1) return [...xs, seeded];
@@ -7711,6 +7880,47 @@ export function GarmentOrderScreen({
          change. */
       if (!editId) {
         void fetchDefaultTaskOwners(id).then(applyDefaultTaskOwners);
+        /* THE CUSTOMER'S USUAL MERCHANDISER (client 2026-11-28) — from this
+           buyer's last order, NEW orders only (the same guard as the task
+           owners), and only into a blank box, checked again when the answer
+           lands: a merchandiser picked meanwhile, or filled from a sample,
+           is never replaced. Still an ordinary editable field. */
+        if (!form.merchandiser_id) {
+          void lastOrderMerchandiserFor(id).then((m) => {
+            if (m && data.merchandisers.some((x) => x.id === m)) {
+              setForm((f) => (f.customer_id === id && !f.merchandiser_id ? { ...f, merchandiser_id: m } : f));
+            }
+          });
+        }
+      }
+      /* THE CUSTOMER'S USUAL CONSIGNEE (client 2026-12-01) — onto every
+         destination line whose Consignee is still BLANK, the same blanks-only
+         guard as Merchandiser above. Synchronous half first (the customer
+         master's own links need no fetch), then again once the last order's
+         consignee is known. Saved orders too: a blank cell has no answer to
+         lose. */
+      if (id) {
+        /* `replace` is the first answer's own default: the second answer may
+           differ (the last order named another linked consignee), and a cell
+           still holding the first default is still untouched. */
+        const fill = (last: string | null, replace: string | null) => {
+          const def = consigneeDefaultFor(id, last);
+          if (!def) return;
+          const open = (q: QuantityRow) => !q.consignee_id || (!!replace && q.consignee_id === replace);
+          setQuantities((xs) => {
+            if (!xs.some((q) => open(q) && q.consignee_id !== def)) return xs;
+            return xs.map((q) => (open(q) ? { ...q, consignee_id: def } : q));
+          });
+        };
+        const first = consigneeDefaultFor(id, null);
+        consigneeAskedFor.current = id;
+        fill(null, null);
+        void lastOrderConsigneeFor(id).then((last) => {
+          setLastConsignee({ customerId: id, id: last });
+          // Only while this is still the customer picked — a late answer for a
+          // customer since changed must not stamp lines.
+          if (consigneeAskedFor.current === id) fill(last, first);
+        });
       }
     }
   };
@@ -7832,7 +8042,12 @@ export function GarmentOrderScreen({
         filled.push("Season");
       } else notes.push(`Season — "${h.season_name ?? h.season_code}" is not in the season list`);
     }
-    if (sameBuyer && !form.amend_year.trim() && h.season_year) {
+    /* A NEW order's Year starts on the current year (2026-12-01), so "blank
+       only" would never let the sample's season year in. The default counts as
+       blank until somebody changes it — on a new order only; a saved order's
+       Year is an answer. */
+    const yearIsDefault = !editId && form.amend_year === today().slice(0, 4);
+    if (sameBuyer && (!form.amend_year.trim() || yearIsDefault) && h.season_year) {
       set({ amend_year: String(h.season_year).slice(0, 4) });
       filled.push("Year");
     }
@@ -8317,8 +8532,9 @@ export function GarmentOrderScreen({
     !q.country_id &&
     !q.style_ref_no.trim() &&
     !q.style_no.trim() &&
-    !q.consignee_id &&
-    !q.assortment_type_id &&
+    // The pre-filled Consignee and Solid / Solid are not typing (2026-12-01).
+    !consigneeTyped(q) &&
+    !assortTyped(q) &&
     !q.pack_type.trim() &&
     !q.po_no.trim() &&
     !q.po_qty.trim() &&
@@ -8492,6 +8708,50 @@ export function GarmentOrderScreen({
        since its Ref No became free entry on 2026-08-17) and Approval Qty
        (`poQtyOf`). Delete the value along with the column and
        the Price Details picker blanks itself the moment a style is chosen. */
+    /* APPROVED SAMPLE NO LEADS THE LINE (client 2026-12-01: "position Approved
+       Sample No before Style No"). It is the order the work is done in: the
+       sample is picked first and `fetchFromSample` fills Style, Description,
+       Style Category and the rest of the line's blanks from it. Consumers
+       resolve columns by `header`, never by index (note above), so the move is
+       safe. */
+    {
+      /* ONE SAMPLE FIELD (client 2026-11-16, screenshot 4204: "two sample no
+         fields"). The legacy "Approved Sample No" picker read `samples` — 0 rows,
+         and no order ever held a value — so it is gone and THIS picker takes its
+         label. `approved_sample_id` stays in the record and the save untouched.
+
+         FETCH FROM APPROVED SAMPLE / COSTING (0850, spec 2026-11-16). Lists the
+         APPROVED sample cost sheets only, shown "[Sample No] / [Style Name]".
+         Picking one stores the link and prefills this line's BLANK fields —
+         see `fetchFromSample`. Not `required`: an order booked straight off a
+         buyer PO never had a sample.
+
+         PICK ONCE BY HAND as well as by `unique`: this grid renders its own row
+         (`forceCards` + `listRows`), where the column's scope does not reach
+         the cell, so the sibling rows' picks are passed as `usedIds`. One
+         sample costing is one style — the same quote on two lines is the same
+         style twice. */
+      header: "Approved Sample No",
+      unique: (r) => r.sample_cost_sheet_id,
+      cell: (r) => (
+        <RecordPicker
+          label="Approved Sample No"
+          compact
+          placeholder="Fetch from approved sample…"
+          items={sampleCostItemsFor(r.sample_cost_sheet_id)}
+          usedIds={styles
+            .filter((x) => x.key !== r.key && x.sample_cost_sheet_id)
+            .map((x) => x.sample_cost_sheet_id as string)}
+          emptyHint={
+            sampleCostError
+              ? `Could not load approved sample costings: ${sampleCostError}`
+              : "No approved sample costing for this customer yet."
+          }
+          value={r.sample_cost_sheet_id}
+          onChange={(id) => fetchFromSample(r.key, id)}
+        />
+      ),
+    },
     {
       header: "Style",
       // A line with no style is not a line. Red ⓘ on the legacy grid.
@@ -8583,44 +8843,6 @@ export function GarmentOrderScreen({
      * track arithmetic to get wrong. `xs` is deliberate and is NOT the masters
      * field width: a child-grid row is a table line rendered as fields.
      */
-    {
-      /* ONE SAMPLE FIELD (client 2026-11-16, screenshot 4204: "two sample no
-         fields"). The legacy "Approved Sample No" picker read `samples` — 0 rows,
-         and no order ever held a value — so it is gone and THIS picker takes its
-         label. `approved_sample_id` stays in the record and the save untouched.
-
-         FETCH FROM APPROVED SAMPLE / COSTING (0850, spec 2026-11-16). Lists the
-         APPROVED sample cost sheets only, shown "[Sample No] / [Style Name]".
-         Picking one stores the link and prefills this line's BLANK fields —
-         see `fetchFromSample`. Not `required`: an order booked straight off a
-         buyer PO never had a sample.
-
-         PICK ONCE BY HAND as well as by `unique`: this grid renders its own row
-         (`forceCards` + `listRows`), where the column's scope does not reach
-         the cell, so the sibling rows' picks are passed as `usedIds`. One
-         sample costing is one style — the same quote on two lines is the same
-         style twice. */
-      header: "Approved Sample No",
-      unique: (r) => r.sample_cost_sheet_id,
-      cell: (r) => (
-        <RecordPicker
-          label="Approved Sample No"
-          compact
-          placeholder="Fetch from approved sample…"
-          items={sampleCostItemsFor(r.sample_cost_sheet_id)}
-          usedIds={styles
-            .filter((x) => x.key !== r.key && x.sample_cost_sheet_id)
-            .map((x) => x.sample_cost_sheet_id as string)}
-          emptyHint={
-            sampleCostError
-              ? `Could not load approved sample costings: ${sampleCostError}`
-              : "No approved sample costing for this customer yet."
-          }
-          value={r.sample_cost_sheet_id}
-          onChange={(id) => fetchFromSample(r.key, id)}
-        />
-      ),
-    },
     {
       header: "Style Category",
       // pick-once: exempt -- the same material repeats across colour / size / component lines
@@ -12209,6 +12431,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
    *    move; it no longer needs to, being free text since 2026-08-17 — a typed
    *    value cannot be dropped by a list that is not there.
    */
+
   const consigneeOptions = (held: string | null) => {
     const cust = form.customer_id;
     if (!cust) return { items: data.consignees, hint: null };
@@ -13778,8 +14001,8 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
     !!(
       q.style_ref_no.trim() ||
       q.style_no.trim() ||
-      q.consignee_id ||
-      q.assortment_type_id ||
+      consigneeTyped(q) ||
+      assortTyped(q) ||
       q.po_no.trim() ||
       q.po_qty.trim() ||
       dateTyped(q) ||
@@ -14585,6 +14808,11 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
    * last non-disabled footer button, so both keys quietly hit "Save as Draft" or
    * Cancel instead: the 2026-07-25 bug, live again on this screen until now.
    */
+  /* A PROBLEM'S SECTION IS NOT ALWAYS A RAIL ROW. Style-line problems keep
+     `section: "styles"` so the seal can count them apart from the header's,
+     but the lines render inside "Order & Style Info" since 2026-12-01 — a key
+     that names no rail row is a blocked Save that jumps nowhere. */
+  const railKeyOf = (section: string) => (section === "styles" ? "orderinfo" : section);
   const revealFirstProblem = () => {
     const p = validity.first;
     if (!p) return;
@@ -14595,7 +14823,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
     setProblemsRevealed(true);
     toastError(p.message);
     shellRef.current?.goToSection(
-      p.section,
+      railKeyOf(p.section),
       p.fieldId ? { fieldId: p.fieldId } : "problem",
     );
   };
@@ -15031,7 +15259,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                  with no styles entered there is nothing this box can offer, and
                  saying so points at the section that fixes it. */
               placeholder={
-                styleRefOptions.length ? undefined : "Enter a style on Style(s) first"
+                styleRefOptions.length ? undefined : "Enter a style on Order Info first"
               }
               clearable
             />
@@ -19640,7 +19868,14 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
           wrapped a line deeper as sizes were ticked, so the whole Style row
           grew under the operator. `flex-none` + `w-[220px]` holds the width;
           `self-start` keeps the chip line's height to this column alone. */}
-      <div className="w-[220px] min-w-[220px] flex-none self-start">
+      {/* 260px, was 220 (2026-12-01, "fit the screen"): ten size chips wrapped
+          to FOUR lines at 220 and made the style card the tallest thing on the
+          tab; at 260 they take three. NOT WIDER: the row is Coordinates 160 +
+          Sizes + Components 512 + Process + Files on a ~1,237px pane at 1536,
+          and Components cannot give width back — below ~512px its ChildGrid
+          drops to stacked cards (tried 28rem, measured). 300 put Files on a
+          line of its own. */}
+      <div className="w-[260px] min-w-[260px] flex-none self-start">
         {/* `required` HERE AS WELL AS ON THE CONTROL, and it is the star that
             needs it (client 2026-08-31: "styles sizes field is a mandatory but
             there is no star").
@@ -20080,14 +20315,9 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
            `child-grid.tsx`: it withholds the ✕ from the sole survivor, and
            Ctrl+Del declines with it because both read `locked`. */
         keepOne
-        /* grid-caption: exempt -- Order Info and Style(s) are ONE merged section, and its title names the header
-           fields, not this grid. */
-        label="Styles Details"
-        badge={
-          <span className="text-[11px] font-medium text-muted-foreground">
-            {form.mult_ord ? "Multiple styles on this PO" : "One style per PO"}
-          </span>
-        }
+        /* grid-caption: exempt -- the "Style Details" panel band around this
+           grid names it (OrderPanel, 2026-12-01); a caption here would draw the
+           same words twice. The style count moved onto that band too. */
         columns={styleColumns}
         rows={styles}
         forceCards
@@ -20626,7 +20856,14 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                 LAST IS ALSO THE ROW'S TAB ORDER, not a visual preference:
                 `tabFieldsIn` walks a row in DOM ORDER, and this block is still
                 the last thing in it. */}
-            {isOpen && <FieldGrid cols={14}>{componentsAndSizes(r)}</FieldGrid>}
+            {/* A light rule above the Coordinates / Sizes / Components line
+                (2026-12-01): the identity fields above and the breakdown below
+                read as two blocks, not one run of boxes. */}
+            {isOpen && (
+              <div className="border-t border-dashed border-border pt-2.5">
+                <FieldGrid cols={14}>{componentsAndSizes(r)}</FieldGrid>
+              </div>
+            )}
             {/* `text-danger`, NOT the `text-warning` the Structure Details rows
                 use: those are advisories and these BLOCK Save, and the app has
                 one ink for each (`status-pill.tsx`). Two blocking states in two
@@ -20669,85 +20906,11 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
      See the spread in `sections` below. */
   type OrderTab = TabItem & { skipTab?: boolean; wide?: boolean };
   const tabs: OrderTab[] = [
-    /**
-     * ---------------- Style(s) ----------------
-     *
-     * ITS OWN TAB AGAIN (client 2026-08-27: "move that style section from order
-     * info as separate tab"). This reverses the 2026-08-11 merge, which folded
-     * the grid into Order Info so the two halves of one subject read as one
-     * section. The later instruction wins; the earlier one is why the grid drew
-     * its own "Styles Details" band, and that band now names the tab's content
-     * from inside it exactly as every other tab's grids do.
-     *
-     * FIRST IN THE LIST, so the rail reads Order Info → Style(s) → Color/Print
-     * → … That is the order the work is done in and the order the 08-11 merge
-     * had it in when the two shared a section — the split changes where the
-     * boundary falls, not the sequence.
-     *
-     * NOTHING ABOUT THE GRID CHANGES. `stylesGrid` moves as one expression, so
-     * the columns, the nested Coordinates and Components panels, the keyboard
-     * behaviour and every `updateStyle` call site are untouched — this is a
-     * change to which pane the JSX hangs in, and it is worth keeping it that way
-     * so a layout change and a behaviour change cannot be confused in review.
-     *
-     * NO WRAPPER. A tab's `content` is mounted straight into the pane and the
-     * other ten pass bare JSX; `SectionBody` belongs to `orderInfoSection`,
-     * which is a hand-written section rather than one of these.
-     *
-     * THE SECTION EDGE IS NOW THIS TAB'S LAST FIELD, which is what makes Tab
-     * hand over to Color/Print Details (`registerContentEdge`). Order Info's
-     * note used to warn that the grid had to render LAST for that reason; with
-     * one grid alone in the pane there is no ordering left to get wrong.
-     */
-    {
-      key: "styles",
-      label: "Style(s)",
-      /**
-       * ^ WITHDRAWN THE SAME NIGHT. The four-pane row it was bought for is gone
-       * (see `componentsAndSizes`), so the section is a row of fields over ONE
-       * grid again, which is not what the flag is for. The note below is kept
-       * because the reasoning still applies the day a second wide grid lands
-       * here — including the part that says it buys nothing on a laptop.
-       *
-       * THE ONE SECTION THAT LIFTS THE PANE CAP (client 2026-08-29, asked for
-       * by name after the fourth pane kept wrapping).
-       *
-       * `MasterFullScreen` caps its content at 1440px and at 1720px for a
-       * section declaring this. The flag was written on 2026-08-17 for "a
-       * section whose whole content is one wide `ChildGrid`, a line grid with
-       * ten or more columns", and this section did not qualify then — it was a
-       * row of fields over one grid.
-       *
-       * IT QUALIFIES NOW BECAUSE THE ROW CHANGED. Since the Process grid came
-       * inline (2026-08-29) the style row carries TWO wide tables side by side,
-       * Components and Process, each needing 512px before `ChildGrid` drops it
-       * to stacked cards and takes its column headers with it. Four panes need
-       * 1336px of pane; the 1440 cap leaves 1408 after `px-4`, which is 72px of
-       * headroom — and on a display where the cap binds at all, 1720 leaves 1688
-       * and the row has room to breathe rather than to merely fit.
-       *
-       * ## IT DOES NOT REPEAL THE CAP'S REASONING, AND THE FIELDS ARE WHY
-       *
-       * 1180/1440 exists so FIELDS do not stretch to absurd widths — a Year box
-       * 900px across. That argument is about a `FieldGrid`, whose columns divide
-       * the pane between them. The seven fields on the row above are NOT on that
-       * track: they are a `FieldRow`, laid out by fixed widths from
-       * `STYLE_FIELD_W` (`term`, `code`, `num`, `range`), so extra pane width
-       * reaches only Description, the one cell deliberately given `flex-1` to
-       * absorb the remainder. Nothing here stretches that was not already
-       * designed to.
-       *
-       * ## AND IT BUYS NOTHING ON A LAPTOP, WHICH IS NOT A REASON TO SKIP IT
-       *
-       * The cap only binds when the viewport exceeds it. On a 1366 screen the
-       * pane is viewport-bound at ~1110px and 1720 is no less of a cap than 1440
-       * was, so this changes nothing there — the panes wrap, Process takes a full
-       * line, and that is the correct answer at that width. `mba-master-screen`
-       * records the same asymmetry for the same flag.
-       */
-      // wide: true,   <- re-enable if this section ever carries two wide grids
-      content: <div className="space-y-4">{stylesGrid}</div>,
-    },
+    /* ---------------- Style(s) ----------------
+       NO LONGER A TAB (client 2026-12-01: merged into "Order & Style Info").
+       `stylesGrid` renders at the foot of `orderInfoSection`; its problems keep
+       `section: "styles"` and are routed to that section by `railKeyOf`. The
+       2026-08-27 note that stood here (why it was split out) is in git. */
     // ---------------- Color / Print Details ----------------
     {
       key: "colors",
@@ -22476,21 +22639,10 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
          the hub, which hosts this screen with `taOnly`. A NEW order's ladder is
          still seeded from the buyer's template and stored by its first Save
          (`writeChildren`, "if-empty"). */
-      content: !taOnly ? (
-        <p className="text-sm">
-          {editId ? (
-            <>
-              This order&apos;s T&A — work flow, activities and approvals — is entered on the{" "}
-              <Link href={`/orders/ta-hub?open=${editId}`} className="font-medium text-primary hover:underline">
-                T&A Hub
-              </Link>
-              .
-            </>
-          ) : (
-            <>Save the order first — the buyer&apos;s T&A template is applied on save, and the T&A is then entered on the T&A Hub.</>
-          )}
-        </p>
-      ) : (
+      /* ONLY EVER RENDERED ON THE T&A HUB since 2026-12-01 — Order Entry drops
+         this section from its rail (see `sections`), so the "go to the hub"
+         sentence that stood here for !taOnly went with the row. */
+      content: (
         <div className="space-y-4">
           {taSegNav()}
 
@@ -23175,6 +23327,11 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
    */
   const orderInfoSection: FullScreenSection = {
     key: "orderinfo",
+    /* "ORDER INFO", EVEN THOUGH IT HOLDS THE STYLE LINES (user 2026-12-01,
+       screenshot 4445): "Order & Style Info" was the client's name for the
+       merged tab and was cut off on the 192px rail ("Order & Styl…"). The KEY
+       stays `orderinfo`: revisions, overrides, deep links (`?section=`) and
+       `amendment-tabs.tsx` all name the section by it. */
     label: "Order Info",
     icon: ClipboardList,
     /* A red COUNT replaces the done dot while something here blocks the save —
@@ -23182,7 +23339,10 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
        thing. Without it the rail could only ever say "this section has rows",
        which is why every field blocking the save showed a hollow dot while the
        two sections the operator had filled showed green ones. */
-    problems: validity.bySection.orderinfo,
+    /* BOTH AREAS' COUNTS. Style-line problems keep `section: "styles"` (the
+       seal below reads them apart from the header's), so the badge adds them. */
+    problems:
+      (validity.bySection.orderinfo ?? 0) + (validity.bySection.styles ?? 0) || undefined,
     /*
      * The SC No is minted, so it cannot be what marks this section done — Unit
      * and Customer are what the operator actually supplies.
@@ -23195,9 +23355,15 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
      * line is missing, pointing the operator at a section where there is
      * nothing to do about it. Each row reports what it owns.
      */
-    done: !!form.location_id && !!form.customer_id,
+    /* AND `sectionDone.styles` AGAIN (2026-12-01): the section holds the style
+       lines once more, so it is answered only when they are — the 08-11 reading,
+       back for the 08-11 reason. */
+    done: !!form.location_id && !!form.customer_id && sectionDone.styles,
     content: (
       <SectionBody title="Order Info">
+        {/* ONE child, so the two panels sit 10px apart instead of
+            SectionBody's 16 — the "fit the screen" budget (2026-12-01). */}
+        <div className="space-y-2.5">
         {/* THE TWO ROWS SHARE ONE WRAPPER so the gap between them is the
             track's own `gap-y-2`, not `SectionBody`'s `space-y-4`. That is the
             drift the note here used to warn about when this was a single
@@ -23311,8 +23477,11 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
             the layout that was there before and the rows get the whole pane back
             — the standing rule that an unfilled field shows nothing, applied to
             a column. */}
+        <OrderPanel>
         <div className="flex items-start gap-x-3">
-        <div className="min-w-0 flex-1 space-y-2 @2xl/editor:space-y-1.5">
+        {/* 10px between the two header rows (was 8 / 6 — the rows touched,
+            screenshot 4445). */}
+        <div className="min-w-0 flex-1 space-y-2.5">
           {/* A WIDTH ROW, NOT THE TWELFTHS (client 2026-10-01, screenshot 3216:
               RE No and Unit "auto-size based on their content … remove
               unnecessary empty space after the displayed value").
@@ -24237,18 +24406,38 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
           </div>
         )}
         </div>
+        </OrderPanel>
 
-        {/* THE STYLE(S) GRID LEFT THIS SECTION ON 2026-08-27 (client: "move
-            that style section from order info as separate tab"). It is the
-            `styles` tab below; see the note there for what the split had to
-            carry with it.
+        {/* THE STYLE LINES ARE BACK IN THIS SECTION (client 2026-12-01: "Merge
+            Order Info & Style tabs into a single unified tab — Order & Style
+            Info"). THIRD GENERATION, read all three before a fourth: merged
+            2026-08-11, split back out 2026-08-27 ("move that style section from
+            order info as separate tab"), merged again here. The later
+            instruction wins each time.
 
-            The note that stood here said the grid MUST RENDER LAST, because
-            `cycleTab` treats the pane's last field-like node as the SECTION
-            EDGE — the point where Tab hands to the next section through
-            `registerContentEdge`. That is still true and is now automatic: the
-            header fields are the whole section, so the last of them IS the
-            edge. Nothing to order, and nothing to get wrong. */}
+            RENDERED LAST, and that is load-bearing again: `cycleTab` treats the
+            pane's last field-like node as the SECTION EDGE — where Tab hands to
+            the next section (`registerContentEdge`) — so the grid has to come
+            after the header fields or Tab would leave the section from the
+            middle of it.
+
+            `AreaScope area="styles"`: a revision / override opens the header
+            (`orderinfo`) and the style tables (`styles`) separately
+            (`openAreasOf`), and the shell lifts a lock per SECTION — so without
+            this the grid would follow the header's answer. */}
+        <AreaScope area="styles">
+          <OrderPanel
+            title="Style Details"
+            aside={
+              <span className="text-[11px] font-medium normal-case tracking-normal">
+                {form.mult_ord ? "Multiple styles on this PO" : "One style per PO"}
+              </span>
+            }
+          >
+            {stylesGrid}
+          </OrderPanel>
+        </AreaScope>
+        </div>
       </SectionBody>
     ),
   };
@@ -24355,8 +24544,19 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
       ),
     },
   ];
-  /* ON THE T&A HUB, THE T&A SECTION AND NOTHING ELSE (user 2026-11-26). */
-  const sections = taOnly ? allSections.filter((x) => x.key === "ta") : allSections;
+  /* ON THE T&A HUB, THE T&A SECTION AND NOTHING ELSE (user 2026-11-26) — and
+     ON ORDER ENTRY, EVERYTHING BUT IT (client 2026-12-01: "Remove the T&A
+     section/tab from the Order Entry screen entirely. All T&A milestone entry
+     and tracking now takes place exclusively within the T&A Hub"). The rail
+     row that stayed behind on 11-26 to point at the hub goes too. The section
+     is still BUILT here because the hub renders it through this screen
+     (`taOnly`), and a new order's ladder is still seeded from the buyer's
+     template by its first Save (`writeChildren`, "if-empty"). No T&A problem
+     reaches Order Entry's Save (`...taProblems` is absent from `extra`), so no
+     blocked Save can try to jump to the row that is gone. */
+  const sections = taOnly
+    ? allSections.filter((x) => x.key === "ta")
+    : allSections.filter((x) => x.key !== "ta");
 
   /* PERMISSION OVERRIDE (0653) — a plain const, no hook: this is below the
      `if (mode === "list")` return. Non-null only on an APPROVED order
@@ -24749,7 +24949,12 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
              * is only the fallback, for a section that is somehow blocked with
              * nothing to quote.
              */
-            if (from === "styles") {
+            /* The style lines live in "Order & Style Info" since 2026-12-01,
+               so leaving THAT section is what the seal guards — and it still
+               counts the style-line problems only. The header's own blanks
+               (Unit, Customer, Deli.Dt …) never sealed the rail and do not
+               start to because they now share a section with the lines. */
+            if (from === "orderinfo") {
               const n = validity.bySection.styles ?? 0;
               if (!n) return null;
               const first = validity.blocking.find((x) => x.section === "styles");

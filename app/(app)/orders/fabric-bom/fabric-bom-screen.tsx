@@ -85,7 +85,6 @@ import {
   type FullScreenSection,
   type MasterFullScreenHandle,
 } from "@/components/masters/master-full-screen";
-import { PageHeader } from "@/components/ui/page-header";
 import { RecordPicker } from "@/components/masters/record-picker";
 import { Sheet } from "@/components/ui/sheet";
 import { CopySourceChooser, PreviewChip } from "@/components/orders/copy-source-chooser";
@@ -107,9 +106,10 @@ import {
 import { cn } from "@/lib/utils";
 import { today as calendarToday } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
+import { maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { useTabResume } from "@/lib/workspace-tabs";
-import { useEditorPresence } from "@/lib/editor-presence";
+import { useEditorPresence, useRecordLanding } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { sectionValidity } from "@/lib/screens/validity";
@@ -258,12 +258,14 @@ import { TaHubPointer } from "@/components/orders/ta/ta-hub-pointer";
 import { yarnStageProblems } from "@/lib/orders/fabric-bom/yarn-stage-routes";
 import type {
   BomTaskRow,
+  FabricBomCopySource,
   FabricBomFormData,
 } from "@/lib/orders/fabric-bom/service";
 import {
   createFabricBom,
   deleteFabricBom,
   loadBomYarnComposition,
+  loadFabricBom,
   updateFabricBom,
 } from "@/lib/orders/fabric-bom/actions";
 /* `ClothText` — the read-only cell the Components tree already draws, borrowed
@@ -1231,7 +1233,7 @@ const EMPTY_COMPOSITION = {
 
 export function FabricBomScreen({
   tasks,
-  boms,
+  copySourceList,
   data,
   perms,
   orderLocks,
@@ -1240,7 +1242,10 @@ export function FabricBomScreen({
   embed = null,
 }: {
   tasks: BomTaskRow[];
-  boms: FabricBom[];
+  /* No `boms` (2026-12-01): every plan with all twelve child tables used to ride in with
+     the page, only to open one or to list Copy-from sources. The menu now gets this light
+     list; a plan is read when it is opened or copied from (`loadFabricBom`). */
+  copySourceList: FabricBomCopySource[];
   data: FabricBomFormData;
   perms: Perms;
   /** EMBEDDED in an amendment — open this order's BOM, hide the queue, return on close. */
@@ -1453,6 +1458,13 @@ export function FabricBomScreen({
     if (t) openTask(t);
     setLanding(false);
   });
+  /* A PLAN ON ITS WAY (2026-12-01). A plan is read when it is opened or copied from, so
+     between the click and the editor the page shows "Opening the record…" (the line a
+     remembered record reopens behind) rather than a list that does nothing. `openSeq`
+     drops a slow answer the operator has already clicked past. Above every early return. */
+  const [openingPlan, setOpeningPlan] = useState(false);
+  useRecordLanding(openingPlan);
+  const openSeq = useRef(0);
   /* THE TAB REMEMBERS THE OPEN FABRIC PLAN (user 2026-11-17: "order entry
      reference eduthu ithaum athu mari correct pannu") — Order Entry's
      `useTabResume`, keyed on the ORDER, which is what `?open=` above takes:
@@ -1460,6 +1472,31 @@ export function FabricBomScreen({
      Leaving and coming back through the menu lands in the plan, not the list. */
   const tabPath = usePathname();
   useTabResume(tabPath, !embed && mode === "edit" && form.garment_order_id ? `?open=${form.garment_order_id}` : null);
+  /* UNSAVED TYPING COMES BACK WITH THE PLAN (user 2026-12-01, "New Order Comes
+     Back" A · 2). Keyed by the order, which is what the tab reopens — a plan not
+     saved yet has no id of its own. Off inside a Revision's workspace, which
+     has its own way back. */
+  useKeptTyping({
+    storageKey: form.garment_order_id ? `${tabPath}:${form.garment_order_id}` : null,
+    open: !embed && mode === "edit",
+    dirty,
+    value: { form, lines, dias, ydRepeats, ydCombinations, entries, procs, procScopes, yarnAnswers },
+    onRestore: (v) => {
+      // Row keys come from a counter that restarts with the page.
+      keySeq = Math.max(keySeq, maxRowKey(v, "k") + 1);
+      setForm(v.form);
+      setLines(v.lines);
+      setDias(v.dias);
+      setYdRepeats(v.ydRepeats);
+      setYdCombinations(v.ydCombinations);
+      setEntries(v.entries);
+      setProcs(v.procs);
+      setProcScopes(v.procScopes);
+      setYarnAnswers(v.yarnAnswers);
+      setDirty(true);
+      success("Your unsaved changes are back");
+    },
+  });
   /* EMBEDDED IN THE AMENDMENT WORKSPACE (2026-09-23). */
   useEmbeddedEditor({
     embed,
@@ -2496,9 +2533,35 @@ export function FabricBomScreen({
     setMode("edit");
   }
 
+  /**
+   * READ ONE PLAN, THEN HAND IT ON (2026-12-01). The plan used to be found in `boms`,
+   * every plan with every child, read with the page. A failed or missing read opens
+   * NOTHING — never a blank plan over a real one, which a Save would then write back.
+   */
+  function fetchPlan(bomId: string, then: (b: FabricBom) => void) {
+    const seq = ++openSeq.current;
+    setOpeningPlan(true);
+    loadFabricBom(bomId)
+      .then((r) => {
+        if (seq !== openSeq.current) return;
+        setOpeningPlan(false);
+        if (!r.ok) toastError(r.error);
+        else if (r.bom) then(r.bom);
+        else toastError("This plan could not be found. It may have been deleted — refresh the page.");
+      })
+      .catch(() => {
+        if (seq !== openSeq.current) return;
+        setOpeningPlan(false);
+        toastError("This plan didn't load. Check the connection and try again.");
+      });
+  }
+
   function openExisting(bomId: string) {
-    const b = boms.find((x) => x.id === bomId);
-    if (!b) return;
+    fetchPlan(bomId, openLoaded);
+  }
+
+  /** Fill the editor from a plan already read (`openExisting`). */
+  function openLoaded(b: FabricBom) {
     setEditId(b.id);
     setForm({
       garment_order_id: b.garment_order_id,
@@ -5336,7 +5399,8 @@ export function FabricBomScreen({
         parts.push(`${plan.unstaged} route step${plan.unstaged === 1 ? " needs" : "s need"} a Stage`);
       }
       if (parts.length) {
-        success(`From the approved sample: ${parts.join(" · ")}. Left for you: Dia and each step's Loss % — check and Save`);
+        // Headline, then the detail on its own line — the toast folds it under More (2026-12-01).
+        success(`Filled from the approved sample — ${parts.join(" · ")}.\nLeft for you: Dia and each step's Loss %. Check and Save.`);
       } else if (!auto && plan.notes.length === 0) {
         success("Everything the approved sample can fill is already on this BOM");
       }
@@ -8954,20 +9018,13 @@ export function FabricBomScreen({
    * ITSELF EXCLUDED, and a BOM with nothing to give excluded too: a source whose
    * dias and lines are both empty is a menu entry that can only disappoint.
    */
+  /* 2026-12-01: the menu comes from a LIGHT list (`listFabricBomCopySources` — code,
+     customer, order, and the two counts done in the database), not from every plan held
+     in full; the chosen source is read when it is copied (`copyFromBom`). The note above
+     about "no server call" no longer holds for the copy itself: one plan is read then. */
   const copySources = useMemo(
-    () =>
-      boms
-        .filter((b) => b.id !== editId)
-        .filter((b) => (b.dias ?? []).length > 0 || (b.lines ?? []).length > 0)
-        .map((b) => ({
-          id: b.id,
-          code: b.code ?? "(no code)",
-          customer: b.garment_order?.customer?.name ?? null,
-          orderNo: b.garment_order?.po_no ?? b.garment_order?.code ?? null,
-          dias: (b.dias ?? []).length,
-          lines: (b.lines ?? []).length,
-        })),
-    [boms, editId],
+    () => copySourceList.filter((b) => b.id !== editId),
+    [copySourceList, editId],
   );
   /** The Copy-from chooser (2026-10-16) — it replaced a native dropdown that
    *  could not be searched. */
@@ -8999,8 +9056,11 @@ export function FabricBomScreen({
    * transfers.
    */
   function copyFromBom(sourceId: string) {
-    const src = boms.find((b) => b.id === sourceId);
-    if (!src) return;
+    fetchPlan(sourceId, copyFromLoaded);
+  }
+
+  /** Copy from a source plan already read (`copyFromBom`). */
+  function copyFromLoaded(src: FabricBom) {
 
     /* TEXT SINCE 0566, and `String(Number(d))` had to go with it — that was
        what made "64.00" and "64" one key, and it turns "23 CM" into NaN. Trim
@@ -11851,26 +11911,6 @@ export function FabricBomScreen({
         <EmbeddedEditorWait found={tasks.some((x) => x.id === embed.id)} returnHref={embed.returnHref} what="Fabric Plan" />
       )}
       <div className="space-y-4" hidden={!!embed || landing}>
-        {/* THE PRIMARY ACTION SITS BESIDE THE TITLE, NOT IN A BAND OF ITS OWN.
-            It was a right-aligned div sharing a row with the search box, which
-            is the shape `--check toolbar-size` recognises as a header row — so
-            the h-9 rule was enforced there and the button still stood alone,
-            80px from anything it related to, while the search box ended at 25%
-            of the width. `actions` puts it where Material BOM's is. */}
-        <PageHeader
-          title="Fabric Plan"
-          /* NO "Step 3 — …" SUBTITLE (client spec 2026-09-26, "Remove
-             Explanatory Guidance Headers": named by the client, so this one
-             goes; AGENTS.md's no-sweep rule for PageHeader descriptions is
-             about removing them by analogy, which this is not). */
-          actions={
-            perms.canCreate ? (
-              <Button size="md" onClick={() => openNew(null)}>
-                + New Fabric Plan
-              </Button>
-            ) : undefined
-          }
-        />
 
         {/* THE QUEUE IS MATERIAL BOM'S QUEUE (client screenshot 2590,
             2026-09-01: "this screen also like the material bom listing … not
@@ -11885,6 +11925,16 @@ export function FabricBomScreen({
             the next instruction about a BOM queue reaches both screens without
             either being edited. */}
         <BomQueue
+          /* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave) — the queue draws it;
+             "+ New" sits on the band. */
+          band={{
+            title: "Fabric Plan",
+            actions: perms.canCreate ? (
+              <Button size="md" onClick={() => openNew(null)}>
+                + New Fabric Plan
+              </Button>
+            ) : undefined,
+          }}
           tasks={tasks}
           noun="fabric"
           stat={lineStat}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { RowActions } from "@/components/ui/row-actions";
@@ -9,6 +9,7 @@ import { deleteProcessingDelivery } from "@/lib/process/processing-actions";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { statusTone } from "@/lib/ui/status-tone";
@@ -30,7 +31,16 @@ const viewOf = (r: ProcessingDeliveryRow): Exclude<View, "all"> =>
  * All · Draft (incl. waiting for the MD) · At Processor (issued, in process, partly received) · Done
  * (received, closed) · Cancelled — each with its count. Delivery No opens the delivery's own page.
  */
-export function ProcessingDeliveryList({ rows, canDelete = false }: { rows: ProcessingDeliveryRow[]; canDelete?: boolean }) {
+export function ProcessingDeliveryList({
+  rows,
+  canDelete = false,
+  actions,
+}: {
+  rows: ProcessingDeliveryRow[];
+  canDelete?: boolean;
+  /** The band's actions — the page's Add Processing Delivery link. */
+  actions?: ReactNode;
+}) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [deleting, startDelete] = useTransition();
@@ -140,32 +150,40 @@ export function ProcessingDeliveryList({ rows, canDelete = false }: { rows: Proc
   ];
 
   return (
-    <div className="space-y-3">
-      <FilterBar
-        search={search}
-        onSearch={setSearch}
-        searchPlaceholder="Search delivery, process, processor, RE No or DC No…"
-        leading={
-          <ToggleGroup<View>
-            label="Show"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "all", label: `All (${searched.length})` },
-              { value: "draft", label: `Draft (${count("draft")})` },
-              { value: "out", label: `At Processor (${count("out")})` },
-              { value: "done", label: `Done (${count("done")})` },
-              { value: "cancelled", label: `Cancelled (${count("cancelled")})` },
-            ]}
-          />
-        }
-      />
+    /* THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar … globally"): the
+       status words and Add on the band, the search on the card. */
+    <ListBand
+      title="Processing Delivery"
+      status={
+        <ToggleGroup<View>
+          label="Show"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "all", label: `All (${searched.length})` },
+            { value: "draft", label: `Draft (${count("draft")})` },
+            { value: "out", label: `At Processor (${count("out")})` },
+            { value: "done", label: `Done (${count("done")})` },
+            { value: "cancelled", label: `Cancelled (${count("cancelled")})` },
+          ]}
+        />
+      }
+      actions={actions}
+      toolbar={
+        <FilterBar
+          search={search}
+          onSearch={setSearch}
+          searchPlaceholder="Search delivery, process, processor, RE No or DC No…"
+          searchWide
+        />
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, shown)}
         rows={shown}
         getKey={(r) => r.id}
         empty={rows.length ? "No delivery matches." : "No processing deliveries yet."}
       />
-    </div>
+    </ListBand>
   );
 }

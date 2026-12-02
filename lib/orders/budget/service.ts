@@ -1971,6 +1971,45 @@ export async function listOrderBudgets(): Promise<OrderBudget[]> {
 }
 
 /**
+ * EVERY BUDGET'S HEADER, WITHOUT ITS COST LINES (2026-12-01, client: "every child is
+ * getting loading … previously it worked properly").
+ *
+ * The Budget screen used to read `listOrderBudgets` — every budget with every cost line
+ * (1,798 lines by 2026-12-01, growing with each order) — on every visit, while the lines
+ * of exactly one budget are ever shown: the one opened, which is read whole by
+ * `getOrderBudget` when it opens (`loadOrderBudget`). The screen's other uses of the list
+ * read the HEADER only — does a budget exist, its status, its Entry No, and how many
+ * revisions it has (`canDeleteBudget`) — so this is the same select and the same shaping
+ * with the lines left out and each revision cut to its id and number.
+ *
+ * REVISIONS ARE CUT, NOT DROPPED. A revision row carries `baseline`, a frozen copy of
+ * the whole approved budget (3 revisions were ~290 KB of the header list on 2026-12-01,
+ * and every reopen adds another). The list needs only their COUNT; the open budget's
+ * full history arrives with it from `getOrderBudget`.
+ *
+ * `lines` is always `[]` and each revision holds only `id` + `revision_no`: never read
+ * either from this list. `scripts/check-budget-heads.mts` proves every other field
+ * identical to `listOrderBudgets` on the live database.
+ */
+export const BUDGET_HEAD_SELECT =
+  "*, " +
+  "orders:order_budget_orders(*, garment_order:garment_order_amendments(id, code, po_no, delivery_date, sales_order_id, " +
+  "customer:customers(id,name), sales_order:sales_orders(order_number))), " +
+  "revisions:order_budget_revisions(id, revision_no)";
+
+export async function listOrderBudgetHeads(): Promise<OrderBudget[]> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("order_budgets")
+    .select(BUDGET_HEAD_SELECT)
+    // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22), the same order as listOrderBudgets.
+    .order("created_at", { ascending: true });
+  // A FAILED QUERY IS AN ERROR, NOT AN EMPTY LIST (as listOrderBudgets).
+  if (error) throw new Error(`Could not read the budgets: ${error.message}`);
+  return shapeBudgets(((data ?? []) as unknown as OrderBudget[]).map((b) => ({ ...b, lines: [] })));
+}
+
+/**
  * Several budgets, whole, in ONE read — the approval cards
  * (`lib/approvals/order-approval-cards.ts`) need every queued budget's lines
  * and snapshot orders for its chart, and one `getOrderBudget` per card would be

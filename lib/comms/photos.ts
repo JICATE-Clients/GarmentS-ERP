@@ -1,5 +1,6 @@
 import "server-only";
 import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { isNoStaffMatch } from "@/lib/hr/no-staff-match";
 
@@ -53,8 +54,47 @@ async function readAll<T>(read: (from: number, to: number) => PromiseLike<{ data
   }
 }
 
-export const getUserPhotos = cache(async (): Promise<Record<string, string>> => {
-  try {
+/**
+ * THE PHOTO MAP IS SHARED FOR TEN MINUTES, ACROSS REQUESTS AND USERS (2026-11-28,
+ * "Pulse is slow": it was two whole-table reads on EVERY Pulse page).
+ *
+ * Safe to share because it is already the same for everybody: it runs as the
+ * SERVICE ROLE with no caller, no unit and no role in it, and what leaves is only
+ * `profiles.id → photo_url` (a public URL in the `employee-photos` bucket). Nothing
+ * unit-specific is cached — no location, department, salary, contact or ID field —
+ * and per-caller data (channel photos below, which RLS filters by membership) is
+ * deliberately NOT cached here.
+ *
+ * Fresh where it matters: `createStaff` / `updateStaff` call
+ * `updateTag(USER_PHOTOS_TAG)`, so a photo, email or code saved on HR ▸ Staff shows
+ * on the next Pulse view rather than after ten minutes.
+ *
+ * A failed read THROWS inside the cached function (so it is never cached as "no
+ * photos") and is answered with initials by the wrapper below.
+ */
+export const USER_PHOTOS_TAG = "comm-user-photos";
+
+/**
+ * A FACE IS DRAWN SMALL, SO IT IS FETCHED SMALL (2026-11-30, user: "Pulse … on mobile
+ * it's taking much to load"). The stored HR photo is the original upload — measured
+ * 54–296 KB each, 31 different ones (~3 MB) on one chat — and Pulse draws it in a
+ * 16–112 px circle. Supabase's image service serves the same public file resized:
+ * measured 167 KB → 2.8 KB, 53 KB → 2.0 KB (first request ~0.9 s while it is made,
+ * then ~50 ms from its cache). 224 px covers the largest box (h-28, 112 px) on a 2×
+ * screen. Anything that is not a public object in THIS project's storage — an
+ * external link, an already-transformed URL — is returned unchanged.
+ */
+export const AVATAR_PX = 224;
+export function avatarUrl(url: string): string {
+  const marker = "/storage/v1/object/public/";
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!base || !url.startsWith(base) || !url.includes(marker)) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url.replace(marker, "/storage/v1/render/image/public/")}${sep}width=${AVATAR_PX}&height=${AVATAR_PX}&resize=cover&quality=70`;
+}
+
+const readUserPhotos = unstable_cache(
+  async (): Promise<Record<string, string>> => {
     const s = createAdminClient();
     const [staff, profiles] = await Promise.all([
       readAll<StaffRow>((a, b) => s.from("staff").select("code, email, photo_url").order("id").range(a, b)),
@@ -80,9 +120,17 @@ export const getUserPhotos = cache(async (): Promise<Record<string, string>> => 
       const code = p.employee_code?.trim();
       const row = (email && byEmail.get(email)) || (code && byCode.get(code)) || null;
       const url = row?.photo_url?.trim();
-      if (url) out[p.id] = url;
+      if (url) out[p.id] = avatarUrl(url);
     }
     return out;
+  },
+  [USER_PHOTOS_TAG],
+  { revalidate: 600, tags: [USER_PHOTOS_TAG] },
+);
+
+export const getUserPhotos = cache(async (): Promise<Record<string, string>> => {
+  try {
+    return await readUserPhotos();
   } catch {
     return {};
   }
@@ -114,7 +162,7 @@ export const getChannelPhotos = cache(async (): Promise<Record<string, string>> 
       if (error) return out;
       const rows = (data ?? []) as { id: string; photo_path: string | null }[];
       for (const r of rows) {
-        if (r.photo_path) out[r.id] = s.storage.from(CHANNEL_PHOTO_BUCKET).getPublicUrl(r.photo_path).data.publicUrl;
+        if (r.photo_path) out[r.id] = avatarUrl(s.storage.from(CHANNEL_PHOTO_BUCKET).getPublicUrl(r.photo_path).data.publicUrl);
       }
       if (rows.length < PAGE) return out;
     }

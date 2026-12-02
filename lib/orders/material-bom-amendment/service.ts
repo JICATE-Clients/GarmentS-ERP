@@ -14,6 +14,7 @@ import type { MaterialBomAmendment, BomCopySource } from "./types";
 import { isInactive } from "@/lib/masters/inactive";
 import { isAccessoryClass, type MaterialOption } from "./material-options";
 import { withCreators } from "@/lib/created-by";
+import { MBA_DOC_SELECT, shapeMba } from "./doc-select";
 // The order-reading half of this service moved to `bom-order-basis.ts` when
 // Fabric BOM (0426) needed the same reader — see that file's header for why it
 // was extracted rather than copied.
@@ -27,6 +28,7 @@ import {
   type BomTaskRow,
 } from "@/lib/orders/bom-order-basis";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { coverOf } from "@/lib/orders/amendments/style-gallery";
 
 // `getOrderProduction` is re-exported because `./actions.ts` and this file are
 // one module in every practical sense — moving the reader out should not make
@@ -119,64 +121,42 @@ export async function listMaterialBomStatus(): Promise<
 // The documents
 // ---------------------------------------------------------------------------
 
-/** All BOM documents with their order, customer and child grids. */
+/**
+ * Every BOM document with its order, customer and child grids.
+ *
+ * NO LONGER READ BY ANY SCREEN (2026-12-01). The Accessories Plan page used to call
+ * this on every visit only to find the one plan the operator opened — see
+ * `doc-select.ts` for the measurements. Screens read ONE plan with
+ * `getMaterialBomAmendment`; this stays for a caller that genuinely needs every plan
+ * (an export, a report) and pages through `fetchAll` if it ever outgrows one read.
+ */
 export async function listMaterialBomAmendments(): Promise<MaterialBomAmendment[]> {
   const s = await createClient();
   const { data } = await s
     .from("material_bom_amendments")
-    .select(
-      "*, garment_order:garment_order_amendments(id, code, po_no, amend_date, delivery_date, " +
-        "excess_pct, rejection_rule_id, customer:customers(id,code,name), " +
-        "sales_order:sales_orders(id,order_number)), " +
-        "customer:customers(id,code,name), " +
-        // THE CHILD IS EMBEDDED, and `(*)` does NOT pull nested relations — so a
-        // table that is typed, validated and carried in form state stays
-        // invisible without a line here, reading as "the operator entered none"
-        // rather than as an error. `material_bom_amendment_item_components` sat
-        // in exactly that state from 0436 until 2026-08-22: declared everywhere,
-        // selected nowhere. It is the line below; do not lose it again.
-        //
-        // THE ITEM'S OWN COLUMNS ARE `(*)`, so `send_out` (0466) and `is_foc`
-        // (0474) arrive without an edit here. Worth stating because the reverse
-        // is this repo's quietest failure — AGENTS.md records 143 list functions
-        // whose hand-written select named a column's neighbour and not the
-        // column, reading as correct with nothing to resolve. If this ever
-        // becomes a named list, both booleans have to be in it.
-        "items:material_bom_amendment_items(*, " +
-        "components:material_bom_amendment_item_components(*), " +
-        "slices:material_bom_amendment_item_slices(*)), " +
-        "processes:material_bom_amendment_processes(*), " +
-        /* THE CHALLANS RAISED FROM THIS BOM (0446), so the Processes tab can say
-           which rows have already gone out and stop offering to send them twice.
-           Reached by `dc_line_items.mba_amendment_id`, the FK that migration
-           added for exactly this. */
-        "dc_lines:dc_line_items(mba_process_row_uid, sent_qty, returned_qty, " +
-        "delivery_challan_id, challan:delivery_challans(code, dc_date, status, stock_posted_at)), " +
-        "requirements:material_bom_amendment_requirements(*)",
-    )
+    .select(MBA_DOC_SELECT)
     // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22: "in every module the listing … I need like 1,2,3 order wise"). Newest-first was the default before; queues, pickers, logs and "latest" lookups keep their own order.
     .order("created_at", { ascending: true });
+  return withCreators(((data ?? []) as unknown as MaterialBomAmendment[]).map(shapeMba));
+}
 
-  return withCreators(
-    ((data ?? []) as unknown as MaterialBomAmendment[]).map((r) => ({
-      ...r,
-      // The overrides carry their own `sno` and PostgREST makes no ordering
-      // promise on an embed — the same reason the three children are sorted.
-      items: [...(r.items ?? [])]
-        .sort((a, b) => a.sno - b.sno)
-        .map((it) => ({
-          ...it,
-          // The Combination sheet's row order is the requirement's row order —
-          // `colourSplits` is insertion-ordered on purpose — so the panels are
-          // sorted for the same reason the overrides beside them are: PostgREST
-          // makes no ordering promise on an embed.
-          components: [...(it.components ?? [])].sort((x, y) => x.sno - y.sno),
-          slices: [...(it.slices ?? [])].sort((x, y) => x.sno - y.sno),
-        })),
-      processes: [...(r.processes ?? [])].sort((a, b) => a.sno - b.sno),
-      requirements: [...(r.requirements ?? [])].sort((a, b) => a.sno - b.sno),
-    })),
-  );
+/**
+ * ONE BOM DOCUMENT, read when it is opened (2026-12-01). The same select and the same
+ * shaping as the list it replaces (`doc-select.ts`), so an opened plan is identical to
+ * what the screen used to find in that list — `scripts/check-mba-open-one.mts` proves it
+ * plan by plan on the live database.
+ *
+ * A FAILED READ IS AN ERROR, NOT "NO PLAN": `null` means the plan is not there for this
+ * caller; a database error is thrown, so the screen says "didn't load" rather than
+ * opening a blank NEW plan for an order that has one (the 2026-12-01 bug in openTask).
+ */
+export async function getMaterialBomAmendment(id: string): Promise<MaterialBomAmendment | null> {
+  const s = await createClient();
+  const { data, error } = await s.from("material_bom_amendments").select(MBA_DOC_SELECT).eq("id", id).maybeSingle();
+  if (error) throw new Error(`material plan ${id}: ${error.message}`);
+  if (!data) return null;
+  const [one] = await withCreators([shapeMba(data as unknown as MaterialBomAmendment)]);
+  return one;
 }
 
 /**
@@ -188,37 +168,76 @@ export async function listMaterialBomAmendments(): Promise<MaterialBomAmendment[
  */
 export async function listBomCopySources(): Promise<BomCopySource[]> {
   const s = await createClient();
-  const { data } = await s
-    .from("material_bom_amendments")
-    .select(
-      "id, code, amend_date, customer_id, " +
-        "garment_order:garment_order_amendments(customer:customers(id,name), sales_order:sales_orders(order_number)), " +
-        "items:material_bom_amendment_items(id)",
-    )
-    .eq("is_draft", false)
-    .order("amend_date", { ascending: false });
+  /* THE CARD'S FIELDS COME IN THE SAME READ (user 2026-12-01: Copy from drawn
+     like Sample Costing's). The order's style lines, and through the one that
+     names its approved sample costing (0850) the SMP No and the sample's
+     picture. `garment_order_amendment_styles.style_id` points at
+     `garment_styles`, not at the sample's `styles`, so the picture is reachable
+     only through the costing — an order with no linked sample has none. */
+  const RICH =
+    "id, code, amend_date, customer_id, garment_order_id, " +
+    "garment_order:garment_order_amendments(customer:customers(id,name), sales_order:sales_orders(order_number), " +
+    "styles:garment_order_amendment_styles(sno, style_ref_no, " +
+    "sheet:cost_sheets!sample_cost_sheet_id(opp:opportunities!opportunity_id(code), " +
+    "style:styles!style_id(files:sample_style_files(storage_path, mime_type, doc_kind, is_primary, file_name))))), " +
+    "items:material_bom_amendment_items(id)";
+  const PLAIN =
+    "id, code, amend_date, customer_id, garment_order_id, " +
+    "garment_order:garment_order_amendments(customer:customers(id,name), sales_order:sales_orders(order_number)), " +
+    "items:material_bom_amendment_items(id)";
+  const read = (cols: string) =>
+    s.from("material_bom_amendments").select(cols).eq("is_draft", false).order("amend_date", { ascending: false });
+  let { data, error } = await read(RICH);
+  /* A CARD IS NOT WORTH THE LIST. Should the extra embed ever fail (a renamed
+     FK, a policy), the plain read is what Copy from shipped with — the cards lose
+     their picture and SMP No, and every plan stays copyable. */
+  if (error) {
+    console.error(`Copy from: the card details could not be read (${error.message}); listing plans without them.`);
+    ({ data, error } = await read(PLAIN));
+  }
+  if (error) throw new Error(`Could not list the Accessories Plans to copy from: ${error.message}`);
 
+  type FileRow = { storage_path: string; mime_type: string | null; doc_kind: string | null; is_primary: boolean | null; file_name: string | null };
+  type One<T> = T | T[] | null;
+  const one = <T,>(v: One<T> | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
   return ((data ?? []) as unknown as {
     id: string;
     code: string | null;
     amend_date: string;
     customer_id: string | null;
+    garment_order_id: string | null;
     garment_order: {
       customer: { id: string; name: string } | null;
       sales_order: { order_number: string | null } | null;
+      styles?: {
+        sno: number;
+        style_ref_no: string | null;
+        sheet: One<{ opp: One<{ code: string | null }>; style: One<{ files: FileRow[] | null }> }>;
+      }[] | null;
     } | null;
     items: { id: string }[] | null;
   }[])
     .filter((r) => (r.items ?? []).length > 0)
-    .map((r) => ({
-      bom_id: r.id,
-      code: r.code,
-      sc_no: r.garment_order?.sales_order?.order_number ?? null,
-      customer_name: r.garment_order?.customer?.name ?? null,
-      customer_id: r.garment_order?.customer?.id ?? r.customer_id ?? null,
-      amend_date: r.amend_date,
-      line_count: (r.items ?? []).length,
-    }));
+    .map((r) => {
+      const styles = [...(r.garment_order?.styles ?? [])].sort((a, b) => a.sno - b.sno);
+      const first = styles[0];
+      const sheet = one(first?.sheet);
+      const files = one(sheet?.style)?.files ?? [];
+      return {
+        bom_id: r.id,
+        code: r.code,
+        sc_no: r.garment_order?.sales_order?.order_number ?? null,
+        customer_name: r.garment_order?.customer?.name ?? null,
+        customer_id: r.garment_order?.customer?.id ?? r.customer_id ?? null,
+        amend_date: r.amend_date,
+        line_count: (r.items ?? []).length,
+        garment_order_id: r.garment_order_id ?? null,
+        style_ref_no: first?.style_ref_no?.trim() || null,
+        style_count: styles.length,
+        smp_no: one(sheet?.opp)?.code ?? null,
+        cover_path: coverOf(files.map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null,
+      };
+    });
 }
 
 // ---------------------------------------------------------------------------

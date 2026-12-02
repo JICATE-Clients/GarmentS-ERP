@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition, type ReactNode } from "react";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useRouter } from "next/navigation";
@@ -13,6 +13,7 @@ import { Field, FieldGrid } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
 import { ToggleGroup } from "@/components/ui/segmented";
+import { ListBand } from "@/components/ui/list-band";
 import type { QuoteWithContext } from "@/lib/orders/service";
 import type { Buyer } from "@/lib/masters/types";
 
@@ -28,9 +29,12 @@ interface Props {
   quotes: QuoteWithContext[];
   buyers: Pick<Buyer, "id" | "name" | "code" | "currency_code">[];
   locations: Location[];
+  /** The register. Shown under the list band while the form is shut; an open
+   *  form REPLACES it (the Sample Entry band rule, 2026-11-30). */
+  children: ReactNode;
 }
 
-export function NewOrderForm({ quotes, buyers, locations }: Props) {
+export function NewOrderForm({ quotes, buyers, locations, children }: Props) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
@@ -191,9 +195,9 @@ export function NewOrderForm({ quotes, buyers, locations }: Props) {
 
   if (!open) {
     return (
-      <div className="flex justify-end">
-        <Button onClick={() => setOpen(true)}>New order</Button>
-      </div>
+      <ListBand title="All Orders" actions={<Button onClick={() => setOpen(true)}>New order</Button>}>
+        {children}
+      </ListBand>
     );
   }
 

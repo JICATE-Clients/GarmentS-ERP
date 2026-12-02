@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { Shirt, Boxes } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
@@ -29,6 +30,7 @@ import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { fmtDate } from "@/lib/format";
 import { CustomerPicker } from "@/components/masters/customer-picker";
 import { RecordPicker } from "@/components/masters/record-picker";
@@ -647,6 +649,12 @@ export function StyleMasterScreen({ rows, data, perms, masterPerms }: Props) {
     setMode("edit");
   }
 
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = rows.find((x) => x.id === id);
+    if (hit) openEdit(hit);
+  });
+
   function openEdit(r: GarmentStyle) {
     // An existing style has a real code; it must never be shown a predicted one.
     setPreviewCode(null);
@@ -840,19 +848,20 @@ export function StyleMasterScreen({ rows, data, perms, masterPerms }: Props) {
     return (
       // White table headings, as on Order Entry (user 2026-10-15) — globals.css "PLAIN HEADINGS".
       <div className="space-y-4" data-head-fill="plain">
-        <PageHeader
+        {/* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave) — the list branch only. */}
+        <ListBand
           title="Style"
-          description="Garment style master — coordinates, components and sizes."
           actions={
             perms.canCreate ? <Button onClick={openAdd}>New Style</Button> : undefined
           }
-        />
-        <DataTable
-          columns={withCreatedColumns(columns, rows)}
-          rows={rows}
-          getKey={(r) => r.id}
-          empty="No styles yet. Use 'New Style' to create the first."
-        />
+        >
+          <DataTable
+            columns={withCreatedColumns(columns, rows)}
+            rows={rows}
+            getKey={(r) => r.id}
+            empty="No styles yet. Use 'New Style' to create the first."
+          />
+        </ListBand>
       </div>
     );
   }

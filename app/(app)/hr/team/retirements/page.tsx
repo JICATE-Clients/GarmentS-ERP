@@ -1,7 +1,7 @@
 import { PersonAvatar, personKeyOf } from "@/components/ui/person-avatar";
 import Link from "next/link";
 import { requirePermission } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { buttonClasses } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -67,17 +67,15 @@ export default async function Page() {
   ];
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Retirements Due"
-        description={`Active staff and workers reaching ${settings.retirement_age} within the next ${settings.retirement_lookahead} month(s), from their date of birth. People with no date of birth are not listed.`}
-      />
+    <ListBand title="Retirements Due">
+      {/* Active staff and workers reaching the retirement age within the
+          look-ahead, from their date of birth; no date of birth, not listed. */}
       <DataTable
         columns={columns}
         rows={rows}
         getKey={(r) => r.staff_id ?? r.worker_id ?? r.name}
-        empty="Nobody reaches retirement age in this window."
+        empty={`Nobody reaches ${settings.retirement_age} within the next ${settings.retirement_lookahead} month(s).`}
       />
-    </div>
+    </ListBand>
   );
 }

@@ -30,16 +30,20 @@ export default async function ConversationPage({
   // messages used to wait for the conversation. Both read through RLS, so an id
   // the caller may not see gives null + no messages, and still renders
   // not-found below; nothing is shown before that check.
-  const [user, conversation, page] = await Promise.all([
+  // A channel's settings are drawn from what the caller may do (0751). Started
+  // WITH the other reads rather than after them (2026-11-30, "Pulse speed": one
+  // trip off every channel open) — it is an RLS-scoped RPC that answers
+  // NO_ABILITIES for a chat that is not a channel, so starting it before we
+  // know the kind reveals nothing. Its answer is used only for a channel, and a
+  // failed read falls back to the older details sheet.
+  const [user, conversation, page, channelAb] = await Promise.all([
     requirePermission("communication", "view"),
     getConversation(id),
     getMessages(id),
+    channelAbilities(id).catch((): ChannelAbilities | null => null),
   ]);
   if (!conversation) notFound();
-  // A channel's settings are drawn from what the caller may do (0751). Before
-  // 0751 is applied the read fails and the older details sheet is used.
-  const abilities =
-    conversation.kind === "channel" ? await channelAbilities(id).catch((): ChannelAbilities | null => null) : null;
+  const abilities = conversation.kind === "channel" ? channelAb : null;
   return (
     <ConversationView
       key={id}

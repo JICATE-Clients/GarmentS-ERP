@@ -3,6 +3,8 @@ import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { foldReactions } from "./reactions";
+import { signAttachmentLinks, type SignedAttachmentLink } from "./attachment-links";
+import { photoPreviews } from "./photo-preview";
 import { cardKind, type EventData, type PollData, type RsvpAnswer } from "./cards";
 import { mentionIds, previewText } from "./format";
 import {
@@ -16,6 +18,7 @@ import {
 import type { ThreadSummary } from "./types";
 import {
   MESSAGE_PAGE,
+  chatIsMuted,
   conversationTitle,
   decodeCursor,
   encodeCursor,
@@ -235,14 +238,12 @@ export const listMyConversations = cache(async function listMyConversations(
 /**
  * 0775: which community each group belongs to, and which is a community's
  * Announcements chat. Read beside `comm_my_conversations` rather than by
- * re-creating that RPC. Before 0775 is applied the columns do not exist
- * (42703) and every group simply belongs to no community.
+ * re-creating that RPC.
  */
 /**
  * The caller's own per-chat settings, read from their membership rows: which
  * chats are pinned (0751 pinned_at), the notification level (0751), and when
- * they deleted a chat for themselves (0810 cleared_at). Each column is optional
- * so the list still loads before the migration that adds it.
+ * they deleted a chat for themselves (0810 cleared_at).
  */
 type MyChatPrefs = {
   pinned: Set<string>;
@@ -255,23 +256,31 @@ async function myChatPrefs(s: Sb, me: string | null): Promise<MyChatPrefs> {
   const out: MyChatPrefs = { pinned: new Set(), notify: new Map(), cleared: new Map(), blocked: new Set() };
   if (!me) return out;
   type Row = { conversation_id: string; pinned_at?: string | null; notify_level?: "all" | "mentions" | "none" | null; cleared_at?: string | null };
-  const read = (cols: string) => s.from("comm_members").select(cols).eq("user_id", me).is("removed_at", null);
-  let rows: Row[] = [];
-  for (const cols of ["conversation_id, pinned_at, notify_level, cleared_at", "conversation_id, pinned_at, notify_level", "conversation_id"]) {
-    const { data, error } = await read(cols);
-    if (!error) {
-      rows = (data ?? []) as unknown as Row[];
-      break;
-    }
-    if (error.code !== "42703") fail("chat settings", error);
-  }
+  // 0810: who the caller blocked — STARTED NOW, beside the settings read below, not
+  // after it (2026-11-28, "Pulse is slow": one round trip off every chat-list load).
+  // `.then(...)` is what SENDS it: a PostgREST builder is lazy until something
+  // calls its `then`, so holding the builder alone would still wait for the await.
+  const blocksP = s
+    .from("comm_blocks")
+    .select("blocked_id")
+    .eq("blocker_id", me)
+    .then((r) => r);
+  // 0751's pinned_at / notify_level and 0810's cleared_at: present on the live
+  // project (checked 2026-11-30), so there is no older-column fallback any more.
+  const { data, error } = await s
+    .from("comm_members")
+    .select("conversation_id, pinned_at, notify_level, cleared_at")
+    .eq("user_id", me)
+    .is("removed_at", null);
+  if (error) fail("chat settings", error);
+  const rows = (data ?? []) as unknown as Row[];
   for (const r of rows) {
     if (r.pinned_at) out.pinned.add(r.conversation_id);
     if (r.notify_level) out.notify.set(r.conversation_id, r.notify_level);
     if (r.cleared_at) out.cleared.set(r.conversation_id, r.cleared_at);
   }
-  // 0810: who the caller blocked. Missing table → nobody.
-  const b = await s.from("comm_blocks").select("blocked_id").eq("blocker_id", me);
+  // Missing table → nobody.
+  const b = await blocksP;
   if (b.error && b.error.code !== "42P01" && b.error.code !== "PGRST205") fail("blocked people", b.error);
   for (const r of (b.data ?? []) as { blocked_id: string }[]) out.blocked.add(r.blocked_id);
   return out;
@@ -284,10 +293,7 @@ async function communityLinks(
   const out = new Map<string, { community_id: string | null; is_announcement: boolean }>();
   if (ids.length === 0) return out;
   const { data, error } = await s.from("comm_conversations").select("id, community_id, is_announcement").in("id", ids);
-  if (error) {
-    if (error.code === "42703") return out;
-    fail("communities of conversations", error);
-  }
+  if (error) fail("communities of conversations", error);
   for (const r of (data ?? []) as { id: string; community_id: string | null; is_announcement: boolean }[]) {
     out.set(r.id, { community_id: r.community_id, is_announcement: r.is_announcement });
   }
@@ -297,12 +303,10 @@ async function communityLinks(
 /** Total unread across the caller's unmuted, unarchived conversations — the
  *  nav badge. An archived chat stays quiet, as in WhatsApp (0764). */
 export async function getUnreadTotal(): Promise<number> {
-  const s = await createClient();
-  const { data, error } = await s.rpc("comm_my_conversations", { p_kind: null });
-  if (error) fail("unread messages", error);
-  return ((data ?? []) as { unread_count: number; muted: boolean; archived?: boolean }[])
-    .filter((r) => !r.muted && !r.archived)
-    .reduce((n, r) => n + (r.unread_count ?? 0), 0);
+  // The list's own read (it carries each chat's 🔔 level), so a channel on
+  // "Just mentions" counts and only "Mute and hide" is left out (0942).
+  const chats = await listMyConversations();
+  return chats.filter((c) => !chatIsMuted(c) && !c.archived).reduce((n, c) => n + (c.unread_count ?? 0), 0);
 }
 
 /**
@@ -361,40 +365,54 @@ export async function getConversation(id: string): Promise<ConversationDetail | 
   if (!UUID_RE.test(id)) return null;
   const s = await createClient();
   const me = await myId();
-  // 0751's columns, with 0737's as the fallback: the code lands with a pull and
-  // the columns when someone applies 0751, and every conversation must keep
-  // opening in between (42703 = undefined column). The fallback rows simply
-  // lack description / pin / level, which the types allow.
-  const conversationRead = (cols: string) => s.from("comm_conversations").select(cols).eq("id", id).maybeSingle();
-  const membersRead = (cols: string) => s.from("comm_members").select(cols).eq("conversation_id", id).order("joined_at");
-  const [conv0, mem0, manageR] = await Promise.all([
-    conversationRead("id, kind, name, topic, description, visibility, department_id, is_archived, archived_at, created_at"),
-    membersRead("user_id, role, joined_at, removed_at, added_by, muted, last_read_at, pinned_at, notify_level"),
+  /* TWO TRIPS, NOT SIX (2026-11-30, "Pulse speed"). Opening a chat used to read the
+     conversation, then names, then who may be @mentioned, then the caller's own
+     flags, then the conversation AGAIN for its community, then the community —
+     six waits in a row, none needing the one before except the last two. Now:
+       trip 1 — the conversation (with its community link), every member row (with
+                the caller's favourite / archived flags on their own row), the
+                manage check and the mentionable list, all at once;
+       trip 2 — names, the department and the community, which need trip 1.
+     The 42703 fallbacks for 0751 / 0764 / 0775's columns are gone: all of them
+     were checked present on the live project the same day. */
+  const [convR, memR, manageR, mentionR] = await Promise.all([
+    s
+      .from("comm_conversations")
+      .select("id, kind, name, topic, description, visibility, department_id, is_archived, archived_at, created_at, community_id, is_announcement")
+      .eq("id", id)
+      .maybeSingle(),
+    s
+      .from("comm_members")
+      .select("user_id, role, joined_at, removed_at, added_by, muted, last_read_at, pinned_at, notify_level, favorite_at, archived_at")
+      .eq("conversation_id", id)
+      .order("joined_at"),
     s.rpc("comm_can_manage", { p_conv: id }),
+    s.rpc("comm_mentionable_members", { p_conv: id }),
   ]);
-  let convR = conv0;
-  let memR = mem0;
-  if (convR.error?.code === "42703") convR = await conversationRead("id, kind, name, topic, visibility, department_id, is_archived, created_at");
-  if (memR.error?.code === "42703") memR = await membersRead("user_id, role, joined_at, removed_at, added_by, muted, last_read_at");
   if (convR.error) fail("the conversation", convR.error);
   if (!convR.data) return null;
   if (memR.error) fail("members", memR.error);
   if (manageR.error) fail("the conversation's permissions", manageR.error);
 
-  const raw = convR.data as unknown as Omit<ConversationDetail, "title" | "members" | "me" | "can_manage" | "department_name" | "description" | "archived_at"> &
-    Partial<Pick<ConversationDetail, "description" | "archived_at">>;
+  const { community_id: communityId, is_announcement: isAnnouncement, ...raw } = convR.data as unknown as Omit<
+    ConversationDetail,
+    "title" | "members" | "me" | "can_manage" | "department_name" | "community" | "is_announcement"
+  > & { community_id: string | null; is_announcement: boolean | null };
   const conv = { ...raw, description: raw.description ?? null, archived_at: raw.archived_at ?? null };
   const rows = (memR.data ?? []) as unknown as (Omit<CommMember, "full_name" | "added_by_name"> & {
     muted: boolean;
     last_read_at: string | null;
     pinned_at: string | null;
     notify_level: "all" | "mentions" | "none";
+    favorite_at: string | null;
+    archived_at: string | null;
   })[];
-  const [names, depts] = await Promise.all([
+  const [names, depts, community] = await Promise.all([
     // The adders too: a channel's "Roja added Ramesh" notes name them, and an
     // adder may since have left (0737's added_by).
     resolveNames(s, [...new Set([...rows.map((r) => r.user_id), ...rows.flatMap((r) => (r.added_by ? [r.added_by] : []))])]),
     departmentNames(s, [conv.department_id]),
+    communityOf(s, communityId),
   ]);
   const members: CommMember[] = rows.map((r) => ({
     user_id: r.user_id,
@@ -406,25 +424,15 @@ export async function getConversation(id: string): Promise<ConversationDetail | 
     added_by: r.added_by ?? null,
     added_by_name: r.added_by ? (names.get(r.added_by) ?? null) : null,
   }));
-  // 0759: who the composer may offer for @mention. Before 0759 the read fails
-  // and everyone stays offered, as before (the server still drops a mention of
-  // anyone it should not).
-  const { data: mentionable, error: mentionErr } = await s.rpc("comm_mentionable_members", { p_conv: id });
-  if (!mentionErr) {
-    const ok = new Set((mentionable ?? []) as string[]);
+  // 0759: who the composer may offer for @mention. If that read fails everyone
+  // stays offered, as before (the server still drops a mention of anyone it
+  // should not).
+  if (!mentionR.error) {
+    const ok = new Set((mentionR.data ?? []) as string[]);
     for (const m of members) m.mentionable = ok.has(m.user_id);
   }
   const mine = rows.find((r) => r.user_id === me);
   const others = members.filter((m) => m.user_id !== me && !m.removed_at).map((m) => m.full_name);
-  // 0764: the caller's own Favourite / Archived flags, for the chat's ⋮ menu.
-  // Read on their own so a database without 0764 (42703) still opens the chat.
-  let myFlags = { favorite: false, archived: false };
-  if (mine && me) {
-    const f = await s.from("comm_members").select("favorite_at, archived_at").eq("conversation_id", id).eq("user_id", me).maybeSingle();
-    if (f.error && f.error.code !== "42703") fail("your chat settings", f.error);
-    const row = f.data as { favorite_at: string | null; archived_at: string | null } | null;
-    if (row) myFlags = { favorite: !!row.favorite_at, archived: !!row.archived_at };
-  }
 
   return {
     ...conv,
@@ -439,40 +447,31 @@ export async function getConversation(id: string): Promise<ConversationDetail | 
           active: !mine.removed_at,
           pinned_at: mine.pinned_at ?? null,
           notify_level: mine.notify_level ?? (mine.muted ? "mentions" : "all"),
-          favorite: myFlags.favorite,
-          archived: myFlags.archived,
+          // 0764: the caller's own Favourite / Archived flags, for the chat's ⋮ menu.
+          favorite: !!mine.favorite_at,
+          archived: !!mine.archived_at,
         }
       : null,
     can_manage: manageR.data === true,
-    ...(await communityOfConversation(s, id)),
+    community,
+    is_announcement: isAnnouncement ?? false,
   };
 }
 
 /** 0775: the community a conversation belongs to, and whether the caller is
- *  one of its admins. Nothing before 0775 is applied (42703 / missing RPC). */
-async function communityOfConversation(
-  s: Sb,
-  id: string,
-): Promise<Pick<ConversationDetail, "community" | "is_announcement">> {
-  const { data, error } = await s.from("comm_conversations").select("community_id, is_announcement").eq("id", id).maybeSingle();
-  if (error) {
-    if (error.code === "42703") return { community: null, is_announcement: false };
-    fail("the conversation's community", error);
-  }
-  const row = data as { community_id: string | null; is_announcement: boolean } | null;
-  if (!row?.community_id) return { community: null, is_announcement: row?.is_announcement ?? false };
+ *  one of its admins. Takes the id the conversation read already carried, so it
+ *  is one trip and only for a chat that is in a community. */
+async function communityOf(s: Sb, communityId: string | null): Promise<ConversationDetail["community"]> {
+  if (!communityId) return null;
   const [comm, admin] = await Promise.all([
-    s.from("comm_communities").select("id, name").eq("id", row.community_id).maybeSingle(),
-    s.rpc("comm_is_community_admin", { p_community: row.community_id }),
+    s.from("comm_communities").select("id, name").eq("id", communityId).maybeSingle(),
+    s.rpc("comm_is_community_admin", { p_community: communityId }),
   ]);
   if (comm.error) fail("the community", comm.error);
   if (admin.error) fail("community permissions", admin.error);
   // Not a member of the community (RLS hides it): the conversation still opens.
   const c = comm.data as { id: string; name: string } | null;
-  return {
-    community: c ? { id: c.id, name: c.name, is_admin: admin.data === true } : null,
-    is_announcement: row.is_announcement,
-  };
+  return c ? { id: c.id, name: c.name, is_admin: admin.data === true } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -482,13 +481,22 @@ async function communityOfConversation(
 // The FK column names the embed (AGENTS.md "A second FK breaks every existing
 // embed"): each child table has one FK to comm_messages today, and naming it
 // keeps that true the day one gains a second.
+//
+// forwarded (0812), thread_reply_id (0872) and quote_of_id (0876) used to be three
+// separate queries per page so a list kept loading before each column existed;
+// all three were checked present on the live project on 2026-11-30 and are read
+// here instead (one query, not four).
 const MESSAGE_SELECT =
   "id, conversation_id, author_id, kind, body, parent_id, reply_count, last_reply_at, edited_at, deleted_at, created_at, " +
+  "forwarded, thread_reply_id, quote_of_id, " +
   "comm_attachments!message_id(id, file_name, storage_path, mime_type, size_bytes), " +
   "comm_reactions!message_id(emoji, user_id, created_at), " +
   "comm_pins!message_id(message_id)";
 
-type RawMessage = Omit<CommMessage, "author_name" | "pinned" | "saved" | "attachments" | "reactions"> & {
+type RawMessage = Omit<CommMessage, "author_name" | "pinned" | "saved" | "attachments" | "reactions" | "forwarded"> & {
+  forwarded: boolean | null;
+  thread_reply_id: string | null;
+  quote_of_id: string | null;
   comm_attachments: CommMessage["attachments"] | null;
   comm_reactions: { emoji: string; user_id: string; created_at: string }[] | null;
   comm_pins: { message_id: string } | { message_id: string }[] | null;
@@ -503,11 +511,34 @@ type RawMessage = Omit<CommMessage, "author_name" | "pinned" | "saved" | "attach
  * which getThread destructures. Before 0807 is applied the table is missing and
  * nothing is hidden.
  */
-async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: string): Promise<CommMessage[]> {
+async function hydrate(
+  s: Sb,
+  rows: RawMessage[],
+  me: string | null,
+  keep?: string,
+  { withLinks = false }: { withLinks?: boolean } = {},
+): Promise<CommMessage[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const threaded = rows.filter((r) => !r.parent_id && r.reply_count > 0).map((r) => r.id);
-  const [names, savedR, hiddenR, fwdR, copyR, sentR, lastR, quoteR] = await Promise.all([
+  /* ONE ROUND AFTER THE MESSAGES (2026-11-30, "Pulse speed"). The quotes, the
+     thread-copy labels and the poll / event cards used to wait for this batch and
+     then for each other — three more trips in a row. Each needs only the rows
+     themselves, so they all start here together. Cards are read for every row;
+     a hidden row's card is simply never looked up. */
+  const quoteLinks = rows.flatMap((r) => (r.quote_of_id ? [{ id: r.id, quote_of_id: r.quote_of_id }] : []));
+  const copies = rows.flatMap((r) => (r.thread_reply_id ? [{ id: r.id, thread_reply_id: r.thread_reply_id }] : []));
+  /* THE PAGE'S PHOTOS ARE SIGNED WITH THE PAGE (2026-11-30, user: "the file first shows
+     loading, then only it loads"). A thumbnail used to ask for its link only after the chat
+     had drawn — one more server round trip, 0.4–0.8 s measured, behind the grey
+     placeholder — and only then start its download. Signed here, in the round that already
+     runs, the link arrives with the message and the photo downloads the moment it is on
+     screen. Images only (what the chat draws as a picture); a chat page, never a search. */
+  const imagePaths = withLinks
+    ? rows.flatMap((r) => (r.deleted_at ? [] : (r.comm_attachments ?? []).filter((a) => a.mime_type?.startsWith("image/")).map((a) => a.storage_path)))
+    : [];
+  const signedAt = Date.now();
+  const [names, savedR, hiddenR, sentR, lastR, quotes, threadRefs, cards, links, previews] = await Promise.all([
     resolveNames(s, rows.map((r) => r.author_id)),
     me
       ? s.from("comm_saved").select("message_id").eq("user_id", me).in("message_id", ids)
@@ -515,12 +546,7 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
     me
       ? s.from("comm_hidden").select("message_id").eq("user_id", me).in("message_id", ids)
       : Promise.resolve({ data: [], error: null }),
-    // 0812's mark, asked separately rather than in MESSAGE_SELECT so that every
-    // message list keeps loading before the column exists (42703 → none marked).
-    s.from("comm_messages").select("id").in("id", ids).eq("forwarded", true),
-    // 0872, asked separately for the same reason: which of these rows repeat a
-    // thread reply, and which of these replies were also sent to the chat.
-    s.from("comm_messages").select("id, thread_reply_id").in("id", ids).not("thread_reply_id", "is", null),
+    // 0872: which of these replies were also sent to the chat.
     s.from("comm_messages").select("thread_reply_id").in("thread_reply_id", ids).is("deleted_at", null),
     // Who replied last in each thread on the page — the picture beside "2 replies".
     threaded.length
@@ -532,31 +558,28 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
           .order("created_at", { ascending: false })
           .limit(500)
       : Promise.resolve({ data: [], error: null }),
-    // 0876, asked separately like 0812 / 0872: which rows quote another
-    // (swipe to reply). Before 0876 the column is missing → none quote.
-    s.from("comm_messages").select("id, quote_of_id").in("id", ids).not("quote_of_id", "is", null),
+    quotesOf(s, quoteLinks),
+    threadRefsOf(s, copies),
+    cardData(s, rows, me),
+    // Never a reason the page fails: no links means the thumbnail asks for its own.
+    imagePaths.length ? signAttachmentLinks(s, imagePaths).catch(() => new Map<string, SignedAttachmentLink>()) : Promise.resolve(new Map<string, SignedAttachmentLink>()),
+    // A 24 px blur of each photo, IN the page, so it is on screen with the text
+    // (lib/comms/photo-preview.ts). Waits at most 250 ms; cached across requests.
+    imagePaths.length ? photoPreviews(imagePaths).catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
   ]);
   if (lastR.error) fail("thread replies", lastR.error);
-  const quotes = await quotesOf(s, quoteR.error ? [] : ((quoteR.data ?? []) as { id: string; quote_of_id: string }[]));
+  if (sentR.error) fail("thread replies sent to the chat", sentR.error);
   const lastReplier = new Map<string, string | null>();
   for (const r of (lastR.data ?? []) as { parent_id: string; author_id: string | null }[]) {
     if (!lastReplier.has(r.parent_id)) lastReplier.set(r.parent_id, r.author_id);
   }
-  const alsoSent = new Set(
-    sentR.error ? [] : ((sentR.data ?? []) as { thread_reply_id: string }[]).map((r) => r.thread_reply_id),
-  );
-  const threadRefs = await threadRefsOf(
-    s,
-    copyR.error ? [] : ((copyR.data ?? []) as { id: string; thread_reply_id: string }[]),
-  );
-  const forwarded = new Set(fwdR.error ? [] : ((fwdR.data ?? []) as { id: string }[]).map((r) => r.id));
+  const alsoSent = new Set(((sentR.data ?? []) as { thread_reply_id: string }[]).map((r) => r.thread_reply_id));
   if (savedR.error) fail("saved messages", savedR.error);
   const hiddenMissing = !!hiddenR.error && (hiddenR.error.code === "42P01" || hiddenR.error.code === "PGRST205");
   if (hiddenR.error && !hiddenMissing) fail("hidden messages", hiddenR.error);
   const saved = new Set(((savedR.data ?? []) as { message_id: string }[]).map((r) => r.message_id));
   const hidden = new Set((hiddenMissing ? [] : ((hiddenR.data ?? []) as { message_id: string }[])).map((r) => r.message_id));
   if (hidden.size > 0) rows = rows.filter((r) => r.id === keep || !hidden.has(r.id));
-  const cards = await cardData(s, rows, me);
 
   return rows.map((r) => {
     const pins = r.comm_pins;
@@ -575,8 +598,11 @@ async function hydrate(s: Sb, rows: RawMessage[], me: string | null, keep?: stri
       created_at: r.created_at,
       pinned: Array.isArray(pins) ? pins.length > 0 : !!pins,
       saved: saved.has(r.id),
-      attachments: r.comm_attachments ?? [],
-      forwarded: forwarded.has(r.id),
+      attachments: (r.comm_attachments ?? []).map((a) => {
+        const l = links.get(a.storage_path);
+        return l?.url ? { ...a, links: { url: l.url, thumb: l.thumb, at: signedAt, preview: previews.get(a.storage_path) ?? null } } : a;
+      }),
+      forwarded: r.forwarded === true,
       thread_ref: threadRefs.get(r.id) ?? null,
       also_sent: alsoSent.has(r.id),
       quote: quotes.get(r.id) ?? null,
@@ -787,7 +813,8 @@ export async function getMessages(
   const more = rows.length > size;
   const page = more ? rows.slice(0, size) : rows;
   const last = page[page.length - 1];
-  const messages = (await hydrate(s, page, me)).reverse();
+  // A chat page: its photos come back already signed (see hydrate).
+  const messages = (await hydrate(s, page, me, undefined, { withLinks: true })).reverse();
   return { messages, next_cursor: more && last ? encodeCursor(last.created_at, last.id) : null };
 }
 

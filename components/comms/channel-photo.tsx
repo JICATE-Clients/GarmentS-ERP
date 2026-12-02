@@ -32,7 +32,11 @@ const VIEW = 224;
 /** Upload a cropped photo for a channel and make it the channel's photo. */
 export async function saveChannelPhoto(conversationId: string, blob: Blob): Promise<{ ok: true } | { ok: false; error: string }> {
   const key = `${conversationId}/${crypto.randomUUID()}.jpg`;
-  const { error } = await createClient().storage.from(CHANNEL_PHOTO_BUCKET).upload(key, blob, { contentType: "image/jpeg", upsert: false });
+  // A new photo is a new key (never overwritten), so the bytes behind it never change:
+  // cached for a year, like every Pulse upload (lib/comms/upload.ts).
+  const { error } = await createClient()
+    .storage.from(CHANNEL_PHOTO_BUCKET)
+    .upload(key, blob, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
   if (error) return { ok: false, error: "The photo could not be uploaded. Try again." };
   const r = await setChannelPhoto(conversationId, key);
   return r.ok ? { ok: true } : { ok: false, error: r.error };

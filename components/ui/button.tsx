@@ -1,7 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
-type Variant = "primary" | "outline" | "ghost" | "danger" | "subtle" | "approve";
+type Variant = "primary" | "outline" | "ghost" | "danger" | "subtle" | "approve" | "ai";
 type Size = "sm" | "md" | "lg" | "icon";
 
 /**
@@ -42,6 +42,13 @@ const variants: Record<Variant, string> = {
   danger:
     "ty-btn-solid ty-btn-danger bg-danger-solid text-white hover:bg-danger-solid-hover shadow-sm font-bold",
   subtle: "ty-btn-subtle bg-surface-muted text-foreground hover:bg-border",
+  /* THE AI BUTTON (user 2026-12-01, artifact "Costing Fill-from Buttons", option E): the
+     one control that hands work to the AI, while there is still work to hand it. A tinted
+     teal → violet face, a gradient edge, a breathing halo and a twinkling first icon, all
+     in `.ty-btn-ai` (app/globals.css). Same 36px / 8px shape as every button, and never
+     FILLED, so Save stays the one filled step. Once the AI has done its job, the caller
+     switches to `outline`, so the button settles instead of shouting at a finished sheet. */
+  ai: "ty-btn-ai font-semibold",
 };
 
 // `@2xl/editor:h-8` joins `md`/`icon` to the compact density scale (see

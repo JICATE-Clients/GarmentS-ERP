@@ -5,7 +5,6 @@ import {
   getCompletableOrders,
   getBuyerOptions,
 } from "@/lib/orders/completions/service";
-import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { CompletionsTable } from "./completions-table";
 
@@ -19,11 +18,10 @@ export default async function OrderCompletionsPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Garment Order Completion"
-        description="Mark a garment order complete and closed — pick the RE No on the first row."
-        actions={
+    // THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): the table draws it.
+    <CompletionsTable
+      title="Garment Order Completion"
+      actions={
           /* NO "+ New completion" HERE ANY MORE (client 2026-09-22, "same this
              changes in completion"): the entry is the table's own first row —
              see `CompletionsTable`, and Cancellation for the history. */
@@ -33,9 +31,7 @@ export default async function OrderCompletionsPage() {
             </Button>
           </Link>
         }
-      />
-
-      <CompletionsTable completions={completions} orders={orders} buyers={buyers} />
-    </div>
+      completions={completions} orders={orders} buyers={buyers}
+    />
   );
 }

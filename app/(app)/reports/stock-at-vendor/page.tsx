@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requirePermission } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { stockAtVendor, type AtVendorRow } from "@/lib/stores/job-work-reports";
@@ -45,14 +45,18 @@ export default async function StockAtVendorPage() {
     },
   ];
   return (
-    <div className="space-y-4">
-      <PageHeader title="Stock at Vendor" description="Material out at processors and not yet back — by vendor, oldest first" />
-      <p className="text-sm text-muted-foreground">
-        {rows.length === 0
-          ? "Nothing is out at a processor."
-          : `${fmtNumber(rows.reduce((a, r) => a + r.at_vendor, 0))} qty on ${rows.length} line(s) at ${vendors} vendor(s) · ${overdue} overdue`}
-      </p>
+    /* The report's header is the Sample Entry band (2026-11-30, "apply the status bar … globally"). */
+    <ListBand
+      title="Stock at Vendor"
+      toolbar={
+        <p className="text-sm text-muted-foreground">
+          {rows.length === 0
+            ? "Nothing is out at a processor."
+            : `${fmtNumber(rows.reduce((a, r) => a + r.at_vendor, 0))} qty on ${rows.length} line(s) at ${vendors} vendor(s) · ${overdue} overdue`}
+        </p>
+      }
+    >
       <DataTable columns={columns} rows={rows} getKey={(r) => r.key} empty="Nothing is out at a processor." />
-    </div>
+    </ListBand>
   );
 }

@@ -270,7 +270,26 @@ export interface CommAttachment {
   storage_path: string;
   mime_type: string;
   size_bytes: number;
+  /**
+   * An image's signed links, made WITH the message page (lib/comms/attachment-links.ts) so
+   * the photo can start downloading as soon as it is on screen instead of first asking for
+   * a link. Short-lived: `at` is when they were signed (epoch ms); a reader treats links
+   * older than LINK_FRESH_MS as gone and asks again. Absent on rows that did not come
+   * through the message loader (Realtime inserts, search hits …).
+   */
+  links?: {
+    url: string | null;
+    thumb: string | null;
+    at: number;
+    /** A 24 px blur of the photo as a data URI, drawn at once while the photo loads (photo-preview.ts). */
+    preview?: string | null;
+  } | null;
 }
+
+/** A signed link is handed out with at least 1 h of life left (attachment-links.ts: 3 h
+ *  links, each reused for 2 h); the browser keeps using one for 45 min, which leaves room
+ *  for a slow download and for a page held open in memory. */
+export const LINK_FRESH_MS = 45 * 60 * 1000;
 
 export interface CommReaction {
   emoji: string;
@@ -469,6 +488,17 @@ export function withMemberMentions(
   meId?: string,
 ): string {
   if (!text.includes("@")) return text;
+  let out = text;
+  for (const { re, id } of memberMentionPatterns(members, meId)) {
+    out = out.replace(re, (_, lead: string) => `${lead}${mentionToken(id)}`);
+  }
+  return out;
+}
+
+type MentionMember = Pick<CommMember, "user_id" | "full_name" | "removed_at" | "mentionable">;
+
+/** One pattern per mentionable name, longest first — the rule above, in one place. */
+function memberMentionPatterns(members: MentionMember[], meId?: string): { re: RegExp; id: string }[] {
   const byName = new Map<string, Set<string>>();
   for (const m of members) {
     if (m.removed_at || m.mentionable === false || m.user_id === meId) continue;
@@ -477,15 +507,35 @@ export function withMemberMentions(
     if (!byName.has(name)) byName.set(name, new Set());
     byName.get(name)!.add(m.user_id.toLowerCase());
   }
-  let out = text;
+  const out: { re: RegExp; id: string }[] = [];
   for (const [name, ids] of [...byName].sort((a, b) => b[0].length - a[0].length)) {
     if (ids.size !== 1) continue;
     const words = name.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     const re = new RegExp(`(^|[^\\p{L}\\p{N}<])@${words.join("[ \\u00A0]+")}(?![\\p{L}\\p{N}])`, "giu");
-    const [id] = ids;
-    out = out.replace(re, (_, lead: string) => `${lead}${mentionToken(id)}`);
+    out.push({ re, id: [...ids][0] });
   }
   return out;
+}
+
+/**
+ * WHERE `withMemberMentions` WOULD PUT A MENTION, as character ranges of `text`
+ * (user 2026-12-01, artifact "Blue Mentions"). The message box paints these
+ * blue while the operator types, so it reads the SAME patterns the send does:
+ * what is blue is what will alert, and nothing else. Longest name first, and a
+ * range inside one already taken is skipped — the replace above cannot match
+ * inside a token it has just written, and this is that rule for ranges.
+ */
+export function memberMentionSpans(text: string, members: MentionMember[], meId?: string): { from: number; to: number }[] {
+  if (!text.includes("@")) return [];
+  const spans: { from: number; to: number }[] = [];
+  for (const { re } of memberMentionPatterns(members, meId)) {
+    for (const m of text.matchAll(re)) {
+      const from = m.index + m[1].length;
+      const to = m.index + m[0].length;
+      if (!spans.some((s) => from < s.to && to > s.from)) spans.push({ from, to });
+    }
+  }
+  return spans.sort((a, b) => a.from - b.from);
 }
 
 // ---------------------------------------------------------------------------
@@ -627,6 +677,18 @@ export function linkPieces(text: string): LinkPiece[] {
  * A message as plain text for the clipboard: mentions as @Name (the name the
  * reader sees, never the uuid token), record links as their token-free label.
  */
+/**
+ * Drawn and counted as MUTED (greyed, never bold, no unread count). A channel is
+ * muted only on its 🔔's "Mute and hide" (0942, user 2026-11-28, artifact
+ * "Channel Notify Fix", option A) — "Just mentions" is where every channel now
+ * starts, and 0751 also sets the old `muted` flag for it, which used to grey
+ * every such channel. A DM or group keeps `muted`.
+ */
+export function chatIsMuted(c: { kind: ConversationKind; muted: boolean; notify_level?: "all" | "mentions" | "none" | null }): boolean {
+  if (c.kind === "channel") return c.notify_level ? c.notify_level === "none" : c.muted;
+  return c.muted;
+}
+
 export function plainText(
   body: string | null | undefined,
   names: Map<string, string | null>,

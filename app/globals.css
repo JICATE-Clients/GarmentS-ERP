@@ -67,6 +67,14 @@
      some colouring difference … overall application"). Slate-blue, 5.6:1 on white: tinted so a
      code / colour / spec line reads as detail of the value above it, not as more of it. */
   --cell-detail: #4f6a8a;
+  /* AN @MENTION IN A PULSE MESSAGE, SLACK'S WAY (user 2026-11-28, artifact "Pulse
+     Mention Look", option A): Slack's link blue on a pale band, and a yellow band
+     when the mention is you. Fixed, not the theme colour — under White that is
+     slate, and a mention would read as plain text. */
+  --mention-fg: #1264a3;
+  --mention-bg: #e8f5fa;
+  --mention-me-fg: #1d1c1d;
+  --mention-me-bg: #fdf3c7;
   /* A WORKED-OUT CELL in a sheet grid (`td[data-cell="calc"]`, user 2026-11-25, Processing Delivery):
      grey = the app filled it, white = you type here — Excel's locked-cell convention. */
   --cell-calc: #f1f4f7;
@@ -373,6 +381,10 @@
    * --foreground, so the hierarchy survives here too. */
   --muted-foreground: #b3bdcb;
   --cell-detail: #9fb4cf; /* dark twin of the table cell's detail line */
+  --mention-fg: #1d9bd1; /* Slack's dark-mode mention, as above */
+  --mention-bg: rgb(29 155 209 / 0.12);
+  --mention-me-fg: #f8f8f8;
+  --mention-me-bg: rgb(242 199 68 / 0.3);
   --cell-calc: #212933; /* dark twin of the worked-out sheet cell */
   /* Dark twin of --caption: one step quieter than #b3bdcb, ~6:1 on the
    * dark panel. */
@@ -1708,15 +1720,45 @@ body {
 /* `a.ty-btn-*` beside every `button[…]` here: a link drawn with
    `buttonClasses()` — "← Back to Order Management" — is the same button to the
    operator, and matching only the element left it grey beside green ones. */
+/* THE MAIN BUTTON IS THE THEME COLOUR WITH DEPTH (user 2026-11-30, artifact
+   "Main Button Look", option B: "the new entry add etc look flat colour"). The
+   pale-blue gradient above blended into the pale list band (2026-11-30), and a
+   plain fill read as a painted block. Now: a soft top-to-bottom shade of
+   `--primary` (lighter top, deeper foot), a light top edge and a gentle shadow,
+   white text. Mixed from `--primary`, so every colour in the "T" menu gets it —
+   `skinCss` in lib/appearance.ts uses the SAME --btn-depth for a chosen colour.
+   The bare `.ty-btn-primary` line gives the unskinned screens the same button.
+   White and the Gradient presets keep their own looks (fillCss / gradientCss
+   out-rank this). REPLACES the light-blue + navy-text button above. */
+:root {
+  --btn-depth: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--primary) 82%, white) 0%,
+    var(--primary) 55%,
+    color-mix(in oklab, var(--primary) 88%, black) 100%
+  );
+  --btn-depth-edge: color-mix(in oklab, var(--primary) 80%, black);
+  --btn-depth-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 1px 2px rgb(15 23 42 / 0.2),
+    0 4px 10px -4px color-mix(in oklab, var(--primary) 60%, transparent);
+}
+.ty-btn-primary:not(:disabled),
 [data-skin="raagam"] button[class*="bg-primary"]:not([disabled]),
 [data-skin="raagam"] a.ty-btn-primary {
-  background: linear-gradient(135deg, #cfe8f7 0%, #b1d9f0 52%, #93c9e8 100%);
-  color: #0b3a56;
-  border: 1px solid #8cc4e5;
+  background: var(--btn-depth);
+  color: #fff;
+  border: 1px solid var(--btn-depth-edge);
+  box-shadow: var(--btn-depth-shadow);
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.12);
 }
+.ty-btn-primary:not(:disabled):hover,
 [data-skin="raagam"] button[class*="bg-primary"]:not([disabled]):hover,
 [data-skin="raagam"] a.ty-btn-primary:hover {
-  background: linear-gradient(135deg, #bfe0f4 0%, #9fd0ea 52%, #83bfe2 100%);
+  background: var(--btn-depth);
+  filter: brightness(0.94);
+}
+.ty-btn-primary:not(:disabled):active,
+[data-skin="raagam"] button[class*="bg-primary"]:not([disabled]):active {
+  filter: brightness(0.88);
 }
 
 /* The outlined ones — "+ Add material", "Copy from…", Cancel — take the logo
@@ -2236,6 +2278,20 @@ body {
 [data-skin="raagam"] select,
 [data-skin="raagam"] textarea {
   border-color: #79b023;
+}
+
+/* A PICKER DRAWN AS TEXT (`DataPicker triggerVariant="text"`, 2026-11-28 — the
+   costing's SMP Number and Style in the title band, "same like the CST number …
+   not like this drop down"). The skin's green box above is unlayered and beats the
+   picker's own `border-transparent`, so the box came back; this is one attribute
+   more specific. A faint edge on hover and the ring on focus still say it opens. */
+[data-skin="raagam"] input[data-plain-trigger]:not([type="checkbox"]):not([type="radio"]):not(:focus-visible) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+[data-skin="raagam"] input[data-plain-trigger]:not([type="checkbox"]):not([type="radio"]):not(:focus-visible):hover {
+  border-color: var(--border);
 }
 
 /* "there is one box surrounding the item right remove that box" — the grid's
@@ -3494,7 +3550,19 @@ table td.text-muted-foreground {
  */
 [data-pane-tone="light"] {
   color-scheme: light;
-  --pane-tone-bg: color-mix(in oklab, var(--pane-tone-src) 20%, #ffffff);
+  /* THE RAIL'S OWN GLASS (user 2026-11-30, screenshot 4437: "apply the same sidebar
+     glass blue colour to the Pulse sidebar listing"). The list was a flat 20% tint beside a
+     rail that is a 9% → 17% gradient, so the two blues read as two surfaces. It now takes
+     the rail's recipe (RAIL_BG in GlobalSidebar.tsx): the same gradient, frosted, with the
+     white hairline on its edge. A flat fill inside the pane uses the gradient's midpoint. */
+  --pane-tone-bg: color-mix(in oklab, var(--pane-tone-src) 13%, #ffffff);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--pane-tone-src) 9%, #ffffff),
+    color-mix(in oklab, var(--pane-tone-src) 17%, #ffffff)
+  );
+  backdrop-filter: blur(12px);
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.7);
   --surface: var(--pane-tone-bg);
   --background: var(--pane-tone-bg);
   --surface-muted: rgb(255 255 255 / 0.6);
@@ -3538,6 +3606,9 @@ table td.text-muted-foreground {
 }
 .dark [data-pane-tone="light"] {
   color-scheme: dark;
+  /* The glass gradient above mixes into white; dark mode keeps its own flat tint. */
+  background-image: none;
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.06);
   --pane-tone-bg: color-mix(in oklab, var(--pane-tone-src) 22%, #14171d);
   --surface-muted: rgb(255 255 255 / 0.08);
   --foreground: #eef2f6;
@@ -4271,4 +4342,89 @@ table td.text-muted-foreground {
   ):is(:focus, :focus-visible, :focus-within):not([aria-invalid="true"]):not([data-dup-error]) {
   box-shadow: none !important;
   outline: none !important;
+}
+
+/* ===========================================================================
+ * THE AI BUTTON — `<Button variant="ai">` (user 2026-12-01, artifact "Costing
+ * Fill-from Buttons", option E, replacing 11-28's round pill). The one control
+ * that hands work to the AI, drawn to be seen from across the screen while that
+ * work is still to do: a teal → violet tinted face, a gradient edge, a halo that
+ * breathes, and its first icon twinkling. It keeps the app's ONE button shape
+ * (36px, `rounded-control`, set by button.tsx), where the round pill had been a
+ * second shape beside the 8px buttons. It is never FILLED, so Save stays the
+ * screen's one filled step, and the caller drops it to `outline` once the AI
+ * has done its job (Sample Costing: after a read, it becomes "Read again").
+ * Everything is tokens mixed with --surface / --foreground, so it reads in both
+ * themes. Motion stops under prefers-reduced-motion.
+ * ========================================================================= */
+.ty-btn-ai {
+  --ai-teal: #22c1c3;
+  --ai-violet: #7c5cff;
+  border: 1.5px solid transparent;
+  color: color-mix(in srgb, var(--ai-violet) 78%, var(--foreground));
+  background:
+    linear-gradient(100deg,
+      color-mix(in srgb, var(--ai-teal) 11%, var(--surface)),
+      color-mix(in srgb, var(--ai-violet) 13%, var(--surface))) padding-box,
+    linear-gradient(100deg, var(--ai-teal), var(--ai-violet)) border-box;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ai-violet) 14%, transparent);
+}
+.ty-btn-ai:hover {
+  background:
+    linear-gradient(100deg,
+      color-mix(in srgb, var(--ai-teal) 18%, var(--surface)),
+      color-mix(in srgb, var(--ai-violet) 21%, var(--surface))) padding-box,
+    linear-gradient(100deg, var(--ai-teal), var(--ai-violet)) border-box;
+}
+.ty-btn-ai > svg:first-child { color: var(--ai-violet); }
+.ty-btn-ai[data-busy] { cursor: progress; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .ty-btn-ai { animation: ai-halo 2.4s ease-in-out infinite; }
+  .ty-btn-ai > svg:first-child { animation: ai-twinkle 2.4s ease-in-out infinite; }
+  .ty-btn-ai[data-busy] > svg:first-child { animation: ai-spin 1.1s linear infinite; }
+}
+@keyframes ai-halo {
+  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ai-violet) 14%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--ai-violet) 10%, transparent); }
+}
+@keyframes ai-twinkle { 0%, 100% { transform: scale(1) rotate(0); } 50% { transform: scale(1.18) rotate(12deg); } }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+.ai-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-chip svg { width: 0.875rem; height: 0.875rem; }
+.ai-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ai-chip-ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, var(--border)); }
+.ai-chip-warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
+
+/* A RECORD ON ITS WAY (user 2026-11-30, artifact "No Menu Flash"). While
+   `useOpenIntent` is reopening a remembered record into a full editor, the page
+   area shows this line instead of the list, so the list never flashes before
+   the editor. The flag is `html[data-record-landing]`, set by
+   `useRecordLanding` (lib/editor-presence.ts) and always released within 3 s. */
+[data-record-landing] main.ty-workspace {
+  position: relative;
+}
+[data-record-landing] main.ty-workspace > * {
+  visibility: hidden;
+}
+[data-record-landing] main.ty-workspace::before {
+  content: "Opening the record…";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
 }

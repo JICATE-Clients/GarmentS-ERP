@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { requirePermission, can } from "@/lib/auth/server";
 import { getAmendmentHead } from "@/lib/orders/order-amendments/service";
 import { AmendmentTabHeader } from "@/components/orders/amendment-tabs";
-import { getBudgetFormData, listOrderBudgets } from "@/lib/orders/budget/service";
+import { getBudgetFormData, listOrderBudgetHeads } from "@/lib/orders/budget/service";
 import { BudgetScreen } from "../../../budgets/budget-screen";
 
 /**
@@ -23,7 +23,8 @@ export default async function AmendmentBudgetTab({
   const head = await getAmendmentHead(entryId);
   if (!head || !head.budget_id) notFound();
   const [budgets, data, canCreate, canEdit, canDelete, mCreate, mEdit, canApprove] = await Promise.all([
-    listOrderBudgets(),
+    // Headers only (2026-12-01); the embedded editor reads its budget whole when it opens.
+    listOrderBudgetHeads(),
     getBudgetFormData(),
     can("orders", "create"),
     can("orders", "edit"),

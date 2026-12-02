@@ -13,8 +13,9 @@ import {
   type MaterialBomAmendmentInput,
   type MbaItemInput,
   type BomCopyPayload,
+  type MaterialBomAmendment,
 } from "./types";
-import { getOrderProduction } from "./service";
+import { getMaterialBomAmendment, getOrderProduction } from "./service";
 import { saveUnderOverride, type OverrideSave } from "@/lib/orders/overrides/commit";
 import {
   basisFingerprint,
@@ -38,6 +39,7 @@ import { slicesForAxes } from "@/lib/orders/bom-explosion/compose";
 import {
   combinationNames,
   consumptionFor,
+  floorFor,
   crossCombinations,
   toOverrides,
   liveOverrides,
@@ -939,6 +941,19 @@ function requirementRows(
           })
         : line;
       const use = consumptionFor(parent, overrides, slice);
+      /* THE ROW'S MINIMUM AND STEP (0953) — resolved through the same three
+         levels as the ratio, by `floorFor`, which the screen calls too. Stored
+         on the requirement row below, where `finalQuantityByItem` reads it, so
+         the PO ceiling floors each row exactly as the grid's Final column does. */
+      const lineFloor = { moq: line.moq ?? null, round_to: line.round_to ?? null };
+      const floorParent = slice.size_id
+        ? floorFor(lineFloor, overrides, {
+            combo: slice.combo,
+            size_id: null,
+            country_id: slice.country_id ?? null,
+          })
+        : lineFloor;
+      const floor = floorFor(floorParent, overrides, slice);
 
       /*
        * ONE ROW PER (SLICE x TRIM COLOUR) — the grain 0454 widened
@@ -1060,6 +1075,10 @@ function requirementRows(
           // the stored row cannot be re-derived from its own columns.
           no_of_items: ratio.no_of_items ?? 0,
           per_pieces: ratio.per_pieces ?? 0,
+          // 0953 — the floor this row buys at (row ?? line). Provenance like
+          // `excess_pct` above, and the input `finalQuantityByItem` reads.
+          moq: floor.moq,
+          round_to: floor.round_to,
           required_qty: qty,
           refusal_reason: refused ? value.refused : null,
           /* THE SAME RULE THE GRID DRAWS (`toPurchaseSlices`): a WHOLE
@@ -1386,12 +1405,11 @@ async function writeChildren(
        * combo and a size — an empty override row that then occupied its slot in
        * `uq_mba_slice_line_combo_size`.
        *
-       * `moq` and `round_to` are absent DELIBERATELY: 0452 dropped both columns
-       * (a minimum belongs to the material, not to one destination of it), and
-       * naming a dropped column here would fail the whole insert. They survive
-       * in `mbaItemSliceInput` and in `MbaItemSlice` as the withdrawal pattern
-       * this file records for `alternate_uom_id` — carried so a stored value is
-       * not destroyed, never written.
+       * `moq` and `round_to` ARE BACK (0953, user 2026-12-01: "MOQ / Round To
+       * for each attribute item"). 0452 had dropped both columns and this
+       * literal left them out on purpose; 0953 restores the columns, so they are
+       * written again. This insert NEEDS 0953 APPLIED — naming a column the table
+       * lacks fails the whole save.
        *
        * The comments on `component_id` and `round_to` in `normalizeItems` say
        * what this shape costs when it is wrong: no type error, no null written
@@ -1422,6 +1440,9 @@ async function writeChildren(
         excess_pct: sl.excess_pct ?? null,
         no_of_items: sl.no_of_items ?? null,
         per_pieces: sl.per_pieces ?? null,
+        // The row's own minimum and step (0953); NULL inherits the line's.
+        moq: sl.moq ?? null,
+        round_to: sl.round_to ?? null,
       }));
     });
     if (sliceRows.length) {
@@ -1986,4 +2007,29 @@ export async function copyMaterialBomFrom(
       (row.processes ?? []).some((p) => !!p.vendor_id));
 
   return { ok: true, payload: { items, processes, vendorsDropped } };
+}
+
+/**
+ * OPEN ONE PLAN (2026-12-01, "every child is getting loading"). The Accessories Plan
+ * screen no longer receives every plan with the page; it reads the one being opened,
+ * here. Same permission the page itself asks (`orders:view`), and RLS decides the rows.
+ *
+ *   { ok: true, bom }        the plan, shaped exactly as the old full list shaped it
+ *   { ok: true, bom: null }  no such plan for this caller (deleted, another unit's)
+ *   { ok: false, error }     the read FAILED — never reported as "no plan", or the
+ *                            screen would open a blank new plan over a real one
+ */
+export async function loadMaterialBomAmendment(
+  id: string,
+): Promise<{ ok: true; bom: MaterialBomAmendment | null } | { ok: false; error: string }> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return { ok: false, error: "That plan could not be found." };
+  }
+  if (!(await can("orders", "view"))) return { ok: false, error: "You do not have access to Accessories Plans." };
+  try {
+    return { ok: true, bom: await getMaterialBomAmendment(id) };
+  } catch (e) {
+    console.error("[mba] loadMaterialBomAmendment", e);
+    return { ok: false, error: "This plan didn't load. Try opening it again." };
+  }
 }

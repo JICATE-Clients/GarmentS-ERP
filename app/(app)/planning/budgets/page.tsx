@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listBudgets } from "@/lib/planning/budget-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -78,28 +78,25 @@ export default async function BudgetsPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Budgets"
-        description="SQ / PPM Budget costing documents."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/budgets/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Budgets"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/budgets/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, budgets)}
         rows={budgets}
         getKey={(r) => r.id}
         empty="No budgets yet."
       />
-    </div>
+    </ListBand>
   );
 }

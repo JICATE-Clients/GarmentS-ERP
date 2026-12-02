@@ -188,7 +188,7 @@ export async function exportCostSheetReportPdf(m: CostSheetModel, sizeIndex = 0)
       gc("Total cost", (x) => x.grossCost),
       gc(`Profit ${m.terms.margin}%`, (x) => x.margin),
       ...(m.terms.freight + m.terms.insurance > 0 ? [gc("Freight & insurance (on the price)", () => (m.terms.freight + m.terms.insurance) * m.pieceCount)] : []),
-      ...(m.sizes.some((x) => x.priceAdj + x.discount !== 0) ? [gc("Price charges & LC discount", (x) => x.priceAdj + x.discount)] : []),
+      ...(m.sizes.some((x) => x.priceAdj !== 0 || x.discount !== 0) ? [gc("Price charges & discount", (x) => x.priceAdj + x.discount)] : []),
       gc("Price", (x) => x.price),
     ],
     m.sizes.map((_, i) => i + 1),
@@ -216,7 +216,7 @@ export async function exportCostSheetReportPdf(m: CostSheetModel, sizeIndex = 0)
       ...(m.targetPrice != null ? [["Buyer target price", fx(m.targetPrice)]] : []),
       ...(gap != null ? [["Difference to target", gap === 0 ? "on target" : `${gap > 0 ? "+" : "-"}${fx(Math.abs(gap))} ${gap > 0 ? "over" : "under"}`]] : []),
       ...(m.commissionPct > 0 ? [["Commission %", `${fx(m.commissionPct)} %`]] : []),
-      ...(m.terms.discount > 0 ? [["LC discount %", `${fx(m.terms.discount)} %`]] : []),
+      ...(m.terms.discount > 0 ? [["Discount %", `${fx(m.terms.discount)} %`]] : []),
     ],
     [1],
   );
@@ -312,7 +312,7 @@ export function exportCostSheetCsv(m: CostSheetModel): void {
   line("Extra charges", (x) => x.extraOverhead);
   line("Gross cost", (x) => x.grossCost);
   line("Margin", (x) => x.margin);
-  line("LC discount", (x) => x.discount);
+  line("Discount", (x) => x.discount);
   line("Price charges", (x) => x.priceAdj);
   line("Price", (x) => x.price);
   blank();
@@ -336,7 +336,7 @@ export function exportCostSheetCsv(m: CostSheetModel): void {
   add(["Calculated price", m.sizes[0]?.calc == null ? "" : fx(m.sizes[0].calc)], ["Quoted price", quotedNow2 == null ? "" : fx(quotedNow2)]);
   if (m.targetPrice != null) add(["Buyer target price", fx(m.targetPrice)], ["Difference to target", quotedNow2 == null ? "" : fx(quotedNow2 - m.targetPrice)]);
   if (m.commissionPct > 0) add(["Commission %", fx(m.commissionPct)]);
-  if (m.terms.discount > 0) add(["LC discount %", fx(m.terms.discount)]);
+  if (m.terms.discount > 0) add(["Discount %", fx(m.terms.discount)]);
 
   const csv = "﻿" + rows.map((r) => r.map(q).join(",")).join("\r\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));

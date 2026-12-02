@@ -1760,6 +1760,20 @@ export function lineQuantity(
    * call site - the vectors, the stored write - keeps its exact behaviour.
    */
   purchaseQuantities?: readonly (number | null)[],
+  /**
+   * EACH ROW'S OWN MINIMUM AND STEP (0953, user 2026-12-01: "MOQ / Round To for
+   * each attribute item"), aligned index for index with the figures the tail
+   * runs over — `purchaseQuantities` where given, else `sliceQuantities`.
+   *
+   * A row's figure is lifted to its MOQ and rounded up to its step BEFORE the
+   * rows are summed, so the line buys the sum of what each row buys. MOQ first,
+   * then the step — the same order the line tail keeps below. The line-level
+   * `moq` / `roundTo` still run over that sum, so a caller passing both would
+   * apply two floors; the per-row callers pass `null` for the line pair.
+   *
+   * OPTIONAL, and absent (or all-null) is exactly the old rollup, to the digit.
+   */
+  sliceFloors?: readonly ({ moq: number | null; round_to: number | null } | null | undefined)[],
 ): LineQuantity | Refusal {
   /* THE CONSUMPTION TOTAL, rolled up with NO minimum: `calcQty` and
      `excessCalcQty` are what the order CONSUMES, and consumption does not care
@@ -1768,8 +1782,37 @@ export function lineQuantity(
   const consumed = moqRollup(sliceQuantities, null, unitKnown);
   if (isRefusal(consumed)) return consumed;
 
-  const roll = moqRollup(purchaseQuantities ?? sliceQuantities, moq, unitKnown);
-  if (isRefusal(roll)) return roll;
+  const bought = purchaseQuantities ?? sliceQuantities;
+  /* THE ROW FLOORS (0953). A floor needs a unit for the same reason the line's
+     does — "500" of nothing is the shape `moqRollup` refuses. */
+  let floored: readonly (number | null)[] = bought;
+  if (sliceFloors?.length) {
+    const lifted: (number | null)[] = [];
+    for (let i = 0; i < bought.length; i++) {
+      const v = num(bought[i]);
+      if (v == null) {
+        lifted.push(null);
+        continue;
+      }
+      const m = num(sliceFloors[i]?.moq ?? null);
+      const st = num(sliceFloors[i]?.round_to ?? null);
+      const minimum = m != null && m > 0 ? m : null;
+      const stepOf = st != null && st > 0 ? st : null;
+      if ((minimum != null || stepOf != null) && !unitKnown) {
+        return { refused: "Set a purchase unit before an MOQ or Round To can be applied" };
+      }
+      lifted.push(roundUpTo(Math.max(v, minimum ?? 0), stepOf));
+    }
+    floored = lifted;
+  }
+
+  /* `total` is what the rows NEED in the purchase unit (no floor); `afterMoq`
+     is what they BUY — each row's floor, then the line's minimum over the sum. */
+  const needs = moqRollup(bought, null, unitKnown);
+  if (isRefusal(needs)) return needs;
+  const lifted = moqRollup(floored, moq, unitKnown);
+  if (isRefusal(lifted)) return lifted;
+  const roll = { total: needs.total, afterMoq: lifted.afterMoq };
 
   // A ROUNDING STEP NEEDS A UNIT for the same reason an MOQ does. "Round to
   // 144" against a line with no purchase or consumption unit is 144 of nothing
@@ -1841,6 +1884,9 @@ export type ColourQuantities = {
    *  the step run over these; see `lineQuantity`'s own parameter. Per COLOUR,
    *  because the pack is a property of the line and the colours share it. */
   purchaseQuantities?: readonly (number | null)[];
+  /** Each row's own MOQ and step (0953), aligned with `purchaseQuantities`
+   *  (or `quantities`) — see `lineQuantity`'s own parameter. */
+  sliceFloors?: readonly ({ moq: number | null; round_to: number | null } | null | undefined)[];
 };
 
 export function lineQuantityByColour(
@@ -1865,6 +1911,7 @@ export function lineQuantityByColour(
       unitKnown,
       g.baseQuantities,
       g.purchaseQuantities,
+      g.sliceFloors,
     );
     if (isRefusal(one)) return one;
     parts.push(one);

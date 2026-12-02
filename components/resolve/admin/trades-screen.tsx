@@ -6,7 +6,7 @@ import {
   type SimpleMasterDescriptor,
 } from "@/components/masters/simple-master-screen";
 import { FIELD_WIDTH } from "@/components/ui/field";
-import { saveTrade, setTradeInactive } from "@/lib/resolve/actions";
+import { deleteTrade, saveTrade } from "@/lib/resolve/actions";
 import type { Trade } from "@/lib/resolve/types";
 
 type Perms = { canCreate: boolean; canEdit: boolean; canDelete: boolean };
@@ -29,8 +29,9 @@ function codeFrom(name: string): string {
  * Plumbing, Carpentry …). Shared across units ("master data is shared"), so
  * one list serves every unit's teams and routing.
  *
- * Delete switches the trade OFF rather than removing it: tickets, teams and
- * routing rules point at trades, and a vanished trade would blank all three.
+ * Delete REMOVES a trade nothing uses (a typo row) and switches OFF one that
+ * tickets, teams, places or routing rules point at — a vanished trade would blank
+ * them (`deleteTrade`, user 2026-12-02).
  */
 export function TradesScreen({ rows, perms }: { rows: Trade[]; perms: Perms }) {
   const descriptor = useMemo<SimpleMasterDescriptor<Trade>>(() => {
@@ -59,8 +60,8 @@ export function TradesScreen({ rows, perms }: { rows: Trade[]; perms: Perms }) {
         update: ((id: string, p: Payload) =>
           saveTrade({ ...p, id, code: codeOf.get(id) ?? codeFrom(p.name) })) as never,
         remove: async (id: string) => {
-          const res = await setTradeInactive(id, true);
-          return res.ok ? { ok: true as const, inactive: true } : res;
+          const res = await deleteTrade(id);
+          return res.ok ? { ok: true as const, inactive: res.data.inactive, usedBy: res.data.usedBy } : res;
         },
       },
     };

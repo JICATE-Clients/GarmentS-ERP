@@ -20,7 +20,6 @@ import { useRouter } from "next/navigation";
 import { CalendarRange, Users } from "lucide-react";
 import { MasterListShell } from "@/components/masters/master-list-shell";
 import { useQuickStatus, type QuickWord } from "@/components/orders/bom-queue";
-import { PageHeader } from "@/components/ui/page-header";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Truncated } from "@/components/ui/truncated";
 import type { Column } from "@/components/ui/data-table";
@@ -146,11 +145,8 @@ export function AdvisedRegister({ rows }: { rows: AdvisedOrderRow[] }) {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Advised Items"
-        description="Materials still to be advised by the buyer, by order — each one blocks its purchase order until it is converted."
-      />
       <MasterListShell<AdvisedOrderRow>
+        band={{ title: "Advised Items" }}
         rows={shown}
         filterPanel={facets.panel}
         filterLeading={quick.segment}

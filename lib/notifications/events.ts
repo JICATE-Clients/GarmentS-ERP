@@ -429,6 +429,19 @@ export const NOTIFICATION_EVENTS = {
     push: true,
     fallbackToAdmins: false,
   },
+  // 0942 (user 2026-11-28, artifact "Channel Notify Fix", option A): the
+  // channel 🔔's "All new posts". Only members who chose it; one unread alert
+  // per channel, like a direct message.
+  "comms.channel_post": {
+    module: "comms",
+    label: "New post in a followed channel",
+    audience:
+      "Channel members who set the channel to All new posts, unless they were mentioned — one unread alert per channel, not one per post",
+    staticAudience: null,
+    mandatory: false,
+    push: true,
+    fallbackToAdmins: false,
+  },
   "comms.mention": {
     module: "comms",
     label: "Mentioned in a message",

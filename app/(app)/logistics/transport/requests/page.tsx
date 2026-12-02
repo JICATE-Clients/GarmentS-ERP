@@ -1,4 +1,3 @@
-import { PageHeader } from "@/components/ui/page-header";
 import { can, requirePermission } from "@/lib/auth/server";
 import { listRequisitions, orderSourceOptions, placeOptions } from "@/lib/logistics/transport/service";
 import { RequestsScreen } from "./requests-screen";
@@ -20,9 +19,7 @@ export default async function TripRequestsPage() {
     can("logistics", "delete"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader title="Trip Requests" description="Book a vehicle for an order's material" />
-      <RequestsScreen rows={rows} orders={orders} places={places} perms={{ canCreate, canEdit, canDelete }} />
-    </div>
+    /* The header is the list's own band (2026-11-30). */
+    <RequestsScreen rows={rows} orders={orders} places={places} perms={{ canCreate, canEdit, canDelete }} />
   );
 }

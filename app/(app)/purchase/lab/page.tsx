@@ -1,5 +1,4 @@
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import {
   listLabStandards,
   listLabTests,
@@ -27,12 +26,7 @@ export default async function LabPage() {
       can("materials_purchase", "delete"),
     ]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Lab / QC"
-        description="Test standards and in-house / outside-lab test reports."
-      />
-      <LabClient
+    <LabClient
         standards={standards}
         tests={tests}
         standardOpts={standardOpts}
@@ -44,6 +38,5 @@ export default async function LabPage() {
         canEdit={canEdit}
         canDelete={canDelete}
       />
-    </div>
   );
 }

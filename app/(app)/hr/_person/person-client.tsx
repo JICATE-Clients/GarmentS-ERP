@@ -9,6 +9,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { SubSheetFooter } from "@/components/orders/sub-sheet-footer";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -51,7 +52,7 @@ import { getPersonChildren } from "./person-children";
 import { loadMyStaffChildren } from "@/lib/hr/my-profile-actions";
 import { fmtMoney } from "@/lib/format";
 import { DataTable } from "@/components/ui/data-table";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import type { Column } from "@/components/ui/data-table";
@@ -2620,9 +2621,28 @@ export default function PersonClient({
   // MY PROFILE ▸ Edit (2026-11-13) links here with `?open=<own id>` so the editor opens at once
   // rather than on a second read-only page. Only ever the caller's own row: the page already
   // redirects any other id, and this ignores one that is not `selfRow`.
+  //
+  // ANY PERSON IN THE LIST, SINCE 2026-11-30 (user, artifact "HR Keeps Its Place": "hr la staff
+  // la edit la vittu vera module ku pona thiruba hr ku varum pothu antha edit screen la than
+  // irukkanum"). Staff and Workers reopen the person the tab remembers, so leaving the editor
+  // for another module and coming back lands in it. Only a row this list already holds — the
+  // server scoped `rows` to the operator's units — so an id from elsewhere still opens nothing.
   useOpenIntent((id) => {
-    if (selfRow && id === selfRow.id) openEdit(selfRow);
+    if (selfRow) {
+      if (id === selfRow.id) openEdit(selfRow);
+      return;
+    }
+    const r = rows.find((x) => x.id === id);
+    if (r) openEdit(r);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). A new,
+     unsaved person has no id to come back to, so it is not remembered. */
+  useTabResume(
+    pathname,
+    showForm && editId && (selfRow ? editId === selfRow.id : rows.some((x) => x.id === editId))
+      ? `?open=${editId}`
+      : null,
+  );
 
   // My Profile offers the PERSONAL sections only (2026-11-20, lib/hr/self-profile.ts); the set
   // stays declared there so the rail and the save cannot disagree.
@@ -6096,17 +6116,34 @@ export default function PersonClient({
   }
 
   return (
-    <div className="space-y-4">
-      {/* THE HEADER MOVED IN FROM `page.tsx` so this branch can own it: the edit
-         branch above replaces it with an identity band, and a server component
-         cannot know which mode the client is in. Order Entry keeps its own list
-         header inside the screen for the same reason. */}
-      <PageHeader title={copy.pageTitle} description={copy.pageDescription} />
-      <div className="flex flex-wrap items-center gap-2">
+    /* THE HEADER MOVED IN FROM `page.tsx` so this branch can own it: the edit
+       branch above replaces it with an identity band, and a server component
+       cannot know which mode the client is in. Order Entry keeps its own list
+       header inside the screen for the same reason. The Sample Entry band
+       since 2026-11-30. */
+    <ListBand
+      title={copy.pageTitle}
+      actions={
+        <>
+          <DataIoToolbar
+            entityKey={copy.ioKey}
+            rows={rows}
+            canImport={canCreate}
+            canExport={canExport}
+          />
+          {canCreate && (
+            <Button size="md" onClick={openAdd}>
+              + Add {copy.entity}
+            </Button>
+          )}
+        </>
+      }
+      toolbar={
         <FilterBar
           search={query}
           onSearch={setQuery}
           searchPlaceholder={`Search ${copy.lower} by code, name, designation…`}
+          searchWide
           activeCount={activeCount}
           dateFilter={dateFilter}
           onReset={reset}
@@ -6124,26 +6161,11 @@ export default function PersonClient({
             </Select>
           </div>
         </FilterBar>
-        <DataIoToolbar
-          entityKey={copy.ioKey}
-          rows={rows}
-          canImport={canCreate}
-          canExport={canExport}
-        />
-        {/* On a phone the Add button takes the rest of the wrapped row, so the
-            primary action is a full thumb-width target, not a stub at the edge. */}
-        <div className="ml-auto max-sm:flex-1">
-          {canCreate && (
-            <Button size="md" onClick={openAdd} className="max-sm:w-full">
-              + Add {copy.entity}
-            </Button>
-          )}
-        </div>
-      </div>
-
+      }
+    >
       {/* Ticked rows ▸ Transfer to unit (user 2026-11-23). */}
       {canCreate && sel.selectedIds.length > 0 && (
-        <div className="flex justify-end">
+        <div className="flex justify-end border-x border-border bg-surface px-3 py-2">
           <Button
             variant="outline"
             onClick={() =>
@@ -6190,7 +6212,7 @@ export default function PersonClient({
         onToggle={sel.toggle}
         onToggleAll={() => sel.toggleAll(filtered.map((r) => r.id))}
       />
-    </div>
+    </ListBand>
   );
 }
 

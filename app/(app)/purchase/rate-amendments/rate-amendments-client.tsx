@@ -3,7 +3,8 @@
 import { useState, useTransition } from "react";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useRouter } from "next/navigation";
-import { Tabs } from "@/components/ui/tabs";
+import { ListBand } from "@/components/ui/list-band";
+import { ToggleGroup } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,6 +48,8 @@ export function RateAmendmentsClient({ rows, pos, canCreate, canEdit, canApprove
   const [isPending, startTransition] = useTransition();
   const startWith = initialPoId && pos.some((p) => p.id === initialPoId) ? initialPoId : "";
   const [open, setOpen] = useState(!!startWith);
+  // The To approve / All switch on the band (it replaced the tab strip, 2026-11-30).
+  const [tab, setTab] = useState<"toapprove" | "all">("toapprove");
   useCreateIntent(() => setOpen(true));
 
   const [poId, setPoId] = useState(startWith);
@@ -129,10 +132,7 @@ export function RateAmendmentsClient({ rows, pos, canCreate, canEdit, canApprove
     <DataTable columns={withCreatedColumns(columns, data)} rows={data} getKey={(r) => r.id} />
   );
 
-  return (
-    <div className="space-y-4">
-      {canCreate &&
-        (open ? (
+  const raiseForm = (
           <Card>
             <CardHeader>
               <CardTitle>Raise rate amendment</CardTitle>
@@ -181,10 +181,29 @@ export function RateAmendmentsClient({ rows, pos, canCreate, canEdit, canApprove
               )}
             </CardBody>
           </Card>
-        ) : (
-          <div className="flex justify-end"><Button onClick={() => setOpen(true)}>Raise amendment</Button></div>
-        ))}
+  );
 
+  /* THE SAMPLE ENTRY BAND (2026-11-30, Purchase wave; user: "tabs become band pills").
+     To approve / All are the band's switch and Raise amendment sits on it; an open
+     Raise form REPLACES the register (the Raise PO / GRN / DC rule). The reject reason
+     belongs to a row, so it stays inline above the table. */
+  if (canCreate && open) return raiseForm;
+  return (
+    <ListBand
+      title="PO Rate Amendments"
+      status={
+        <ToggleGroup<"toapprove" | "all">
+          label="Rate amendments"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "toapprove", label: `To approve (${submitted.length})` },
+            { value: "all", label: `All (${rows.length})` },
+          ]}
+        />
+      }
+      actions={canCreate ? <Button onClick={() => setOpen(true)}>Raise amendment</Button> : undefined}
+    >
       {rejecting && (
         <Card>
           <CardHeader>
@@ -215,14 +234,7 @@ export function RateAmendmentsClient({ rows, pos, canCreate, canEdit, canApprove
           </CardBody>
         </Card>
       )}
-
-      <Tabs
-        items={[
-          { key: "toapprove", label: `To approve (${submitted.length})`, content: <Table data={submitted} /> },
-          { key: "all", label: `All (${rows.length})`, content: <Table data={rows} /> },
-        ]}
-        defaultKey="toapprove"
-      />
-    </div>
+      <Table data={tab === "toapprove" ? submitted : rows} />
+    </ListBand>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { Boxes, CalendarRange, ClipboardList, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +18,7 @@ import {
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { RecordPicker } from "@/components/masters/record-picker";
@@ -391,6 +392,12 @@ export function PackingAdviceScreen({
   // component, so its hooks cannot be skipped.
   useCreateIntent(() => {
     if (perms.canCreate) openAdd();
+  });
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = rows.find((x) => x.id === id);
+    if (hit) openEdit(hit);
   });
 
   function openEdit(r: PackingAdvice) {
@@ -822,12 +829,12 @@ export function PackingAdviceScreen({
   return (
     <>
       <div className="space-y-4">
-        <PageHeader
+        <ListBand
           title="Packing List Advice"
-          description="Carton ranges, assortment and weights for an order's destination."
           actions={perms.canCreate ? <Button onClick={openAdd}>New packing advice</Button> : undefined}
-        />
-        <FilterBar
+          toolbar={
+          <FilterBar
+          searchWide
           search={query}
           onSearch={setQuery}
           searchPlaceholder="Search advice no, customer or RE No…"
@@ -836,12 +843,15 @@ export function PackingAdviceScreen({
           panel={facets.panel}
           right={`${filtered.length} of ${rows.length}`}
         />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, rows)}
           rows={filtered}
           getKey={(r) => r.id}
           empty={rows.length ? "No packing advices match these filters." : "No packing advices yet."}
         />
+        </ListBand>
       </div>
 
       {/* A FULL-SCREEN TAKEOVER (operator's rule 3): the module sidebar beside a

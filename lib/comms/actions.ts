@@ -18,6 +18,7 @@ import {
   type MentionItem,
   type SavedItem,
   type SavedQuery,
+  getConversation,
   getPinned,
   getThread,
   listMyConversations,
@@ -38,6 +39,7 @@ import {
   isRecordKind,
   sendMessageInput,
   updateConversationInput,
+  type CommMember,
   type CommMessage,
   type CommReaction,
   type ConversationSummary,
@@ -292,7 +294,38 @@ export async function markRead(conversationId: string, until?: string | null): P
   const s = await createClient();
   const { error } = await s.rpc("comm_mark_read", { p_conv: conversationId, p_until: until ?? null });
   if (error) return fail(commErrorText(error, "The conversation could not be marked read."));
+  await clearChatAlerts(s, conversationId, until ?? null);
   return { ok: true };
+}
+
+/**
+ * READING A CHAT CLEARS ITS ALERTS — IN THE APP TOO (user 2026-11-28, artifact
+ * "Pulse Alerts Fix": "new notification varanum … mention … notification
+ * varanum"). Pulse sends ONE unread alert per chat (lib/comms/notify.ts), and
+ * the next one waits until that alert is read. Only 0871's trigger cleared it,
+ * so on a database without 0871 a chat went silent after its first alert until
+ * the person tapped it in the bell. This is the same update the trigger makes,
+ * on the caller's OWN rows (0746's column grant on read_at): harmless twice,
+ * and it works whether or not 0871 is there. A partial read (`until`) clears
+ * only the alerts it has reached, as the trigger does.
+ */
+const CHAT_ALERTS = ["comms.direct_message", "comms.mention", "comms.channel_post"];
+async function clearChatAlerts(
+  s: Awaited<ReturnType<typeof createClient>>,
+  conversationId: string,
+  until: string | null,
+): Promise<void> {
+  const me = await getAppUser().catch(() => null);
+  if (!me || !UUID_RE.test(conversationId)) return;
+  let q = s
+    .from("notifications")
+    .update({ read_at: new Date().toISOString() })
+    .eq("user_id", me.id)
+    .eq("href", `/comms/c/${conversationId}`)
+    .in("event_key", CHAT_ALERTS)
+    .is("read_at", null);
+  if (until) q = q.lte("created_at", until);
+  await q; // a refusal leaves the bell as it was; the chat itself is already read
 }
 
 /**
@@ -481,6 +514,12 @@ export async function editMessage(messageId: string, body: string): Promise<Resu
  * attachment keys; only THEN are the bytes removed — with the service role,
  * because the bucket deliberately has no DELETE policy. A key reaches the admin
  * client only after Postgres has confirmed this caller may delete its message.
+ *
+ * FROM 0954 THE RPC HANDS BACK NO KEYS: nothing sent is ever lost (user 2026-12-01).
+ * The text goes to `comm_message_history` and the files to `comm_attachment_archive`
+ * before the row is cleared, so the removal below runs over an empty list and the files
+ * stay — unreachable to members (no attachment row), kept for the record. Left in place so
+ * this action works unchanged on either side of the migration.
  */
 export async function deleteMessage(messageId: string): Promise<Result> {
   const s = await createClient();
@@ -732,6 +771,26 @@ export async function findPeople(query: string, limit = 20): Promise<{ ok: true;
     return { ok: true, people: await searchDirectory(query, n) };
   } catch {
     return fail("People could not be searched. Try again.");
+  }
+}
+
+/**
+ * One chat's members, for the @ list of Send to… (components/comms/share-screen.tsx,
+ * user 2026-11-30, artifact "Pulse Share Mentions": "mention is not visible in
+ * members"). The share screen has no open conversation to read members from, so
+ * it asks per picked chat. The same read the chat itself opens with
+ * (`getConversation`), so the list offers exactly who the composer would.
+ */
+export async function loadMentionMembers(
+  conversationId: string,
+): Promise<{ ok: true; members: CommMember[]; meId: string | null } | Fail> {
+  if (typeof conversationId !== "string" || !UUID_RE.test(conversationId)) return fail("Pick a chat.");
+  try {
+    const [conv, me] = await Promise.all([getConversation(conversationId), getAppUser().catch(() => null)]);
+    if (!conv) return fail("That chat could not be opened.");
+    return { ok: true, members: conv.members, meId: me?.id ?? null };
+  } catch {
+    return fail("The chat's members could not be loaded.");
   }
 }
 

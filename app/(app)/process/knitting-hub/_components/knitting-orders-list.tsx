@@ -19,6 +19,7 @@ import { withCreatedColumns } from "@/components/ui/created-columns";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { statusTone } from "@/lib/ui/status-tone";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import { createdByFacet, urgencyFacet, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
 import { KNIT_STATUS_LABELS, type KnittingOrderListRow, type KnittingOrderStatus } from "@/lib/production/knitting-types";
 
@@ -415,15 +416,13 @@ export function KnittingOrdersList({
   ];
 
   return (
-    <div className="space-y-3">
-      <FilterBar
-        search={search}
-        onSearch={setSearch}
-        searchPlaceholder={view === "program" ? "Search RE No, fabric or customer…" : "Search KO No, RE No, knitter or buyer…"}
-        activeCount={drawer.activeCount}
-        onReset={drawer.activeCount ? drawer.reset : undefined}
-        panel={drawer.panel}
-        leading={
+    <>
+      {/* THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar … globally"): the
+          All / Yarn to Issue / To Program switch and Add Knitting Order on the band,
+          search and Filters on the card. The page no longer draws a PageHeader. */}
+      <ListBand
+        title="Knitting Orders"
+        status={
           <ToggleGroup<"all" | "pending" | "program">
             label="Show"
             value={view}
@@ -437,7 +436,26 @@ export function KnittingOrdersList({
             ]}
           />
         }
-      />
+        actions={
+          canCreate ? (
+            <Link href="/process/knitting-hub/new" className={buttonClasses({ size: "md" })}>
+              <Plus className="h-4 w-4" aria-hidden />
+              Add Knitting Order
+            </Link>
+          ) : null
+        }
+        toolbar={
+          <FilterBar
+            search={search}
+            onSearch={setSearch}
+            searchPlaceholder={view === "program" ? "Search RE No, fabric or customer…" : "Search KO No, RE No, knitter or buyer…"}
+            searchWide
+            activeCount={drawer.activeCount}
+            onReset={drawer.activeCount ? drawer.reset : undefined}
+            panel={drawer.panel}
+          />
+        }
+      >
       {view === "program" ? (
         <DataTable
           columns={balanceColumns}
@@ -453,6 +471,7 @@ export function KnittingOrdersList({
           empty={rows.length ? "No knitting orders match these filters." : "No knitting orders yet."}
         />
       )}
+      </ListBand>
       <ConfirmDialog
         open={!!reopening}
         title={`${uncancel ? "Undo the cancel of" : "Reopen"} ${reopening?.code ?? "this knitting order"}?`}
@@ -478,6 +497,6 @@ export function KnittingOrdersList({
           setReopenReason("");
         }}
       />
-    </div>
+    </>
   );
 }

@@ -89,6 +89,7 @@ import { fmtDate, fmtMoney, fmtNumber } from "@/lib/format";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useCreateIntent } from "@/lib/use-create-intent";
+import { maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
 import Link from "next/link";
 import { sectionValidity, type Problem } from "@/lib/screens/validity";
 import { isInactive } from "@/lib/masters/inactive";
@@ -131,6 +132,7 @@ import type { SampleEntryFormData } from "@/lib/sales/sample-entry/service";
 import {
   deleteSampleEntry,
   loadSampleEntry,
+  lastMerchandiserFor,
   previewSampleNumbers,
   sampleEntryLockInfo,
   saveSampleEntry,
@@ -202,9 +204,13 @@ const weekBefore = (iso: string) => {
   return today(d);
 };
 
+/* A NEW ENTRY OPENS ON THE USUAL ANSWERS (client 2026-11-28): Against =
+   Customer Request, Received Mode = By Mail, Receipt Dt = today, Tech Pack =
+   Received. Each is
+   still a plain field the operator can change. */
 const blankHeader = (): SampleHeaderDraft => ({
   received_date: today(),
-  enquiry_against: "",
+  enquiry_against: "customer_request",
   enquiry_action: "",
   customer_id: null,
   country_id: null,
@@ -212,15 +218,16 @@ const blankHeader = (): SampleHeaderDraft => ({
   season_year: String(new Date().getFullYear()),
   customer_reference: "",
   agent_id: null,
-  receipt_mode: "",
-  receipt_date: "",
+  receipt_mode: "EMAIL",
+  receipt_date: today(),
   delivery_to: "",
   delivery_mode: "",
   multi_order: false,
   merchandiser_id: null,
   // Fit Sample unless the planner says otherwise (client spec 2026-10-12 §2).
   sample_type: DEFAULT_SAMPLE_TYPE,
-  tech_pack: "",
+  // Received unless said otherwise (client 2026-11-28).
+  tech_pack: "received",
 });
 
 /** Style Name → Article No (client spec 2026-10-12 §1). */
@@ -557,6 +564,7 @@ export function SampleEntryScreen({
     merchandiser_id: null,
     order_date: today(),
     fabric_structure_id: null,
+    style_category_id: null,
     fabric_id: null,
     gsm: "",
     structures: [blankStructure()],
@@ -571,8 +579,11 @@ export function SampleEntryScreen({
     accessories_reqd: false,
     billable: false,
     ship_type_id: null,
-    ship_mode: "",
-    currency_code: null,
+    // USD by Sea unless said otherwise (client 2026-11-28). Both are dropped
+    // by the save while the line is not billable (types.ts), so a default on
+    // a non-billable line stores nothing.
+    ship_mode: "SEA",
+    currency_code: "USD",
     price: "",
     exchange_rate: "",
     files: [],
@@ -630,7 +641,25 @@ export function SampleEntryScreen({
      opens an enquiry the list does not hold. */
   useOpenIntent((id) => openRecord({ id } as SampleEntryListRow));
   const tabPath = usePathname();
-  useTabResume(tabPath, mode === "edit" && editId ? `?open=${editId}` : null);
+  /* A NEW entry with typing in it is a place too (user 2026-12-01, "Keep My
+     Typing" A): the tab comes back through `?new=1`, and the kept form below
+     is put back over the blank one. */
+  useTabResume(tabPath, mode !== "edit" ? null : editId ? `?open=${editId}` : dirty ? "?new=1" : null);
+  useKeptTyping({
+    storageKey: `sample-entry:${editId ?? "new"}`,
+    open: mode === "edit" && !viewOnly,
+    dirty,
+    value: { header, styles, activeKey },
+    onRestore: (v) => {
+      // Row keys come from a counter that restarts with the page.
+      keySeq.current = Math.max(keySeq.current, maxRowKey(v, "n") + 1);
+      setHeader(v.header);
+      setStyles(v.styles);
+      setActiveKey(v.styles.some((st) => st.key === v.activeKey) ? v.activeKey : (v.styles[0]?.key ?? null));
+      setDirty(true);
+      success("Your unsaved changes are back");
+    },
+  });
 
   /** The number link's door: an editor edits, anyone else reads (OE). */
   const openRecord = (r: SampleEntryListRow) => (perms.canEdit ? openEdit(r) : openView(r));
@@ -980,6 +1009,27 @@ export function SampleEntryScreen({
           aria-label="Style Description"
           value={r.description}
           onChange={(e) => patchStyle(r.key, { description: e.target.value })}
+        />
+      ),
+    },
+    {
+      /* STYLE CATEGORY (client 2026-12-01, 0951): "add a Style Category field
+         inside Sample Entry so that selecting an Approved Sample in Order Entry
+         automatically populates the Style Category". The GARMENT-class
+         categories — the very list Order Entry's own Style Category picks
+         from, so the id carries across unchanged. Optional here: a sample may
+         be entered before anyone has classed it, and Order Entry still holds
+         its own copy mandatory. */
+      header: "Style Category",
+      // pick-once: exempt -- a category is an attribute of the style; several styles share one
+      width: FIELD_WIDTH_CSS.code,
+      cell: (r) => (
+        <RecordPicker
+          label="Style Category"
+          compact
+          items={data.styleCategories.filter((o) => !isInactive(o) || o.id === r.style_category_id)}
+          value={r.style_category_id}
+          onChange={(id) => patchStyle(r.key, { style_category_id: id })}
         />
       ),
     },
@@ -1744,6 +1794,28 @@ export function SampleEntryScreen({
     .filter(Boolean)
     .join(" ");
 
+  /* THE CURSOR OPENS ON THE FIRST BLANK FIELD (user 2026-11-28): with Date,
+     Against, Received Mode, Receipt Dt and Tech Pack defaulted, landing on Date
+     meant tabbing past answers already given. `data-focus-land` is read only
+     when the editor opens (`focusFirstField`) — Tab still visits every field
+     in order. Nothing blank, nothing marked: the first field, as before. */
+  const landOn = (
+    [
+      ["date", !header.received_date],
+      ["against", !header.enquiry_against],
+      ["action", !header.enquiry_action],
+      ["customer", !header.customer_id],
+      ["season", !header.season_id],
+      ["year", !header.season_year],
+      ["agent", !header.agent_id],
+      ["rmode", !header.receipt_mode],
+      ["rdate", !header.receipt_date],
+      ["merch", !header.merchandiser_id],
+      ["techpack", !header.tech_pack],
+    ] as const
+  ).find(([, blank]) => blank)?.[0];
+  const land = (k: string) => (landOn === k ? "" : undefined);
+
   // ---- sections -------------------------------------------------------------------
   const sections: FullScreenSection[] = [
     {
@@ -1759,7 +1831,7 @@ export function SampleEntryScreen({
               {/* `Input readOnly` takes itself off the Tab path. A MINTED NUMBER
                   GETS NO WIDTH BOX (orders-precedent §2, OE's RE No): it sizes
                   to the number it holds. */}
-              <Field label="Enquiry No" htmlFor="se-no" className="max-sm:w-full">
+              <Field label="SMP No" htmlFor="se-no" className="max-sm:w-full">
                 <Input
                   id="se-no"
                   readOnly
@@ -1771,6 +1843,7 @@ export function SampleEntryScreen({
                 <Input
                   id="se-date"
                   type="date"
+                  data-focus-land={land("date")}
                   required
                   value={header.received_date}
                   onChange={(e) => {
@@ -1781,7 +1854,7 @@ export function SampleEntryScreen({
                 />
               </Field>
               <Field label="Against" w="term" htmlFor="se-against">
-                <Select id="se-against" value={header.enquiry_against} onChange={(e) => setH({ enquiry_against: e.target.value })}>
+                <Select id="se-against" data-focus-land={land("against")} value={header.enquiry_against} onChange={(e) => setH({ enquiry_against: e.target.value })}>
                   <option value=""></option>
                   {/* A legacy word (new / repeat) the scaffold stored still shows. */}
                   {[...ENQUIRY_AGAINST, ...(header.enquiry_against && !ENQUIRY_AGAINST.some((o) => o.value === header.enquiry_against)
@@ -1794,7 +1867,7 @@ export function SampleEntryScreen({
                 </Select>
               </Field>
               <Field label="Action" w="party" htmlFor="se-action">
-                <Select id="se-action" value={header.enquiry_action} onChange={(e) => setH({ enquiry_action: e.target.value })}>
+                <Select id="se-action" data-focus-land={land("action")} value={header.enquiry_action} onChange={(e) => setH({ enquiry_action: e.target.value })}>
                   <option value=""></option>
                   {ENQUIRY_ACTIONS.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -1806,6 +1879,7 @@ export function SampleEntryScreen({
               <Field label="Customer" required w="party">
                 <RecordPicker
                   id="se-customer"
+                  focusLand={landOn === "customer"}
                   label="Customer"
                   compact
                   required
@@ -1818,6 +1892,14 @@ export function SampleEntryScreen({
                       // Country is the customer master's (spec §3.1 "Text (Auto)").
                       country_id: c?.country_id ?? null,
                     });
+                    // THE CUSTOMER'S USUAL MERCHANDISER (client 2026-11-28) —
+                    // from that customer's last entry, and only into a blank
+                    // box: a merchandiser already chosen is never replaced.
+                    if (id && !header.merchandiser_id) {
+                      void lastMerchandiserFor(id).then((m) => {
+                        if (m) setHeader((h) => (h.customer_id === id && !h.merchandiser_id ? { ...h, merchandiser_id: m } : h));
+                      });
+                    }
                   }}
                 />
               </Field>
@@ -1826,6 +1908,7 @@ export function SampleEntryScreen({
               <Field label="Season" w="range">
                 <RecordPicker
                   id="se-season"
+                  focusLand={landOn === "season"}
                   label="Season"
                   compact
                   items={data.seasons}
@@ -1835,7 +1918,7 @@ export function SampleEntryScreen({
                 />
               </Field>
               <Field label="Year" w="hug" htmlFor="se-year">
-                <Select id="se-year" value={header.season_year} onChange={(e) => setH({ season_year: e.target.value })}>
+                <Select id="se-year" data-focus-land={land("year")} value={header.season_year} onChange={(e) => setH({ season_year: e.target.value })}>
                   <option value=""></option>
                   {[...new Set([...yearOptions, ...(header.season_year ? [header.season_year] : [])])].map((y) => (
                     <option key={y} value={y}>
@@ -1855,6 +1938,7 @@ export function SampleEntryScreen({
               <Field label="Agent" w="term">
                 <RecordPicker
                   id="se-agent"
+                  focusLand={landOn === "agent"}
                   label="Agent"
                   compact
                   items={agentItemsFor(header.agent_id)}
@@ -1864,7 +1948,7 @@ export function SampleEntryScreen({
                 />
               </Field>
               <Field label="Received Mode" w="code" htmlFor="se-rmode">
-                <Select id="se-rmode" value={header.receipt_mode} onChange={(e) => setH({ receipt_mode: e.target.value })}>
+                <Select id="se-rmode" data-focus-land={land("rmode")} value={header.receipt_mode} onChange={(e) => setH({ receipt_mode: e.target.value })}>
                   <option value=""></option>
                   {RECEIPT_MODES.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -1879,6 +1963,7 @@ export function SampleEntryScreen({
                 <Input
                   id="se-rdate"
                   type="date"
+                  data-focus-land={land("rdate")}
                   value={header.receipt_date}
                   onChange={(e) => setH({ receipt_date: e.target.value })}
                 />
@@ -1893,6 +1978,7 @@ export function SampleEntryScreen({
               <Field label="Merchandiser" required w="term">
                 <RecordPicker
                   id="se-merch"
+                  focusLand={landOn === "merch"}
                   label="Merchandiser"
                   compact
                   required
@@ -1913,7 +1999,7 @@ export function SampleEntryScreen({
               {/* ONE TECH PACK STATUS FOR THE ENTRY, beside Sample Type (user
                   2026-10-12) — stamped on every style line at Save. */}
               <Field label="Tech Pack" w="code" htmlFor="se-techpack">
-                <Select id="se-techpack" value={header.tech_pack} onChange={(e) => setH({ tech_pack: e.target.value })}>
+                <Select id="se-techpack" data-focus-land={land("techpack")} value={header.tech_pack} onChange={(e) => setH({ tech_pack: e.target.value })}>
                   <option value=""></option>
                   {TECH_PACK.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -2146,7 +2232,13 @@ export function SampleEntryScreen({
                     id="se-pi-billable"
                     label="Billable"
                     checked={active.billable}
-                    onChange={(v) => patchStyle(active.key, { billable: v })}
+                    onChange={(v) => {
+                      patchStyle(active.key, { billable: v });
+                      // The USD default was never PICKED, so its rate was never
+                      // fetched: fetch it the first time the line turns billable.
+                      const code = active.currency_code;
+                      if (v && code && code !== "INR" && !active.exchange_rate.trim()) fetchExchangeRate(active.key, code);
+                    }}
                     className="@2xl/editor:min-h-8"
                   />
                 </div>
@@ -2485,6 +2577,14 @@ export function SampleEntryScreen({
               {(editId ? editCode : preview.enquiryNo) ?? "—"}
             </dd>
           </div>
+          {/* SMP NO AND STYLE AT THE TOP (client 2026-11-28): the open style
+              line's name beside the entry's number, so both are read first. */}
+          {active?.name.trim() && (
+            <div className="flex min-w-0 items-baseline gap-2">
+              <dt className="text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground">Style</dt>
+              <dd className="m-0 text-sm font-semibold text-foreground">{active.name.trim()}</dd>
+            </div>
+          )}
           <div aria-hidden className="h-px min-w-[2rem] flex-1 self-center bg-border" />
           <div className="flex shrink-0 items-center gap-3">
             <span className="hidden items-baseline gap-1.5 text-xs sm:flex">

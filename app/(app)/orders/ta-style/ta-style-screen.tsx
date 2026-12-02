@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, Copy, ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
@@ -13,6 +14,7 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { Truncated } from "@/components/ui/truncated";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
@@ -160,6 +162,11 @@ export function TaStyleScreen({ rows, data, perms }: Props) {
     loadForm(null);
   }
   useCreateIntent(openAdd);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = rows.find((x) => x.id === id);
+    if (hit) loadForm(hit);
+  });
 
   function submit(asDraft: boolean) {
     const payload = {
@@ -251,12 +258,12 @@ export function TaStyleScreen({ rows, data, perms }: Props) {
     ];
     return (
       <div className="space-y-4">
-        <PageHeader
+        <ListBand
           title="TA Style"
-          description="Reusable Time & Action templates — activities, predecessors and day offsets."
           actions={perms.canCreate ? <Button onClick={openAdd}>New TA Style</Button> : undefined}
-        />
-        <FilterBar
+          toolbar={
+          <FilterBar
+          searchWide
           search={query}
           onSearch={setQuery}
           searchPlaceholder="Search TA Style No, customer or description…"
@@ -264,12 +271,15 @@ export function TaStyleScreen({ rows, data, perms }: Props) {
           onReset={facets.activeCount ? facets.reset : undefined}
           panel={facets.panel}
         />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, rows)}
           rows={filtered}
           getKey={(r) => r.id}
           empty={rows.length ? "No TA styles match these filters." : "No TA styles yet."}
         />
+        </ListBand>
       </div>
     );
   }

@@ -1,6 +1,5 @@
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import {
   canManageOverrides,
   canViewOverrides,
@@ -38,12 +37,7 @@ export default async function PermissionOverridesPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Approved Order Edits"
-        description="Time-limited permission for a named person to correct an approved order in place — no revision, no MD approval, every edit audited."
-      />
-      <PermissionOverridesScreen grants={grants} grantees={grantees} canManage={canManage} />
-    </div>
+    /* The header is the list's own band (2026-11-30). */
+    <PermissionOverridesScreen grants={grants} grantees={grantees} canManage={canManage} />
   );
 }

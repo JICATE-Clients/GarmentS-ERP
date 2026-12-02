@@ -47,6 +47,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { Ruler, Scale, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,7 +61,8 @@ import {
   type FullScreenSection,
   type MasterFullScreenHandle,
 } from "@/components/masters/master-full-screen";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RecordPicker, type PickerItem } from "@/components/masters/record-picker";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -1094,6 +1096,12 @@ export function CadScreen({
     setMode("edit");
   }
 
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = markers.find((x) => x.id === id);
+    if (hit) openMarker(hit);
+  });
+
   function openTask(t: CadTaskRow) {
     const existing = markers.find((m) => m.garment_order_id === t.id);
     if (existing) openMarker(existing);
@@ -1562,37 +1570,33 @@ export function CadScreen({
   return (
     <>
       <div className="space-y-4">
-        <PageHeader
+        {/* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): New on the band, the
+            search on the card. */}
+        <ListBand
           title="CAD Markers"
-          description="Marker layouts by fabric dia, the gram weight of every panel, and the handoff to the Fabric Plan."
-        />
-
-        {/* EVERY CONTROL IN THIS BAND IS `md` (h-9) — the row's fixed element is
-            the search <Input>, and an <Input> is h-9 (AGENTS.md, The header row). */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* caps-input: exempt -- a search QUERY is not a stored value. */}
-          <Input
-            uppercase={false}
-            className="w-64"
-            placeholder="Search RE No, PO or customer…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <div className="flex flex-1 items-center justify-end gap-2">
-            {perms.canCreate && (
+          actions={
+            perms.canCreate ? (
               <Button size="md" onClick={() => openNew(null)}>
                 + New CAD Sheet
               </Button>
-            )}
-          </div>
-        </div>
-
+            ) : undefined
+          }
+          toolbar={
+            <FilterBar
+              search={search}
+              onSearch={setSearch}
+              searchWide
+              searchPlaceholder="Search RE No, PO or customer…"
+            />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, filtered)}
           rows={filtered}
           getKey={(t) => t.id}
           empty="No confirmed garment orders yet. A marker is planned against an order."
         />
+        </ListBand>
       </div>
 
       <MasterFullScreen

@@ -71,19 +71,33 @@ export async function orderLocks(
   area?: AmendmentArea,
 ): Promise<{ messages: Record<string, string>; raiseFor: Record<string, string> }> {
   if (orderIds && orderIds.length === 0) return { messages: {}, raiseFor: {} };
+  /* TWO ROUNDS, NOT FIVE (2026-12-01, client: "every child is getting loading"). Every
+     Orders screen waits on this before it can draw, and it used to make its reads one
+     after another — the two helpers, THEN the approved documents, THEN their budgets,
+     THEN their siblings: ~5 trips of ~260 ms. None of the first three needs another's
+     answer, and the last two need only the approved documents, so they now run as two
+     rounds. The queries, and everything built from them, are unchanged.
+     A supabase query starts only when it is awaited or `.then`-ed, so the approved
+     read is started explicitly here, before the helpers are awaited. Its rejection is
+     marked handled now and re-raised at the `await` inside the `try` below, exactly
+     where the old sequential read would have thrown. */
+  const approvedRead = createClient().then((s) =>
+    /* Every APPROVED document — not narrowed by `orderIds`, because the one
+       that locks an asked-for document may be its sibling. They are few. */
+    s
+      .from("garment_order_amendments")
+      .select("id, sales_order_id, sales_order:sales_orders(order_number)")
+      .eq("re_status", "approved")
+      .then((r) => ({ s, ...r })),
+  );
+  approvedRead.catch(() => {});
   const [scoped, pending] = await Promise.all([
     area ? amendingClosedOn(area, orderIds) : Promise.resolve({} as Record<string, string>),
     pendingLocks(orderIds),
   ]);
   const none = { messages: { ...scoped, ...pending }, raiseFor: {} };
   try {
-    const s = await createClient();
-    /* Every APPROVED document — not narrowed by `orderIds`, because the one
-       that locks an asked-for document may be its sibling. They are few. */
-    const { data: orders, error } = await s
-      .from("garment_order_amendments")
-      .select("id, sales_order_id, sales_order:sales_orders(order_number)")
-      .eq("re_status", "approved");
+    const { s, data: orders, error } = await approvedRead;
     if (error) {
       console.error("[order-locks] reading re_status:", error.message);
       return { messages: pending, raiseFor: {} };
@@ -95,13 +109,28 @@ export async function orderLocks(
     }[];
     if (rows.length === 0) return { messages: pending, raiseFor: {} };
 
-    /* WHICH budget — for the words only; the lock itself is `re_status`. */
-    const { data: links, error: bErr } = await s
-      .from("order_budget_orders")
-      .select("garment_order_id, budget:order_budgets!inner(code, status, decided_at)")
-      .in("garment_order_id", rows.map((r) => r.id))
-      .eq("order_budgets.status", "approved");
+    /* THE SIBLINGS' RE Nos: every document of an approved RE No is locked by it. */
+    const approvedBySo = new Map<string, string>(); // sales_order_id -> approved doc id
+    for (const r of rows) {
+      if (r.sales_order_id && !approvedBySo.has(r.sales_order_id)) {
+        approvedBySo.set(r.sales_order_id, r.id);
+      }
+    }
+
+    /* The budgets (WHICH budget — for the words only; the lock itself is `re_status`)
+       and the sibling documents, in ONE round: both need only `rows`. */
+    const [{ data: links, error: bErr }, { data: sibs, error: sErr }] = await Promise.all([
+      s
+        .from("order_budget_orders")
+        .select("garment_order_id, budget:order_budgets!inner(code, status, decided_at)")
+        .in("garment_order_id", rows.map((r) => r.id))
+        .eq("order_budgets.status", "approved"),
+      approvedBySo.size > 0
+        ? s.from("garment_order_amendments").select("id, sales_order_id").in("sales_order_id", [...approvedBySo.keys()])
+        : Promise.resolve({ data: [] as { id: string; sales_order_id: string | null }[], error: null }),
+    ]);
     if (bErr) console.error("[order-locks] reading approved budgets:", bErr.message);
+    if (sErr) console.error("[order-locks] reading sibling documents:", sErr.message);
 
     type Budget = { code: string | null; decided_at: string | null };
     const budgetOf = new Map<string, Budget>();
@@ -114,23 +143,10 @@ export async function orderLocks(
     }
 
     /* THE SIBLINGS: every document of an approved RE No is locked by it. */
-    const approvedBySo = new Map<string, string>(); // sales_order_id -> approved doc id
-    for (const r of rows) {
-      if (r.sales_order_id && !approvedBySo.has(r.sales_order_id)) {
-        approvedBySo.set(r.sales_order_id, r.id);
-      }
-    }
     const lockerOf = new Map<string, string>(rows.map((r) => [r.id, r.id])); // doc -> approved doc
-    if (approvedBySo.size > 0) {
-      const { data: sibs, error: sErr } = await s
-        .from("garment_order_amendments")
-        .select("id, sales_order_id")
-        .in("sales_order_id", [...approvedBySo.keys()]);
-      if (sErr) console.error("[order-locks] reading sibling documents:", sErr.message);
-      for (const d of (sibs ?? []) as { id: string; sales_order_id: string | null }[]) {
-        const locker = d.sales_order_id ? approvedBySo.get(d.sales_order_id) : undefined;
-        if (locker && !lockerOf.has(d.id)) lockerOf.set(d.id, locker);
-      }
+    for (const d of (sibs ?? []) as { id: string; sales_order_id: string | null }[]) {
+      const locker = d.sales_order_id ? approvedBySo.get(d.sales_order_id) : undefined;
+      if (locker && !lockerOf.has(d.id)) lockerOf.set(d.id, locker);
     }
 
     const rowById = new Map(rows.map((r) => [r.id, r]));

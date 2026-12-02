@@ -20,6 +20,7 @@
  * Old binary .doc / .xls and PowerPoint are not previewable and still download.
  */
 
+import { loadPdfJs } from "@/lib/pdf/pdfjs";
 import { attachmentLinks } from "./attachment-actions";
 import { excelCellText } from "./excel-format";
 import { sheetSpans, type MergeCell, type SheetSpans } from "./excel-merge";
@@ -80,23 +81,9 @@ export function fileBytes(path: string): Promise<ArrayBuffer> {
 
 // ---- PDF -------------------------------------------------------------------
 
-type PdfJs = typeof import("pdfjs-dist");
-let pdfjs: Promise<PdfJs> | null = null;
-
-/**
- * pdf.js and its worker. The worker is a copy of
- * node_modules/pdfjs-dist/build/pdf.worker.min.mjs in public/vendor, NAMED BY
- * VERSION so an upgrade that forgets to copy it fails loudly (404) instead of
- * pairing a new library with an old worker. To upgrade: install the new
- * pdfjs-dist, then copy its worker to public/vendor/pdf.worker-<version>.min.mjs.
- */
-export function loadPdfJs(): Promise<PdfJs> {
-  pdfjs ??= import("pdfjs-dist").then((m) => {
-    m.GlobalWorkerOptions.workerSrc = `/vendor/pdf.worker-${m.version}.min.mjs`;
-    return m;
-  });
-  return pdfjs;
-}
+/* pdf.js and its worker are loaded by lib/pdf/pdfjs.ts, shared with the
+   tech-pack thumbnails (2026-11-30); re-exported so Pulse's callers are unchanged. */
+export { loadPdfJs };
 
 export async function openPdf(path: string) {
   const [m, data] = await Promise.all([loadPdfJs(), fileBytes(path)]);

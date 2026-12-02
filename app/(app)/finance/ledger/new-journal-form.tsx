@@ -2,6 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useCreateIntent } from "@/lib/use-create-intent";
+import { useUnsavedGuard } from "@/lib/reload-guard";
+import type { ReactNode } from "react";
+import { ListBand } from "@/components/ui/list-band";
 import { useRouter } from "next/navigation";
 import type { JournalEntryInput, JournalLineInput } from "@/lib/finance/types";
 import { createJournal } from "@/lib/finance/gl-actions";
@@ -25,18 +28,28 @@ function parseMoney(v: string): number {
   return Math.max(0, parseFloat(v) || 0);
 }
 
+/**
+ * General Ledger's register AND its New Journal form (2026-11-30, the Sample
+ * Entry band): "+ New Journal" sits on the band, and the open form REPLACES the
+ * register (the CSP Receipts rule). `children` is the register the server page
+ * renders.
+ */
 export function NewJournalForm({
   accounts,
   locations,
+  canCreate,
+  children,
 }: {
   accounts: GlAccountForPicker[];
   locations: LocationForPicker[];
+  canCreate: boolean;
+  children: ReactNode;
 }) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const [isPending, startTransition] = useTransition();
   const [show, setShow] = useState(false);
-  useCreateIntent(() => setShow(true));
+  useCreateIntent(() => canCreate && setShow(true));
 
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
   const [narration, setNarration] = useState("");
@@ -68,6 +81,11 @@ export function NewJournalForm({
   const totalDebit = lines.reduce((s, l) => s + parseMoney(l.debit), 0);
   const totalCredit = lines.reduce((s, l) => s + parseMoney(l.credit), 0);
   const balanced = totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.01;
+  const dirty =
+    show &&
+    (!!narration || !!locationId ||
+      lines.some((l) => !!l.gl_account_id || parseMoney(l.debit) > 0 || parseMoney(l.credit) > 0 || !!l.description));
+  useUnsavedGuard(dirty || isPending);
 
   function reset() {
     setEntryDate(new Date().toISOString().slice(0, 10));
@@ -110,13 +128,14 @@ export function NewJournalForm({
     });
   }
 
-  if (!show) {
+  if (!show || !canCreate) {
     return (
-      <div className="flex justify-end">
-        <Button size="sm" onClick={() => setShow(true)}>
-          + New Journal
-        </Button>
-      </div>
+      <ListBand
+        title="General Ledger"
+        actions={canCreate ? <Button onClick={() => setShow(true)}>+ New Journal</Button> : undefined}
+      >
+        {children}
+      </ListBand>
     );
   }
 

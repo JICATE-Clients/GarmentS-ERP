@@ -56,6 +56,12 @@ export type ReqRow = {
   required_qty: number | null;
   purchase_qty: number | null;
   refusal_reason: string | null;
+  /** The floor this ROW was computed with — row ?? line (0953). NULL on both
+   *  for a row written before 0953, which then takes the line's, once per
+   *  material, as before. Optional so a reader that has not selected them
+   *  keeps the old rule rather than failing to compile. */
+  moq?: number | null;
+  round_to?: number | null;
 };
 
 export type LineRow = { id: string; moq: number | null; round_to: number | null };
@@ -199,7 +205,8 @@ export async function bomCeilingForOrder(
          correct with nothing to resolve. Here it would silently collapse navy
          and red back into one minimum. */
       .select(
-        "item_id, item_line_id, item_color_id, required_qty, purchase_qty, refusal_reason",
+        /* `moq, round_to` (0953): the row's own floor. Needs 0953 applied. */
+        "item_id, item_line_id, item_color_id, required_qty, purchase_qty, refusal_reason, moq, round_to",
       )
       .eq("amendment_id", bom.id),
     s
@@ -299,6 +306,9 @@ export function finalQuantityByItem(
     { itemId: string; qty: number; moq: number; step: number }
   >();
   let unanswered = 0;
+  /* ROWS THAT CARRY THEIR OWN FLOOR (0953) are lifted one by one and summed
+     straight to the material — the grid's per-row Final, to the digit. */
+  const byItemRows = new Map<string, number>();
 
   for (const r of reqRows) {
     if (r.refusal_reason !== null || r.required_qty === null) {
@@ -311,6 +321,18 @@ export function finalQuantityByItem(
     // PO is written in — comparing metres with cones is a number that looks like
     // a comparison and is not.
     const qty = Number(r.purchase_qty ?? r.required_qty);
+    /* A ROW SAVED SINCE 0953 says what floor it buys at (row ?? line, resolved
+       by `floorFor` at save). Applied HERE, per row, and the line's own pair is
+       then NOT applied again — it is already inside the row's. MOQ first, then
+       the step, the order `lineQuantity` keeps. A row with neither (written
+       before 0953, or with no floor at all) falls through to the old rollup. */
+    if (r.moq != null || r.round_to != null) {
+      const m = Number(r.moq ?? 0) || 0;
+      const st = Number(r.round_to ?? 0) || 0;
+      const rowFinal = roundUpTo(Math.max(qty, m > 0 ? m : 0), st > 0 ? st : null);
+      byItemRows.set(r.item_id, (byItemRows.get(r.item_id) ?? 0) + rowFinal);
+      continue;
+    }
     const line = r.item_line_id ? lines.get(r.item_line_id) : undefined;
     /* NULL IS A VALUE — "the line's own colour" — so it is normalised into the
        key rather than skipped. Skipping it would fold every uncoloured row of a
@@ -325,7 +347,7 @@ export function finalQuantityByItem(
     });
   }
 
-  const byItem = new Map<string, number>();
+  const byItem = new Map<string, number>(byItemRows);
   for (const v of raw.values()) {
     // MOQ FIRST, THEN THE STEP — the client's order, settled 2026-08-19 with a
     // worked example (needs 100, MOQ 550, step 500 gives 1,000 this way and 550

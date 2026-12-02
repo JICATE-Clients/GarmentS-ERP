@@ -20,8 +20,9 @@
  *   Gross cost (INR)   = Net + Wastage + Overhead + Σ Overhead charges  (UI/UX spec §3 rail)
  *   Price (INR)        = Gross cost + Margin + LC discount ± Σ Price charges
  *                        LC discount is ADDED (user 2026-10-26: "lc discount now minusing
- *                        … make it plus"): the bank keeps it out of the LC proceeds, so the
- *                        price carries it to recover it — a cost, never a rebate.
+ *                        … make it plus"; confirmed again 2026-12-01 after 2026-11-30 had
+ *                        flipped it to a deduction): the bank keeps it out of the LC
+ *                        proceeds, so the price carries it to recover it — a cost, never a rebate.
  *                                                             (= the costing spec's
  *                                                             "Gross Price", §4.1)
  *

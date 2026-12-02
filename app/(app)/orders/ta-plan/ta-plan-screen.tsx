@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, ListChecks, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
@@ -13,6 +14,7 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { today } from "@/lib/calendar";
 import { applyWarning, templateActivities, templateSummary } from "@/lib/ta/template";
 import {
@@ -254,6 +256,12 @@ export function TaPlanScreen({ rows, data, perms }: Props) {
   }
 
   useCreateIntent(() => openAdd());
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = rows.find((x) => x.id === id);
+    if (hit) openEdit(hit);
+  });
 
   function openEdit(r: TaPlanDoc) {
     setEditId(r.id);
@@ -573,13 +581,13 @@ export function TaPlanScreen({ rows, data, perms }: Props) {
     ];
     return (
       <div className="space-y-4">
-        <PageHeader
+        <ListBand
           title="TA Plan"
-          description="Time & Action plan document — schedule activities against an order with target dates."
+          status={quick.segment}
           actions={perms.canCreate ? <Button onClick={openAdd}>New TA Plan</Button> : undefined}
-        />
-        <FilterBar
-          leading={quick.segment}
+          toolbar={
+          <FilterBar
+          searchWide
           search={query}
           onSearch={setQuery}
           searchPlaceholder="Search No, customer, RE No, Order No or style…"
@@ -587,6 +595,8 @@ export function TaPlanScreen({ rows, data, perms }: Props) {
           onReset={facets.activeCount ? facets.reset : undefined}
           panel={facets.panel}
         />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, rows)}
           rows={filtered}
@@ -601,6 +611,7 @@ export function TaPlanScreen({ rows, data, perms }: Props) {
                 : "No TA plans match these filters."
           }
         />
+        </ListBand>
       </div>
     );
   }

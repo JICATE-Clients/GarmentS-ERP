@@ -5,7 +5,7 @@ import { PersonCell } from "@/components/ui/person-avatar";
 import { Send, Undo2 } from "lucide-react";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,6 +24,7 @@ import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import { ApprovalTimeline } from "@/components/approvals/approval-timeline";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { fmtDate, fmtDateTimeMs, fmtMoney } from "@/lib/format";
 import {
@@ -178,6 +179,9 @@ export function FinesScreen({ rows, staff, canCreate, canEdit, canDelete }: Prop
     const f = rows.find((r) => r.id === id);
     if (f) openView(f);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewFor ? `?open=${viewFor.id}` : null);
 
   function openConfirm(f: HrFine) {
     setConfirmed("no"); // §3: the toggle ALWAYS starts at NO

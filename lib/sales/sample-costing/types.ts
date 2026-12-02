@@ -66,7 +66,9 @@ export const STATUS_LABEL: Record<CostingStatus, string> = {
  */
 export const isEditableStatus = (s: CostingStatus) => s === "draft" || s === "submitted";
 /** Only a sheet never sent to the buyer may be deleted — a sent quote is a record of what was offered. */
-export const isDeletableStatus = (s: CostingStatus) => s === "draft";
+/** A Draft, or an Under Progress one (`submitted`, client 2026-11-30: "allow deletion of
+ *  Under Progress costings"). Approved and Rejected are the buyer's answer — revise those. */
+export const isDeletableStatus = (s: CostingStatus) => s === "draft" || s === "submitted";
 /** Revise (version + 1) is offered from these three (0725 `save_sample_costing`). */
 export const isRevisableStatus = (s: CostingStatus) => s === "submitted" || s === "approved" || s === "rejected";
 
@@ -243,6 +245,8 @@ export type CostingListRow = {
   style_id: string | null;
   sample_no: string | null;
   style_name: string | null;
+  /** The style's cover picture in `sample-docs` (★, else first sketch, else first picture) — the list's thumbnail. */
+  cover_path?: string | null;
   currency_code: string | null;
   computed_fob: number | null;
   target_fob: number | null;
@@ -301,6 +305,43 @@ export const isBlankWeight = (w: WeightDraft) =>
   !filled(w.length_cm) &&
   !filled(w.width_cm) &&
   !filled(w.gsm);
+
+/**
+ * "DIRECT RATE" — THE FIRST ROW OF THE DIRECT TRIMS TABLE (client 2026-11-30): a price
+ * typed straight in, with no item picked. It is ONE ordinary trim line under this name —
+ * no item, `is_direct`, the typed figure as its rate — so the pricing, the save, the
+ * reports and every revision read it with no new column, and it adds to any trim lines
+ * listed under it.
+ */
+export const TRIMS_LUMP_NAME = "TRIMS (DIRECT RATE)";
+/**
+ * "DIRECT RATE" — THE FIRST ROW OF THE DIRECT CMT OPERATIONS TABLE (client 2026-11-30): one
+ * CMT line under this name, no operation picked, the typed figure as its rate; it adds to
+ * the operations under it. A sheet's old flat CMT rate lands here too (`toPerOperation`).
+ */
+export const CMT_LUMP_NAME = "CMT (DIRECT RATE)";
+export const isCmtLump = (l: Pick<PieceLineDraft, "kind" | "process_id" | "process_name">) =>
+  l.kind === "cmt" && !l.process_id && l.process_name.trim().toUpperCase() === CMT_LUMP_NAME;
+export const isTrimsLump = (t: Pick<TrimDraft, "item_id" | "description">) =>
+  !t.item_id && t.description.trim().toUpperCase() === TRIMS_LUMP_NAME;
+
+/**
+ * DOES A DIRECT SHEET STILL HOLD A TYPED CMT / TRIMS FIGURE WITH NOTHING ITEMISED UNDER
+ * IT? (client 2026-12-01: on a Direct costing, Trims and CMT are typed as one figure each in
+ * Price build, and saving offers an optional breakup.) True when the Direct Rate line of
+ * either carries a rate and no other line of that kind exists — the moment the breakup
+ * sheet is worth offering. A Calculated sheet never asks.
+ */
+export function directBreakupMissing(d: Pick<CostingDraft, "header" | "trims" | "pieces">): boolean {
+  if (d.header.costing_mode !== "direct") return false;
+  const rated = (v: string) => Number(v) > 0;
+  const trimLump = d.trims.find(isTrimsLump);
+  const trimLines = d.trims.filter((t) => !isTrimsLump(t) && !isBlankTrim(t)).length;
+  const cmt = d.pieces.flatMap((p) => p.lines).filter((l) => l.kind === "cmt");
+  const cmtLump = cmt.find(isCmtLump);
+  const cmtLines = cmt.filter((l) => !isCmtLump(l) && !isBlankPieceLine(l)).length;
+  return (!!trimLump && rated(trimLump.rate) && !trimLines) || (!!cmtLump && rated(cmtLump.rate) && !cmtLines);
+}
 
 export const isBlankTrim = (t: TrimDraft) =>
   !t.item_id && !filled(t.description) && !filled(t.qty) && !filled(t.rate) && !filled(t.pack_price) && !filled(t.pack_size);

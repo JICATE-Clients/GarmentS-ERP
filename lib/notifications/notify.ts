@@ -52,11 +52,83 @@ export type NotifyOptions = {
    * signed in but did not cause it.
    */
   actorId?: string | null;
+  /**
+   * The phone pop-up's TAG, when it should not be per-event (2026-12-02). Pulse
+   * passes one per CONVERSATION, so the first alert and every `pushAgain` after
+   * it replace one pop-up instead of stacking one per message. Default:
+   * `<event>:<dedupeKey>`, as before.
+   */
+  pushTag?: string;
 };
 
 const FALLBACK_NOTE = "No one is set up to receive this alert, so it came to you. ";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
+
+/**
+ * BUZZ THE PHONE AGAIN, WITH NO NEW ROW (user 2026-12-02: "oru sila msg than
+ * notification sound varuthu" — only some messages made a sound).
+ *
+ * Pulse keeps ONE unread alert per chat (artifact "Pulse – One message, one
+ * alert", 2026-11-21), so the 2nd, 3rd … message of a chat not yet read wrote no
+ * row and therefore sent no push: the phone stayed silent. That half of the
+ * 2026-11-21 decision ("is not buzzed again") is reversed by this instruction;
+ * the other half stands — the bell still holds one row per chat. This sends the
+ * push alone, under the same `tag` as the first, so the phone's one pop-up for
+ * that chat is REPLACED and sounds again (`renotify`, app/sw.ts) rather than a
+ * new one stacking per message.
+ *
+ * Honours the event's switches (Administration ▸ System ▸ Notifications): off,
+ * or push off, sends nothing. Not logged as a dispatch — no alert was raised, the
+ * existing one rang again. Never throws.
+ */
+export async function pushAgain(
+  event: NotificationEventKey,
+  userIds: string[],
+  payload: { title: string; body?: string; href?: string; type?: NotificationInput["type"] },
+  options: { tag: string; actorId?: string | null },
+): Promise<void> {
+  try {
+    if (!userIds.length || !configureVapid()) return;
+    const admin = createAdminClient();
+    const policy = await policyFor(admin, event);
+    if (!policy.enabled || !policy.push) return;
+    const { data: subs } = await admin.from("push_subscriptions").select("endpoint, p256dh, auth").in("user_id", userIds);
+    if (!subs?.length) return;
+    const actor = await resolveActor(options.actorId ?? null);
+    const mod = moduleLook(NOTIFICATION_EVENTS[event].module);
+    const type = payload.type ?? "info";
+    const message = JSON.stringify({
+      title:
+        actor?.name && !payload.title.toLowerCase().includes(actor.name.toLowerCase())
+          ? `${actor.name} · ${payload.title}`
+          : payload.title,
+      body: payload.body ?? "",
+      url: payload.href ?? "/",
+      icon: notificationIconPath(mod.key, actor),
+      module: mod.label,
+      tag: options.tag,
+      ts: Date.now(),
+      level: urgencyOf(type, NOTIFICATION_EVENTS[event].mandatory),
+    });
+    await Promise.allSettled(
+      subs.map((s) => webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, message)),
+    );
+  } catch {
+    // best effort — a missed re-buzz must never break the send
+  }
+}
+
+/**
+ * How hard the phone calls for attention (app/sw.ts `VIBRATE`). A danger or
+ * warning alert (overdue, escalated, dangerous) is `urgent`; a mandatory event —
+ * one that moves work, an approval waiting on someone — is `action`; the rest
+ * `normal`. Both of the first two stay on screen until tapped.
+ */
+function urgencyOf(type: string, mandatory: boolean): "urgent" | "action" | "normal" {
+  if (type === "danger" || type === "warning") return "urgent";
+  return mandatory ? "action" : "normal";
+}
 
 let vapidReady = false;
 function configureVapid(): boolean {
@@ -331,8 +403,9 @@ export async function notify(
       url: href ?? "/",
       icon: notificationIconPath(mod.key, actor),
       module: mod.label,
-      tag: options.dedupeKey ? `${event}:${options.dedupeKey}` : undefined,
+      tag: options.pushTag ?? (options.dedupeKey ? `${event}:${options.dedupeKey}` : undefined),
       ts: Date.now(),
+      level: urgencyOf(type, NOTIFICATION_EVENTS[event].mandatory),
     });
     const ok: string[] = [];
     const failed: string[] = [];

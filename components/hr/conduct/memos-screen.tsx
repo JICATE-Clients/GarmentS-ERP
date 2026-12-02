@@ -3,7 +3,7 @@
 import { PersonAvatar, personKeyOf } from "@/components/ui/person-avatar";
 import { CircleCheck, MessageSquareWarning, ThumbsUp, Undo2 } from "lucide-react";
 import { useState, useTransition } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -19,6 +19,7 @@ import { withCreatedColumns } from "@/components/ui/created-columns";
 import { useToast } from "@/components/ui/toast";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { today } from "@/lib/calendar";
 import { fmtDate, fmtDateTime } from "@/lib/format";
@@ -148,6 +149,9 @@ export function MemosScreen({ rows, people, myStaffId, canEdit }: Props) {
     const m = rows.find((x) => x.id === id);
     if (m) openView(m);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewId ? `?open=${viewId}` : null);
 
   // ── answer / close ──
   const [step, setStep] = useState<{ kind: Step; memo: Memo } | null>(null);

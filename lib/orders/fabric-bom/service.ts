@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { isYarnDyedFabricType } from "@/lib/masters/fabric-name";
 import { withCreators } from "@/lib/created-by";
+import { FABRIC_BOM_DOC_SELECT, shapeFabricBom } from "./doc-select";
 import {
   bomTaskRows,
   confirmedOrdersForBom,
@@ -88,112 +89,82 @@ export async function listFabricBomTasks(): Promise<BomTaskRow[]> {
 // The documents
 // ---------------------------------------------------------------------------
 
-/** All fabric BOMs with their order and child grids. */
+/**
+ * Every fabric BOM with its order and child grids.
+ *
+ * NO LONGER READ BY ANY SCREEN (2026-12-01). Fabric Plan used to call this on every
+ * visit only to open one plan or list Copy-from sources — see `doc-select.ts`. Screens
+ * read ONE plan with `getFabricBom` and the menu with `listFabricBomCopySources`.
+ */
 export async function listFabricBoms(): Promise<FabricBom[]> {
   const s = await createClient();
   const { data } = await s
     .from("order_fabric_boms")
-    .select(
-      "*, garment_order:garment_order_amendments(id, code, po_no, amend_date, delivery_date, " +
-        "excess_pct, rejection_rule_id, customer:customers(id,code,name), " +
-        "sales_order:sales_orders(id,order_number)), " +
-        "lines:order_fabric_bom_lines(*), " +
-        /* THE MANUAL ENTRIES, with their components and sizes nested (0494).
-           A TOP-LEVEL CHILD, unlike 0491's size rows which hung off a line: an
-           entry groups several components at one combined weight, so it belongs
-           to the BOM and not to any one line. Its own children nest because they
-           are keyed on `entry_id` and there is no way to fetch them beside the
-           entries and re-associate them without repeating this join. */
-        "manualEntries:order_fabric_bom_manual_entries(*, " +
-        "components:order_fabric_bom_manual_components(*), " +
-        /* THE COLOURWAY SET (0567) — a third grandchild beside the panels and
-           the sizes, keyed on `entry_id` like both of them, so it nests here
-           for the same reason they do. One FK to one parent, so the bare embed
-           is unambiguous (AGENTS.md, "A SECOND FK BREAKS EVERY EXISTING
-           EMBED"). */
-        "combos:order_fabric_bom_manual_combos(*), " +
-        "sizes:order_fabric_bom_manual_sizes(*)), " +
-        "requirements:order_fabric_bom_requirements(*), " +
-        "dias:order_fabric_bom_dias(*), " +
-        /* THE ROUTE ROWS (0492), embedded FLAT under the header rather than
-           under their line — the shape `requirements` above already takes, and
-           for the same reason: one select, and one delete per table in
-           `writeLines`. The screen re-associates them by `line_id` while it maps
-           the lines onto fresh keys. */
-        "processes:order_fabric_bom_processes(*), " +
-        /* THE TWO SPLIT TOGGLES (0528) — a plain top-level child, same shape
-           as `processes` above and for the same reason (a fabric's toggles
-           must persist even with zero route rows). */
-        "processScopes:order_fabric_bom_process_scope(*), " +
-        /* THE YARN ROWS AND THEIR TREATMENTS (0493 · 0504). Nested, because a
-           stage hangs off a yarn row that exists nowhere else — there is
-           nothing to re-associate them by if they are fetched apart from it.
-           The same shape a line's Manual sizes take, and for the same reason. */
-        "yarns:order_fabric_bom_yarns(*, stages:order_fabric_bom_yarn_stages(*)), " +
-        /* YARN DYED DETAILS (0512) — the [Detail] overlay's two TYPED panels,
-           flat under the header like `dias` and for the same reason: they are
-           addressed by the fabric GROUP they describe, by value, and reference
-           no line. Mixing Details is absent because it is DERIVED — see
-           `mixingDetailRows` in yarn-dyed.ts. */
-        "ydRepeats:order_fabric_bom_yd_repeats(*), " +
-        /* THE NESTED COLOR BREAKDOWN (0560) — a plain child of the
-           combination's own `id`, unlike the group-addressed panels beside
-           it, so it nests here rather than joining them as a flat sibling. */
-        "ydCombinations:order_fabric_bom_yd_combinations(*, " +
-        "colors:order_fabric_bom_yd_combination_colors(*))",
-    )
+    .select(FABRIC_BOM_DOC_SELECT)
     // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22: "in every module the listing … I need like 1,2,3 order wise"). Newest-first was the default before; queues, pickers, logs and "latest" lookups keep their own order.
     .order("created_at", { ascending: true });
+  return withCreators(((data ?? []) as unknown as FabricBom[]).map(shapeFabricBom));
+}
 
-  return withCreators(
-    ((data ?? []) as unknown as FabricBom[]).map((r) => ({
-      ...r,
-      lines: [...(r.lines ?? [])].sort((a, b) => a.sno - b.sno),
-      /* THE GRANDCHILDREN ARE SORTED TOO, for the reason stated below. A size
-         row is read back by matching `size_id`, so an out-of-order embed cannot
-         put a weight on the wrong size — but `sno` is what the grid renumbers
-         from, and an unsorted read would have the sizes change places every time
-         the document is reopened. The components carry no sno and are a SET, so
-         they are left as they come. */
-      manualEntries: [...(r.manualEntries ?? [])]
-        .sort((a, b) => a.sno - b.sno)
-        .map((e) => ({
-          ...e,
-          components: e.components ?? [],
-          /* A SET, like the components beside it — no `sno` to sort by, and
-             order carries no meaning in a multi-select. */
-          combos: e.combos ?? [],
-          sizes: [...(e.sizes ?? [])].sort((a, b) => a.sno - b.sno),
-        })),
-      requirements: [...(r.requirements ?? [])].sort((a, b) => a.sno - b.sno),
-      /* SORTED HERE, NOT ORDERED IN THE QUERY. PostgREST makes no ordering
-         promise for an embedded child, which is the same trap the combo tree
-         records: a mis-ordered pair puts one fabric's GSM on another's row. */
-      dias: [...(r.dias ?? [])].sort((a, b) => a.sno - b.sno),
-      /* Sorted for the reason stated above, and here it decides the ROUTE's
-         order — knitting before dyeing. An unsorted embed does not look broken,
-         it looks like a route somebody entered backwards. */
-      processes: [...(r.processes ?? [])].sort((a, b) => a.sno - b.sno),
-      /* BOTH LEVELS SORTED. The parent matters least — the screen re-derives
-         the yarn order from the compositions and sorts by NAME — but the STAGES'
-         order is the planner's own sequence, and an unsorted read would show a
-         yarn dyed after it was wound. */
-      yarns: [...(r.yarns ?? [])]
-        .sort((a, b) => a.sno - b.sno)
-        .map((y) => ({
-          ...y,
-          stages: [...(y.stages ?? [])].sort((a, b) => a.sno - b.sno),
-        })),
-      /* THE COMBINATION ROWS THEMSELVES CARRY NO `sno` (unsorted, as before);
-         only their nested Color breakdown (0560) needs one, for the same
-         "PostgREST makes no ordering promise" reason as every other embed
-         above. */
-      ydCombinations: (r.ydCombinations ?? []).map((c) => ({
-        ...c,
-        colors: [...(c.colors ?? [])].sort((a, b) => a.sno - b.sno),
-      })),
-    })),
-  );
+/**
+ * ONE FABRIC PLAN, read when it is opened or copied from (2026-12-01). Same select and
+ * shaping as the list it replaces (`doc-select.ts`); `scripts/check-fabric-bom-open-one.mts`
+ * proves it plan by plan on the live database. A database error is THROWN, never read as
+ * "no plan" — the screen must not open a blank plan over a real one.
+ */
+export async function getFabricBom(id: string): Promise<FabricBom | null> {
+  const s = await createClient();
+  const { data, error } = await s.from("order_fabric_boms").select(FABRIC_BOM_DOC_SELECT).eq("id", id).maybeSingle();
+  if (error) throw new Error(`fabric plan ${id}: ${error.message}`);
+  if (!data) return null;
+  const [one] = await withCreators([shapeFabricBom(data as unknown as FabricBom)]);
+  return one;
+}
+
+/** A Copy-from menu entry: what the chooser shows, and nothing else. */
+export type FabricBomCopySource = {
+  id: string;
+  code: string;
+  customer: string | null;
+  orderNo: string | null;
+  dias: number;
+  lines: number;
+};
+
+/**
+ * THE COPY-FROM MENU, LIGHT (2026-12-01). The menu shows a plan's code, customer, order
+ * and how many dias / lines it would bring — so that is all this reads, with the two
+ * counts done by PostgREST (`(count)`), not by shipping the rows. A plan with nothing to
+ * give is left out, as the screen always did. The chosen source is read in full only
+ * when it is copied (`getFabricBom`).
+ */
+export async function listFabricBomCopySources(): Promise<FabricBomCopySource[]> {
+  const s = await createClient();
+  const { data, error } = await s
+    .from("order_fabric_boms")
+    .select(
+      "id, code, garment_order:garment_order_amendments(code, po_no, customer:customers(name)), " +
+        "dias:order_fabric_bom_dias(count), lines:order_fabric_bom_lines(count)",
+    )
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(`fabric copy sources: ${error.message}`);
+  type Row = {
+    id: string;
+    code: string | null;
+    garment_order: { code: string | null; po_no: string | null; customer: { name: string | null } | null } | null;
+    dias: { count: number }[] | null;
+    lines: { count: number }[] | null;
+  };
+  return ((data ?? []) as unknown as Row[])
+    .map((r) => ({
+      id: r.id,
+      code: r.code ?? "(no code)",
+      customer: r.garment_order?.customer?.name ?? null,
+      orderNo: r.garment_order?.po_no ?? r.garment_order?.code ?? null,
+      dias: r.dias?.[0]?.count ?? 0,
+      lines: r.lines?.[0]?.count ?? 0,
+    }))
+    .filter((r) => r.dias > 0 || r.lines > 0);
 }
 
 // ---------------------------------------------------------------------------

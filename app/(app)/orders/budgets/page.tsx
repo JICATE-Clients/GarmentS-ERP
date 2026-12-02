@@ -1,5 +1,5 @@
 import { requirePermission, can } from "@/lib/auth/server";
-import { getBudgetFormData, listOrderBudgets } from "@/lib/orders/budget/service";
+import { getBudgetFormData, listOrderBudgetHeads } from "@/lib/orders/budget/service";
 import { overrideEditState } from "@/lib/orders/overrides/editor-state";
 import { BudgetScreen } from "./budget-screen";
 
@@ -30,7 +30,9 @@ export default async function BudgetsPage({
   const { budget: openId, line: openLine, field: openField } = await searchParams;
 
   const [budgets, data, canCreate, canEdit, canDelete, mCreate, mEdit, canApprove, overrideState] = await Promise.all([
-    listOrderBudgets(),
+    // HEADERS ONLY (2026-12-01): every budget's cost lines used to come with the page; the
+    // one opened is read whole when it opens (`loadOrderBudget`).
+    listOrderBudgetHeads(),
     getBudgetFormData(),
     can("orders", "create"),
     can("orders", "edit"),

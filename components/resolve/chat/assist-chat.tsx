@@ -1221,16 +1221,26 @@ const SPOOL_GLOW: React.CSSProperties = {
   ].join(", "),
 };
 
-/** Two big answers — green Yes, red No — for the quick-fix questions. */
+/**
+ * Green Yes, red No — for the quick-fix questions.
+ *
+ * A COMPACT, MATCHED PAIR (user 2026-11-30, screenshot 103326, artifact "Yes No
+ * Answers": "compacted and neat"). The card centres its answer row
+ * (`[&_[data-assist-chips]]:mx-auto`), and a centred grid of `1fr` columns
+ * shrinks to its words, so the two came out uneven, bulky and 16px-round. Two
+ * FIXED 112px columns make the pair the same size whatever the word, at 40px
+ * tall with the app's 8px button corner. The 34px left indent was from when the
+ * answers sat under a chat bubble; the centring already overrode it.
+ */
 function YesNo({ label, onYes, onNo }: { label: string; onYes: () => void; onNo: () => void }) {
   const base =
-    "flex h-14 items-center justify-center gap-2 rounded-2xl border-2 text-lg font-extrabold transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+    "flex h-10 items-center justify-center gap-1.5 rounded-control border-[1.5px] text-[15px] font-bold transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
   return (
     <div
       role="group"
       aria-label={label}
       data-assist-chips
-      className="ml-[34px] grid max-w-sm grid-cols-2 gap-2.5 motion-safe:animate-[rise_0.3s_ease_0.45s_both]"
+      className="grid grid-cols-[repeat(2,7rem)] gap-2 motion-safe:animate-[rise_0.3s_ease_0.45s_both]"
     >
       {/* button-shape: exempt -- the big Yes / No answer of the quick-fix check, not an action button */}
       <button
@@ -1239,7 +1249,7 @@ function YesNo({ label, onYes, onNo }: { label: string; onYes: () => void; onNo:
         onClick={onYes}
         className={`${base} border-emerald-600 bg-emerald-50 text-emerald-700 dark:border-emerald-400 dark:bg-emerald-400/10 dark:text-emerald-300`}
       >
-        <Check className="size-5" strokeWidth={3} aria-hidden="true" />
+        <Check className="size-4" strokeWidth={3} aria-hidden="true" />
         Yes
       </button>
       {/* button-shape: exempt -- the big Yes / No answer of the quick-fix check, not an action button */}
@@ -1249,7 +1259,7 @@ function YesNo({ label, onYes, onNo }: { label: string; onYes: () => void; onNo:
         onClick={onNo}
         className={`${base} border-red-600 bg-red-50 text-red-700 dark:border-red-400 dark:bg-red-400/10 dark:text-red-300`}
       >
-        <X className="size-5" strokeWidth={3} aria-hidden="true" />
+        <X className="size-4" strokeWidth={3} aria-hidden="true" />
         No
       </button>
     </div>

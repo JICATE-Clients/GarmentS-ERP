@@ -1,7 +1,7 @@
+import { ListBand } from "@/components/ui/list-band";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
 import { buttonClasses } from "@/components/ui/button";
 import { listStockAdjustments } from "@/lib/stores/stock-adjustment-service";
 import { StockAdjustmentsList } from "./_components/stock-adjustments-list";
@@ -19,10 +19,8 @@ export default async function StockAdjustmentsPage() {
     can("stores", "delete"),
   ]);
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Stock Adjustment"
-        description="Increase or decrease a lot to match the scale — moisture gain or loss, recount, damage. Posted at the lot's own rate."
+    <ListBand
+      title="Stock Adjustment"
         actions={
           canCreate ? (
             <Link href="/purchase/adjustments/new" className={buttonClasses({ size: "md" })}>
@@ -31,8 +29,9 @@ export default async function StockAdjustmentsPage() {
             </Link>
           ) : null
         }
-      />
+    >
+      {/* The list's header is the Sample Entry band (2026-11-30, Purchase wave). */}
       <StockAdjustmentsList rows={rows} canEdit={canEdit} canDelete={canDelete} />
-    </div>
+    </ListBand>
   );
 }

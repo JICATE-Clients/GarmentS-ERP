@@ -2,12 +2,11 @@ import Link from "next/link";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listRfqs, getBudgetsForPicker } from "@/lib/purchase/po-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import type { StatusTone } from "@/components/ui/status-pill";
-import { NewRfqForm } from "./new-rfq-form";
+import { RfqRegister } from "./rfq-register";
 import type { Rfq, RfqStatus } from "@/lib/purchase/types";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { statusTone } from "@/lib/ui/status-tone";
@@ -70,20 +69,13 @@ export default async function RfqPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="RFQ"
-        description="Request quotations from vendors and award."
-      />
-
-      {canCreate && <NewRfqForm budgets={budgets} />}
-
+    <RfqRegister budgets={budgets} canCreate={canCreate}>
       <DataTable
         columns={withCreatedColumns(columns, rfqs)}
         rows={rfqs}
         getKey={(r) => r.id}
-        empty="No RFQs yet. Create one above."
+        empty="No RFQs yet."
       />
-    </div>
+    </RfqRegister>
   );
 }

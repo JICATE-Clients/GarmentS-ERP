@@ -25,7 +25,7 @@
  */
 
 import { useMemo, useRef, useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { CalendarRange, Calculator, ClipboardList, Package, Receipt, Users, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,7 +41,7 @@ import {
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { RecordPicker, type PickerItem } from "@/components/masters/record-picker";
@@ -60,6 +60,7 @@ import { fmtDate, fmtNumber } from "@/lib/format";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { sectionValidity } from "@/lib/screens/validity";
 import { isInactive } from "@/lib/masters/inactive";
 import { stageRank } from "@/lib/orders/fabric-bom/stage-routes";
@@ -485,6 +486,9 @@ export function IwoBudgetScreen({
     const t = taskById.get(id) ?? tasks.find((x) => x.budget?.id === id);
     if (t && (t.budget || perms.canCreate)) openTask(t);
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, mode === "edit" && form.iwo_id ? `?open=${form.iwo_id}` : null);
 
   // ---- the pull ------------------------------------------------------------
 
@@ -1564,13 +1568,13 @@ export function IwoBudgetScreen({
   return (
     <>
       <div className="space-y-4">
-        <PageHeader
+        <ListBand
           title="IWO Budget"
-          description="Rates and cost for an Internal Work Order — its lines pulled from the work order's BOM."
+          status={quick.segment}
           actions={perms.canCreate ? <Button onClick={() => openNew(null)}>+ New IWO Budget</Button> : undefined}
-        />
-        <FilterBar
-          leading={quick.segment}
+          toolbar={
+          <FilterBar
+          searchWide
           search={listQuery}
           onSearch={setListQuery}
           searchPlaceholder="Search I.WO No, RE No or Entry No…"
@@ -1579,6 +1583,8 @@ export function IwoBudgetScreen({
           panel={listFacets.panel}
           right={`${listed.length} of ${tasks.length}`}
         />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, tasks)}
           rows={listed}
@@ -1591,6 +1597,7 @@ export function IwoBudgetScreen({
                 : "No work orders match these filters."
           }
         />
+        </ListBand>
       </div>
 
       <MasterFullScreen

@@ -164,7 +164,14 @@ const BOX = "h-[28px] @2xl/editor:h-[28px] text-[12.5px] md:text-[12.5px] text-r
  * page), and the row label stays put while it does, or the operator is reading
  * digits with nothing to say which figure they are.
  */
-const MX_WRAP = "w-fit max-w-full overflow-x-auto rounded-lg border border-border bg-surface";
+/* FULL WIDTH OF ITS ROW, LESS THE CHEVRON (client 2026-12-01, screenshot 4450): the
+   breakup used to hug at its own width while the colour line above ran the whole
+   pane, so its Total column lined up with nothing. Now the tab is as wide as its
+   widest breakup (`listPx` below), the breakup fills the row up to the chevron
+   column, and its Total sits exactly under the row's "To make". */
+const MX_WRAP = "w-full overflow-x-auto rounded-lg border border-border bg-surface";
+/** The chevron column and the gap before it, so the breakup can stop where "To make" does. */
+const CHEVRON_PX = 28 + 10;
 /** 26px rows, the compaction `price-matrix` runs at. */
 const MX_ROW_H = "min-h-[26px]";
 /**
@@ -365,6 +372,49 @@ export function ApprovalQtyLines({
       { qty: 0, excess: 0, approval: 0, rejection: 0, total: 0 },
     );
 
+  /**
+   * A colour's breakup track as pixel widths: name, each size, total. Measured from
+   * the figures actually in each column — the same rule the Prices matrix and the
+   * Assortments grid size their size runs by (`sizeColPx` / `textColPx`). A size
+   * column holds FIVE stacked figures plus its token, so all five are measured.
+   */
+  const trackOf = (c: ApprovalQtyColour) => {
+    const r = roll(c);
+    const cells = c.sizes.map((z) => ({ z, d: derive(z.qty, num(z.approval)) }));
+    const colChars = (x: (typeof cells)[number]) =>
+      Math.max(
+        fmtNumber(x.z.qty).length,
+        fmtNumber(x.d.excess).length,
+        x.z.approval.trim().length,
+        x.d.rejection === null ? 1 : fmtNumber(x.d.rejection).length,
+        fmtNumber(x.d.total).length,
+      );
+    return {
+      name: textColPx("Rejection".length, 16, 76, 120),
+      /* +4px: both bands hold an 8px right inset (the header token aligned to the
+         digits, `MX_HEAD`; the typed box's `px-1`, `MX_FIELD_CELL`), so the column
+         is widened by what that alignment costs rather than taken out of content. */
+      sizes: cells.map((x) => sizeColPx(x.z.label, colChars(x)) + 4),
+      total: textColPx(Math.max(fmtNumber(r.total).length, fmtNumber(r.qty).length), 16, 56, 96),
+    };
+  };
+  /**
+   * THE TAB IS AS WIDE AS ITS WIDEST BREAKUP (client 2026-12-01, screenshot 4450).
+   * The lines used to run the whole pane: the colour name at one edge, its figures
+   * 1,000px away at the other, and the open breakup hugging the left so nothing in
+   * it lined up with the line above. Sized from EVERY colour, not the open one, so
+   * opening another colour never makes the whole tab jump. Row chrome: 24px padding,
+   * 2px border, 2px wrapper border, and the chevron column. 720px floor so a short
+   * run still has room for the line's five columns.
+   */
+  const listPx = Math.max(
+    720,
+    ...colours.map((c) => {
+      const t = trackOf(c);
+      return t.name + t.sizes.reduce((a, b) => a + b, 0) + t.total + 24 + 2 + 2 + CHEVRON_PX;
+    }),
+  );
+
   const all = colours.map(roll).reduce(
     (a, r) => ({
       qty: a.qty + r.qty,
@@ -377,7 +427,7 @@ export function ApprovalQtyLines({
   );
 
   return (
-    <div className="space-y-2">
+    <div className="max-w-full space-y-2" style={{ width: listPx }}>
       {/* THE ANSWER LINE — what the tab is FOR, stated once.
           The four addends read left to right as the sum they are, so the
           arithmetic is visible rather than implied; the legacy screen never
@@ -412,7 +462,9 @@ export function ApprovalQtyLines({
         <div className={cn(WIDE, "text-right")}>Ordered</div>
         <div className="text-right">Approval / size</div>
         <div className={cn(WIDE, "text-right")}>Approval</div>
-        <div className={cn(WIDE, "text-right")}>To make</div>
+        {/* `pr-[9px]`: the breakup's Total digits sit 8px + its 1px border in from
+            the edge, and "To make" stacks on that same right edge. */}
+        <div className={cn(WIDE, "pr-[9px] text-right")}>To make</div>
         <div />
       </div>
 
@@ -436,41 +488,15 @@ export function ApprovalQtyLines({
           const cells = c.sizes.map((z) => ({ z, d: derive(z.qty, num(z.approval)) }));
           /* Whether the Rejection row has anything to say — see its comment. */
           const anyRejection = cells.some((x) => x.d.rejection !== null);
-          /**
-           * THE BREAKUP'S COLUMN TRACK, measured from the figures actually in
-           * each column — the same rule the Prices matrix and the Assortments
-           * grid size their size runs by (`sizeColPx` / `textColPx`).
-           *
-           * A size column has to hold FIVE stacked figures plus its own token,
-           * so all five are measured; the widest is what the column is for. The
-           * row-name column is a fixed vocabulary whose longest word is
-           * "Rejection", and the Total column holds a colour's roll-up.
-           */
-          const colChars = (x: (typeof cells)[number]) =>
-            Math.max(
-              fmtNumber(x.z.qty).length,
-              fmtNumber(x.d.excess).length,
-              x.z.approval.trim().length,
-              x.d.rejection === null ? 1 : fmtNumber(x.d.rejection).length,
-              fmtNumber(x.d.total).length,
-            );
+          /* THE BREAKUP'S COLUMN TRACK (`trackOf`). The NAME column takes the slack
+             (`minmax(…, 1fr)`), so a colour with fewer sizes than the widest still
+             fills its row and keeps its Total under the line's "To make"; the size
+             and Total columns stay at their measured widths. */
+          const t = trackOf(c);
           const track = [
-            textColPx("Rejection".length, 16, 76, 120) + "px",
-            /* +4px. `sizeColPx` allows 26px of chrome per size column, and it
-               was calibrated for a cell whose content runs edge to edge. Both
-               bands now hold an 8px right inset instead — the header token
-               aligning to the digits (see `MX_HEAD`) and the typed box getting
-               `px-1` (see `MX_FIELD_CELL`) — so the column is widened by what
-               that alignment costs rather than being taken out of the content.
-               Without it a 6-character label ("12-18M", the longest `sizeColPx`
-               measures) is ~61px of chip inside 61px of room. */
-            ...cells.map((x) => sizeColPx(x.z.label, colChars(x)) + 4 + "px"),
-            textColPx(
-              Math.max(fmtNumber(r.total).length, fmtNumber(r.qty).length),
-              16,
-              56,
-              96,
-            ) + "px",
+            `minmax(${t.name}px, 1fr)`,
+            ...t.sizes.map((px) => px + "px"),
+            t.total + "px",
           ].join(" ");
           /* MIXED CANNOT BE CLOSED, AND THAT OUTRANKS THE ACCORDION. A single
              box cannot honestly show one figure for six that disagree, so the
@@ -574,7 +600,7 @@ export function ApprovalQtyLines({
                 <div className={cn(WIDE, T_NAME, "text-right tabular-nums")}>
                   {fmtNumber(r.approval)}
                 </div>
-                <div className={cn(WIDE, T_NAME, "text-right text-primary tabular-nums")}>
+                <div className={cn(WIDE, T_NAME, "pr-[9px] text-right text-primary tabular-nums")}>
                   {fmtNumber(r.total)}
                 </div>
                 {/* `data-row-open` — a row's own "open this" control IS a cell of
@@ -598,7 +624,7 @@ export function ApprovalQtyLines({
 
               {isOpen && c.sizes.length > 0 && (
                 <div className="mt-0.5 border-t border-dashed border-border pt-2 pb-2.5">
-                  <div className={MX_WRAP}>
+                  <div className={MX_WRAP} style={{ width: `calc(100% - ${CHEVRON_PX}px)` }}>
                     {/* NO `data-grid-body` AND NO `data-grid-row` IN HERE.
                         A "row" for the keyboard is the COLOUR and its open
                         breakup together — `gridKeyNav` walks the each-box then
@@ -616,7 +642,7 @@ export function ApprovalQtyLines({
                         breakup filled the pane (client 2026-09-02, screenshot
                         2642) while its wrapper was, correctly, hugging. */}
                     <div
-                      className="grid w-fit"
+                      className="grid min-w-full w-max"
                       style={{ gridTemplateColumns: track }}
                     >
                       {/* ---- header ---- THE CORNER IS EMPTY, not labelled

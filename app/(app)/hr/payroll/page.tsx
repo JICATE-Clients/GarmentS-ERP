@@ -2,9 +2,9 @@ import Link from "next/link";
 import { can, requirePermission } from "@/lib/auth/server";
 import { listRuns } from "@/lib/hr/payroll-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
+import { ListBand } from "@/components/ui/list-band";
 import { NewRunButton } from "./new-run-form";
 import type { RunRow } from "@/lib/hr/payroll-service";
 import type { PayrollStatus } from "@/lib/hr/types";
@@ -93,13 +93,9 @@ export default async function PayrollPage() {
   const [runs, canCreate] = await Promise.all([listRuns(), can("hr_payroll", "create")]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Payroll runs"
-        description="Manage worker and staff payroll"
-        actions={canCreate ? <NewRunButton /> : undefined}
-      />
-
+    /* The Sample Entry band (master 2026-11-30) carries the New run button; New run opens its
+       own screen, /hr/payroll/new (2026-12-02), so nothing replaces the register here. */
+    <ListBand title="Payroll runs" actions={canCreate ? <NewRunButton /> : undefined}>
       <DataTable
         columns={withCreatedColumns(columns, runs)}
         rows={runs}
@@ -107,6 +103,6 @@ export default async function PayrollPage() {
         empty="No payroll runs yet. Use 'New run' to create one."
         onRowHref={(row) => `/hr/payroll/${row.id}`}
       />
-    </div>
+    </ListBand>
   );
 }

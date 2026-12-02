@@ -16,7 +16,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOverlayFocus } from "@/lib/use-overlay-focus";
 import { useModalGuard, useUnsavedGuard } from "@/lib/reload-guard";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -210,9 +210,8 @@ export function ApproveAmendmentScreen({ rows, canDecide }: Props) {
     // stamped `data-focus-region="header"` by the component itself, so its
     // actions sort as chrome rather than with the fields.
     <div data-focus-scope className="space-y-4">
-      <PageHeader
+      <ListBand
         title="Approve Amendment"
-        description="Review and approve or reject raised garment order amendments."
         actions={
           <Link href="/orders">
             <Button variant="outline" size="md">
@@ -220,9 +219,9 @@ export function ApproveAmendmentScreen({ rows, canDecide }: Props) {
             </Button>
           </Link>
         }
-      />
-
+        toolbar={
       <FilterBar
+        searchWide
         search={search}
         onSearch={setSearch}
         searchPlaceholder="Search RE No, customer, order no, amendment no…"
@@ -266,7 +265,8 @@ export function ApproveAmendmentScreen({ rows, canDecide }: Props) {
           </Select>
         </div>
       </FilterBar>
-
+        }
+      >
       {canDecide && selected.size > 0 && (
         <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface/95 px-3 py-2 shadow-sm backdrop-blur">
           <span className="text-sm font-medium">{selected.size} selected</span>
@@ -297,6 +297,7 @@ export function ApproveAmendmentScreen({ rows, canDecide }: Props) {
         onToggle={toggle}
         onToggleAll={toggleAll}
       />
+      </ListBand>
 
       {modal && (
         <DecisionModal

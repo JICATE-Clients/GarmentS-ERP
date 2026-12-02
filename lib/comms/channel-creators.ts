@@ -33,6 +33,7 @@ export const mayCreateChannels = cache(async (): Promise<boolean> => {
 /** The people a Super Admin has switched on — for the Users screen. Empty when unreadable. */
 export async function listChannelCreators(): Promise<string[]> {
   const supabase = await createClient();
+  // unbounded-read: exempt -- the handful of people a Super Admin switched on by hand; it never nears 1000
   const { data, error } = await supabase.from("comm_channel_creators").select("user_id");
   if (error) return [];
   return ((data ?? []) as { user_id: string }[]).map((r) => r.user_id);

@@ -1,7 +1,6 @@
 import { requirePermission } from "@/lib/auth/server";
 import { createClient } from "@/lib/supabase/server";
-import { PageHeader } from "@/components/ui/page-header";
-import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -129,24 +128,15 @@ export default async function IndentApprovalPage() {
   ];
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Indent Approval"
-        description="Review and approve pending purchase indents"
+    /* The queue's header is the Sample Entry band (2026-11-30, "apply the status bar …
+       globally"); the Card that framed the table went with it — the band's card is the frame. */
+    <ListBand title="Indent Approval">
+      <DataTable
+        columns={withCreatedColumns(columns, indents)}
+        rows={indents}
+        getKey={(r) => r.id}
+        empty="No indent is waiting for approval."
       />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Pending Indents ({indents.length})</CardTitle>
-        </CardHeader>
-        <CardBody>
-          <DataTable
-            columns={withCreatedColumns(columns, indents)}
-            rows={indents}
-            getKey={(r) => r.id}
-          />
-        </CardBody>
-      </Card>
-    </div>
+    </ListBand>
   );
 }

@@ -4,8 +4,8 @@ import { getAmendmentHead } from "@/lib/orders/order-amendments/service";
 import { AmendmentTabHeader } from "@/components/orders/amendment-tabs";
 import {
   getFabricBomFormData,
+  listFabricBomCopySources,
   listFabricBomTasks,
-  listFabricBoms,
 } from "@/lib/orders/fabric-bom/service";
 import { orderLocks } from "@/lib/orders/order-locks";
 import { FabricBomScreen } from "../../../fabric-bom/fabric-bom-screen";
@@ -21,9 +21,10 @@ export default async function AmendmentFabricBomTab({ params }: { params: Promis
   const { entryId } = await params;
   const head = await getAmendmentHead(entryId);
   if (!head || !head.garment_order_id) notFound();
-  const [tasks, boms, data, canCreate, canEdit, canDelete, locks] = await Promise.all([
+  // No full plan list: the embedded editor reads this order's plan when it opens (2026-12-01).
+  const [tasks, copySourceList, data, canCreate, canEdit, canDelete, locks] = await Promise.all([
     listFabricBomTasks(),
-    listFabricBoms(),
+    listFabricBomCopySources(),
     getFabricBomFormData(),
     can("orders", "create"),
     can("orders", "edit"),
@@ -35,7 +36,7 @@ export default async function AmendmentFabricBomTab({ params }: { params: Promis
       <AmendmentTabHeader head={head} current="fabric-bom" />
       <FabricBomScreen
         tasks={tasks}
-        boms={boms}
+        copySourceList={copySourceList}
         data={data}
         perms={{ canCreate, canEdit, canDelete }}
         orderLocks={locks.messages}

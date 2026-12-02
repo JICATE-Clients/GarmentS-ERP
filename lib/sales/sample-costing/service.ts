@@ -487,8 +487,17 @@ type ListDb = {
   created_at: string;
   created_by: string | null;
   opp: { code: string | null; title: string | null; customer: { name: string | null } | { name: string | null }[] | null } | null;
-  style: { sample_no: string | null; name: string | null } | null;
+  style: { sample_no: string | null; name: string | null; files: ListFileDb[] | null } | null;
 };
+
+/** Just enough of a style's files to choose its cover (`coverOf`). */
+type ListFileDb = { storage_path: string; mime_type: string | null; doc_kind: string | null; is_primary: boolean | null; file_name: string | null };
+const LIST_FILES = "files:sample_style_files(storage_path, mime_type, doc_kind, is_primary, file_name)";
+
+/** The list's thumbnail (client 2026-11-30): the style's ★ picture, else its first sketch, else its first picture. */
+function listCover(files: ListFileDb[] | null | undefined): string | null {
+  return coverOf((files ?? []).map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null;
+}
 
 /**
  * Every sample costing, oldest first ("Listings in ENTRY order"). Superseded
@@ -502,7 +511,7 @@ export async function listSampleCostings(): Promise<CostingListRow[]> {
     .select(
       "id, code, version, status, is_draft, costing_date, opportunity_id, style_id, currency_code, computed_fob, target_fob, " +
         "profit_loss_pct, decision_remark, created_at, created_by, opp:opportunities!opportunity_id(code, title, customer:customers!customer_id(name)), " +
-        "style:styles!style_id(sample_no, name)",
+        "style:styles!style_id(sample_no, name, " + LIST_FILES + ")",
     )
     .eq("costing_type", "sample")
     .order("created_at", { ascending: true });
@@ -521,6 +530,7 @@ export async function listSampleCostings(): Promise<CostingListRow[]> {
       style_id: r.style_id,
       sample_no: r.style?.sample_no ?? null,
       style_name: r.style?.name ?? null,
+      cover_path: listCover(r.style?.files),
       currency_code: r.currency_code,
       computed_fob: r.computed_fob == null ? null : Number(r.computed_fob),
       target_fob: r.target_fob == null ? null : Number(r.target_fob),
@@ -546,7 +556,7 @@ export async function listSamplesAwaitingCosting(): Promise<CostingListRow[]> {
   const [opps, sheets] = await Promise.all([
     s
       .from("opportunities")
-      .select("id, code, title, is_draft, created_at, created_by, customer:customers!customer_id(name), styles(id, sno, sample_no, name)")
+      .select("id, code, title, is_draft, created_at, created_by, customer:customers!customer_id(name), styles(id, sno, sample_no, name, " + LIST_FILES + ")")
       .eq("is_draft", false)
       .order("created_at", { ascending: true }),
     s.from("cost_sheets").select("opportunity_id, style_id").eq("costing_type", "sample"),
@@ -566,7 +576,7 @@ export async function listSamplesAwaitingCosting(): Promise<CostingListRow[]> {
     created_at: string;
     created_by: string | null;
     customer: { name: string | null } | { name: string | null }[] | null;
-    styles: { id: string; sno: number | null; sample_no: string | null; name: string | null }[] | null;
+    styles: { id: string; sno: number | null; sample_no: string | null; name: string | null; files: ListFileDb[] | null }[] | null;
   };
   const rows: CostingListRow[] = ((opps.data ?? []) as unknown as OppDb[]).flatMap((o) =>
     costedEntry.has(o.id)
@@ -588,6 +598,7 @@ export async function listSamplesAwaitingCosting(): Promise<CostingListRow[]> {
               style_id: st.id,
               sample_no: st.sample_no,
               style_name: st.name,
+              cover_path: listCover(st.files),
               currency_code: null,
               computed_fob: null,
               target_fob: null,

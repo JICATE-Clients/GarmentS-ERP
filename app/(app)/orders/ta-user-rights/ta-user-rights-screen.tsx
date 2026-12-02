@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
@@ -144,6 +145,8 @@ export function TaUserRightsScreen({ data, allRights, summary, canEdit }: Props)
   }
 
   useCreateIntent(() => selectUser(null));
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(userId, (id) => selectUser(id));
 
   function getPerm(key: string): RowPerm {
     return perms[key] ?? emptyPerm();

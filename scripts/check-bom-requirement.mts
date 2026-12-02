@@ -945,6 +945,63 @@ check("neither: the chain is the requirement, untouched", lineQuantity([567], nu
   finalQty: 567,
 });
 
+// PER-ROW MOQ AND ROUND TO (0953, user 2026-12-01). Each row is lifted to its
+// own floor BEFORE the rows are summed, so the line buys the sum of what each
+// row buys — the multiplication the user was shown and chose.
+check(
+  "each row clears its own MOQ, then the rows sum",
+  lineQuantity([100, 300], null, null, true, undefined, undefined, [
+    { moq: 250, round_to: null },
+    { moq: 250, round_to: null },
+  ]),
+  { calcQty: 400, excessCalcQty: 400, purchaseQty: 400, afterMoq: 550, finalQty: 550 },
+);
+check(
+  "MOQ 500 on three rows buys three minimums — the stated cost",
+  (lineQuantity([10, 10, 10], null, null, true, undefined, undefined, [
+    { moq: 500, round_to: null },
+    { moq: 500, round_to: null },
+    { moq: 500, round_to: null },
+  ]) as { finalQty: number }).finalQty,
+  1500,
+);
+check(
+  "a row's MOQ lifts BEFORE its own step rounds",
+  (lineQuantity([100], null, null, true, undefined, undefined, [{ moq: 550, round_to: 500 }]) as {
+    finalQty: number;
+  }).finalQty,
+  1000,
+);
+check(
+  "a step per row rounds each row, not the total (77 + 205 at 5s = 80 + 205)",
+  (lineQuantity([77, 205], null, null, true, undefined, undefined, [
+    { moq: null, round_to: 5 },
+    { moq: null, round_to: 5 },
+  ]) as { finalQty: number }).finalQty,
+  285,
+);
+check(
+  "rows with no floor total exactly as with none at all",
+  lineQuantity([77, 205], null, null, true, undefined, undefined, [
+    { moq: null, round_to: null },
+    null,
+  ]),
+  lineQuantity([77, 205], null, null, true),
+);
+check(
+  "the floors run over the PURCHASE figures where a pack is named",
+  (lineQuantity([20000], null, null, true, undefined, [8], [{ moq: 12, round_to: null }]) as {
+    purchaseQty: number;
+    finalQty: number;
+  }),
+  { calcQty: 20000, excessCalcQty: 20000, purchaseQty: 8, afterMoq: 12, finalQty: 12 },
+);
+check(
+  "a row floor with no unit refuses, as the line's does",
+  refusalOf(lineQuantity([100], null, null, false, undefined, undefined, [{ moq: 50, round_to: null }])),
+  "Set a purchase unit before an MOQ or Round To can be applied",
+);
+
 // A ROUNDING STEP NEEDS A UNIT for the reason an MOQ does — "round to 144" on a
 // line with no unit is 144 of nothing.
 check(

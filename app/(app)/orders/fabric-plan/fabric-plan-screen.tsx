@@ -17,6 +17,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { Route, Layers, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,7 +31,8 @@ import {
   type FullScreenSection,
   type MasterFullScreenHandle,
 } from "@/components/masters/master-full-screen";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RecordPicker } from "@/components/masters/record-picker";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -292,6 +294,9 @@ export function FabricPlanScreen({
     setDirty(false);
     setMode("edit");
   }
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => openExisting(id));
 
   function openTask(t: FabricPlanTaskRow) {
     if (t.plan_id) openExisting(t.plan_id);
@@ -944,35 +949,33 @@ export function FabricPlanScreen({
   return (
     <>
       <div className="space-y-4">
-        <PageHeader
+        {/* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): New on the band, the
+            search on the card. */}
+        <ListBand
           title="Fabric Route"
-          description="Step 4 — the route that makes the fabric: yarn purchase, knitting, dyeing and finishing, with each stage's loss."
-        />
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* caps-input: exempt -- a search QUERY is not a stored value. */}
-          <Input
-            uppercase={false}
-            className="w-64"
-            placeholder="Search RE No, PO or customer…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <div className="flex flex-1 items-center justify-end gap-2">
-            {perms.canCreate && (
+          actions={
+            perms.canCreate ? (
               <Button size="md" onClick={() => openNew(null)}>
                 + New Fabric Route
               </Button>
-            )}
-          </div>
-        </div>
-
+            ) : undefined
+          }
+          toolbar={
+            <FilterBar
+              search={search}
+              onSearch={setSearch}
+              searchWide
+              searchPlaceholder="Search RE No, PO or customer…"
+            />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, filtered)}
           rows={filtered}
           getKey={(t) => t.id}
           empty="No confirmed garment orders yet. A fabric route is built against an order's Fabric Plan."
         />
+        </ListBand>
       </div>
 
       <MasterFullScreen

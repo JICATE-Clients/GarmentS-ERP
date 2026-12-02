@@ -69,7 +69,7 @@ export interface BomSliceCell {
    *
    *   calc   the ratio applied to this slice, before any buffer
    *   needs  the same with this row's Excess % — what it actually consumes
-   *   final  after the line's MOQ and Round To, which stay per LINE (see below)
+   *   final  after THIS ROW'S MOQ and Round To (0953 — per row since 2026-12-01)
    *
    * ALL THREE ARE NULLABLE, and `calc` and `needs` became so on 2026-08-26.
    * They were `number`, and the caller coerced a REFUSAL to 0 to satisfy that —
@@ -83,6 +83,10 @@ export interface BomSliceCell {
   pieces: string;
   /** The wastage buffer for this row (0450) - legacy's per-sub-row Allowance %. */
   excess: string;
+  /** This row's minimum and rounding step (0953), as typed; "" inherits the
+   *  line's stored pair, which `linePlaceholder` shows. */
+  moq: string;
+  roundTo: string;
   /**
    * WHY THIS CELL HAS NO FIGURES, verbatim from `sliceRequirement`, or null when
    * it has them. Three dashes on their own read as "nothing needed"; the
@@ -217,8 +221,14 @@ const BOX =
  * `raagam-screen-layout` rule 4 makes that standing. The three derived figures
  * are narrow because they hold four or five digits, and the descriptive
  * columns gave up the width for them. */
+/* MOQ AND ROUND TO JOINED THE ROW (0953, user 2026-12-01: "MOQ / Round To for
+ * each attribute item") — two tracks before Final, the order the chain runs:
+ * + Exc → MOQ → Round To → Final. Paid for by the four descriptive columns
+ * (Scope, Item Color, Specification, Size / Spec each give up 8–16px of their
+ * floor) and the two derived figures (4.5 → 4.25rem), so the grid grows ~56px
+ * rather than ~130: 872px at its floor, inside the ~995px pane at 1536. */
 const COLS =
-  "grid-cols-[2rem_minmax(104px,1fr)_minmax(112px,1fr)_minmax(88px,1fr)_minmax(80px,1fr)_3.75rem_3.75rem_3.5rem_4.5rem_4.5rem_4.75rem]";
+  "grid-cols-[2rem_minmax(88px,1fr)_minmax(96px,1fr)_minmax(72px,1fr)_minmax(64px,1fr)_3.75rem_3.75rem_3.5rem_4.25rem_4.25rem_3.5rem_4.75rem_4.75rem]";
 
 /* `COLS_COMBO` WENT WITH THE COLUMN IT SIZED (2026-08-26). The combination is
    a GROUP HEADING or the row's own identity now, and neither needs a track —
@@ -271,7 +281,7 @@ export function BomSliceGrid({
   rows: readonly BomSliceRow[];
   onSet: (
     cellKey: string,
-    patch: { items?: string; pieces?: string; excess?: string },
+    patch: { items?: string; pieces?: string; excess?: string; moq?: string; roundTo?: string },
   ) => void;
   onFlag: (rowKey: string, patch: BomSliceFlagPatch) => void;
   /** The line's own Item Color cell, wired for this row. Injected — see header. */
@@ -281,7 +291,7 @@ export function BomSliceGrid({
    *  injected cell, from the same `colourRequired(grain)` the caller reads, so
    *  this cannot draw a star the cell does not enforce. */
   colourRequired?: boolean;
-  linePlaceholder: { items: string; pieces: string; excess: string };
+  linePlaceholder: { items: string; pieces: string; excess: string; moq: string; roundTo: string };
   /**
    * `decimal_places_allowed` of the line's CONSUMPTION unit — the same figure
    * `ceilToPrecision` rounded these three columns by. Printing them through
@@ -358,12 +368,17 @@ export function BomSliceGrid({
    */
   const setFigure = (
     row: BomSliceRow,
-    patch: { items?: string; pieces?: string; excess?: string },
+    patch: { items?: string; pieces?: string; excess?: string; moq?: string; roundTo?: string },
   ) => {
     onSet(row.cell.key, patch);
     const run = rows.filter((r) => r.groupKey === row.groupKey);
     if (run[0]?.key !== row.key) return;
-    for (const field of ["items", "pieces", "excess"] as const) {
+    /* ROUND TO FOLLOWS THE FIRST ROW, MOQ DOES NOT (0953). A pack step is the
+       same for every size of a trim, so typing it once is the convenience the
+       other three already give. A MINIMUM copied down seven rows is seven
+       minimums — the one thing the user was warned a per-row MOQ costs — so it
+       is typed row by row, deliberately. */
+    for (const field of ["items", "pieces", "excess", "roundTo"] as const) {
       const next = patch[field];
       if (next === undefined) continue;
       const before = row.cell[field];
@@ -414,6 +429,10 @@ export function BomSliceGrid({
           <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>Exc %</div>
           <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>Calc</div>
           <div className={cn("flex min-h-8 items-center justify-end px-2", T_LABEL)}>+ Exc</div>
+          {/* THE ROW'S OWN FLOOR (0953) — typed here, in the purchase unit, and
+              applied to this row's Final beside it. */}
+          <div className={cn("flex min-h-8 items-center justify-end px-1.5", T_LABEL)}>MOQ</div>
+          <div className={cn("flex min-h-8 items-center justify-end whitespace-nowrap px-1.5", T_LABEL)}>Round To</div>
           {/* THE UNIT IS IN THE HEADING BECAUSE THE COLUMN CHANGED UNITS. Three
               figures in a row, the last one in cones and the first two in
               metres, with one unlabelled heading over all three, is how a
@@ -533,7 +552,30 @@ export function BomSliceGrid({
                   {identityMode ? (row.combination ?? "").trim() : row.label}
                 </Truncated>
               </div>
-              <div className="flex min-h-9 items-center border-l border-border px-1">
+              {/* THE COLOUR PICKER IS DRAWN AS THE CELL (user 2026-12-01: "remove
+                  overflowing … floating dropdown controls so attribute entries
+                  fit neatly"). It is the one control on the row that brought its
+                  own box — a bordered, rounded 32px field with a chevron, inset
+                  in a flat row whose other cells are borderless (`BOX`). This
+                  strips that box to the same flat 26px text the neighbours draw:
+                  no border, no fill, no corner, the chevron only on hover or
+                  focus, focus as an inset ring. The list it opens is unchanged.
+                  An owed blank keeps its red ring, inset (the injected cell's
+                  `[data-required-empty]` rule). Here rather than at the call
+                  site because the GRID owns how its cells look; the picker is
+                  injected, the cell is not. */}
+              <div
+                className={cn(
+                  "flex min-h-9 items-center border-l border-border",
+                  "[&>*]:w-full",
+                  "[&_input]:h-[26px] [&_input]:rounded-none [&_input]:border-0 [&_input]:bg-transparent [&_input]:px-1.5 [&_input]:text-[12.5px] [&_input]:shadow-none",
+                  // The chevron's room is reserved only while the chevron shows,
+                  // so a colour name gets the whole cell at rest.
+                  "[&:hover_input]:pr-6 [&:focus-within_input]:pr-6",
+                  "[&_input:focus-visible]:ring-inset",
+                  "[&_[data-field-affordance]]:opacity-0 [&:hover_[data-field-affordance]]:opacity-100 [&:focus-within_[data-field-affordance]]:opacity-100",
+                )}
+              >
                 {renderColour(row.key)}
               </div>
               <div className="flex min-h-9 items-center border-l border-border">
@@ -614,6 +656,33 @@ export function BomSliceGrid({
                     <span className="tabular-nums text-[12.5px] font-medium text-info">
                       {row.chosen ? fmtQty(row.cell.needs, decimals) : "—"}
                     </span>
+                  </div>
+                  {/* MOQ · ROUND TO, THIS ROW'S OWN (0953). Blank inherits the
+                      line's stored pair (the placeholder), as Items / Pcs /
+                      Exc % do; a value applies to THIS row only. */}
+                  <div className="flex min-h-9 items-center border-l border-border">
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      value={row.cell.moq}
+                      placeholder={linePlaceholder.moq}
+                      aria-label={`MOQ, ${nameOf(row)}`}
+                      onChange={(e) => setFigure(row, { moq: e.target.value })}
+                      className={cn(BOX, "w-full text-right")}
+                    />
+                  </div>
+                  <div className="flex min-h-9 items-center border-l border-border">
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      value={row.cell.roundTo}
+                      placeholder={linePlaceholder.roundTo}
+                      aria-label={`Round to, ${nameOf(row)}`}
+                      onChange={(e) => setFigure(row, { roundTo: e.target.value })}
+                      className={cn(BOX, "w-full text-right")}
+                    />
                   </div>
                   {/* THE FIGURE A PURCHASE ORDER IS WRITTEN FROM, so it is the
                       loudest cell on the row — the same weight the line's own

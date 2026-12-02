@@ -702,8 +702,10 @@ export const ORDER_HEADER_FIELD_AREAS: Readonly<Record<string, string>> = {
 };
 
 const AREA_WORDS: Record<string, string> = {
-  orderinfo: "Order Info",
-  styles: "Style(s)",
+  /* Both live on Order Entry's "Order & Style Info" since 2026-12-01; the
+     words name the PART of it that opened, which is what the banner is for. */
+  orderinfo: "the Order Info header",
+  styles: "the style lines",
   colors: "Colour / Print Details",
   combos: "Combos",
   packtypes: "Pack type(s)",

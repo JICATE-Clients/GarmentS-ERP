@@ -67,7 +67,7 @@ import {
   useFacetFilter,
   type FacetGroup,
 } from "@/components/ui/filter-drawer";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -609,10 +609,10 @@ export function AmendmentRegisterScreen({
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Order Revisions"
-        description="Every change raised on an approved order — who asked, what kind, what it does to the margin, and where it stands."
-        actions={
+      <ListBand
+          title="Order Revisions"
+          status={quick.segment}
+          actions={
           perms.canEdit ? (
             <Button
               size="md"
@@ -627,10 +627,9 @@ export function AmendmentRegisterScreen({
             </Button>
           ) : undefined
         }
-      />
-
-      <FilterBar
-        leading={quick.segment}
+          toolbar={
+          <FilterBar
+          searchWide
         search={query}
         onSearch={setQuery}
         searchPlaceholder="Search RE No, entry no, customer or remarks…"
@@ -639,12 +638,12 @@ export function AmendmentRegisterScreen({
         panel={facets.panel}
         right={`${filtered.length} of ${rows.length}`}
       />
-
+          }
+        >
       {/* dup-check: exempt -- a dated amendment entry; a second entry on the same RE is how a revision is raised */}
       {/* FULL WIDTH since 2026-10-16 (user: "the sample entry table … over all
             application"). WAS: as wide as its columns (erp-table-fit skill, client
           2026-09-28). */}
-      <div>
       <DataTable
         columns={hugCreated(withCreatedColumns(columns, lines))}
         rows={lines}
@@ -660,7 +659,7 @@ export function AmendmentRegisterScreen({
               : "No revision has been raised yet, and no order is approved to revise. An order can be revised once a budget that names it is approved (Orders ▸ Order Management ▸ Approval)."
         }
       />
-      </div>
+        </ListBand>
 
       {/* THE ORDER PICKER MODAL (spec §1) — a sub-detail with no Save of its
           own, so `size="sm"` + `alignToPane` + `origin` (AGENTS.md). Its one

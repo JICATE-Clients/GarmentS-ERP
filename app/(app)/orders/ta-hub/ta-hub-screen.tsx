@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useTabResume } from "@/lib/workspace-tabs";
 import {
   AlertTriangle,
   CalendarClock,
@@ -19,7 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 import { fmtDate, fmtFixed } from "@/lib/format";
 import { useUnsavedGuard } from "@/lib/reload-guard";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { DataTable, type Column } from "@/components/ui/data-table";
@@ -103,6 +104,14 @@ export function TaHubScreen({
   const [pile, setPile] = useState<Pile>("all");
   const [q, setQ] = useState("");
   const [linesOpen, setLinesOpen] = useState(false);
+  /* THE TAB REMEMBERS THE OPEN ORDER AND ITS TAB (user 2026-12-01, screenshot
+     092945, "Keep My Place Audit" A). This page keeps `?open=&tab=` in the address
+     and the server renders from it, but the tab store drops `open` from a
+     remembered query (it is a one-shot link everywhere else), so coming back
+     landed on the list. `useTabResume` alone — never `useOpenIntent`, which
+     would strip the parameter this page is drawn from. Above the early return. */
+  const tabPath = usePathname();
+  useTabResume(tabPath, openId ? `?open=${openId}${tab === "all" ? "" : `&tab=${tab}`}` : null);
 
   const searched = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -158,23 +167,11 @@ export function TaHubScreen({
 
   return (
     <div className="space-y-4">
-      <PageHeader
+      {/* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): the Show box is the
+          band's status, Line capacity its action, the search on the card. */}
+      <ListBand
         title="T&A Hub"
-        description="Every open order's milestones in one place — office, order, buyer approvals, fabric and trims"
-        actions={
-          list.lines.length ? (
-            <Button variant="outline" onClick={() => setLinesOpen(true)}>
-              <Factory /> Line capacity
-            </Button>
-          ) : null
-        }
-      />
-
-      <FilterBar
-        search={q}
-        onSearch={setQ}
-        searchPlaceholder="Search RE No, buyer, style"
-        leading={
+        status={
           <ToggleGroup<Pile>
             label="Show"
             value={pile}
@@ -188,16 +185,28 @@ export function TaHubScreen({
             ]}
           />
         }
-        right={`${rows.length} of ${list.rows.length}`}
-      />
-
-      {list.notes.map((n) => (
-        <p key={n} className="text-xs text-warning">
-          {n}
-        </p>
-      ))}
-
-      <div>
+        actions={
+          list.lines.length ? (
+            <Button variant="outline" onClick={() => setLinesOpen(true)}>
+              <Factory /> Line capacity
+            </Button>
+          ) : null
+        }
+        toolbar={
+          <FilterBar
+            searchWide
+            search={q}
+            onSearch={setQ}
+            searchPlaceholder="Search RE No, buyer, style"
+            right={`${rows.length} of ${list.rows.length}`}
+          />
+        }
+      >
+        {list.notes.map((n) => (
+          <p key={n} className="text-xs text-warning">
+            {n}
+          </p>
+        ))}
         <DataTable
           compact
           columns={hugCreated(withCreatedColumns(columns, rows))}
@@ -205,7 +214,7 @@ export function TaHubScreen({
           getKey={(r) => r.salesOrderId}
           empty={pile === "all" && !q ? "No open orders with a T&A yet." : "No orders match."}
         />
-      </div>
+      </ListBand>
 
       <LineCapacitySheet open={linesOpen} onClose={() => setLinesOpen(false)} list={list} />
     </div>

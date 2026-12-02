@@ -7,9 +7,10 @@ import { ArrowLeft, CheckCheck, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Truncated } from "@/components/ui/truncated";
 import { markRead } from "@/lib/comms/actions";
-import type { ConversationSummary } from "@/lib/comms/types";
+import { chatIsMuted, type ConversationSummary } from "@/lib/comms/types";
 import { fmtDate } from "@/lib/format";
 import { nameCase } from "@/lib/comms/name-case";
+import { useLiveChats } from "./live-chats";
 import { cn } from "@/lib/utils";
 import { ChatAvatar, preview } from "./conversation-list";
 import { clockTime } from "./message-body";
@@ -40,11 +41,15 @@ export function HomeFeed({ conversations }: { conversations: ConversationSummary
   // rows leave at once, and one comes back if a newer message lands after it.
   const [cleared, setCleared] = useState<Record<string, string | null>>({});
   const [busy, startBusy] = useTransition();
+  // The shell's live list (components/comms/live-chats.tsx): a new message
+  // reaches this feed without re-rendering the route. The page's read is the
+  // first frame, and the fallback outside the shell.
+  const live = useLiveChats();
 
-  const all = conversations
+  const all = (live ?? conversations)
     .filter((c) => !c.archived && c.last_message_at)
     .sort((a, b) => (b.last_message_at ?? "").localeCompare(a.last_message_at ?? ""));
-  const unread = (c: ConversationSummary) => !c.muted && c.unread_count > 0;
+  const unread = (c: ConversationSummary) => !chatIsMuted(c) && c.unread_count > 0;
   const isCleared = (c: ConversationSummary) => c.id in cleared && (c.last_message_at ?? "") <= (cleared[c.id] ?? "");
   const shown = all.filter((c) => unread(c) && !isCleared(c));
 

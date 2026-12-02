@@ -12,6 +12,7 @@ import {
 import type { ExportCategory } from "@/lib/logistics/export-categories/types";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
+import { ListBand } from "@/components/ui/list-band";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
@@ -19,7 +20,8 @@ import { Ban, CheckCircle2 } from "lucide-react";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { StatusPill } from "@/components/ui/status-pill";
+import { StatusPill } from "@/components/ui/status-pill";
+
 import { activeTone } from "@/lib/ui/status-tone";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 
@@ -149,58 +151,50 @@ export function ExportCategoriesClient({
       : []),
   ];
 
-  return (
-    <div className="space-y-4">
-      {canCreate && (
-        <div className="flex justify-end">
-          {formOpen ? (
-            <Button variant="outline" size="md" onClick={closeForm}>
-              Cancel
+  /* THE SAMPLE ENTRY BAND (2026-11-30, "apply the status bar … globally"): the
+     New button sits on the band, and the open form REPLACES the register (Raise
+     PO / GRN / DC rule); its Cancel moved into the form's own header. */
+  return formOpen ? (
+    <Card>
+      <CardHeader>
+        <CardTitle>{editingId ? "Edit category" : "New category"}</CardTitle>
+        <Button variant="outline" size="md" onClick={closeForm}>
+          Cancel
+        </Button>
+      </CardHeader>
+      <CardBody>
+        <form
+          onSubmit={handleSave}
+          // ONE MARKER, NEVER A HANDLER — without it `isEditorScope()`
+          // is false, Tab keeps native order and leaves the form.
+          // See the `raagam-keyboard-contract` skill.
+          data-focus-scope
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+        >
+          <div>
+            <Label htmlFor="ec-name">Name *</Label>
+            <Input id="ec-name" value={name} onChange={(e) => setName(e.target.value)} required />
+          </div>
+          <div>
+            <Label htmlFor="ec-desc">Description</Label>
+            <Input id="ec-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional" />
+          </div>
+          <div className="flex items-end">
+            <Button type="submit" disabled={isPending || !name.trim()}>
+              {isPending ? "Saving…" : editingId ? "Update" : "Add category"}
             </Button>
-          ) : (
-            <Button onClick={openCreate}>New category</Button>
-          )}
-        </div>
-      )}
-
-      {formOpen && (
-        <Card>
-          <CardHeader>
-            <CardTitle>{editingId ? "Edit category" : "New category"}</CardTitle>
-          </CardHeader>
-          <CardBody>
-            <form
-              onSubmit={handleSave}
-              // ONE MARKER, NEVER A HANDLER — without it `isEditorScope()`
-              // is false, Tab keeps native order and leaves the form.
-              // See the `raagam-keyboard-contract` skill.
-              data-focus-scope
-              className="grid grid-cols-1 gap-4 sm:grid-cols-2"
-            >
-              <div>
-                <Label htmlFor="ec-name">Name *</Label>
-                <Input id="ec-name" value={name} onChange={(e) => setName(e.target.value)} required />
-              </div>
-              <div>
-                <Label htmlFor="ec-desc">Description</Label>
-                <Input id="ec-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional" />
-              </div>
-              <div className="flex items-end">
-                <Button type="submit" disabled={isPending || !name.trim()}>
-                  {isPending ? "Saving…" : editingId ? "Update" : "Add category"}
-                </Button>
-              </div>
-            </form>
-          </CardBody>
-        </Card>
-      )}
-
+          </div>
+        </form>
+      </CardBody>
+    </Card>
+  ) : (
+    <ListBand title="Export Categories" actions={canCreate ? <Button onClick={openCreate}>New category</Button> : undefined}>
       <DataTable
         columns={withCreatedColumns(columns, categories)}
         rows={categories}
         getKey={(c) => c.id}
         empty="No export categories yet."
       />
-    </div>
+    </ListBand>
   );
 }

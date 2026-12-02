@@ -101,6 +101,26 @@ export async function previewSampleNumbers(
   return { enquiryNo, sampleNos };
 }
 
+/**
+ * THE CUSTOMER'S USUAL MERCHANDISER (client 2026-11-28): the merchandiser on
+ * that customer's most recent entry, offered when the customer is picked.
+ * One row, narrowed to the customer — never a whole-table read.
+ */
+export async function lastMerchandiserFor(customerId: string): Promise<string | null> {
+  if (!(await can("sales", "view"))) return null;
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("opportunities")
+    .select("merchandiser_id")
+    .eq("customer_id", customerId)
+    .not("merchandiser_id", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  return (data as { merchandiser_id: string | null }).merchandiser_id;
+}
+
 export async function deleteSampleEntry(id: string): Promise<ActionResult> {
   if (!(await can("sales", "delete"))) return { ok: false, error: "Forbidden" };
   const supabase = await createClient();

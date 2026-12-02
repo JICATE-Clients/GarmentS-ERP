@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, Check, FileText, Layers, Package, RotateCcw, Scissors, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { createdGroup, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { RowIconAction } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -103,6 +104,10 @@ export function PlanApprovalScreen({
   /* ONE WAY IN, AND IT IS THE FULL PAGE (the order screen's rule): the SWO No,
      both decision icons and a deep link (`?open=`) all open the sheet. */
   const [openKey, setOpenKey] = useState<string | null>(initialOpen);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(openKey, (key) => {
+    if (rows.some((r) => r.key === key)) setOpenKey(key);
+  });
   /** WHICH PLAN THIS REVIEW DESCRIBES — keyed so a late answer can never paint
    *  the previous plan's trail under this one (the order screen's `forId`). */
   const [loaded, setLoaded] = useState<{ forKey: string; data: Review } | null>(null);
@@ -295,47 +300,43 @@ export function PlanApprovalScreen({
 
   return (
     <>
-      <div className="space-y-4">
-        <PageHeader
-          title="Plan Approval"
-          description="Approve a submitted sample Fabric or Accessories Plan — the gate before its yarn and trims are bought."
-        />
-
+      <ListBand
+        title="Plan Approval"
+        status={quick.segment}
+        toolbar={
+          <FilterBar
+            search={search}
+            onSearch={setSearch}
+            searchPlaceholder="Search SWO No, SMP Number, season…"
+            searchWide
+            activeCount={facets.activeCount}
+            onReset={facets.activeCount ? facets.reset : undefined}
+            panel={facets.panel}
+            right={`${filtered.length} of ${rows.length}`}
+          />
+        }
+      >
         {!canApprove && (
-          <p className="rounded-md border border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground">
+          <p className="border-x border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground">
             You can see the plans here but not decide on them — that needs the approval permission, granted on the Roles screen.
           </p>
         )}
-
-        <FilterBar
-          search={search}
-          onSearch={setSearch}
-          searchPlaceholder="Search SWO No, SMP Number, season…"
-          leading={quick.segment}
-          activeCount={facets.activeCount}
-          onReset={facets.activeCount ? facets.reset : undefined}
-          panel={facets.panel}
-          right={`${filtered.length} of ${rows.length}`}
-        />
-
         {/* FULL WIDTH, LIKE SAMPLE ENTRY (user 2026-10-16, screenshots 3575 /
             3576). It was `md:w-fit`, hugging its columns and leaving a blank
             strip beside the table. */}
-        <div>
-          <DataTable
-            columns={hugCreated(withCreatedColumns(columns, filtered))}
-            rows={filtered}
-            getKey={(r) => r.key}
-            empty={
-              !rows.length
-                ? "No sample plan yet — one appears here once saved on Sample ▸ Fabric Plan or Accessories Plan."
-                : quick.value === "pending" && facets.activeCount === 0
-                  ? "Nothing is waiting for approval."
-                  : "No plan matches these filters."
-            }
-          />
-        </div>
-      </div>
+        <DataTable
+          columns={hugCreated(withCreatedColumns(columns, filtered))}
+          rows={filtered}
+          getKey={(r) => r.key}
+          empty={
+            !rows.length
+              ? "No sample plan yet — one appears here once saved on Sample ▸ Fabric Plan or Accessories Plan."
+              : quick.value === "pending" && facets.activeCount === 0
+                ? "Nothing is waiting for approval."
+                : "No plan matches these filters."
+          }
+        />
+      </ListBand>
 
       <SampleDecisionSheet
         open={!!openRow}

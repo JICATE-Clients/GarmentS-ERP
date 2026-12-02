@@ -441,6 +441,7 @@ export function RateConfirmationScreen({
   return (
     <>
       <MasterListShell<RateConfirmation>
+        band={{ title: "Rate Confirmations" }}
         rows={rows}
         getKey={(r) => r.id}
         perms={perms}

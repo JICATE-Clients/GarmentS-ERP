@@ -119,21 +119,25 @@ const SHORT: Record<string, string> = {
   Administration: "Admin",
 };
 
-/** GLASS BLUE (user 2026-11-03). B was built navy ("dark colour I don't
- *  like"), then flat blue-grey ("not look good"), rolled back, given a glass
- *  blue finish, and asked for again in that finish ("okay now B design"): a
- *  pale blue gradient, frosted, with a white hairline down its right edge.
- *  One place, so the fade can match it. Dark mode takes a deep blue glass. */
+/** GLASS, IN THE THEME'S OWN COLOUR (user 2026-11-30, artifact "Page Colour
+ *  Options", option B). The 11-03 glass blue was a FIXED blue while the list
+ *  band follows the colour chosen in the "T" menu, so the two were different
+ *  blues on Raagam Blue and a blue rail beside a green or grey band on every
+ *  other theme. Now the pale gradient is mixed from `--primary` (9% → 17% into
+ *  the surface) — the same mix the list band uses (`BAND_CSS` in
+ *  list-band.tsx) — so rail and band are one colour on every theme, and dark
+ *  mode follows because `--surface` does. Same frosted finish and white
+ *  hairline down its right edge. One place, so the fade can match it. */
 const RAIL_BG =
-  "bg-[linear-gradient(180deg,rgb(234_242_252/.96),rgb(218_232_249/.94))] backdrop-blur-md shadow-[inset_-1px_0_0_rgb(255_255_255/.7)] " +
-  "dark:bg-[linear-gradient(180deg,rgb(30_44_64/.92),rgb(20_31_47/.92))] dark:shadow-[inset_-1px_0_0_rgb(255_255_255/.06)]";
-const RAIL_FADE = "to-[rgb(218_232_249)] dark:to-[rgb(20_31_47)]";
+  "bg-[linear-gradient(180deg,color-mix(in_oklab,var(--primary)_9%,var(--surface)),color-mix(in_oklab,var(--primary)_17%,var(--surface)))] backdrop-blur-md shadow-[inset_-1px_0_0_rgb(255_255_255/.7)] " +
+  "dark:shadow-[inset_-1px_0_0_rgb(255_255_255/.06)]";
+const RAIL_FADE = "to-[color-mix(in_oklab,var(--primary)_17%,var(--surface))]";
 /** The active module: a white glass pill on the blue. */
 const RAIL_ACTIVE =
-  "font-semibold text-foreground bg-[linear-gradient(180deg,#ffffff,rgb(255_255_255/.78))] shadow-[inset_0_1px_0_#fff,0_0_0_1px_rgb(47_111_181/.18),0_2px_6px_-3px_rgb(15_40_80/.3)] " +
+  "font-semibold text-foreground bg-[linear-gradient(180deg,#ffffff,rgb(255_255_255/.78))] shadow-[inset_0_1px_0_#fff,0_0_0_1px_color-mix(in_oklab,var(--primary)_22%,transparent),0_2px_6px_-3px_rgb(15_40_80/.3)] " +
   "dark:bg-[linear-gradient(180deg,rgb(255_255_255/.14),rgb(255_255_255/.06))] dark:shadow-[inset_0_1px_0_rgb(255_255_255/.12),0_0_0_1px_rgb(110_163_224/.3)]";
 /** A thin blue-tinted rule: between bands and above the System zone. */
-const RAIL_RULE = "bg-[rgb(47_111_181/.16)] dark:bg-white/10";
+const RAIL_RULE = "bg-[color-mix(in_oklab,var(--primary)_16%,transparent)] dark:bg-white/10";
 
 function RailItem({ item, active, onOpen }: { item: NavItem; active: boolean; onOpen: (e: MouseEvent<HTMLAnchorElement>) => void }) {
   const Icon = item.icon;
@@ -270,7 +274,7 @@ export function GlobalSidebar({
 
       {/* THE SYSTEM ZONE, pinned: never scrolls away. */}
       {system ? (
-        <nav aria-label="System" className="shrink-0 border-t border-[rgb(47_111_181/.16)] px-2 pb-2 pt-1.5 dark:border-white/10">
+        <nav aria-label="System" className="shrink-0 border-t border-[color-mix(in_oklab,var(--primary)_16%,transparent)] px-2 pb-2 pt-1.5 dark:border-white/10">
           {renderBand(system, 0)}
         </nav>
       ) : null}

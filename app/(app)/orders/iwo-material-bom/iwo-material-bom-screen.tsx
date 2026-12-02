@@ -31,7 +31,7 @@
 
 import { ViewToggle, useViewMode } from "@/components/ui/view-toggle";
 import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Boxes, CalendarRange, ClipboardList, Layers, Users, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,7 +48,7 @@ import {
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { RecordPicker, type PickerItem } from "@/components/masters/record-picker";
@@ -77,6 +77,8 @@ import { cn } from "@/lib/utils";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import type { ApprovalRun, CanActVerdict } from "@/lib/approvals/types";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
@@ -709,6 +711,28 @@ export function IwoMaterialBomScreen({
     // A work order id, or a PLAN id (Sample ▸ Plan Approval's "Open plan").
     const t = taskById.get(id) ?? tasks.find((x) => x.bom?.id === id);
     if (t && (t.bom ? true : perms.canCreate)) openTask(t);
+  });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, !embed && mode === "edit" && form.iwo_id ? `?open=${form.iwo_id}` : null);
+  /* UNSAVED TYPING COMES BACK WITH THE PLAN (user 2026-12-01, "Keep My Typing"
+     A · 2). Keyed by the work order, which is what the tab reopens — a plan not
+     saved yet has no id of its own. Off for a read-only viewer and inside a
+     Revision's workspace, which has its own way back. */
+  useKeptTyping({
+    storageKey: form.iwo_id ? `${tabPath}:${form.iwo_id}` : null,
+    open: !embed && mode === "edit" && (!editId || perms.canEdit),
+    dirty,
+    value: { form, items, procs },
+    onRestore: (v) => {
+      // Row keys come from a counter that restarts with the page.
+      keySeq = Math.max(keySeq, maxRowKey(v, "k") + 1);
+      setForm(v.form);
+      setItems(v.items);
+      setProcs(v.procs);
+      setDirty(true);
+      success("Your unsaved changes are back");
+    },
   });
   /* EMBEDDED IN SAMPLE ▸ REVISION'S WORKSPACE (2026-10-15) — the plan id the
      revision reopened. Above every branch, like every hook. */
@@ -1654,26 +1678,25 @@ export function IwoMaterialBomScreen({
         <EmbeddedEditorWait found={tasks.some((x) => x.bom?.id === embed.id)} returnHref={embed.returnHref} what="Accessories Plan" />
       )}
       <div className="space-y-4" hidden={!!embed}>
-        <PageHeader
+        {/* THE SAMPLE ENTRY BAND (2026-11-30, Orders wave). */}
+        <ListBand
           title={sample ? "Accessories Plan" : "IWO Accessories Plan"}
-          description={
-            sample
-              ? "The trims and accessories plan for a sample work order — the same plan the Orders module opens as the IWO Accessories Plan, listing the work orders raised from Sample."
-              : "The Accessories Plan for an Internal Work Order For Accessories — no garment breakdown; the quantity is typed."
-          }
+          status={quick.segment}
           actions={perms.canCreate ? <Button onClick={() => openNew(null)}>+ New Accessories Plan</Button> : undefined}
-        />
-        <FilterBar
-          trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
-          leading={quick.segment}
-          search={listQuery}
-          onSearch={setListQuery}
-          searchPlaceholder={sample ? "Search SWO No…" : "Search I.WO No or RE No…"}
-          activeCount={listFacets.activeCount}
-          onReset={listFacets.activeCount ? listFacets.reset : undefined}
-          panel={listFacets.panel}
-          right={`${listed.length} of ${tasks.length}`}
-        />
+          toolbar={
+            <FilterBar
+              searchWide
+              trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
+              search={listQuery}
+              onSearch={setListQuery}
+              searchPlaceholder={sample ? "Search SWO No…" : "Search I.WO No or RE No…"}
+              activeCount={listFacets.activeCount}
+              onReset={listFacets.activeCount ? listFacets.reset : undefined}
+              panel={listFacets.panel}
+              right={`${listed.length} of ${tasks.length}`}
+            />
+          }
+        >
         {sample ? (
           /* SAMPLE ▸ ACCESSORIES PLAN AS CARDS (user 2026-10-12: "same for this
              too"; plan "Sample card queues") — one card per SWO, its SMP
@@ -1815,6 +1838,7 @@ export function IwoMaterialBomScreen({
           }
         />
         )}
+        </ListBand>
       </div>
 
       <MasterFullScreen

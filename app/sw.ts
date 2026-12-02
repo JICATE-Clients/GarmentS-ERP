@@ -98,7 +98,24 @@ serwist.addEventListeners();
 // The Raagam mark stays as the `badge` — the small one-colour glyph Android puts
 // in the status bar — so the alert is still plainly from Raagam. The OS draws
 // the text in its own font; nothing here can change that.
-type PushPayload = { title?: string; body?: string; url?: string; icon?: string; module?: string; tag?: string; ts?: number };
+type PushPayload = {
+  title?: string; body?: string; url?: string; icon?: string; module?: string; tag?: string; ts?: number;
+  /** 2026-12-02: how hard to call for attention — see `urgencyOf` in lib/notifications/notify.ts. */
+  level?: "urgent" | "action" | "normal";
+};
+
+/**
+ * HOW THE PHONE CALLS FOR ATTENTION (user 2026-12-02, artifact "Notifications &
+ * Sound"). A site cannot choose the phone's notification SOUND — every browser
+ * ignores it — so what changes by level is what a site can set: the buzz, whether
+ * the alert stays on screen until tapped, and whether a repeat alerts again.
+ * An approval waiting on you, or an overdue / dangerous job, stays until tapped.
+ */
+const VIBRATE: Record<NonNullable<PushPayload["level"]>, number[]> = {
+  urgent: [400, 150, 400, 150, 400],
+  action: [250, 120, 250],
+  normal: [180],
+};
 
 self.addEventListener("push", (event) => {
   if (!event.data) return;
@@ -108,7 +125,7 @@ self.addEventListener("push", (event) => {
   } catch {
     payload = { body: event.data.text() };
   }
-  const options: NotificationOptions & { timestamp?: number; actions?: { action: string; title: string }[] } = {
+  const options: NotificationOptions & { timestamp?: number; actions?: { action: string; title: string }[]; vibrate?: number[]; renotify?: boolean } = {
     body: payload.body ?? "",
     icon: payload.icon ?? "/icons/icon-192x192.png",
     /* The badge is used as a SHAPE: Android throws its colours away and paints every
@@ -117,8 +134,12 @@ self.addEventListener("push", (event) => {
        transparency, cut from public/brand/raagam-mark.png; 96px is Android's size. */
     badge: "/icons/badge-96x96.png",
     data: { url: payload.url ?? "/" },
-    // Same tag = a newer alert about the same thing replaces the older one.
-    ...(payload.tag ? { tag: payload.tag } : {}),
+    // Same tag = a newer alert about the same thing replaces the older one —
+    // and `renotify` makes that replacement buzz and sound again, instead of
+    // swapping the text silently (a second reminder that made no noise).
+    ...(payload.tag ? { tag: payload.tag, renotify: true } : {}),
+    vibrate: VIBRATE[payload.level ?? "normal"],
+    requireInteraction: payload.level === "urgent" || payload.level === "action",
     ...(payload.ts ? { timestamp: payload.ts } : {}),
     // One button: Open. Approving waits until the document has been read.
     // A Pulse chat adds "Mark as read" (artifact "Raagam App Badge"): reading a
@@ -139,8 +160,12 @@ self.addEventListener("push", (event) => {
       // subscription after about three — the phone then goes quiet, red count
       // included, until someone turns alerts on again. A duplicate pop-up is
       // the lesser harm there; other browsers keep the courtesy.
-      const looking =
-        pulseChatId(payload.url) && !isAppleWebKit() ? await isLookingAt(payload.url ?? "") : false;
+      //
+      // NOT WHILE THE APP IS IN FRONT AT ALL (2026-12-02): a focused, visible
+      // Raagam window pops the alert itself with its own tone
+      // (components/notifications/alert-popup.tsx), so the OS pop-up would be
+      // the same alert twice with two sounds. Same exemption, same browsers.
+      const looking = isAppleWebKit() ? false : await appInFront();
       await Promise.all([
         looking ? Promise.resolve() : self.registration.showNotification(payload.title ?? "Raagam ERP", options),
         payload.module === "Pulse" ? refreshAppBadge() : Promise.resolve(),
@@ -162,10 +187,10 @@ function isAppleWebKit(): boolean {
   return /AppleWebKit/.test(ua) && !/(Chrome|Chromium|Edg|Firefox)\//.test(ua);
 }
 
-async function isLookingAt(url: string): Promise<boolean> {
+async function appInFront(): Promise<boolean> {
   try {
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    return clients.some((c) => c.focused && c.visibilityState === "visible" && new URL(c.url).pathname === url.split(/[?#]/)[0]);
+    return clients.some((c) => c.focused && c.visibilityState === "visible");
   } catch {
     return false;
   }

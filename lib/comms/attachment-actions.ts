@@ -5,6 +5,7 @@ import { getAppUser } from "@/lib/auth/server";
 import { allow } from "@/lib/rate-limit";
 import { SNIFF_BYTES, sniffProblem } from "./file-sniff";
 import { ALLOWED_MIME, ATTACHMENT_MAX_BYTES, COMM_BUCKET } from "./types";
+import { signAttachmentLinks } from "./attachment-links";
 
 /**
  * Attachment checks and links (0761).
@@ -130,19 +131,10 @@ export async function attachmentLinks(paths: string[]): Promise<{ ok: true; link
   const wanted = Array.from(new Set(paths)).filter((p) => KEY_RE.test(p)).slice(0, 60);
   if (wanted.length === 0) return { ok: true, links: [] };
   const s = await createClient();
-  const { data, error } = await s.storage.from(COMM_BUCKET).createSignedUrls(wanted, 600);
-  if (error) return fail("Previews could not be loaded.");
-  const full = new Map((data ?? []).map((d) => [d.path ?? "", d.error ? null : d.signedUrl]));
-  const thumbs = await Promise.all(
-    wanted.map(async (p) => {
-      if (!full.get(p)) return null;
-      const t = await s.storage
-        .from(COMM_BUCKET)
-        .createSignedUrl(p, 600, { transform: { width: 480, height: 480, resize: "contain" } });
-      return t.error ? null : t.data?.signedUrl ?? null;
-    }),
-  );
-  return { ok: true, links: wanted.map((p, i) => ({ path: p, url: full.get(p) ?? null, thumb: thumbs[i] })) };
+  // The same signing the message loader uses for a page's photos (attachment-links.ts).
+  const got = await signAttachmentLinks(s, wanted);
+  if (got.size === 0) return fail("Previews could not be loaded.");
+  return { ok: true, links: wanted.map((p) => got.get(p) ?? { path: p, url: null, thumb: null }) };
 }
 
 /**

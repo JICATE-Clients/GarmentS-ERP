@@ -7,6 +7,7 @@ import { useNotifications } from "@/lib/notifications/use-notifications";
 import { useAppUser } from "@/lib/auth/permission-context";
 import { hasPermission } from "@/lib/auth/types";
 import { PushToggle } from "@/components/pwa/push-toggle";
+import { SoundSettings } from "@/components/notifications/sound-settings";
 import { badgeText } from "@/components/pwa/app-badge";
 import { NotificationRow } from "@/components/notifications/notification-row";
 import { notificationDay } from "@/lib/notifications/look";
@@ -152,6 +153,7 @@ export function NotificationsBell({ onDark = false }: { onDark?: boolean } = {})
             )}
             <div className="shrink-0 border-t border-border p-1">
               <PushToggle />
+              <SoundSettings />
             </div>
           </div>
         </>

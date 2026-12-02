@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listPpmCompletions } from "@/lib/planning/ppm-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -69,28 +69,25 @@ export default async function PpmCompletionPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="PPM Completion"
-        description="PPM completion records."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/ppm-completion/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="PPM Completion"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/ppm-completion/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, completions)}
         rows={completions}
         getKey={(r) => r.id}
         empty="No PPM completion records yet."
       />
-    </div>
+    </ListBand>
   );
 }

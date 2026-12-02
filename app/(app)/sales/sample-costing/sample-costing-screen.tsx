@@ -52,8 +52,8 @@
  * `if (mode === "edit")`, so every hook here is declared above it.
  */
 
-import { ViewToggle, useViewMode } from "@/components/ui/view-toggle";
-import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, useTransition} from "react";
+import { ListBand } from "@/components/ui/list-band";
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTabResume } from "@/lib/workspace-tabs";
 import {
@@ -66,10 +66,11 @@ import {
   Copy,
   GitCompare,
   Hourglass,
-  Paperclip,
+  ImageIcon,
   Sparkles,
   Loader2,
   Pencil,
+  PenLine,
   RotateCcw,
   Users,
   X,
@@ -78,10 +79,9 @@ import { Button } from "@/components/ui/button";
 import { BackLink } from "@/components/ui/back-link";
 import { CostingQueueCard, costingCardShared } from "./costing-card";
 import { RowIconAction } from "@/components/ui/row-actions";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Segmented, ToggleGroup } from "@/components/ui/segmented";
-import { Field, FieldRow} from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
 import {
   MasterFullScreen,
@@ -89,21 +89,19 @@ import {
   type MasterFullScreenHandle,
 } from "@/components/masters/master-full-screen";
 import { RecordPicker } from "@/components/masters/record-picker";
-import { CurrencyPicker } from "@/components/masters/currency-picker";
 import { SubDetailSheet} from "@/components/orders/sub-detail-sheet";
-import { CopySourceChooser, PreviewChip } from "@/components/orders/copy-source-chooser";
+import { CopySourceChooser } from "@/components/orders/copy-source-chooser";
 import { CustomerDecisionSheet, type CustomerDecision } from "@/components/sales/customer-decision-sheet";
 import { DataTable, type Column } from "@/components/ui/data-table";
-import { PageHeader } from "@/components/ui/page-header";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
-import { SampleCards, type SampleCardState } from "@/components/sales/sample-queue";
+import { SampleCards, SampleQueuePill, type SampleCardState } from "@/components/sales/sample-queue";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { createdByFacet, createdDateFacet, useFacetFilter, type FacetGroup } from "@/components/ui/filter-drawer";
 import { fmtDate } from "@/lib/format";
 import { today } from "@/lib/calendar";
 import { useUnsavedGuard } from "@/lib/reload-guard";
-import { useFormDraft } from "@/lib/use-form-draft";
+import { hasKeptTyping, maxRowKey, useKeptTyping } from "@/lib/use-kept-typing";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useOpenIntent } from "@/lib/use-open-intent";
 import { costingRevisionOf } from "@/lib/sales/sample-revisions/actions";
@@ -115,18 +113,21 @@ import type { DocLetterhead } from "@/lib/orders/gos/letterhead";
 import type { SampleCostingFormData, CostingStyleOption } from "@/lib/sales/sample-costing/service";
 import {
   fabricPricePerKg,
-  num,
   pieceCmt,
   pieceEmbellishment,
+  trimCostPerPiece,
   type CostingSummary,
 } from "@/lib/sales/sample-costing/calc";
 import {
-  SHIP_MODES,
   STATUS_LABEL,
   costingFieldId,
   costingProblems,
+  isBlankExtra,
   isBlankFabric,
+  isBlankPieceLine,
+  isBlankTrim,
   isBlankYarn,
+  CMT_LUMP_NAME,
   isEditableStatus,
   isDeletableStatus,
   isRevisableStatus,
@@ -137,6 +138,7 @@ import {
   summaryOf,
   type CostingDraft,
   type CostingHeaderDraft,
+  directBreakupMissing,
   type CostingRecord,
   type CostingListRow,
   type CostingProblem,
@@ -156,15 +158,16 @@ import {
   deleteSampleCosting,
   fetchQuoteRate,
   loadSampleCosting,
-  previewCostingNo,
   saveSampleCosting,
   saveStyleFiles,
-  getRateBenchmarks,
 } from "@/lib/sales/sample-costing/actions";
-import { EMPTY_BENCHMARKS, type RateBenchmarks } from "@/lib/sales/sample-costing/benchmarks";
 import { FileAttachments, type AttachmentRow } from "@/components/ui/file-attachments";
 import { SAMPLE_FILE_KINDS } from "@/lib/sales/sample-entry/types";
 import { applyTechPack } from "@/lib/sales/costing-read/apply";
+import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
+import { cn } from "@/lib/utils";
+import { useSignedUrl } from "@/components/ui/sketch-thumbnail";
+import { SampleThumb } from "@/components/sales/sample-thumb";
 import { isReadable, type TechPack, type TechPackReport } from "@/lib/sales/costing-read/types";
 import { offeredSizes } from "@/lib/sales/sample-costing/style-sizes";
 import { newWeightRows, releaseCalculatedQuotes, weightsForFabrics } from "@/lib/sales/sample-costing/revision-draft";
@@ -206,9 +209,12 @@ function seedPiece(p: PieceDraft): PieceDraft {
     ...p,
     cmt_direct: (p.cmt_direct as boolean | undefined) ?? true,
     // A blank CMT line (a draft from before CMT became a row) names no operation: drop it.
-    lines: lines.filter((l) => l.kind !== "cmt" || l.process_id),
+    // A NAMED, PRICED line with no master id stays — it is a Direct sheet's old flat
+    // CMT rate carried over as one operation (`toPerOperation`), and still costs.
+    lines: lines.filter((l) => l.kind !== "cmt" || l.process_id || (l.process_name.trim() && l.rate.trim())),
   };
 }
+
 const copyPieceLines = (lines: readonly PieceLineDraft[]): PieceLineDraft[] =>
   lines.map((l) => ({ ...l, key: `l${crypto.randomUUID()}` }));
 
@@ -257,6 +263,9 @@ const costingTabOf = (r: CostingListRow): CostingTab =>
           ? "rejected"
           : "progress";
 const isCostingTab = (v: string | null): v is CostingTab => !!v && COSTING_TABS.some((t) => t.value === v);
+/** The pill a costing tab draws — the list's own mapping, reused by Copy from's rows. */
+// status-tone: exempt -- maps a costing TAB to a queue CARD state, not to a tone
+const COPY_STATE: Record<CostingTab, SampleCardState> = { pending: "pending", progress: "pending", rejected: "neutral", draft: "draft", approved: "updated" };
 
 const COSTING_FACETS: FacetGroup<CostingListRow>[] = [
   {
@@ -297,11 +306,43 @@ function toDirectFabric(f: FabricDraft): FabricDraft {
   };
 }
 
+/**
+ * CMT PER OPERATION, BOTH MODES (client 2026-11-30): no flat "CMT (direct rate)"
+ * row — each CMT operation carries its own Direct Rate ₹ / pc. A piece still on the flat rate is
+ * turned by-operation with the SAME money: its flat figure becomes one "CMT" line and
+ * the operation lines the flat rate hid (never counted) are dropped, so the price the
+ * sheet showed is the price it still shows.
+ */
+function toPerOperation(p: PieceDraft): PieceDraft {
+  if (!p.cmt_direct) return p;
+  const flat = p.cmt.trim();
+  const others = p.lines.filter((l) => l.kind !== "cmt");
+  return {
+    ...p,
+    cmt_direct: false,
+    cmt: "",
+    lines: Number(flat) > 0 ? [{ ...blankPieceLine("cmt"), process_name: CMT_LUMP_NAME, rate: flat }, ...others] : others,
+  };
+}
+
+/**
+ * EVERY TRIM IS ₹ / PC ON A DIRECT SHEET (client 2026-11-30): no per-row Direct Rate tick
+ * there. A Calculated sheet keeps the tick and its pack prices (screenshot 4434). A
+ * trim priced by its pack keeps what it cost — pack price ÷ pack size × consumption,
+ * written into the rate box — so switching costs nothing. A typed rate stays as typed.
+ */
+function toDirectTrim(t: TrimDraft): TrimDraft {
+  if (t.is_direct !== false) return t;
+  const { cost } = trimCostPerPiece(t);
+  return { ...t, is_direct: true, rate: t.rate.trim() || (cost > 0 ? String(Math.round(cost * 10000) / 10000) : "") };
+}
+
 const blankHeader = (): CostingHeaderDraft => ({
-  // A NEW SHEET OPENS DIRECT (user 2026-11-27: "defaultly enable the direct screen").
-  // Saved sheets keep the mode they were saved with (0941; every one before it is
-  // 'calculated'), and Revise carries the sheet's own mode forward.
-  costing_mode: "direct",
+  // A NEW SHEET OPENS CALCULATED (client 2026-11-30: Calculated is the standard
+  // workflow, Direct the quick estimate). This reverses 2026-11-27's "defaultly enable
+  // the direct screen". Saved sheets keep the mode they were saved with (0941), and
+  // Revise carries the sheet's own mode forward.
+  costing_mode: "calculated",
   opportunity_id: null,
   style_id: null,
   costing_date: today(),
@@ -380,10 +421,9 @@ export function SampleCostingScreen({
   /** The Files panel — opened from the row's Files button (see the Files field). */
   const [filesOpen, setFilesOpen] = useState(false);
   /** Read tech pack (plan Part A): the file picked to read, and the last read's outcome. */
-  const [readPath, setReadPath] = useState<string | null>(null);
+  /** The Read tech pack panel — its own upload, apart from Files (2026-11-28). */
+  const [readOpen, setReadOpen] = useState(false);
   const [readState, setReadState] = useState<{ busy: boolean; error?: string; report?: TechPackReport; file?: string }>({ busy: false });
-  /** The operator's own Show / Hide of the header row; null = the default (see `detailsBlock`). */
-  const [detailsPick, setDetailsPick] = useState<"open" | "closed" | null>(null);
   const [pieces, setPieces] = useState<PieceDraft[]>([]);
   const [fabrics, setFabrics] = useState<FabricDraft[]>([]);
   /** Garment weight — the stored rows themselves, one per line × size, edited in
@@ -401,6 +441,8 @@ export function SampleCostingScreen({
   const [listDecision, setListDecision] = useState<{ id: string; label: string; decision: CustomerDecision } | null>(null);
   /** "Copied from CST/…" until the first save (P2.2). */
   const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
+  /** The buyer's earlier costing a NEW sheet took its CMT and trims from (`prefillFromBuyer`). */
+  const [buyerFill, setBuyerFill] = useState<string | null>(null);
   /** Size-Wise "Yes" picked while no size is added yet — once a size is on the sheet,
    *  the sizes themselves say Yes. Reset per record (the editor does not remount). */
   const [sizeWiseAsked, setSizeWiseAsked] = useState(false);
@@ -445,9 +487,6 @@ export function SampleCostingScreen({
     const v = tabParams.get("status");
     return isCostingTab(v) ? v : "pending";
   });
-  /* CARD VIEW / LIST VIEW (user 2026-10-16) — the tab's own default until the
-     operator picks; then this screen keeps the pick. Above every early return. */
-  const viewMode = useViewMode("sample-costing", tab === "approved" || tab === "rejected" ? "list" : "cards");
   const pickTab = (v: CostingTab) => {
     setTab(v);
     const url = new URL(window.location.href);
@@ -465,29 +504,28 @@ export function SampleCostingScreen({
   // ---- derived state (cheap passes over the sheet's own rows) ---------------
   const draft: CostingDraft = { header, pieces, fabrics, weights, trims, quotes, extras };
 
-  /* RATE ALERTS (plan Part C, 0944): what past costings paid for the fabrics, trims
-     and processes this sheet names. Fetched once per SET of ids — a typed rate is
-     compared in the browser, so a keystroke costs nothing — and leaving this sheet
-     itself out. Up here with the other hooks, above the editor's early return. */
-  const [benchmarks, setBenchmarks] = useState<RateBenchmarks>(EMPTY_BENCHMARKS);
-  const benchIds = {
-    fabric: fabrics.map((f) => f.fabric_id).filter((x): x is string => !!x).sort(),
-    trim: trims.map((t) => t.item_id).filter((x): x is string => !!x).sort(),
-    process: pieces.flatMap((p) => p.lines.map((l) => l.process_id)).filter((x): x is string => !!x).sort(),
-  };
-  const benchKey = `${mode}|${editId ?? ""}|${benchIds.fabric.join(",")}|${benchIds.trim.join(",")}|${benchIds.process.join(",")}`;
+  /* THE SHEET AS IT STANDS NOW, for work that lands after a fetch (`prefillFromBuyer`): a
+     closure made when the sheet opened still holds the rows from before it opened. */
+  const piecesNow = useRef(pieces);
+  const modeNow = useRef(header.costing_mode);
+  /** The CMT lines and trims the buyer fill put in, so a switch to Direct can take them out. */
+  const buyerFilled = useRef<{ lines: Set<string>; trims: Set<string> } | null>(null);
+  const trimsNow = useRef(trims);
+  const sheetSeq = useRef(0);
+  /* THE TRIMS & CMT BREAKUP SHEET of a Direct costing (client 2026-12-01). `asking`: Save
+     opened it and waits on Skip / Save with breakup. `breakupDone`: answered once for this
+     sheet, so a later Save in the same visit does not ask again. Reset when an editor opens. */
+  const [breakup, setBreakup] = useState<{ open: boolean; asking: boolean }>({ open: false, asking: false });
+  const breakupDone = useRef(false);
   useEffect(() => {
-    if (mode !== "edit") return;
-    let live = true;
-    const [, exclude, fab, trim, proc] = benchKey.split("|");
-    const list = (x: string) => (x ? x.split(",") : []);
-    void getRateBenchmarks({ fabric: list(fab), trim: list(trim), process: list(proc) }, exclude || null).then((b) => {
-      if (live) setBenchmarks(b);
-    });
-    return () => {
-      live = false;
-    };
-  }, [benchKey, mode]);
+    piecesNow.current = pieces;
+    trimsNow.current = trims;
+    modeNow.current = header.costing_mode;
+  });
+  /* NO RATE ALERTS (client 2026-11-30): the "35% below usual · ₹ 5 – ₹ 68 over 20
+     costings" line under a rate is gone. Stitch counts, artwork and the style itself make a
+     past rate a poor guide, so the comparison misled more than it helped. The benchmark
+     data (0944, lib/sales/sample-costing/benchmarks.ts) is left in place, unread here. */
   const summary: CostingSummary = summaryOf(draft);
   const live = liveRows(draft);
   const editable = isEditableStatus(meta.status) || !!revisingFrom;
@@ -646,92 +684,130 @@ export function SampleCostingScreen({
       processes: f.processes.length ? f.processes : [blankProcess()],
     }));
     setHeader(d.header);
-    setPieces(d.pieces.map(seedPiece));
+    // Every sheet opens per operation; a Direct one with every trim ₹ / pc (client 2026-11-30) — same money, so not an edit.
+    const openDirect = d.header.costing_mode === "direct";
+    setPieces(d.pieces.map(seedPiece).map(toPerOperation));
     // Seeded in STATE before `setDirty(false)`, never by a grid's `seedRow`,
     // which would mark an untouched sheet "Unsaved".
     setFabrics(seededFabrics);
     // A new sheet opens with one blank "All sizes" line.
     setWeights(d.weights.length ? d.weights : newWeightRows(firstPiece, [], null, [null]));
-    setTrims(d.trims.length ? d.trims : [blankTrim(firstPiece)]);
+    setTrims((d.trims.length ? d.trims : [blankTrim(firstPiece)]).map((t) => (openDirect ? toDirectTrim(t) : t)));
     setExtras(d.extras);
     // A stored quote equal to its Calculated price follows the costs again (2026-10-22).
     setQuotes(releaseCalculatedQuotes(d).quotes);
     setCopiedFrom(null);
+    setBuyerFill(null);
+    buyerFilled.current = null;
+    sheetSeq.current += 1;
     setSizeWiseAsked(false);
     setCompare(null);
-    // Each sheet opens at its own default fold (see `detailsBlock`), never the last one's.
-    setDetailsPick(null);
     setFilesEdit(null);
+    // A read belongs to the sheet it was made on: its chips never follow to the next one.
+    setReadState({ busy: false });
     setDirty(false);
     setMode("edit");
   }
 
   /**
-   * COPY ANOTHER COSTING'S WORKING INTO THIS ONE (UX plan P2.2) — fabrics
-   * (with their mixes and processes), weights, CMT, trims and the commercial
-   * terms. This sheet keeps its own sample, style, date and quotes. Pieces are
-   * matched by NAME (a SET's TOP to TOP), else by position, so a copy from a
-   * PCS style lands on the one piece. New keys throughout: nothing in the
+   * COPY FROM — OTHERS, CMT AND TRIMS, WITH THEIR RATES (client 2026-11-30). What a
+   * costing repeats from style to style comes across priced: the CMT operations and
+   * their rates, the trims and their rates, and Others (the "+ Add" charges under
+   * Overheads and Price & quote). What belongs to THIS style is left for fresh entry
+   * and kept exactly as it is here: the fabrics and their grams, the garment
+   * processes, testing / bank, the selling terms, the sample, style, date and quotes.
+   *
+   * This reverses 2026-11-28's "every rate arrives blank": the client now wants the
+   * rates, and the copy no longer touches fabrics at all, which is where the stale
+   * last-season price was the risk.
+   *
+   * Pieces are matched by NAME (a SET's TOP to TOP), else by position, so a copy
+   * from a PCS style lands on the one piece. New keys throughout: nothing in the
    * copy can point back into the source.
    */
-  function applyCopy(src: CostingRecord, keepHeader: CostingHeaderDraft, keepPieces: PieceDraft[]) {
-    const d = src.draft;
+  /** The source's CMT on these pieces (matched by NAME, else position): its operations with
+   *  their rates — a flat rate arrives as one "CMT" line (`toPerOperation`). Each piece's own
+   *  garment processes stay. Also returns the source → here piece map, for the trims. */
+  function cmtFrom(d: CostingDraft, keepPieces: PieceDraft[]) {
     const pieceMap = new Map<string, string>();
-    const nextPieces = keepPieces.map((p, i) => {
+    const next = keepPieces.map((p, i) => {
       const from = d.pieces.find((x) => x.piece_name === p.piece_name) ?? d.pieces[i] ?? d.pieces[0];
-      if (from) pieceMap.set(from.key, p.key);
-      return from
-        ? seedPiece({ ...p, cmt: from.cmt, cmt_direct: from.cmt_direct, lines: copyPieceLines(from.lines), testing_cost: from.testing_cost, bank_cost: from.bank_cost, sample_cost: from.sample_cost })
-        : p;
+      if (!from) return p;
+      pieceMap.set(from.key, p.key);
+      const cmtLines = from.cmt_direct ? [] : copyPieceLines(from.lines.filter((l) => l.kind === "cmt" && !isBlankPieceLine(l)));
+      return toPerOperation(
+        seedPiece({
+          ...p,
+          cmt_direct: from.cmt_direct,
+          cmt: from.cmt_direct ? from.cmt : "",
+          lines: [...cmtLines, ...p.lines.filter((l) => l.kind !== "cmt")],
+        }),
+      );
     });
-    const firstPiece = nextPieces[0]?.key ?? "";
-    const fabricMap = new Map<string, string>();
-    const nextFabrics = d.fabrics.map((f) => {
-      const k = newKey();
-      fabricMap.set(f.key, k);
-      return {
-        ...f,
-        key: k,
-        yarns: f.yarns.length ? f.yarns.map((y) => ({ ...y, key: newKey() })) : [blankYarn()],
-        processes: f.processes.length ? f.processes.map((x) => ({ ...x, key: newKey() })) : [blankProcess()],
-      };
-    });
-    setHeader({
-      ...keepHeader,
-      currency_code: d.header.currency_code,
-      exchange_rate: d.header.exchange_rate,
-      margin_pct: d.header.margin_pct,
-      garment_waste_pct: d.header.garment_waste_pct,
-      overhead_pct: d.header.overhead_pct,
-      discount_pct: d.header.discount_pct,
-      ship_mode: d.header.ship_mode,
-      freight_per_pc: d.header.freight_per_pc,
-      insurance_per_pc: d.header.insurance_per_pc,
-      buyer_target_price: d.header.buyer_target_price,
-      commission_pct: d.header.commission_pct,
-    });
+    return { pieces: next, pieceMap };
+  }
+  /** The source's trim lines with their rates, on the matching pieces here. */
+  function trimsFrom(d: CostingDraft, pieceMap: Map<string, string>, firstPiece: string): TrimDraft[] {
+    const copied = d.trims
+      .filter((t) => !isBlankTrim(t))
+      .map((t) => ({ ...t, key: newKey(), piece_key: pieceMap.get(t.piece_key) ?? firstPiece }))
+      .map((t) => (header.costing_mode === "direct" ? toDirectTrim(t) : t));
+    return copied.length ? copied : [blankTrim(firstPiece)];
+  }
+  function applyCopy(src: CostingRecord, keepPieces: PieceDraft[]) {
+    const d = src.draft;
+    const { pieces: nextPieces, pieceMap } = cmtFrom(d, keepPieces);
     setPieces(nextPieces);
-    // Copied INTO a Direct sheet: each fabric arrives as its typed Price / Kg (`toDirectFabric`).
-    const landed = keepHeader.costing_mode === "direct" ? nextFabrics.map(toDirectFabric) : nextFabrics;
-    setFabrics(landed.length ? landed : [blankFabric()]);
-    setWeights(
-      d.weights.length
-        ? d.weights.map((w) => ({ ...w, key: newKey(), piece_key: pieceMap.get(w.piece_key) ?? firstPiece, fabric_key: w.fabric_key ? (fabricMap.get(w.fabric_key) ?? null) : null }))
-        : newWeightRows(firstPiece, [], null, [null]),
-    );
-    setTrims(
-      d.trims.length ? d.trims.map((t) => ({ ...t, key: newKey(), piece_key: pieceMap.get(t.piece_key) ?? firstPiece })) : [blankTrim(firstPiece)],
-    );
-    setExtras(d.extras.map((x) => ({ ...x, key: newKey() })));
+    setTrims(trimsFrom(d, pieceMap, nextPieces[0]?.key ?? ""));
+    setExtras(d.extras.filter((x) => !isBlankExtra(x)).map((x) => ({ ...x, key: newKey() })));
     setCopiedFrom(`${src.code ?? "a costing"} · ${revisionShort(src.version)}`);
     setDirty(true);
+  }
+
+  /**
+   * A NEW COSTING STARTS FROM THE BUYER'S LAST ONE (client 2026-11-30: "trim item lines and
+   * CMT operational steps automatically pre-fill from the buyer's previous order"). When a
+   * new sheet's sample — so its customer — is known, the customer's latest APPROVED costing
+   * (else their latest of any status) gives its CMT operations and trim lines, with rates.
+   * Only into a sheet whose CMT and trims are still empty, and only the half that is empty:
+   * nothing typed is ever replaced. Fabrics, terms and Others are not touched — Copy from is
+   * the way to take those. A sheet opened or closed meanwhile is left alone (`sheetSeq`).
+   */
+  function prefillFromBuyer(oppId: string | null) {
+    const cust = data.enquiries.find((e) => e.id === oppId)?.customer_name;
+    if (!cust) return;
+    const prev = current
+      .filter((r) => !r.awaiting && r.customer_name === cust)
+      .sort((a, b) => (a.status === "approved" ? 0 : 1) - (b.status === "approved" ? 0 : 1) || b.created_at.localeCompare(a.created_at))[0];
+    if (!prev) return;
+    const seq = sheetSeq.current;
+    void loadSampleCosting(prev.id).then((res) => {
+      // CALCULATED ONLY (client 2026-11-30, screenshot 4440): a Direct costing is typed
+      // fresh, so a sheet that is Direct by the time the answer lands is left alone.
+      if (!res.ok || sheetSeq.current !== seq || modeNow.current === "direct") return;
+      const d = res.record.draft;
+      const ps = piecesNow.current;
+      const cmtEmpty = ps.every((p) => !(Number(p.cmt) > 0) && !p.lines.some((l) => l.kind === "cmt" && !isBlankPieceLine(l)));
+      const trimsEmpty = trimsNow.current.every(isBlankTrim);
+      if (!cmtEmpty && !trimsEmpty) return;
+      const { pieces: nextPieces, pieceMap } = cmtFrom(d, ps);
+      const had = new Set(ps.flatMap((p) => p.lines.map((l) => l.key)));
+      const filledTrims = trimsEmpty ? trimsFrom(d, pieceMap, ps[0]?.key ?? "") : [];
+      buyerFilled.current = {
+        lines: new Set(cmtEmpty ? nextPieces.flatMap((p) => p.lines.filter((l) => l.kind === "cmt" && !had.has(l.key)).map((l) => l.key)) : []),
+        trims: new Set(filledTrims.filter((t) => !isBlankTrim(t)).map((t) => t.key)),
+      };
+      if (cmtEmpty) setPieces(nextPieces);
+      if (trimsEmpty) setTrims(filledTrims);
+      setBuyerFill(`${prev.code ?? "an earlier costing"} · ${revisionShort(prev.version)}`);
+    });
   }
   /** Copy from… — the chooser has already loaded `src` for its preview, so
    *  pressing Copy applies it with no second fetch. */
   function copyFrom(src: CostingRecord) {
     setCopyOpen(false);
-    applyCopy(src, header, pieces);
-    success(`Copied from ${src.code ?? "the costing"} — check the figures, then save.`);
+    applyCopy(src, pieces);
+    success(`Copied Others, CMT and Trims from ${src.code ?? "the costing"} — check the rates, then save.`);
   }
 
   /**
@@ -757,17 +833,6 @@ export function SampleCostingScreen({
       if (r) patch.exchange_rate = String(r);
     }
     if (Object.keys(patch).length) setH(patch);
-  }
-  function onCurrency(code: string) {
-    // A rate belongs to its currency: switching USD → GBP must not keep the USD
-    // rate (the INR baseline would be divided by the wrong number). A new currency
-    // takes the master's rate, or a blank box that the Price step then asks for.
-    const r = code === "INR" ? 1 : data.quoteRates[code];
-    if (code === header.currency_code) return;
-    setH({ currency_code: code, exchange_rate: r ? String(r) : header.currency_code ? "" : header.exchange_rate });
-    // FETCHED, NOT TYPED (user 2026-10-16): with no register rate, the new
-    // currency's rate is fetched at once instead of leaving the box blank.
-    if (!r && code) fetchRate(code);
   }
   /** What picking fabric `v` on line `f` writes: the remembered rates when none are typed, else the structure's usual loss. */
   function pickedFabric(f: FabricDraft, v: { id: string | null; name: string }): Partial<FabricDraft> {
@@ -825,9 +890,15 @@ export function SampleCostingScreen({
     setHeader((h) => ({ ...h, opportunity_id: pick.id, style_id: only.length === 1 ? only[0].id : null }));
     if (only.length === 1) applyStyle(only[0], true);
     fillFromCustomer(pick.id);
+    prefillFromBuyer(pick.id);
   }
   useCreateIntent(() => {
-    if (perms.canCreate) openNew();
+    if (!perms.canCreate) return;
+    // A new sheet with kept typing opens BLANK and is filled from the copy
+    // (`useKeptTyping` below) — `openNew` would pick the newest sample and
+    // pre-fill from its customer over what the operator had chosen.
+    if (hasKeptTyping("sample-costing:new")) openAdd();
+    else openNew();
   });
 
   /* THE COSTING'S OWN REVISE (0725, spec v8 §1 / §8.1: "Revise" for the
@@ -912,7 +983,13 @@ export function SampleCostingScreen({
   const params = useSearchParams();
   const pathname = usePathname();
   // The top-navigation tab reopens THIS costing, not the list (user 2026-10-09).
-  useTabResume(pathname, mode === "edit" && editId ? `?open=${editId}` : null);
+  /* A Rev being REVISED comes back as that working copy (`?reviseFrom=`), and a
+     new sheet with typing in it through `?new=1` (user 2026-12-01, "Keep My
+     Typing" A · 2). */
+  useTabResume(
+    pathname,
+    mode !== "edit" ? null : revisingFrom ? `?reviseFrom=${revisingFrom}` : editId ? `?open=${editId}` : dirty ? "?new=1" : null,
+  );
   const startFor = useEffectEvent((oppId: string) => {
     const existing = rows.filter((r) => r.opportunity_id === oppId && r.status !== "superseded");
     if (existing.length) {
@@ -925,6 +1002,7 @@ export function SampleCostingScreen({
     setHeader((h) => ({ ...h, opportunity_id: oppId, style_id: only.length === 1 ? only[0].id : null }));
     if (only.length === 1) applyStyle(only[0], true);
     fillFromCustomer(oppId);
+    prefillFromBuyer(oppId);
   });
   /** "Start costing" on a Not costed row — a new sheet on that sample and
    *  style, the way Sample Entry's "Cost this sample" opens one. */
@@ -935,6 +1013,7 @@ export function SampleCostingScreen({
     setHeader((h) => ({ ...h, opportunity_id: r.opportunity_id, style_id: st?.id ?? null }));
     if (st) applyStyle(st, true);
     fillFromCustomer(r.opportunity_id);
+    prefillFromBuyer(r.opportunity_id);
   }
   /**
    * `?reviseFrom=<id>` (the Reports page's "open the full editor" link) and
@@ -996,17 +1075,23 @@ export function SampleCostingScreen({
   }, [mode, header.currency_code, header.costing_date]);
 
   /**
-   * A DRAFT IS NEVER LOST (UX plan P1.4): the app's `useFormDraft` keeps the
-   * sheet in this browser while it is edited, and offers it back when the same
-   * sheet is opened again. One slot per sheet (a revision being written has
-   * its own). Cleared on a successful save.
+   * UNSAVED TYPING IS PUT BACK, NOT OFFERED (user 2026-12-01, "Keep My Typing"
+   * A · 2). This sheet used to keep a draft and ASK (Restore · Discard, UX plan
+   * P1.4); the operator chose the same behaviour as Sample Entry — leave the
+   * page, come back, and the sheet is as it was. One slot per sheet (a Rev
+   * being written has its own); Save and Cancel drop it (`useKeptTyping`).
    */
-  const formDraft = useFormDraft({
-    // "-2": the shape changed in 0693 (sizes are names, Loss % is per size) — an older saved draft is not offered back.
-    storageKey: `sample-costing-copy-7:${revisingFrom ? `rev-${revisingFrom}` : (editId ?? "new")}`,
-    enabled: mode === "edit" && (isEditableStatus(meta.status) || !!revisingFrom),
+  useKeptTyping({
+    storageKey: `sample-costing:${revisingFrom ? `rev-${revisingFrom}` : (editId ?? "new")}`,
+    open: mode === "edit" && (isEditableStatus(meta.status) || !!revisingFrom),
+    dirty,
     value: { header, pieces, fabrics, weights, trims, quotes, extras },
     onRestore: (v) => {
+      // "Start costing" on ANOTHER sample is a different new sheet: the copy kept
+      // for the first one is not laid over it.
+      if (!editId && header.opportunity_id && header.opportunity_id !== v.header.opportunity_id) return;
+      // Row keys come from a counter that restarts with the page.
+      keySeq.current = Math.max(keySeq.current, maxRowKey(v, "n") + 1);
       setHeader(v.header);
       setPieces(v.pieces.map(seedPiece));
       setFabrics(v.fabrics);
@@ -1015,10 +1100,13 @@ export function SampleCostingScreen({
       setExtras(v.extras ?? []);
       setQuotes(v.quotes);
       setDirty(true);
+      success("Your unsaved changes are back");
     },
   });
 
   function closeEditor() {
+    setBreakup({ open: false, asking: false });
+    breakupDone.current = false;
     setMode("list");
     setDirty(false);
     setCopyOpen(false);
@@ -1090,6 +1178,11 @@ export function SampleCostingScreen({
     } else if (!validity.canSave) {
       revealFirstProblem();
       return;
+    } else if (!breakupDone.current && directBreakupMissing(draft)) {
+      /* A DIRECT SHEET WITH A TYPED CMT / TRIMS FIGURE AND NOTHING ITEMISED: offer the
+         breakup first (client 2026-12-01). Optional — Skip saves as it is. */
+      setBreakup({ open: true, asking: true });
+      return;
     }
     // AN UNDER PROGRESS COSTING'S CHANGE IS THE NEXT REV (user 2026-11-03: "costing rev is not
     // updating"; the server does the same in `saveSampleCosting`). With nothing changed there is
@@ -1114,7 +1207,6 @@ export function SampleCostingScreen({
               ? "Costing updated"
               : `Costing created — ${res.code ?? ""}`,
       );
-      formDraft.clear();
       router.refresh();
       // SAVE CLOSES THE EDITOR (user 2026-10-16: "after saving costing it needs to
       // automatically close"). It used to re-open the saved record; the list now
@@ -1125,26 +1217,6 @@ export function SampleCostingScreen({
 
   /* NO SEND STEP (0728, user 2026-10-14): a saved costing IS Under Progress —
      the quote is with the buyer. Their answer is Customer Approved / Rejected. */
-
-  /** `forCode` lets a currency change fetch for the code it is switching TO,
-   *  before that choice has reached `header`. */
-  function fetchRate(forCode?: string, onDate?: string, quiet = false) {
-    const code = forCode ?? header.currency_code;
-    if (!code) {
-      toastError("Choose the currency first.");
-      return;
-    }
-    start(async () => {
-      const res = await fetchQuoteRate(code, (onDate ?? header.costing_date) || null);
-      if (!res.ok) {
-        toastError(res.error);
-        return;
-      }
-      setH({ exchange_rate: String(res.rate) });
-      if (quiet) return;
-      success(`${code} rate ${res.rate} from ${res.source}${res.effectiveFrom ? `, ${fmtDate(res.effectiveFrom)}` : ""}.`);
-    });
-  }
 
   function del(r: CostingListRow) {
     start(async () => {
@@ -1188,22 +1260,19 @@ export function SampleCostingScreen({
      revision cannot change either — the boxes were disabled pickers repeating a fact —
      so they become the first two facts of the line below. */
   const pickSample = !editId && !revisingFrom;
-  /* ONLY WHAT NOTHING ELSE SAYS (user 2026-11-27: "the low key fields can remove, look
-     much messy in that section"). Customer is gone where the SMP Number box already
-     reads "SMP/… · CUSTOMER" (a new sheet); a saved sheet has no box, so it keeps it.
-     Unit shows only for a SET — "PCS" is nearly every style and changes nothing,
-     while a set's pieces change the whole costing. */
-  const inherited: { label: string; value: string }[] = [
-    { label: "SMP Number", value: pickSample ? "" : (enquiry?.code ?? "") },
-    { label: "Style", value: pickSample ? "" : (style?.name ?? "") },
-    { label: "Customer", value: pickSample ? "" : (enquiry?.customer_name ?? "") },
-    { label: "Season", value: [enquiry?.season, enquiry?.season_year].filter(Boolean).join(" ") },
-    { label: "Description", value: style?.description ?? "" },
-    {
-      label: "Unit",
-      value: style?.unit_kind === "set" ? `SET · ${pieces.map((p) => p.piece_name).join(" + ")}` : "",
-    },
-  ].filter((x) => x.value);
+  /* A NEW SHEET'S CURSOR STARTS ON SMP NUMBER (2026-10-07), which now sits in
+     the title band — outside the editor's pane, where the editor's own landing
+     (60 ms after open) cannot see it. So the sheet puts it there itself, just
+     after that landing, and only while no sample is picked yet. */
+  useEffect(() => {
+    if (mode !== "edit" || !pickSample || header.opportunity_id) return;
+    const id = window.setTimeout(() => document.getElementById(costingFieldId.sample)?.focus(), 120);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on opening only, not on each pick
+  }, [mode, pickSample]);
+  /* NO INHERITED-FACTS LIST ON THE PAGE (2026-11-28, "Costing Alignment Fix"): Buyer,
+     Date, Season, Unit and Currency are the sheet's own fact line; SMP Number and
+     Style are in the title band. */
 
   /* THE STYLE'S FILES, FROM THE COSTING (user 2026-11-27: "it's replacing — see Order
      Entry's file upload"). The same control as Sample Entry's and Order Entry's style
@@ -1215,6 +1284,14 @@ export function SampleCostingScreen({
     filesEdit && filesEdit.styleId === header.style_id
       ? filesEdit.rows
       : (data.styles.find((x) => x.id === header.style_id)?.files ?? []);
+  /* THE PHOTO IN THE TITLE BAND SHOWS A REAL PICTURE (user 2026-11-28, screenshot 4422:
+     "show that image instead of that image icon"): the "Print on reports" picture when one
+     is ticked, else the ★ cover, else the first picture on the style. Signed here — the
+     band is drawn under the editor's early return, and a hook may not sit below it. */
+  const isPicture = (r: AttachmentRow) => r.mime_type.startsWith("image/");
+  const coverFile = styleFiles.find((r) => r.is_primary && isPicture(r)) ?? styleFiles.find(isPicture) ?? null;
+  const coverSigned = useSignedUrl("sample-docs", style?.report_image_url ? null : (coverFile?.storage_path ?? null));
+  const coverUrl = style?.report_image_url ?? (coverSigned.broken ? null : coverSigned.url);
   const changeFiles = (next: AttachmentRow[]) => {
     const styleId = header.style_id;
     if (!styleId) return;
@@ -1232,46 +1309,41 @@ export function SampleCostingScreen({
     });
   };
 
-  /* THE HEADER ROW FOLDS TO ONE LINE (user 2026-11-27: "hide this totally — if needed
-     I will open it", option "the whole row, behind a toggle"). A sheet already set up
-     shows what it costs in one line — SMP · Style · Date · Currency · Ship Mode — and
-     "Show details" opens the fields, Season, Description and Files.
-     A NEW sheet opens expanded (its first job is those fields); a saved one opens
-     folded, and "Show details" opens it for the rest of the visit — there is no Hide
-     (user 2026-11-27: "Hide details — remove this").
-     IT NEVER FOLDS OVER A BLANK MANDATORY FIELD (AGENTS.md "Mandatory fields": a held
-     field is never hidden): missing SMP, Style, Date or Currency keeps it open. */
-  const headerBlank = !header.opportunity_id || !header.style_id || !header.costing_date || !header.currency_code;
-  const detailsShown = headerBlank || (detailsPick ? detailsPick === "open" : pickSample);
-  const shipLabel = SHIP_MODES.find((m) => m.value === header.ship_mode)?.label ?? "";
-  const headerSummary = [
-    enquiry?.code,
-    style?.name,
-    header.costing_date ? fmtDate(header.costing_date) : null,
-    header.currency_code,
-    shipLabel,
-    header.costing_mode === "direct" ? "Direct" : "Calculated",
-  ].filter(Boolean);
   /* READ TECH PACK (doc/sample/ai-costing-implementation-plan.md, Part A). The style's
      file goes to Claude through `/api/sales/costing-read`; the answer is written into
      THIS UNSAVED DRAFT by `applyTechPack` — blanks only, masters matched by name — and
      the panel lists what it filled, what it kept and what it could not match. Save is
      the merchandiser's, as ever. */
-  const readableFiles = styleFiles.filter((f) => isReadable(f.mime_type));
-  const defaultRead =
-    readableFiles.find((f) => f.doc_kind === "order_sheet" && f.mime_type === "application/pdf") ??
-    readableFiles.find((f) => f.mime_type === "application/pdf") ??
-    readableFiles[0] ??
-    null;
-  const readPick = readableFiles.find((f) => f.storage_path === readPath) ?? defaultRead;
-  const readTechPack = async () => {
-    if (!header.style_id || !readPick) return;
-    setReadState({ busy: true });
+  /* ITS OWN UPLOAD (user 2026-11-28: "Files is for the thumbnail / report print
+     reference, and Read AI will upload the tech pack — two different things, so a
+     separate upload for AI"). The chosen file goes straight from the browser to
+     `sample-docs/techpack/<style>/` — a request body stops near 4.5 MB on Vercel and a
+     buyer's PDF often does not — and the route reads it from there. It never becomes a
+     style file, so it shows in neither Files nor a report. */
+  const readTechPack = async (file: File) => {
+    if (!header.style_id) return;
+    if (!isReadable(file.type)) {
+      setReadState({ busy: false, error: `${file.name}: only a PDF or a picture (JPG, PNG, WEBP) can be read.` });
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setReadState({ busy: false, error: `${file.name}: larger than 20 MB.` });
+      return;
+    }
+    setReadState({ busy: true, file: file.name });
     try {
+      const path = `techpack/${header.style_id}/${crypto.randomUUID()}-${file.name.replace(/[^A-Za-z0-9._-]+/g, "_")}`;
+      const { error: upErr } = await createBrowserSupabase()
+        .storage.from("sample-docs")
+        .upload(path, file, { upsert: false, contentType: file.type });
+      if (upErr) {
+        setReadState({ busy: false, error: `The tech pack could not be uploaded: ${upErr.message}` });
+        return;
+      }
       const res = await fetch("/api/sales/costing-read", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ styleId: header.style_id, storagePath: readPick.storage_path }),
+        body: JSON.stringify({ styleId: header.style_id, storagePath: path, uploaded: true }),
       });
       const body = (await res.json().catch(() => ({}))) as { pack?: TechPack; fileName?: string; refused?: string };
       if (!res.ok || !body.pack) {
@@ -1289,43 +1361,30 @@ export function SampleCostingScreen({
         style: style ? { name: style.name, description: style.description } : null,
       });
       applyDraft(next);
-      setReadState({ busy: false, report, file: body.fileName ?? readPick.file_name });
+      setReadState({ busy: false, report, file: body.fileName ?? file.name });
       success(report.filled.length ? `Filled ${report.filled.length} from the tech pack — check, then save` : "Nothing new to fill from the tech pack");
     } catch (e) {
       setReadState({ busy: false, error: e instanceof Error ? e.message : "The tech pack could not be read." });
     }
   };
 
-  const detailsBlock = (
-        <div className="space-y-4">
-          {!detailsShown ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              <span className="font-semibold text-foreground">{headerSummary.join(" · ")}</span>
-              <button
-                type="button"
-                onClick={() => setDetailsPick("open")}
-                className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
-              >
-                Show details
-              </button>
-            </div>
-          ) : null}
-          {/* ONE ROW (user 2026-11-27: "make it all into single row"): the 67rem cap
-              that held it (since 2026-10-07) is lifted and every box has a vocabulary width, so SMP ·
-              Style · Date · Currency · Ship Mode · Season · Description · Files ·
-              Costing sit on one line at desk width; a narrower window wraps. */}
-          <div className="space-y-3" hidden={!detailsShown}>
-            {/* WHAT IS BEING COSTED COMES FIRST (user 2026-10-07): the Sample No and
-                Style row leads, so a new sheet's cursor lands on Sample No —
-                the one question to answer before anything else. */}
-            <FieldRow align="start">
-              {pickSample ? (
+  /* SMP NUMBER AND STYLE, BESIDE THE COSTING NO AND REV (client 2026-11-28,
+     screenshot 142427). Pickers on a new sheet; on a saved one the same two
+     answers as text, since a sheet's sample and style are fixed once saved. */
+  const samplePickers = pickSample ? (
               <>
-              <Field label="SMP Number" required w="party" htmlFor={costingFieldId.sample}>
+              {/* DRAWN LIKE THE CST NUMBER (client 2026-11-28: "same like the CST
+                  number … not like this drop down") — label · bold value, no box. */}
+              <span className="flex items-baseline gap-1.5">
+                <label htmlFor={costingFieldId.sample} className="text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground">
+                  SMP Number
+                </label>
                 <RecordPicker
                   id={costingFieldId.sample}
                   label="SMP Number"
                   compact
+                  plain
+                  placeholder="Choose…"
                   required
                   disabled={!!editId || !!revisingFrom}
                   /* AN ALREADY-COSTED SAMPLE IS NOT OFFERED AGAIN (client spec
@@ -1349,14 +1408,17 @@ export function SampleCostingScreen({
                     }
                   }}
                 />
-              </Field>
-              {/* `term`, not `name` (user 2026-10-17, "compact the fields"): a style is a
-                  short code — 8547656D01 — and 288px left a wide empty box. */}
-              <Field label="Style" required w="code" htmlFor={costingFieldId.style}>
+              </span>
+              <span className="flex items-baseline gap-1.5">
+                <label htmlFor={costingFieldId.style} className="text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground">
+                  Style
+                </label>
                 <RecordPicker
                   id={costingFieldId.style}
                   label="Style"
                   compact
+                  plain
+                  placeholder="Choose…"
                   required
                   disabled={!header.opportunity_id || !!editId || !!revisingFrom}
                   // A costed style leaves the list too — the held one always stays.
@@ -1371,49 +1433,148 @@ export function SampleCostingScreen({
                     fillFromCustomer(header.opportunity_id);
                   }}
                 />
-              </Field>
+              </span>
               </>
-              ) : null}
-              {/* No Costing No box (user 2026-10-15, duplicates on the page): the
-                  number is generated and read-only, and the header already shows it. */}
-              <Field label="Costing Date" required w="code" htmlFor={costingFieldId.date}>
-                <Input
-                  id={costingFieldId.date}
-                  type="date"
-                  value={header.costing_date}
-                  onChange={(e) => {
-                    setH({ costing_date: e.target.value });
-                    if (!editId && e.target.value) void previewCostingNo(e.target.value).then(setPreview);
-                    // A new date, a new rate (Costing 3, 2026-10-21) — applied, since the operator moved the date.
-                    if (e.target.value && header.currency_code && header.currency_code !== "INR") fetchRate(undefined, e.target.value, true);
+  ) : (
+    <>
+      {[
+        ["SMP Number", enquiry?.code ?? ""],
+        ["Style", style?.name ?? ""],
+      ]
+        .filter(([, v]) => !!v)
+        .map(([label, v]) => (
+          <span key={label} className="flex items-baseline gap-1.5">
+            <span className="text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground">{label}</span>
+            <span className="text-sm font-semibold text-foreground">{v}</span>
+          </span>
+        ))}
+    </>
+  );
+
+  /* ONE ROW (user 2026-11-28, artifact "Costing One Row", option A). The details row
+     is gone: SMP Number, Style, Customer, Unit and the Revision are in the title band,
+     and Files, Read tech pack and Direct | Calculated ride the tab strip (`sheetTools`)
+     beside the Quoted FOB card. Its "Show details" fold went with it — nothing is
+     left to fold. Only the buyer's rejection reason stays above the tabs. */
+  const detailsBlock =
+    meta.decisionRemark && meta.status === "rejected" ? (
+      <p className="rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger">
+        Rejected by the buyer: {meta.decisionRemark}
+      </p>
+    ) : null;
+
+  /** Direct | Calculated — drawn after the tabs (`tabTools`). No caption: the two words
+   *  say what it is. Files went to the right end, beside Read tech pack (`sheetFileActions`). */
+  const sheetTools = (
+    <>
+      {/* EACH MODE SAYS WHAT IT MEANS (user 2026-11-28: "Direct | Calculated button also
+          better"): a pen for Direct (grams and one Price / KG, typed) and a calculator for
+          Calculated (the price built up from yarn and processes). Still the app's one
+          Segmented control — the shape every word-switch shares — not a one-off button. */}
+      <span title="Direct: type the grams and one Price / KG per fabric. Calculated: the price is built from yarn, knitting and process rates.">
+                <Segmented
+                  name="sc-costing-mode"
+                  value={header.costing_mode}
+                  disabled={!editable}
+                  onChange={(mode) => {
+                    setH({ costing_mode: mode });
+                    /* THE BUYER FILL IS CALCULATED'S (client 2026-11-30, screenshot 4440): going
+                       Direct takes out the CMT lines and trims it put in, and its banner; a line
+                       added by hand stays. Back to Calculated on a new sheet fills again. */
+                    const filled = buyerFilled.current;
+                    if (mode === "direct" && filled) {
+                      buyerFilled.current = null;
+                      setBuyerFill(null);
+                      setPieces((ps) => ps.map((p) => ({ ...p, lines: p.lines.filter((l) => !filled.lines.has(l.key)) })));
+                      setTrims((ts) => {
+                        const left = ts.filter((t) => !filled.trims.has(t.key));
+                        return left.length ? left : [blankTrim(pieces[0]?.key ?? "")];
+                      });
+                    }
+                    if (mode === "calculated" && !editId && !revisingFrom) prefillFromBuyer(header.opportunity_id);
+                    if (mode === "direct") {
+                      setFabrics((fs) => fs.map(toDirectFabric));
+                      setTrims((ts) => ts.map(toDirectTrim));
+                      /* NO SIZE-WISE ON DIRECT (client 2026-11-30): one grams column costs
+                         every size. Its size columns fold to the medium one, as "No" did. */
+                      setSizeWise(false);
+                    }
                   }}
+                  options={[
+                    { value: "direct", label: "Direct", icon: PenLine },
+                    { value: "calculated", label: "Calculated", icon: Calculator },
+                  ]}
                 />
-              </Field>
-              {/* CURRENCY BESIDE THE DATE (user 2026-10-17, screenshot 3589: "move the
-                  currency field also near to the costing date"). It was asked on the
-                  Quotation tab and echoed here as a read-only box; it is one of the
-                  questions a sheet answers before any rate is typed, so it joins the row
-                  and the Quotation tab no longer asks it. */}
-              <Field label="Currency" required w="range">
-                <CurrencyPicker label="Currency" compact currencies={data.currencies} value={header.currency_code} canCreate={false} canEdit={false} onChange={onCurrency} />
-              </Field>
-              {/* SHIP MODE IS AN ORDER FACT, SO IT IS ON DETAILS (Costing 3, user 2026-10-21):
-                  it left the Quotation tab, which Cost & Quote replaced. */}
-              <Field label="Ship Mode" w="range" htmlFor="sc-ship">
-                <Select id="sc-ship" value={header.ship_mode} onChange={(e) => setH({ ship_mode: e.target.value })}>
-                  <option value=""></option>
-                  {SHIP_MODES.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {/* ONLY WHEN THERE IS ANOTHER REVISION TO OPEN (user 2026-10-17: "rev no
-                  need that blank field"). A new sheet showed an empty, dead box here; the
-                  header already reads "Rev 0". */}
-              {editId && revisions.length > 1 && !revisingFrom ? (
-              <Field label="Revision" w="term" htmlFor="sc-rev">
+      </span>
+    </>
+  );
+
+  /* READ TECH PACK — THE AI PILL (user 2026-11-28, artifact "Read Tech Pack Button",
+     option D). A rounded pill with a blue → violet edge at the end of the fact line.
+     ONE CLICK TO THE FILE: the pill opens the file chooser itself, and the read starts
+     as soon as a file is picked; the edge turns while the AI reads. When it is done the
+     pill becomes "Read again" and two chips hold the result — "12 filled", "2 to check"
+     — each opening the panel that lists them line by line. (The mock-up lit the filled
+     cells; the read reports lines, not cells, so the chips open the list instead.)
+     Outline, never filled: Save stays the one filled button. */
+  const readInputRef = useRef<HTMLInputElement>(null);
+  const readReport = readState.report;
+  const toCheck = readReport ? readReport.warnings.length + readReport.unmatched.length : 0;
+  const sheetAiAction =
+    header.style_id && editable && perms.canEdit ? (
+      <span className="flex items-center gap-1.5">
+        {readReport && !readState.busy ? (
+          <>
+            <button type="button" className="ai-chip ai-chip-ok" onClick={() => setReadOpen(true)} title="See what the AI filled">
+              <Check aria-hidden />
+              {readReport.filled.length} filled
+            </button>
+            {toCheck ? (
+              <button type="button" className="ai-chip ai-chip-warn" onClick={() => setReadOpen(true)} title="See what to check">
+                {toCheck} to check
+              </button>
+            ) : null}
+          </>
+        ) : null}
+        {readState.error && !readState.busy ? (
+          <button type="button" className="ai-chip ai-chip-warn" onClick={() => setReadOpen(true)} title={readState.error}>
+            Could not read
+          </button>
+        ) : null}
+        {/* GLOW, THEN SETTLE (user 2026-12-01, artifact "Costing Fill-from Buttons", option
+            E): the AI button glows while the sheet still waits for its tech pack, and once
+            a read has filled it, it drops to a plain outline "Read again" so the result
+            chips beside it carry the attention. */}
+        <Button
+          variant={readReport && !readState.busy ? "outline" : "ai"}
+          data-busy={readState.busy || undefined}
+          disabled={readState.busy}
+          aria-label={readState.busy ? "Reading the tech pack" : "Read a tech pack into this costing"}
+          onClick={() => readInputRef.current?.click()}
+        >
+          <Sparkles aria-hidden className={readReport && !readState.busy ? "text-[#7c5cff]" : undefined} />
+          {readState.busy ? "Reading tech pack…" : readReport ? "Read again" : "Read tech pack"}
+        </Button>
+        <input
+          ref={readInputRef}
+          type="file"
+          accept="application/pdf,image/jpeg,image/png,image/webp"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void readTechPack(file);
+          }}
+        />
+      </span>
+    ) : null;
+
+  /** The Revision picker, in the title band in place of the "Rev n" text, only while
+   *  there is another revision to open (user 2026-10-17: no blank dead box). */
+  const revisionPick =
+    editId && revisions.length > 1 && !revisingFrom ? (
                 <Select
                   id="sc-rev"
                   disabled={!editId || revisions.length < 2 || !!revisingFrom}
@@ -1435,99 +1596,7 @@ export function SampleCostingScreen({
                     </option>
                   ))}
                 </Select>
-              </Field>
-              ) : null}
-              {/* THE FACTS JOIN THE ROW (user 2026-11-27: "move this also in same row").
-                  Inherited from Sample Entry, read-only — each drawn like the fields
-                  beside it (label above, value on the field's line) so the row reads
-                  as one header, not a form with a caption strip under it. */}
-              {/* THROUGH `Field`, LIKE EVERY BOX BESIDE THEM (user 2026-11-27, screenshot
-                  4390: "think about the spacing in the first row"). Hand-drawn labels sat
-                  4px low and the values under the boxes' line, and with no width of their
-                  own Season and Description bunched while Description ran into Files. Each
-                  fact now takes the same label and a box-height line, at a vocabulary
-                  width: a short value `range`, a description `term`, ending in "…". */}
-              {inherited.map((x) => (
-                <Field key={x.label} label={x.label} w={x.label === "Description" || x.label === "Customer" ? "term" : x.label === "SMP Number" || x.label === "Style" ? "code" : "range"}>
-                  <span className="flex h-9 min-w-0 items-center text-sm font-semibold text-foreground">
-                    <Truncated>{x.value}</Truncated>
-                  </span>
-                </Field>
-              ))}
-              {/* FILES, LAST IN THE ROW — Sample Entry's style-row control (see
-                  `changeFiles`). Needs a style to belong to; read-only where the
-                  costing is, or without sales edit. */}
-              {header.style_id ? (
-                <Field label="Files" w="code">
-                  {/* ONE BUTTON TALL, ALWAYS (user 2026-11-27, screenshot 4392: "after
-                      uploading, the image comes second, making the screen look
-                      uncomfortable"). The cell drew its picture tile and Print tick
-                      UNDER the button, so one upload pushed the whole row ~140px down
-                      and opened a blank band above the tabs. The row now holds only
-                      the count; the pictures, ★, Print on reports, ✕ and Add live in
-                      the panel this opens — the same control, nothing taken away. */}
-                  <div className="flex gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="min-w-0 flex-1"
-                    aria-label={`Files of this style: ${styleFiles.length}`}
-                    onClick={() => setFilesOpen(true)}
-                  >
-                    <Paperclip />
-                    {styleFiles.length ? `${styleFiles.length} file${styleFiles.length === 1 ? "" : "s"}` : editable && perms.canEdit ? "Add" : "None"}
-                  </Button>
-                  {/* READ TECH PACK, one click from the row (plan Part A): opens the panel
-                      on its Read section. Only where the sheet can still be typed into. */}
-                  {editable && perms.canEdit ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-9 shrink-0 px-0"
-                      aria-label="Read the tech pack into this costing"
-                      title="Read tech pack"
-                      onClick={() => {
-                        setReadState((r) => (r.busy ? r : { busy: false }));
-                        setFilesOpen(true);
-                      }}
-                    >
-                      <Sparkles />
-                    </Button>
-                  ) : null}
-                  </div>
-                </Field>
-              ) : null}
-              {/* DIRECT OR CALCULATED (user 2026-11-27, 0941) — LAST IN THE ROW (same day:
-                  "Costing field into the end of the row"): which screen this sheet is
-                  costed on. Direct = every table on one screen, grams and one Price / Kg
-                  typed; Calculated = the tabs as built, yarn + process build-up. Changed
-                  freely while the sheet can be edited — both screens save to the same
-                  tables. Going Direct marks every fabric direct-rate; an earlier typed
-                  Price / Kg is kept, and the build-up stays stored for going back. */}
-              <Field label="Costing" w="term">
-                <Segmented
-                  name="sc-costing-mode"
-                  value={header.costing_mode}
-                  disabled={!editable}
-                  onChange={(mode) => {
-                    setH({ costing_mode: mode });
-                    if (mode === "direct") setFabrics((fs) => fs.map(toDirectFabric));
-                  }}
-                  options={[
-                    { value: "direct", label: "Direct" },
-                    { value: "calculated", label: "Calculated" },
-                  ]}
-                />
-              </Field>
-            </FieldRow>
-          </div>
-          {meta.decisionRemark && meta.status === "rejected" ? (
-            <p className="rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger">
-              Rejected by the buyer: {meta.decisionRemark}
-            </p>
-          ) : null}
-        </div>
-  );
+    ) : null;
 
   /* SIZES — the columns of Component consumption. None = one "All sizes" column.
      The first size added takes over the All-sizes rows; each later size starts
@@ -1678,14 +1747,14 @@ export function SampleCostingScreen({
   /** One edit in a tab writes the whole draft back into this editor's state. */
   const applyDraft = (next: CostingDraft) => {
     setHeader(next.header);
-    setPieces(next.pieces);
+    setPieces(next.pieces.map(toPerOperation));
     /* A DIRECT SHEET'S FABRICS ARE ALL DIRECT-RATE (0941). The Direct screen asks one
        Price / Kg per fabric and nothing else, so a fabric added there (a Component
        consumption pick makes one, born `is_direct: false`) is turned direct here —
        the price build-up it would otherwise be costed by is not on screen to fill. */
     setFabrics(next.header.costing_mode === "direct" ? next.fabrics.map(toDirectFabric) : next.fabrics);
     setWeights(next.weights);
-    setTrims(next.trims);
+    setTrims(next.header.costing_mode === "direct" ? next.trims.map(toDirectTrim) : next.trims);
     setQuotes(next.quotes);
     setExtras(next.extras);
     setDirty(true);
@@ -1693,9 +1762,14 @@ export function SampleCostingScreen({
 
   const workspace = (
     <div className="space-y-3">
+      {buyerFill && !copiedFrom ? (
+        <p className="m-0 rounded-md border border-border bg-primary-soft px-3 py-2 text-sm text-foreground">
+          {`CMT operations and trims filled from this buyer's last costing, ${buyerFill} — check the rates.`}
+        </p>
+      ) : null}
       {copiedFrom ? (
         <p className="m-0 rounded-md border border-border bg-primary-soft px-3 py-2 text-sm text-foreground">
-          {`Copied from ${copiedFrom}. Check the figures, then save.`}
+          {`Copied from ${copiedFrom} — Others, CMT and Trims with their rates. Fabrics and grams are this style's own: enter them, then Save.`}
         </p>
       ) : null}
       <CostSheetDocument
@@ -1723,6 +1797,31 @@ export function SampleCostingScreen({
         fabricAlign
         // 0941: Direct = one screen (Fabric on the Cost & Quote screen); Calculated = the tabs.
         direct={header.costing_mode === "direct"}
+        // The Trims & CMT breakup sheet (2026-12-01): Save opens it on a Direct sheet with a
+        // typed figure and nothing itemised; Price build's "Breakup" link opens it any time.
+        breakup={
+          editable
+            ? {
+                ...breakup,
+                onOpen: () => setBreakup({ open: true, asking: false }),
+                onClose: () => setBreakup({ open: false, asking: false }),
+                onSkip: () => {
+                  breakupDone.current = true;
+                  setBreakup({ open: false, asking: false });
+                  submit(false);
+                },
+                onConfirm: () => {
+                  breakupDone.current = true;
+                  setBreakup({ open: false, asking: false });
+                  submit(false);
+                },
+              }
+            : undefined
+        }
+        // ONE ROW (2026-11-28): Files, Read tech pack and Direct | Calculated in the tab strip.
+        tabTools={editable ? sheetTools : undefined}
+        // The photo and the AI pill are in the title band (option A); the sheet draws neither.
+        thumbInHeader
         // The cost ENTRY: no letterhead, no Print / Download (user 2026-10-17).
         // Reports and Revise keep both.
         entry
@@ -1730,7 +1829,17 @@ export function SampleCostingScreen({
         locked={dirty || !editId}
         edit={
           editable
-            ? { draft, onChange: applyDraft, options: editOptions, details: detailsBlock, sizes: sizesBar, sizeWise, rateNote, pickFabric: pickedFabric, benchmarks }
+            ? {
+                draft,
+                onChange: applyDraft,
+                options: editOptions,
+                details: detailsBlock,
+                // No Size-wise Yes / No on a Direct sheet (client 2026-11-30): one grams column.
+                sizes: header.costing_mode === "direct" ? undefined : sizesBar,
+                sizeWise: header.costing_mode === "direct" ? false : sizeWise,
+                rateNote,
+                pickFabric: pickedFabric,
+              }
             : undefined
         }
       />
@@ -1858,7 +1967,10 @@ export function SampleCostingScreen({
             screen is doing · the document number, a hairline to the actions.
             The mono "CST/… · Rev 0" line and the ghost / outline / filled mix
             of buttons were the two things that read as a different app. */}
-        <div data-focus-region="header" className="flex w-full flex-wrap items-baseline gap-x-6 gap-y-2 max-md:gap-x-2">
+        {/* ONE ROW (user 2026-11-28, screenshot 4423: "two rows only"): the band holds the
+            photo, the number, SMP · Style and the Fill from group, so its gaps are 16px, the
+            hairline may shrink to nothing, and SMP's long "code · customer" ends in "…". */}
+        <div data-focus-region="header" className="flex w-full flex-wrap items-baseline gap-x-4 gap-y-2 max-md:gap-x-2">
           <Button variant="ghost" size="sm" onClick={closeEditor} aria-label="Back to list" className="h-10 w-10 shrink-0 px-0 text-lg md:hidden">
             ←
           </Button>
@@ -1867,13 +1979,38 @@ export function SampleCostingScreen({
               as the main Costing editor has had since 2026-10-21. The app's own
               BackLink — reads "← Back", asks before discarding unsaved work. */}
           <BackLink onBack={closeEditor} label="Costing" className="max-md:hidden" />
+          {/* THE PHOTO IS THE FILES BUTTON (user 2026-11-28: "why the file is there in one
+              section and the photo somewhere — think logically"). Files holds the style's
+              photos and report-print pictures, so the cover photo and the Files control are
+              one thing: the "Print on reports" picture with a count badge, first in the band
+              beside the number it names. A click opens the Files panel (add, cover, print,
+              enlarge). No picture yet: an image placeholder with "+". */}
+          {header.style_id ? (
+            <button
+              type="button"
+              onClick={() => setFilesOpen(true)}
+              aria-label={`Photos and files of this style: ${styleFiles.length}`}
+              title={styleFiles.length ? "Photos and files" : "Add a photo or file"}
+              className="relative size-11 shrink-0 self-center rounded-lg border border-border bg-surface hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {coverUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={coverUrl} alt="" onError={coverSigned.onBroken} className="size-full rounded-[7px] object-cover" />
+              ) : (
+                <ImageIcon aria-hidden className="m-auto size-5 text-muted-foreground" />
+              )}
+              <span className="absolute -right-1.5 -top-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-primary px-1 text-[11px] font-bold text-white ring-2 ring-surface">
+                {styleFiles.length || "+"}
+              </span>
+            </button>
+          ) : null}
           <div className="flex min-w-0 shrink-0 items-baseline gap-2 max-md:shrink max-md:flex-wrap">
             <span className="text-[10.5px] font-semibold uppercase tracking-[.08em] text-muted-foreground">
               {revisingFrom ? "Revise Sample Costing" : !editable ? "View Sample Costing" : editId ? "Edit Sample Costing" : "New Sample Costing"}
             </span>
             <span className="text-sm font-semibold text-foreground">{meta.code ?? preview ?? "—"}</span>
             <span className="text-xs text-muted-foreground">
-              {revisionShort(meta.version)}
+              {revisionPick ? <span className="inline-block w-28 align-baseline">{revisionPick}</span> : revisionShort(meta.version)}
               {/* Said while it is true, so Save's new Rev is no surprise. */}
               {counterOffer && dirty ? ` → saves as ${revisionShort(meta.version + 1)}` : null}
             </span>
@@ -1885,8 +2022,12 @@ export function SampleCostingScreen({
             ) : null}
           </div>
           {/* The SMP · style · customer · season line stood here and was removed
-              (user 2026-10-15) — the editor's own sections already name them. */}
-          <div aria-hidden className="h-px min-w-[2rem] flex-1 self-center bg-border" />
+              (user 2026-10-15) — the editor's own sections already name them.
+              SMP Number and Style came back to the band as FIELDS (2026-11-28). */}
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
+            {samplePickers}
+          </div>
+          <div aria-hidden className="h-px min-w-0 flex-1 self-center bg-border" />
           {/* THE BUTTON PLAN (user 2026-10-09): More and the ONE next step,
               filled — at 36px like every header. Copy from and Compare are
               now-and-then actions, folded under More. REPORTS AND SUBMIT ARE ON
@@ -1899,11 +2040,23 @@ export function SampleCostingScreen({
                 at most what applies to this sheet, so each is drawn only when it does:
                 a new sheet shows Copy from… alone. Outline, so the one filled next
                 step (below) still reads as the step. */}
-            {editable && copyCandidates.length ? (
-              <Button variant="outline" onClick={() => setCopyOpen(true)}>
-                <Copy />
-                Copy from…
-              </Button>
+            {/* FILL FROM — THE TWO WAYS TO START THIS SHEET, AS ONE GROUP (user 2026-11-28,
+                artifact "Costing Header Placement", option A): the buyer's tech pack, read
+                by the AI, or another costing's structure. Two real buttons, no ▾ menu
+                (user 2026-11-27: no "More…"). Each shows only where it applies. */}
+            {/* NO TRAY (user 2026-12-01, option E): the grey box and its wide-screen-only
+                "Fill from" label were a third frame around two buttons. The button words
+                already say where the data comes from. */}
+            {sheetAiAction || (editable && copyCandidates.length) ? (
+              <div role="group" aria-label="Fill this costing from" className="flex items-center gap-2">
+                {sheetAiAction}
+                {editable && copyCandidates.length ? (
+                  <Button variant="outline" onClick={() => setCopyOpen(true)}>
+                    <Copy />
+                    Copy from
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
             {revisions.length > 1 && editId ? (
               <Button variant="outline" onClick={() => openCompare(revisions.find((r) => r.id !== editId)!.id)}>
@@ -1980,140 +2133,88 @@ export function SampleCostingScreen({
             // Saved and untouched: Submit stands where Save stood (user 2026-10-14).
             // 0725: Draft → Under Progress. The quote goes to the BUYER; no MD step.
             submit: null,
-            // THE DRAFT OFFER LIVES IN THE BOTTOM BAR (user 2026-10-07), beside
-            // the buttons that act on the whole sheet — not as a banner taking
-            // the top of the canvas. LINKS, NOT BUTTONS (user 2026-10-09,
-            // button plan Rule 5): a one-time notice drawn as two more buttons
-            // read as part of the bar, and Discard sat beside Cancel. The bar
-            // keeps the same three buttons on every visit.
-            extra: formDraft.hasDraft ? (
-              <span className="flex items-center gap-3 text-xs">
-                <span className="text-warning">Unsaved changes from an earlier visit —</span>
-                <button type="button" className="font-semibold text-primary hover:underline" onClick={formDraft.restore}>
-                  Restore
-                </button>
-                <button type="button" className="font-semibold text-muted-foreground hover:text-foreground hover:underline" onClick={formDraft.discard}>
-                  Discard
-                </button>
-              </span>
-            ) : undefined,
             isPending,
           }}
         />
 
-        {/* COPY FROM (user 2026-10-16): search, This customer / Approved, a
-            preview of what comes across and what it replaces, then Copy. A
-            click only selects — it used to overwrite the sheet on the spot. */}
+        {/* COPY FROM, ONE LIST (client 2026-11-30): the right-hand preview is gone. Each
+            row is a card — the sample's photo, SMP No, Style, Customer — and a copy
+            brings Others, CMT and Trims with their rates (`applyCopy`). */}
         <CopySourceChooser<CostingListRow, CostingRecord>
           open={copyOpen}
           onClose={() => setCopyOpen(false)}
-          title="Copy from an earlier costing"
-          intro="Brings over fabrics, weights, CMT, trims and terms. This sheet keeps its own sample, style, date and quotes."
+          title="Copy from"
+          intro="Brings Others, CMT operations and Trims, with their rates. Fabrics and grams stay this style's own."
           items={copyCandidates}
           getId={(r) => r.id}
-          searchText={(r) => [r.code, r.sample_no, r.enquiry_no, r.customer_name, r.style_name]}
-          searchPlaceholder="Search costing, sample, enquiry, customer or style…"
+          searchText={(r) => [r.style_name, r.customer_name, r.code, r.sample_no, r.enquiry_no]}
+          searchPlaceholder="Search SMP No, style or customer…"
           filters={[
             ...(enquiry?.customer_name
               ? [{ key: "customer", label: "This customer", test: (r: CostingListRow) => r.customer_name === enquiry.customer_name }]
               : []),
             { key: "approved", label: "Approved", test: (r: CostingListRow) => r.status === "approved" },
           ]}
-          groups={
-            enquiry?.customer_name
-              ? [{ label: `This customer · ${enquiry.customer_name}`, test: (r) => r.customer_name === enquiry.customer_name }]
-              : undefined
-          }
           renderRow={(r) => (
-            <>
-              <span className="flex items-baseline justify-between gap-2">
-                <span className="font-mono text-xs font-semibold">{`${r.code ?? "—"} · ${revisionShort(r.version)}`}</span>
-                <span className="font-mono text-xs tabular-nums">{r.target_fob != null ? `${r.currency_code ?? ""} ${money(r.target_fob)}` : "—"}</span>
-              </span>
+            <span className="flex min-w-0 items-center gap-3">
+              <SampleThumb path={r.cover_path} label={r.style_name} />
               {/* THE ROW SELECTS ON CLICK, so `touch={false}`: a press-and-hold
                   meant to read a long style would reveal it and pick the row. */}
-              <Truncated
-                touch={false}
-                text={[r.customer_name, r.style_name].filter(Boolean).join(" · ") || "—"}
-                className="mt-0.5 block text-sm font-medium text-foreground"
-              />
-              <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                <StatusPill tone={statusTone(r.is_draft ? "draft" : r.status)}>{r.is_draft ? "Draft" : STATUS_LABEL[r.status]}</StatusPill>
-                {r.sample_no ? <span className="font-mono">{r.sample_no}</span> : null}
-                {r.costing_date ? <span>{fmtDate(r.costing_date)}</span> : null}
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="shrink-0 font-mono text-xs font-semibold text-primary">{r.enquiry_no ?? "—"}</span>
+                  <Truncated touch={false} text={r.style_name || "—"} className="block text-sm font-semibold text-foreground" />
+                </span>
+                <Truncated touch={false} text={r.customer_name || "—"} className="mt-0.5 block text-xs text-muted-foreground" />
               </span>
-            </>
+              {/* PROGRESS STATUS (client 2026-11-30): the word the costing list files it under. */}
+              <SampleQueuePill state={COPY_STATE[costingTabOf(r)]}>{TAB_LABEL[costingTabOf(r)]}</SampleQueuePill>
+            </span>
           )}
           loadPreview={async (id) => {
             const res = await loadSampleCosting(id);
             return res.ok ? { ok: true, data: res.record } : { ok: false, error: res.error };
           }}
-          renderPreview={(_, rec) => {
-            if (!rec) return null;
-            const src = liveRows(rec.draft);
-            const cmt = rec.draft.pieces.reduce((t, p) => t + (num(p.cmt) ?? 0), 0);
-            const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-            const replacing = [
-              live.fabrics.length ? plural(live.fabrics.length, "fabric") : null,
-              live.trims.length ? plural(live.trims.length, "trim") : null,
-            ].filter(Boolean);
-            return (
-              <span className="block space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Will bring over</span>
-                <span className="flex flex-wrap gap-1">
-                  <PreviewChip>{plural(src.fabrics.length, "fabric")}</PreviewChip>
-                  <PreviewChip>{plural(src.trims.length, "trim")}</PreviewChip>
-                  {cmt > 0 ? <PreviewChip>CMT ₹ {money(cmt)}</PreviewChip> : null}
-                  {rec.draft.header.margin_pct ? <PreviewChip>Margin {rec.draft.header.margin_pct}%</PreviewChip> : null}
-                  {rec.draft.header.overhead_pct ? <PreviewChip>Overhead {rec.draft.header.overhead_pct}%</PreviewChip> : null}
-                </span>
-                {replacing.length ? (
-                  <span className="block rounded-md bg-warning-soft px-2 py-1 text-xs text-warning">
-                    Replaces the {replacing.join(" and ")} on this costing.
-                  </span>
-                ) : null}
-              </span>
-            );
-          }}
           onCopy={(_, rec) => rec && copyFrom(rec)}
-          copyLabel={(r) => `Copy from ${r.code ?? "this costing"}`}
+          copyLabel={(r) => `Copy ${r.style_name || r.code || "this costing"}`}
+          loadingLabel="Getting its CMT operations, trims and other charges…"
           emptyHint="No other costing to copy from yet."
         />
 
-        <SubDetailSheet open={filesOpen} onClose={() => setFilesOpen(false)} parent="costing" title={`Files · ${style?.name ?? "style"}`}>
-          {/* Sample Entry's style files, edited here and saved as each change is made
-              (`changeFiles`). `control` is the Add button, `tiles` the pictures with
-              their ★ cover and Print on reports — one list behind both. */}
-          <div className="space-y-3">
+        {/* READ TECH PACK — ITS OWN PANEL AND UPLOAD (2026-11-28), apart from Files. */}
+        <SubDetailSheet open={readOpen} onClose={() => setReadOpen(false)} parent="costing" title={`Read tech pack · ${style?.name ?? "style"}`}>
             {editable && perms.canEdit ? (
-              <section className="space-y-2 rounded-lg border border-border bg-primary-soft/40 p-3" aria-label="Read tech pack">
-                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                  <Sparkles className="h-4 w-4 text-primary" aria-hidden />
-                  Read tech pack
-                </div>
-                {readableFiles.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Add the style&apos;s tech pack (PDF) or a picture of its spec sheet below, then read it here.</p>
-                ) : (
-                  <>
-                    <Select
-                      id="sc-read-file"
-                      aria-label="File to read"
-                      value={readPick?.storage_path ?? ""}
-                      onChange={(e) => setReadPath(e.target.value)}
-                    >
-                      {readableFiles.map((f) => (
-                        <option key={f.storage_path} value={f.storage_path}>
-                          {f.file_name}
-                        </option>
-                      ))}
-                    </Select>
-                    <Button type="button" onClick={readTechPack} disabled={readState.busy || !readPick}>
-                      {readState.busy ? <Loader2 className="animate-spin" /> : <Sparkles />}
-                      {readState.busy ? "Reading… (up to a minute)" : "Read into this costing"}
-                    </Button>
-                    <p className="text-xs text-muted-foreground">Fills blank grams, trims and processes only — anything already typed stays. Nothing is saved until you press Save.</p>
-                  </>
-                )}
+              <section className="space-y-3" aria-label="Read tech pack">
+                <p className="text-sm text-muted-foreground">
+                  Upload the buyer&apos;s tech pack — a PDF, or a picture of its spec sheet. The AI fills blank grams, trims and
+                  processes only; anything already typed stays, and nothing is saved until you press Save. This file is kept
+                  apart from the style&apos;s Files.
+                </p>
+                <label
+                  htmlFor="sc-read-upload"
+                  className={cn(
+                    "flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-primary/40 bg-surface px-4 py-6 text-center text-sm hover:border-primary",
+                    readState.busy && "pointer-events-none opacity-60",
+                  )}
+                >
+                  {readState.busy ? <Loader2 className="h-5 w-5 animate-spin text-primary" aria-hidden /> : <Sparkles className="h-5 w-5 text-primary" aria-hidden />}
+                  <span className="font-semibold text-foreground">
+                    {readState.busy ? `Reading ${readState.file ?? "the tech pack"}… (up to a minute)` : "Choose tech pack to read"}
+                  </span>
+                  <span className="text-xs text-muted-foreground">PDF, JPG, PNG or WEBP · up to 20 MB</span>
+                </label>
+                <input
+                  id="sc-read-upload"
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  disabled={readState.busy}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void readTechPack(file);
+                  }}
+                />
                 {readState.error ? <p className="text-sm text-danger">{readState.error}</p> : null}
                 {readState.report ? (
                   <div className="space-y-2 text-sm">
@@ -2146,6 +2247,13 @@ export function SampleCostingScreen({
                 ) : null}
               </section>
             ) : null}
+        </SubDetailSheet>
+
+        <SubDetailSheet open={filesOpen} onClose={() => setFilesOpen(false)} parent="costing" title={`Files · ${style?.name ?? "style"}`}>
+          {/* Sample Entry's style files, edited here and saved as each change is made
+              (`changeFiles`). `control` is the Add button, `tiles` the pictures with
+              their ★ cover and Print on reports — one list behind both. */}
+          <div className="space-y-3">
             <FileAttachments
               variant="control"
               label="Add file"
@@ -2202,34 +2310,33 @@ export function SampleCostingScreen({
   }
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Costing"
-        description="A test copy of Sample ▸ Costing, on the same costings. The original screen is unchanged."
-        actions={perms.canCreate ? <Button onClick={openNew}>New Sample Costing</Button> : undefined}
-      />
-      <FilterBar
-        trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search Costing No, SMP Number, customer or style…"
-        activeCount={facets.activeCount}
-        onReset={facets.activeCount ? facets.reset : undefined}
-        panel={facets.panel}
-        leading={
-          <ToggleGroup<CostingTab>
-            label={`Status: ${TAB_LABEL[tab]}`}
-            value={tab}
-            onChange={pickTab}
-            options={COSTING_TABS.map((t) => ({ value: t.value, label: t.label, icon: t.icon, count: tabCounts[t.value] }))}
-          />
-        }
-        right={`${filtered.length} of ${current.length} ${TAB_LABEL[tab]}`}
-      />
-      {/* CARDS, THE SAMPLE MODULE'S QUEUE (user 2026-10-13: "accessories la irukka
-          card mari … costing la yum") — the Accessories Plan's card, through the
-          same `SampleCards`. Same rows, search and Pending / Updated / Draft box
-          as the table; Reports and Delete ride the card's footer. */}
+    /* THE SAMPLE ENTRY HEADER, TABLE ONLY, NO "NEW" BUTTON (user 2026-11-28,
+       screenshot 4421). The brand band holds Back and the status switch; the
+       card view toggle is gone, and a costing is started from its sample's row
+       (a Pending row with no sheet opens a new costing), so the header carries
+       no "New Sample Costing". */
+    <ListBand
+      title="Costing"
+      status={
+        <ToggleGroup<CostingTab>
+          label={`Status: ${TAB_LABEL[tab]}`}
+          value={tab}
+          onChange={pickTab}
+          options={COSTING_TABS.map((t) => ({ value: t.value, label: t.label, icon: t.icon, count: tabCounts[t.value] }))}
+        />
+      }
+      toolbar={
+        <FilterBar
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search Costing No, SMP Number, customer or style…"
+          searchWide
+          activeCount={facets.activeCount}
+          onReset={facets.activeCount ? facets.reset : undefined}
+          panel={facets.panel}
+        />
+      }
+    >
       {listDecision ? (
         <CustomerDecisionSheet
           decision={listDecision.decision}
@@ -2248,7 +2355,10 @@ export function SampleCostingScreen({
            Approved or Rejected costing is looked up, not worked, so the open
            piles keep their cards and these two read as a register. */
         table={{ title: "Costing No", subtitle: "SMP · Customer · Style" }}
-        view={viewMode.view}
+        /* THE SAMPLE'S PICTURE, FIRST COLUMN (client 2026-11-30): the style's
+           ★ cover — uploaded, or cut from the tech pack on Sample Entry. */
+        thumb={{ header: "Sample", cell: (r) => <SampleThumb path={r.cover_path} label={r.style_name} /> }}
+        view="list"
         getKey={(r) => r.id}
         title={(r) => <span className="font-mono">{r.awaiting ? (r.enquiry_no ?? "—") : (r.code ?? "—")}</span>}
         subtitle={(r) => (
@@ -2285,15 +2395,10 @@ export function SampleCostingScreen({
             />
           );
         }}
-        stats={(r) => [
-          {
-            label: "Quoted",
-            value: r.target_fob != null ? `${r.currency_code ?? ""} ${money(r.target_fob)}`.trim() : "—",
-            lead: true,
-          },
-          { label: "Margin", value: r.profit_loss_pct != null ? `${r.profit_loss_pct.toFixed(1)}%` : "—" },
-          { label: "Date", value: r.awaiting ? "—" : fmtDate(r.costing_date) },
-        ]}
+        /* NO QUOTED · MARGIN · DATE ON THE LIST (client 2026-11-28): the three
+           figures came off the cards and the register table alike. The sheet
+           itself still shows its price and margin. */
+        stats={() => []}
         onOpen={(r) => (r.awaiting ? perms.canCreate && startCostingFor(r) : openById(r.id))}
         /* NO "Created …" LINE, AND THE ACTIONS ARE ICONS (user 2026-10-15,
            screenshot 3542: "the date is in two times … no need, remove it;
@@ -2308,7 +2413,7 @@ export function SampleCostingScreen({
            that rather than offering a click the action refuses. */
         canDeleteRow={(r) => !r.awaiting}
         deleteDisabledReason={(r) =>
-          r.awaiting || isDeletableStatus(r.status) ? null : `${STATUS_LABEL[r.status]} — only a Draft can be deleted; revise it instead.`
+          r.awaiting || isDeletableStatus(r.status) ? null : `${STATUS_LABEL[r.status]} — only a Draft or Under Progress costing can be deleted; revise it instead.`
         }
         editDisabledReason={(r) => (r.awaiting ? null : lockReason(r))}
         onDelete={del}
@@ -2356,12 +2461,12 @@ export function SampleCostingScreen({
         isPending={isPending}
         empty={
           !current.length
-            ? "No sample costings yet. Use 'New Sample Costing' to cost the first sample."
+            ? "No sample costings yet. A costing starts from its sample's row under Pending."
             : filtered.length === 0 && searched.length
               ? `Nothing is ${TAB_LABEL[tab]} — the counts above show which tab the costings are in.`
               : "No costings match the search or filters."
         }
       />
-    </div>
+    </ListBand>
   );
 }

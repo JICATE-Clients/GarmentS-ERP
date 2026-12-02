@@ -2,8 +2,9 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { CalendarRange, CheckSquare, Layers, Plus, Square, Users } from "lucide-react";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup } from "@/components/ui/segmented";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -110,6 +111,10 @@ export function GroupingScreen({
   // Opens on the work still to do; a season with nothing left opens on its SWOs.
   const [tab, setTab] = useState<Tab>(() => (data.candidates.some((c) => !c.group_id) ? "ungrouped" : "grouped"));
   const [openId, setOpenId] = useState<string | null>(null);
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(openId, (id) => {
+    if (data.groups.some((g) => g.id === id)) setOpenId(id);
+  });
   const sel = useRowSelection();
   // Card View / List View, as the other Sample queues (PD Request, Costing).
   const viewMode = useViewMode("sample-grouping", "cards");
@@ -182,41 +187,37 @@ export function GroupingScreen({
   const swoState = (g: GroupRow): SampleCardState => (g.status === "draft" ? "draft" : "updated");
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Grouping"
-        description="Batch samples that share a yarn and fabric lot into one Sample Work Order (SWO)."
-      />
-
-      {/* ONE ROW of controls, no section titles or counters (user 2026-10-12:
-          "why this much message — clean UI"). */}
-      <FilterBar
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search SMP No, style, fabric, yarn or SWO…"
-        activeCount={(tab === "ungrouped" ? candFacets : groupFacets).activeCount}
-        onReset={(tab === "ungrouped" ? candFacets : groupFacets).activeCount ? (tab === "ungrouped" ? candFacets : groupFacets).reset : undefined}
-        panel={(tab === "ungrouped" ? candFacets : groupFacets).panel}
-        leading={
-          <>
-            <ToggleGroup<Tab>
-              label="Show"
-              value={tab}
-              onChange={(t) => {
-                setTab(t);
-                sel.clear();
-              }}
-              options={[
-                { value: "ungrouped", label: `Ungrouped (${looseKeys.length})` },
-                { value: "grouped", label: `Grouped (${scopedGroups.length})` },
-              ]}
-            />
-          </>
-        }
-        trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
-      />
-
-
+    <ListBand
+      title="Grouping"
+      status={
+        <ToggleGroup<Tab>
+          label="Show"
+          value={tab}
+          onChange={(t) => {
+            setTab(t);
+            sel.clear();
+          }}
+          options={[
+            { value: "ungrouped", label: `Ungrouped (${looseKeys.length})` },
+            { value: "grouped", label: `Grouped (${scopedGroups.length})` },
+          ]}
+        />
+      }
+      toolbar={
+        /* ONE ROW of controls, no section titles or counters (user 2026-10-12:
+           "why this much message — clean UI"). */
+        <FilterBar
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search SMP No, style, fabric, yarn or SWO…"
+          searchWide
+          activeCount={(tab === "ungrouped" ? candFacets : groupFacets).activeCount}
+          onReset={(tab === "ungrouped" ? candFacets : groupFacets).activeCount ? (tab === "ungrouped" ? candFacets : groupFacets).reset : undefined}
+          panel={(tab === "ungrouped" ? candFacets : groupFacets).panel}
+          trailing={<ViewToggle value={viewMode.view} onChange={viewMode.setView} />}
+        />
+      }
+    >
       {/* ONE ROW, READ LEFT TO RIGHT (user 2026-10-15, alignment option A):
           count + Clear, then the actions with
           Create last and filled. It was SelectionBar's two loose rows: the
@@ -225,7 +226,7 @@ export function GroupingScreen({
         <div
           role="region"
           aria-label="Bulk actions"
-          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-x border-primary/30 bg-primary/5 px-3 py-2"
         >
           <span className="text-sm font-semibold">{`${picked.length} selected`}</span>
           <button type="button" className="text-sm text-primary hover:underline" onClick={sel.clear}>
@@ -252,7 +253,7 @@ export function GroupingScreen({
           {/* "Tick all" with the count, above the cards. "Clear ticks" went:
               the bar's Clear does it (user 2026-10-15, option A). */}
           {canPick && looseKeys.length > 1 && sel.selectedKeys.size < looseKeys.length ? (
-            <div className="flex items-center gap-3 text-sm text-muted-foreground">
+            <div className="flex items-center gap-3 border-x border-border bg-surface px-3 py-2 text-sm text-muted-foreground">
               <span>{`${looseKeys.length} to group`}</span>
               <button type="button" className="text-primary hover:underline" onClick={() => sel.toggleAll(looseKeys)}>
                 Tick all
@@ -342,6 +343,6 @@ export function GroupingScreen({
           onClose={() => setOpenId(null)}
         />
       ) : null}
-    </div>
+    </ListBand>
   );
 }

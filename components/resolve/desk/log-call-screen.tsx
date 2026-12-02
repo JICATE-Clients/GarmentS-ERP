@@ -7,11 +7,11 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Field, FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Segmented, ToggleGroup } from "@/components/ui/segmented";
+import { ToggleGroup } from "@/components/ui/segmented";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import { ROUTE_LOOK, softLabel } from "@/components/resolve/chat/assist";
+import { softLabel } from "@/components/resolve/chat/assist";
 import { assistIcon } from "@/components/resolve/chat/assist-icons";
 import { KbSuggestions } from "@/components/resolve/kb/kb-suggestions";
 import { fmtDateTime } from "@/lib/format";
@@ -33,11 +33,39 @@ import { deskTicketHref, priorityTone } from "./desk-columns";
 
 /** The caller's three words — never a priority (plan §1.3). Short, so all
  *  three sit on one line of a phone. */
-const IMPACT_OPTIONS: { value: Impact; label: string }[] = [
-  { value: "cannot_work", label: "Can't work" },
-  { value: "degraded", label: "Slows them" },
-  { value: "request", label: "Just asking" },
+const IMPACT_OPTIONS: { value: Impact; label: string; dot: string; lit: string }[] = [
+  {
+    value: "cannot_work",
+    label: "Can't work",
+    dot: "bg-red-500",
+    lit: "has-checked:border-red-500 has-checked:bg-red-50 has-checked:text-red-700 dark:has-checked:bg-red-400/10 dark:has-checked:text-red-300",
+  },
+  {
+    value: "degraded",
+    label: "Slows them",
+    dot: "bg-amber-500",
+    lit: "has-checked:border-amber-500 has-checked:bg-amber-50 has-checked:text-amber-800 dark:has-checked:bg-amber-400/10 dark:has-checked:text-amber-300",
+  },
+  {
+    value: "request",
+    label: "Just asking",
+    dot: "bg-emerald-500",
+    lit: "has-checked:border-emerald-500 has-checked:bg-emerald-50 has-checked:text-emerald-800 dark:has-checked:bg-emerald-400/10 dark:has-checked:text-emerald-300",
+  },
 ];
+
+/** ONE COLOUR PER TILE (user 2026-11-30, the colourful Note a Phone Call
+ *  card): the "What is it about?" / "Which one?" tiles cycle through these by
+ *  position. Identity, not status — like ROUTE_LOOK, so not `statusTone`.
+ *  Whole class strings so Tailwind's source scan sees every one. */
+const TILE_LOOK = [
+  { tile: "bg-blue-100 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300", lit: "hover:border-blue-400 has-checked:border-blue-500 has-checked:bg-blue-50 has-checked:ring-blue-500 dark:has-checked:bg-blue-400/10" },
+  { tile: "bg-pink-100 text-pink-700 dark:bg-pink-400/15 dark:text-pink-300", lit: "hover:border-pink-400 has-checked:border-pink-500 has-checked:bg-pink-50 has-checked:ring-pink-500 dark:has-checked:bg-pink-400/10" },
+  { tile: "bg-cyan-100 text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300", lit: "hover:border-cyan-400 has-checked:border-cyan-500 has-checked:bg-cyan-50 has-checked:ring-cyan-500 dark:has-checked:bg-cyan-400/10" },
+  { tile: "bg-violet-100 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300", lit: "hover:border-violet-400 has-checked:border-violet-500 has-checked:bg-violet-50 has-checked:ring-violet-500 dark:has-checked:bg-violet-400/10" },
+  { tile: "bg-orange-100 text-orange-700 dark:bg-orange-400/15 dark:text-orange-300", lit: "hover:border-orange-400 has-checked:border-orange-500 has-checked:bg-orange-50 has-checked:ring-orange-500 dark:has-checked:bg-orange-400/10" },
+  { tile: "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300", lit: "hover:border-emerald-400 has-checked:border-emerald-500 has-checked:bg-emerald-50 has-checked:ring-emerald-500 dark:has-checked:bg-emerald-400/10" },
+] as const;
 
 const CHANNEL_ICON: Record<DeskChannel, typeof Phone> = {
   phone: Phone,
@@ -68,7 +96,6 @@ export type LogCallArea = {
  *  agent picked, so "for whom, by what channel" sits beside the reference. */
 type Logged = ServiceReceipt & { caller: string; channel: DeskChannel };
 
-const IT = ROUTE_LOOK.it;
 
 /**
  * Service Desk ▸ Log a Call (plan §6, spec §2). The agent raises a request ON
@@ -237,12 +264,13 @@ export function LogCallScreen({
           // footer that reads back what will be saved beside Log the call.
           className="overflow-clip rounded-xl border border-border bg-surface shadow-sm"
         >
-          <header className="flex items-center gap-2.5 border-b border-border px-3 py-2">
-            <span className={cn("flex size-7 flex-none items-center justify-center rounded-lg", IT.tile)} aria-hidden="true">
+          {/* COLOURFUL HEADER STRIP (user 2026-11-30): the card's one band of
+              colour; "Goes to the IT desk queue" removed as not needed. */}
+          <header className="flex items-center gap-2.5 bg-linear-to-r from-indigo-600 to-violet-600 px-3 py-2 text-white">
+            <span className="flex size-7 flex-none items-center justify-center rounded-lg bg-white/20" aria-hidden="true">
               <PhoneCall className="size-3.5" />
             </span>
-            <span className="text-sm font-bold text-foreground">Note a phone call</span>
-            <span className="ml-auto text-xs text-muted-foreground">Goes to the IT desk queue</span>
+            <span className="text-sm font-bold">Note a phone call</span>
           </header>
           <div className="space-y-2.5 px-3 pb-3 pt-2.5">
           {/* Caller and channel share the first row from md up. */}
@@ -356,14 +384,7 @@ export function LogCallScreen({
             required
             error={attempted && missing.impact ? "Ask how much this stops them working." : undefined}
           >
-            <Segmented<Impact | "">
-              name="sd-log-call-impact"
-              value={impact}
-              onChange={setImpact}
-              options={IMPACT_OPTIONS}
-              disabled={isPending}
-              className="max-md:w-full max-md:[&>label]:flex-1 max-md:[&>label]:justify-center"
-            />
+            <ImpactPick value={impact} onChange={setImpact} disabled={isPending} />
           </Field>
 
           <Field
@@ -382,18 +403,10 @@ export function LogCallScreen({
           {/* DOCKED ON A PHONE, above the bottom tab bar — the same offset the
               Raagam Assist answer bar uses — so the one action is always under
               the thumb. From md up it is the form's ordinary footer. */}
-          <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 border-t border-border bg-surface-muted px-3 py-2 md:static md:flex md:items-center md:gap-3">
-            {/* PHONE: the docked bar holds only the button (user 2026-11-04, screenshot
-                153443: a two-line bar covered the Note field while scrolling); the
-                fields' own "Pick…" messages say what is missing there.
-                WHAT WILL BE SAVED, read back before the click; a blank answer
-                says what is still missing, in the same words the hold uses. */}
-            <p className="hidden min-w-0 flex-1 flex-wrap items-center gap-1 text-xs md:flex" aria-live="polite">
-              <SumChip value={people.find((p) => p.id === requesterId)?.name} missing="caller?" />
-              <SumChip value={SOURCE_LABEL[channel]} />
-              <SumChip value={title || area?.label} missing="topic?" />
-              <SumChip value={IMPACT_OPTIONS.find((o) => o.value === impact)?.label} missing="impact?" />
-            </p>
+          {/* The footer is the button alone (user 2026-11-30): the read-back chips
+              ("caller? topic? impact?") repeated the fields above and were
+              removed; each field's own "Pick…" message says what is missing. */}
+          <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 border-t border-border bg-surface-muted px-3 py-2 md:static md:flex md:items-center md:justify-end">
             <Button type="submit" disabled={isPending} className="w-full md:w-auto">
               <PhoneCall className="h-4 w-4" aria-hidden />
               {isPending ? "Logging…" : "Log the call"}
@@ -409,7 +422,7 @@ export function LogCallScreen({
  * The chat's old answer pill, as a RADIO. Same face the chat's `AnswerPill` had
  * before it became round `Chip`s (2026-10-28) — rounded-xl,
  * a small tinted icon tile, lifts under the finger), two per row on a phone,
- * and the picked one lit in the IT lane's colour. Being radios, Tab lands on
+ * and the picked one lit in its own TILE_LOOK colour. Being radios, Tab lands on
  * the group and ↑↓←→ move the pick — `lib/focus.ts` already owns radios.
  */
 function PickGrid({
@@ -426,8 +439,9 @@ function PickGrid({
   return (
     <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
       {/* COMPACT CHIPS (user 2026-11-04): 32px, a 20px icon tile, 12.5px text. */}
-      {options.map((o) => {
+      {options.map((o, i) => {
         const Glyph = o.danger ? TriangleAlert : o.icon;
+        const look = TILE_LOOK[i % TILE_LOOK.length];
         return (
           <label
             key={o.value}
@@ -435,9 +449,11 @@ function PickGrid({
               "flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface py-1 pr-2 text-left text-[12.5px] font-medium leading-4",
               "transition-colors duration-150 active:scale-[0.98]",
               "has-focus-visible:outline-2 has-focus-visible:outline-ring",
-              "has-checked:border-sky-500 has-checked:bg-sky-50 has-checked:ring-1 has-checked:ring-sky-500 dark:has-checked:bg-sky-400/10",
+              "has-checked:ring-1",
               Glyph ? "pl-1.5" : "pl-2.5",
-              o.danger ? "border-red-200 hover:border-red-400 dark:border-red-500/30" : IT.ring,
+              o.danger
+                ? "border-red-200 hover:border-red-400 has-checked:border-red-500 has-checked:bg-red-50 has-checked:ring-red-500 dark:border-red-500/30 dark:has-checked:bg-red-400/10"
+                : look.lit,
             )}
           >
             <input
@@ -452,7 +468,7 @@ function PickGrid({
               <span
                 className={cn(
                   "flex size-5 flex-none items-center justify-center rounded-[5px]",
-                  o.danger ? "bg-red-100 text-red-700 dark:bg-red-400/15 dark:text-red-300" : IT.tile,
+                  o.danger ? "bg-red-100 text-red-700 dark:bg-red-400/15 dark:text-red-300" : look.tile,
                 )}
                 aria-hidden="true"
               >
@@ -467,13 +483,47 @@ function PickGrid({
   );
 }
 
-/** One answer in the footer's read-back: the value, or what is still missing. */
-function SumChip({ value, missing }: { value?: string | null; missing?: string }) {
-  if (!value && !missing) return null;
-  return value ? (
-    <span className="rounded-md border border-border bg-surface px-1.5 py-px font-medium text-foreground">{value}</span>
-  ) : (
-    <span className="rounded-md border border-dashed border-danger/50 px-1.5 py-px text-danger">{missing}</span>
+/**
+ * How much it stops them — three radios with a traffic-light dot (user
+ * 2026-11-30): red Can't work, amber Slows them, green Just asking. Radios,
+ * like PickGrid, so Tab and the arrows need no code; one row, the same 36px /
+ * 8px-corner shape as every other pick-one control.
+ */
+function ImpactPick({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: Impact | "";
+  onChange: (v: Impact) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex gap-1.5">
+      {IMPACT_OPTIONS.map((o) => (
+        <label
+          key={o.value}
+          className={cn(
+            "flex h-9 min-w-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control border border-border bg-surface px-2.5 text-[12.5px] font-medium text-foreground transition-colors max-md:flex-1 max-md:justify-center",
+            "has-focus-visible:outline-2 has-focus-visible:outline-ring has-checked:font-semibold",
+            o.lit,
+            disabled && "cursor-not-allowed opacity-60",
+          )}
+        >
+          <input
+            type="radio"
+            name="sd-log-call-impact"
+            value={o.value}
+            checked={value === o.value}
+            disabled={disabled}
+            onChange={() => onChange(o.value)}
+            className="sr-only"
+          />
+          <span className={cn("size-2.5 flex-none rounded-full", o.dot)} aria-hidden="true" />
+          {o.label}
+        </label>
+      ))}
+    </div>
   );
 }
 

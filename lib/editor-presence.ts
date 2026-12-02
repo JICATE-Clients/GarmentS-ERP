@@ -75,12 +75,56 @@ export function useEditorPresence(open: boolean): void {
 export function useEditorOpen(): boolean {
   const counted = useSyncExternalStore(
     subscribe,
-    () => openCount > 0,
+    () => openCount > 0 || landingCount > 0,
     () => false,
   );
   const pathname = usePathname();
   const params = useSearchParams();
   return counted || (OPENS_FULL_EDITOR.has(pathname) && params.has("open"));
+}
+
+/**
+ * A RECORD ON ITS WAY (user 2026-11-30, artifact "No Menu Flash": "intha menu
+ * kattama … oru second kattitu than poguthu apdi vara kudathu"). Coming back to
+ * a remembered record painted the module menu and the list for about a second,
+ * then the editor. `useOpenIntent` holds this while a `?open=` is being opened
+ * on a route in `OPENS_FULL_EDITOR`: the sidebar stays down (`useEditorOpen`),
+ * and the page area shows "Opening the record…" instead of the list
+ * (`html[data-record-landing]`, app/globals.css). Kept apart from `openCount`
+ * so the landing can tell when the real editor has taken over (`editorCount`).
+ */
+let landingCount = 0;
+
+function paintLanding(): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.toggleAttribute("data-record-landing", landingCount > 0);
+  }
+}
+
+export function useRecordLanding(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    landingCount += 1;
+    paintLanding();
+    emit();
+    return () => {
+      landingCount = Math.max(0, landingCount - 1);
+      paintLanding();
+      emit();
+    };
+  }, [active]);
+}
+
+/** How many real editors are on screen (not counting landings). */
+export function editorCount(): number {
+  return openCount;
+}
+
+export { subscribe as subscribeEditors };
+
+/** Does `?open=` on this route land in a full editor (see `OPENS_FULL_EDITOR`)? */
+export function opensFullEditor(pathname: string): boolean {
+  return OPENS_FULL_EDITOR.has(pathname);
 }
 
 /**
@@ -100,4 +144,27 @@ const OPENS_FULL_EDITOR = new Set<string>([
   "/orders/garment-orders", // Order Entry — page mount
   "/orders/fabric-bom", // Fabric Plan — overlay, which also stands the sidebar down (2026-10-05)
   "/orders/budgets", // Budgeting — overlay, same
+  // Every screen that reopens a remembered record into a MasterFullScreen
+  // (2026-11-30, "Keep My Place" + "No Menu Flash"). A Sheet-based screen (most
+  // of HR) must NOT be listed: its sheet does not stand the sidebar down, so
+  // the menu would vanish and come back.
+  "/sales/sample-entry",
+  "/sales/sample-costing",
+  "/sales/sample-fabric-plan",
+  "/sales/sample-accessories-plan",
+  "/orders/material-bom",
+  "/orders/iwo-budgets",
+  "/orders/iwo-fabric-bom",
+  "/orders/iwo-material-bom",
+  "/hr/staff",
+  "/hr/workers",
+  // The Orders editors that joined on 2026-12-01 ("Keep My Place Audit", A) —
+  // each a MasterFullScreen. The inline editors (TA Plan, TA Style …) and the
+  // Sheet screens (Approval, PD Request …) are deliberately not here.
+  "/orders/cad",
+  "/orders/fabric-plan",
+  "/orders/internal-work-orders",
+  "/orders/packing-advice",
+  "/orders/process-amendments",
+  "/orders/styles",
 ]);

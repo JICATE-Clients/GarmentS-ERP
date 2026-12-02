@@ -11,7 +11,8 @@ import { RolePreviewBanner } from "@/components/shell/role-preview-banner";
 import { WorkspaceTabsBar } from "@/components/shell/workspace-tabs-bar";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { PushPrompt } from "@/components/pwa/push-prompt";
-import { ResolvePopup } from "@/components/resolve/live/resolve-popup";
+import { AlertPopup } from "@/components/notifications/alert-popup";
+import { MessageChime } from "@/components/notifications/message-chime";
 import { SearchProvider } from "@/components/search/search-provider";
 import { ShortcutsProvider } from "@/components/shell/shortcuts-provider";
 import { KeyboardNavProvider } from "@/components/shell/keyboard-nav-provider";
@@ -74,7 +75,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                   `--canvas` in globals.css. Below md the panel is the whole
                   screen again — no gutter, no corners — because the sidebars are
                   hidden there and MobileNav owns the bottom edge. */}
-              <div data-app-shell className="flex h-screen overflow-hidden bg-canvas">
+              {/* `overflow-clip`, NOT `overflow-hidden` (user 2026-11-30, screenshot 124159,
+                  artifact "HR Rail Cut Off"). Hidden overflow is still a SCROLL CONTAINER: the
+                  browser scrolls it sideways to bring a focused or scrolled-to element into view,
+                  with no bar to show it. On the HR Dashboard (scrollbars hidden by design) that
+                  slid the whole frame ~60px left and cut the module rail to a strip of word
+                  endings until a reload. Clip looks identical and cannot be scrolled at all. */}
+              <div data-app-shell className="flex h-screen overflow-clip bg-canvas">
                 <Sidebar stores={stores} previewableRoles={previewableRoles} photoUrl={photoUrl} />
                 <div className="flex min-w-0 flex-1 flex-col">
                   {/* FULL-HEIGHT CARD (user 2026-10-01, screenshot 3171, split
@@ -87,13 +94,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                       floating near the end of the screen"). A 10px gap with
                       rounded corners was tried first; the panel now meets the
                       top, right and bottom of the window and keeps only its
-                      LEFT edge — a hairline plus a soft shadow cast onto the
-                      navigation — which is the split itself.
+                      LEFT edge, a hairline, which is the split itself. The soft
+                      shadow it also cast onto the navigation was removed
+                      (user 2026-11-30, "Page Colour Options" option B): it
+                      painted a grey band down the white menu's right edge.
                       NO `overflow-hidden`: the top bar's dropdowns open from
                       inside this box and must not be clipped by it. */}
                   <div
                     data-work-panel
-                    className="flex min-h-0 flex-1 flex-col bg-panel md:border-l md:border-panel-edge md:shadow-[-8px_0_24px_-16px_rgb(15_23_42/0.25)]"
+                    className="flex min-h-0 flex-1 flex-col bg-panel md:border-l md:border-panel-edge"
                   >
                   {/* PHONE ONLY since the sidebar dock (user 2026-10-01): on a
                       desktop the unit, role preview and account live at the foot
@@ -146,7 +155,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                   </div>
                   <MobileNav stores={stores} />
                   <PushPrompt userId={user.id} />
-                  <ResolvePopup />
+                  <AlertPopup />
+                  <MessageChime />
                 </div>
               </div>
             </KeyboardNavProvider>

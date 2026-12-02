@@ -3,7 +3,7 @@
 import { PersonAvatar, personKeyOf } from "@/components/ui/person-avatar";
 import { ClipboardPen, UserCog } from "lucide-react";
 import { useMemo, useState, useTransition } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select } from "@/components/ui/select";
@@ -21,6 +21,7 @@ import { useToast } from "@/components/ui/toast";
 import { ApprovalActionBar } from "@/components/approvals/approval-action-bar";
 import { ApprovalTimeline } from "@/components/approvals/approval-timeline";
 import { useOpenIntent } from "@/lib/use-open-intent";
+import { useTabResume } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import {
@@ -217,6 +218,9 @@ export function AppraisalsScreen({ rounds, rows, people, myStaffId, canEdit }: P
       openView(r);
     }
   });
+  /* The tab remembers the open record (user 2026-11-30, "Keep My Place"). */
+  const tabPath = usePathname();
+  useTabResume(tabPath, viewId ? `?open=${viewId}` : null);
   const putSelf = (k: AreaKey, v: Rating) => {
     setSelfD((x) => ({ ...x, [k]: v }));
     setDirty(true);

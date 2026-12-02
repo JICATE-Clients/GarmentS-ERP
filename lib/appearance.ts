@@ -79,12 +79,19 @@ export interface AccentPalette {
   fillHover?: string;
   /** The text on `fill` — dark, since a light fill fails under white. */
   fillText?: string;
+  /**
+   * An edge drawn round `fill` — for a fill the page ground would swallow
+   * (White, user 2026-11-28: a white button on a white page reads as text).
+   */
+  fillBorder?: string;
 }
 
 export interface AccentOption {
   id: string;
   label: string;
   source: string;
+  /** The menu dot, when `light.primary` is not the colour the option is named for. */
+  swatch?: string;
   light: AccentPalette;
   dark: AccentPalette;
 }
@@ -428,6 +435,42 @@ export const ACCENTS: readonly AccentOption[] = [
       gradientTo: "#0380be",
     },
   },
+  {
+    // WHITE (user 2026-11-28: "add colour white"). A white fill on the
+    // primary buttons and the selected sidebar row, dark text, a slate edge so
+    // the button still reads as one on a white page. `primary` stays slate
+    // (Graphite's) for what must contrast with white — links, focus ring, tints.
+    id: "white",
+    label: "White",
+    source: "white fill, slate text and edge",
+    swatch: "#ffffff",
+    light: {
+      primary: "#334155",
+      primaryHover: "#1e293b",
+      primaryActive: "#0f172a",
+      primarySoft: "#f1f5f9",
+      cellActive: "#eef2f6",
+      info: "#1e293b",
+      infoSoft: "#f1f5f9",
+      fill: "#ffffff",
+      fillHover: "#f1f5f9",
+      fillText: "#0f172a",
+      fillBorder: "#cbd5e1",
+    },
+    dark: {
+      primary: "#64748b",
+      primaryHover: "#7c8aa0",
+      primaryActive: "#475569",
+      primarySoft: "#1e293b",
+      cellActive: "#273449",
+      info: "#cbd5e1",
+      infoSoft: "#1e293b",
+      fill: "#f8fafc",
+      fillHover: "#e2e8f0",
+      fillText: "#0f172a",
+      fillBorder: "#f8fafc",
+    },
+  },
 ];
 
 const blur = (px: number, sat = 1.2) =>
@@ -531,10 +574,10 @@ function pearlCss(sel: string): string {
     `${d} .ty-btn-ghost:hover:not(:disabled){background-image:linear-gradient(180deg,#262b34,#1d2129);box-shadow:inset 0 1px 0 rgb(255 255 255/.06),0 2px 6px -3px rgb(0 0 0/.6)}` +
     `${sel} ${field}{box-shadow:inset 0 1px 2px rgb(15 20 30/.07)}` +
     `${d} ${field}{box-shadow:inset 0 1px 2px rgb(0 0 0/.45)}` +
-    `${sel} [data-segmented]{background-image:linear-gradient(180deg,#eceef1,#f3f4f6);box-shadow:inset 0 1px 2px rgb(15 20 30/.07)}` +
-    `${sel} [data-segmented] button[aria-pressed="true"]:not(.ty-btn-solid){background-image:linear-gradient(180deg,rgb(255 255 255/.95),rgb(255 255 255/.55) 50%,rgb(255 255 255/0) 51%);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgb(15 20 30/.14),0 3px 8px -3px rgb(15 20 30/.22)}` +
-    `${d} [data-segmented]{background-image:none;box-shadow:inset 0 1px 2px rgb(0 0 0/.5)}` +
-    `${d} [data-segmented] button[aria-pressed="true"]:not(.ty-btn-solid){background-image:linear-gradient(180deg,#262b34,#1e232b);box-shadow:inset 0 1px 0 rgb(255 255 255/.07),0 1px 3px rgb(0 0 0/.5)}` +
+    `${sel} [data-segmented="quiet"]{background-image:linear-gradient(180deg,#eceef1,#f3f4f6);box-shadow:inset 0 1px 2px rgb(15 20 30/.07)}` +
+    `${sel} [data-segmented="quiet"] button[aria-pressed="true"]:not(.ty-btn-solid){background-image:linear-gradient(180deg,rgb(255 255 255/.95),rgb(255 255 255/.55) 50%,rgb(255 255 255/0) 51%);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgb(15 20 30/.14),0 3px 8px -3px rgb(15 20 30/.22)}` +
+    `${d} [data-segmented="quiet"]{background-image:none;box-shadow:inset 0 1px 2px rgb(0 0 0/.5)}` +
+    `${d} [data-segmented="quiet"] button[aria-pressed="true"]:not(.ty-btn-solid){background-image:linear-gradient(180deg,#262b34,#1e232b);box-shadow:inset 0 1px 0 rgb(255 255 255/.07),0 1px 3px rgb(0 0 0/.5)}` +
     `${sel} .ty-badge{box-shadow:inset 0 1px 0 rgb(255 255 255/.6),0 0 0 1px rgb(15 20 30/.05)}` +
     `${d} .ty-badge{box-shadow:inset 0 1px 0 rgb(255 255 255/.06)}` +
     // ── surfaces
@@ -677,8 +720,13 @@ function skinCss(sel: string, p: AccentPalette): string {
   const btn = `${sel} [data-skin="raagam"] :is(button[class*="bg-primary"]:not([disabled]),a.ty-btn-primary)`;
   const pill = `${sel} [data-skin="raagam"] [aria-orientation="vertical"] [role="tab"][aria-selected="true"]`;
   const fill = p.gradientTo ? `linear-gradient(135deg,${p.primary},${p.gradientTo})` : "var(--primary)";
+  /* THE BUTTON TAKES THE THEME COLOUR WITH DEPTH (user 2026-11-30, option B):
+     the same --btn-depth globals.css gives the default, so a chosen colour's
+     main button is not flat either. The rail's selected pill keeps the plain fill. */
+  const btnFill = p.gradientTo ? fill : "var(--btn-depth)";
   return (
-    `${btn},${pill}{background:${fill};color:#fff;border-color:transparent}` +
+    `${pill}{background:${fill};color:#fff;border-color:transparent}` +
+    `${btn}{background:${btnFill};color:#fff;border-color:${p.gradientTo ? "transparent" : "var(--btn-depth-edge)"}}` +
     /* THE LABEL AND ICON TAKE THE PILL'S TEXT COLOUR (user 2026-10-23, screenshot
        101933: "ulla irukka text aa white aa change pannanum"). The pill said
        white, but the rail row is also `aria-current`, and globals.css paints an
@@ -688,7 +736,7 @@ function skinCss(sel: string, p: AccentPalette): string {
        count badge and done dot keep their own colours. `inherit` also carries a
        `fill` option's `fillText` (fillCss sets the pill's colour after this). */
     `${pill}>svg,${pill}>span.flex-1{color:inherit}` +
-    (p.gradientTo ? "" : `${btn}:hover{background:var(--primary-hover)}`)
+    (p.gradientTo ? "" : `${btn}:hover{background:var(--btn-depth);filter:brightness(.94)}`)
   );
 }
 
@@ -705,8 +753,9 @@ function fillCss(sel: string, p: AccentPalette): string {
   const btn = `${sel} .ty-btn-primary:not(:disabled),${sel} [data-skin="raagam"] :is(button[class*="bg-primary"]:not([disabled]),a.ty-btn-primary)`;
   const hover = `${sel} .ty-btn-primary:not(:disabled):hover,${sel} [data-skin="raagam"] :is(button[class*="bg-primary"]:not([disabled]),a.ty-btn-primary):hover`;
   const pill = `${sel} [data-skin="raagam"] [aria-orientation="vertical"] [role="tab"][aria-selected="true"]`;
+  const edge = p.fillBorder ? `inset 0 0 0 1px ${p.fillBorder}` : "none";
   return (
-    `${btn},${pill}{background:${p.fill};color:${p.fillText};border-color:transparent;box-shadow:none}` +
+    `${btn},${pill}{background:${p.fill};color:${p.fillText};border-color:transparent;box-shadow:${edge}}` +
     `${hover}{background:${p.fillHover}}` +
     // Doubled class: Pearl's `.ty-btn-solid::after` is emitted later at the
     // same weight, and its glass band is a sheen too.
@@ -718,9 +767,55 @@ function fillCss(sel: string, p: AccentPalette): string {
     // lime 700 with Pearl's glass band, beside the flat #85c325 switch on the
     // same screen. Same fill, same dark text, no band; the icon follows
     // `currentColor`. Doubled class out-ranks Pearl's rules emitted later.
-    `${sel} .ty-sidebar.ty-sidebar[data-active]{background:${p.fill};color:${p.fillText};box-shadow:none}` +
+    `${sel} .ty-sidebar.ty-sidebar[data-active]{background:${p.fill};color:${p.fillText};box-shadow:${edge}}` +
     `${sel} .ty-sidebar.ty-sidebar[data-active]:hover{background:${p.fillHover}}` +
-    `${sel} .ty-sidebar.ty-sidebar[data-active]::after{display:none}`
+    `${sel} .ty-sidebar.ty-sidebar[data-active]::after{display:none}` +
+    surfacesCss(sel, p)
+  );
+}
+
+/**
+ * EVERY FILLED THEME-COLOUR SURFACE FOLLOWS THE FILL (user 2026-11-28, artifact
+ * "White Colour Gaps", option A: "why not applying in white colour"). A fill
+ * option keeps `primary` dark for what must show on a white page — links, the
+ * focus ring, tints — and `fillCss` above repaints only Button and the sidebar
+ * row. But ~300 places paint `bg-primary` directly (Pulse's selected chat and
+ * "+ New", segmented choices, counts, tabs), so under White they stayed slate.
+ *
+ * Matched by the exact class token, so `bg-primary/10` tints and
+ * `bg-primary-soft` are untouched; the responsive / state variants that appear
+ * in this codebase are spelled out. Never a switch track or a progress bar —
+ * those must stay visible on a white page — and `data-fill-exempt` opts any
+ * other element out. The edge (White's grey line) is ADDED to the element's own
+ * shadow and ring, so a floating + keeps its shadow and a focused one its ring.
+ *
+ * White also turns Pulse's tinted list WHITE: the pane is 20% of the theme
+ * colour over white, and 20% of slate is a grey nobody chose.
+ */
+function surfacesCss(sel: string, p: AccentPalette): string {
+  if (!p.fill) return "";
+  const not = ':not([role="switch"],[role="progressbar"],[role="progressbar"] *,[data-fill-exempt])';
+  const shadow = p.fillBorder
+    ? `var(--tw-ring-offset-shadow,0 0 #0000),var(--tw-ring-shadow,0 0 #0000),inset 0 0 0 1px ${p.fillBorder},var(--tw-shadow,0 0 #0000)`
+    : null;
+  const paint = `background:${p.fill};color:${p.fillText};border-color:transparent${shadow ? `;box-shadow:${shadow}` : ""}`;
+  const fg = ':is([class~="text-primary-foreground"],[class~="md:text-primary-foreground"],[class~="max-md:text-primary-foreground"],[class~="hover:text-primary-foreground"])';
+  const rule = (on: string) => `${on}{${paint}}${on} ${fg}{color:${p.fillText}}`;
+  const solid = `${sel} [class~="bg-primary"]${not}`;
+  const pane = `${sel} [data-pane-tone="light"]`;
+  return (
+    rule(solid) +
+    `${sel} :is(a,button)[class~="bg-primary"]${not}:hover{background:${p.fillHover}}` +
+    rule(`${sel} [class~="aria-pressed:bg-primary"][aria-pressed="true"]${not}`) +
+    rule(`${sel} [class~="hover:bg-primary"]${not}:hover`) +
+    rule(`${sel} [class~="focus-visible:bg-primary"]${not}:focus-visible`) +
+    `@media (min-width:768px){${rule(`${sel} [class~="md:bg-primary"]${not}`)}}` +
+    `@media (max-width:767.98px){${rule(`${sel} [class~="max-md:bg-primary"]${not}`)}}` +
+    // Pulse's "+ New" is painted by its pane's own rule (globals.css), not a class.
+    rule(`${pane} :is(a,button)[aria-label="New chat"]`) +
+    `${pane} :is(a,button)[aria-label="New chat"]:hover{background:${p.fillHover}}` +
+    // White only (the option with an edge), light mode only: a white pane.
+    (p.fillBorder && !sel.endsWith(".dark") ? `${pane}{--pane-tone-bg:#ffffff;background-color:#ffffff}` : "")
   );
 }
 

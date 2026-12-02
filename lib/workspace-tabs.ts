@@ -55,14 +55,37 @@ export interface WorkspaceTab {
   /** When this tab was last the active one (ms). Lets a MODULE row in the sidebar
    *  find the screen the operator was last on inside that module. */
   seenAt?: number;
+  /** A ONE-TAB MODULE'S OTHER SCREENS (Orders, user 2026-11-30): the `resume` and
+   *  `search` each screen had when the tab moved off it, keyed by that screen's
+   *  href. A plain tab is one screen, so its own `resume` / `search` are enough;
+   *  a one-tab module's tab walks between screens, and without this every move
+   *  would forget where the operator was on the screen it left. */
+  places?: Record<string, { resume?: string; search?: string; section?: string }>;
+  /** THE SECTION OF THE OPEN RECORD (user 2026-11-30, "Keep My Place"), reported
+   *  by the section rail itself (`MasterFullScreen` → `useTabSection`) so every
+   *  editor that has one gets it without wiring. Sent back only together with
+   *  `resume`, by `placeQuery`. */
+  section?: string;
+  /** THE RECORD A RAIL CLICK SET ASIDE (user 2026-11-30, artifact "Menu First":
+   *  "1st menu katanum aprm namba select pandra field la irukkanum"). The rail
+   *  lands on the screen's LIST so the module menu shows; the record it had open
+   *  waits here, untouched by the list reporting "no record", until the screen is
+   *  picked from the menu or its tab is clicked (`placeQuery`). Cleared the moment
+   *  any record opens on the screen. */
+  parked?: Parked;
 }
+
+type Parked = { resume: string; section?: string };
 
 interface WorkspaceTabsState {
   tabs: WorkspaceTab[];
   activeId: string | null;
 }
 
-const STORAGE_KEY = "raagam.workspaceTabs.v1";
+// v2 (2026-12-01): a list saved under the one-tab-per-module rule holds tabs
+// titled "Sample" / "Orders" standing on one child screen; read back under the
+// tab-per-child rule they would keep the module's name. Start clean instead.
+const STORAGE_KEY = "raagam.workspaceTabs.v2";
 const EMPTY_STATE: WorkspaceTabsState = { tabs: [], activeId: null };
 
 function readStorage(): WorkspaceTabsState {
@@ -78,11 +101,11 @@ function readStorage(): WorkspaceTabsState {
     // keeps showing up forever — closing it by hand is the only way out, and
     // nothing here does that automatically otherwise.
     const tabs = parsed.tabs.filter((t) => !isHubRoute(t.href));
-    if (tabs.length === parsed.tabs.length) return parsed;
+    if (tabs.length === parsed.tabs.length) return foldOneTabModules(parsed);
     const activeId = tabs.some((t) => t.id === parsed.activeId)
       ? parsed.activeId
       : (tabs[tabs.length - 1]?.id ?? null);
-    return { tabs, activeId };
+    return foldOneTabModules({ tabs, activeId });
   } catch {
     return EMPTY_STATE;
   }
@@ -147,8 +170,142 @@ function getServerSnapshot(): WorkspaceTabsState {
   return EMPTY_STATE;
 }
 
+/**
+ * A MODULE THAT IS ONE TAB (user 2026-11-28, screenshot 141628, artifact "Pulse
+ * One Tab", option A): opening a channel from Pulse stacked a second "Pulse" tab,
+ * because `/comms` and `/comms/c/<id>` are two hrefs and a tab is keyed by href.
+ * Everything under a root here is ONE tab whose href follows the operator — Home,
+ * a channel, DMs, Activity, Search — the way Slack is one window. The title is
+ * the module's, never the screen's, so the tab does not rename itself per channel.
+ */
+/*
+ * ORDERS IS ONE TAB TOO (user 2026-11-30, screenshot 101435, artifact "Orders
+ * One Tab", option A, whole module): Order Entry, Fabric Plan, Budgeting, T&A Hub
+ * … each opened a tab of its own and the strip filled up. Unlike Pulse, an Orders
+ * screen remembers its place (Order Entry's `?open=<id>&section=<key>`), so the
+ * tab keeps each screen's place in `places` as it moves (see `followTo`) and a
+ * sidebar click hands it back (`useOpenWorkspaceTab`).
+ *
+ * SAMPLE FOLLOWS (user 2026-11-30, artifact "Sample One Tab": "sample kku order
+ * la irukka mari venum"). Same rule, same `places` memory — Sample Entry and
+ * Costing get back the record they had open.
+ *
+ * EVERY MODULE IS ONE TAB (user 2026-11-30, artifact "Keep My Place": "all field
+ * all module navigation set this"). The list is the rail's modules
+ * (`components/shell/nav.ts`), Home and Favourites aside. Transport is a module
+ * of its own that lives UNDER `/logistics`, so `oneTabRoot` takes the LONGEST
+ * root that matches — `/logistics/transport/x` is Transport, not Logistics.
+ *
+ * REVERSED 2026-12-01 (user, screenshot 150752, artifact "Child Menu Tabs":
+ * "all modules same child menus are separate tab" → "apply"). Every CHILD MENU
+ * is a tab of its own again — Sample Entry, Costing, Grouping … each named by
+ * the sidebar — in every module, Orders and Sample included; the user was told
+ * this undoes the two 11-30 decisions above and chose it. A plain tab is keyed
+ * by its href and keeps its own `resume` / `search` / `section`, so "Keep My
+ * Place" and "Menu First" still hold per screen. PULSE STAYS ONE TAB: its
+ * screens are channels, not child menus, and a tab per channel was the
+ * 11-28 complaint. The one-tab machinery below (`followTo`, `places`) is kept
+ * for it, and for any module asked back onto this list.
+ */
+const ONE_TAB_MODULES: Readonly<Record<string, string>> = {
+  "/comms": "Pulse",
+};
+
+/** The one-tab module `href` belongs to (the longest matching root), or null. */
+function oneTabRoot(href: string): string | null {
+  let best: string | null = null;
+  for (const root of Object.keys(ONE_TAB_MODULES)) {
+    if ((href === root || href.startsWith(`${root}/`)) && root.length > (best?.length ?? 0)) best = root;
+  }
+  return best;
+}
+
+/**
+ * WHERE TO SEND THE OPERATOR BACK TO on a screen (user 2026-11-30, "Keep My
+ * Place"): the open record with the section it was on (`?open=<id>&section=<key>`),
+ * else the screen's own query (a filter, a status box), else the plain screen.
+ * The section only ever rides WITH a record — on a list it means nothing.
+ */
+function placeQuery(
+  p: { resume?: string; search?: string; section?: string; parked?: Parked } | undefined,
+): string {
+  if (!p) return "";
+  // A record PARKED by a rail click (see `useOpenModule`) counts as the open one.
+  const resume = p.resume ?? p.parked?.resume;
+  const section = p.resume ? p.section : (p.parked?.section ?? p.section);
+  if (resume) {
+    if (!section || /[?&]section=/.test(resume)) return resume;
+    return `${resume}${resume.includes("?") ? "&" : "?"}section=${encodeURIComponent(section)}`;
+  }
+  return p.search ?? "";
+}
+
+/** The list query only — what a rail click lands on ("Menu First"). */
+function listQuery(p: { search?: string } | undefined): string {
+  return p?.search ?? "";
+}
+
 function findByHref(href: string): WorkspaceTab | undefined {
-  return state.tabs.find((t) => t.href === href);
+  const exact = state.tabs.find((t) => t.href === href);
+  if (exact) return exact;
+  const root = oneTabRoot(href);
+  return root ? state.tabs.find((t) => oneTabRoot(t.href) === root) : undefined;
+}
+
+/** Point a one-tab module's tab at where the operator now is (and make it active).
+ *  A plain tab already sits at `href`, so this is a no-op for it. */
+function followTo(tab: WorkspaceTab, href: string): void {
+  if (tab.href === href) return;
+  const root = oneTabRoot(href);
+  // The screen being left keeps its place, so coming back to it can land there.
+  // A parked record is still this screen's place: it travels into `places` as
+  // the record, so picking the screen from the menu later reopens it.
+  const resume = tab.resume ?? tab.parked?.resume;
+  const section = tab.resume ? tab.section : (tab.parked?.section ?? tab.section);
+  const left = resume || tab.search ? { resume, search: tab.search, section } : undefined;
+  const places = { ...tab.places };
+  if (left) places[tab.href] = left;
+  else delete places[tab.href];
+  setState({
+    tabs: state.tabs.map((t) =>
+      t.id === tab.id
+        ? // A query string belongs to the screen it was read on, not the next one.
+          {
+            ...t,
+            href,
+            title: root ? ONE_TAB_MODULES[root] : t.title,
+            search: undefined,
+            resume: undefined,
+            section: undefined,
+            parked: undefined,
+            places,
+          }
+        : t,
+    ),
+    activeId: tab.id,
+  });
+}
+
+/** Fold duplicate tabs of a one-tab module, keeping the most recently seen
+ *  (tabs saved before the rule, or opened in a race). */
+function foldOneTabModules(s: WorkspaceTabsState): WorkspaceTabsState {
+  const keep = new Map<string, WorkspaceTab>();
+  for (const t of s.tabs) {
+    const root = oneTabRoot(t.href);
+    if (!root) continue;
+    const held = keep.get(root);
+    if (!held || (t.seenAt ?? 0) > (held.seenAt ?? 0)) keep.set(root, t);
+  }
+  if (keep.size === 0) return s;
+  const tabs = s.tabs.filter((t) => {
+    const root = oneTabRoot(t.href);
+    return !root || keep.get(root)!.id === t.id;
+  });
+  if (tabs.length === s.tabs.length) return s;
+  const active = s.tabs.find((t) => t.id === s.activeId);
+  const activeRoot = active ? oneTabRoot(active.href) : null;
+  const activeId = activeRoot ? keep.get(activeRoot)!.id : s.activeId;
+  return { tabs, activeId };
 }
 
 function newId(): string {
@@ -205,7 +362,13 @@ function addTab(tab: WorkspaceTab): void {
  */
 function registerTab(opts: { href: string; title: string; icon?: string }): WorkspaceTab {
   const existing = findByHref(opts.href);
+  if (existing && existing.href !== opts.href) {
+    followTo(existing, opts.href);
+    return existing;
+  }
   if (existing) {
+    const root = oneTabRoot(opts.href);
+    opts = { ...opts, title: root ? ONE_TAB_MODULES[root] : opts.title };
     const needsUpdate =
       state.activeId !== existing.id ||
       existing.title !== opts.title ||
@@ -221,7 +384,13 @@ function registerTab(opts: { href: string; title: string; icon?: string }): Work
     }
     return existing;
   }
-  const tab: WorkspaceTab = { id: newId(), href: opts.href, title: opts.title, icon: opts.icon };
+  const root = oneTabRoot(opts.href);
+  const tab: WorkspaceTab = {
+    id: newId(),
+    href: opts.href,
+    title: root ? ONE_TAB_MODULES[root] : opts.title,
+    icon: opts.icon,
+  };
   addTab(tab);
   return tab;
 }
@@ -237,14 +406,47 @@ function setTabResume(href: string, resume: string | null): void {
   if (!tab || (tab.resume ?? null) === resume) return;
   setState({
     ...state,
-    tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, resume: resume ?? undefined } : t)),
+    // A record opening is the operator's new place, so a parked one is dropped;
+    // the list reporting "no record" leaves it parked ("Menu First").
+    tabs: state.tabs.map((t) =>
+      t.id === tab.id ? { ...t, resume: resume ?? undefined, parked: resume ? undefined : t.parked } : t,
+    ),
   });
+}
+
+function setTabSection(href: string, section: string | null): void {
+  const tab = findByHref(href);
+  // Only the tab standing AT this screen: a one-tab module's tab may be on a
+  // screen whose sections are not these.
+  if (!tab || tab.href !== href || (tab.section ?? null) === section) return;
+  setState({
+    ...state,
+    tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, section: section ?? undefined } : t)),
+  });
+}
+
+/**
+ * Tell the tab which SECTION of the open record the operator is on, so coming
+ * back lands there (user 2026-11-30, "Keep My Place"). Called by the section rail
+ * (`MasterFullScreen`) for every editor that has one — never per screen. `null`
+ * while no record is open. Like `useTabResume`, deliberately not cleared on
+ * unmount: the point is that it outlives the screen.
+ */
+export function useTabSection(href: string, section: string | null): void {
+  useEffect(() => {
+    setTabSection(href, section);
+  }, [href, section]);
 }
 
 // `show` — the HR People table's list (Present, Late …): reopening the HR
 // Dashboard or Attendance Report starts on Present, never on the list last
 // looked at (user 2026-11-04). Only those two screens read it.
-const ONE_SHOT = ["new", "open", "costFor", "draft", "show"];
+// `section` — the open record's section (2026-11-30): it rides with `open` in
+// `placeQuery`, and kept as a list's query it would land the NEXT record opened
+// there on the wrong section.
+// `reviseFrom` — Costing's "open this Rev for revising" (2026-12-01): it rides in
+// the tab's `resume`, and kept as a list query it would start a revise on every return.
+const ONE_SHOT = ["new", "open", "costFor", "reviseFrom", "draft", "show", "section"];
 
 function setTabSearch(href: string, query: string): void {
   const tab = findByHref(href);
@@ -322,7 +524,7 @@ export function useWorkspaceTabs() {
       const tab = state.tabs.find((t) => t.id === id);
       if (!tab) return;
       setState({ ...state, activeId: id });
-      router.push(tab.href + (tab.resume ?? tab.search ?? ""));
+      router.push(tab.href + placeQuery(tab));
     },
     close(id: string) {
       const { nextActiveHref } = removeTab(id);
@@ -420,8 +622,14 @@ export function useRegisterWorkspaceTab(opts: {
  * time: HR & Payroll always opens its Dashboard (user 2026-10-31: clicking HR
  * reopened People ▸ Lifecycle — "whenever i am clicking the hr&payroll it
  * should … open in dashboard always").
+ *
+ * HR LEFT THIS LIST ON 2026-11-30 (user, artifact "HR Keeps Its Place": "hr la
+ * staff la edit la vittu vera module ku pona thiruba hr ku varum pothu antha edit
+ * screen la than irukkanum"). The later instruction wins: HR goes back to the
+ * last HR screen like every other module, the staff record it had open
+ * included. The set stays, empty, for a module that is asked to land again.
  */
-const ALWAYS_LAND = new Set(["/hr"]);
+const ALWAYS_LAND = new Set<string>();
 
 export function useOpenModule() {
   const router = useRouter();
@@ -433,8 +641,21 @@ export function useOpenModule() {
         .filter((t) => t.href.startsWith(prefix))
         .sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0))[0];
       if (last) {
-        setState({ ...state, activeId: last.id });
-        router.push(last.href + (last.resume ?? last.search ?? ""));
+        /* MENU FIRST (user 2026-11-30, artifact "Menu First"): land on the last
+           screen's LIST, where the module menu shows, not inside its record (an
+           editor stands the menu down). The record and its section are PARKED on
+           the tab, and come back when that screen is picked from the menu or its
+           tab is clicked (`placeQuery`). */
+        const resume = last.resume ?? last.parked?.resume;
+        const parked: Parked | undefined = resume
+          ? { resume, section: last.resume ? last.section : (last.parked?.section ?? last.section) }
+          : undefined;
+        setState({
+          ...state,
+          activeId: last.id,
+          tabs: state.tabs.map((t) => (t.id === last.id ? { ...t, resume: undefined, parked } : t)),
+        });
+        router.push(last.href + listQuery(last));
         return;
       }
     }
@@ -489,11 +710,16 @@ export function useEnsureWorkspaceTab(opts: { href: string; title: string; skip?
   useEffect(() => {
     if (skip) return;
     const existing = findByHref(href);
+    if (existing && existing.href !== href) {
+      followTo(existing, href);
+      return;
+    }
     if (existing) {
       if (state.activeId !== existing.id) setState({ ...state, activeId: existing.id });
       return;
     }
-    addTab({ id: newId(), href, title });
+    const root = oneTabRoot(href);
+    addTab({ id: newId(), href, title: root ? ONE_TAB_MODULES[root] : title });
   }, [href, title, skip]);
 }
 
@@ -523,8 +749,11 @@ export function useOpenWorkspaceTab() {
     // sidebar row for Order Entry used to push the bare route, i.e. its list, even
     // though the tab remembered order no. 1. A link that carries its own query
     // (`?new=1`) is an explicit request and is left alone.
-    const kept = opts.href.includes("?") ? undefined : findByHref(opts.href);
+    // Only a tab standing AT this href carries its query: a one-tab module's tab
+    // may be on another of its screens, whose query means nothing here.
+    const found = opts.href.includes("?") ? undefined : findByHref(opts.href);
+    const kept = found?.href === opts.href ? found : found?.places?.[opts.href];
     registerTab(opts);
-    router.push(opts.href + (kept?.resume ?? kept?.search ?? ""));
+    router.push(opts.href + placeQuery(kept));
   };
 }

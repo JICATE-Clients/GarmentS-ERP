@@ -2,7 +2,6 @@
 
 import { X } from "lucide-react";
 import { useMemo, useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { gridKeyNav } from "@/components/masters/child-grid";
@@ -10,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Card, CardHeader, CardTitle, CardBody } from "@/components/ui/card";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { statusTone } from "@/lib/ui/status-tone";
@@ -256,27 +255,10 @@ export function PrepareCostSheetClient({
   ];
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Prepare Product Cost Sheet"
-        description="Cost sheets across enquiries — versioned costing against the target FOB."
-        actions={
-          <div className="flex items-center gap-2">
-            <Link href="/sales">
-              <Button variant="outline" size="md">
-                ← Sample Pipeline
-              </Button>
-            </Link>
-            {perms.canCreate && (
-              <Button size="md" onClick={() => setOpen((v) => !v)}>
-                {open ? "Cancel" : "Prepare Cost Sheet"}
-              </Button>
-            )}
-          </div>
-        }
-      />
-
-      {open && perms.canCreate && (
+    /* THE SAMPLE ENTRY BAND (2026-11-30): the form REPLACES the register while
+       open (the CSP Receipts / Raise PO rule), so the band wraps the list only.
+       "← Sample Pipeline" is the band's derived Back (button plan Rule 4). */
+    open && perms.canCreate ? (
         <Card>
           <CardHeader>
             <CardTitle>New Cost Sheet</CardTitle>
@@ -417,51 +399,57 @@ export function PrepareCostSheetClient({
             </div>
           </CardBody>
         </Card>
-      )}
-
-      <FilterBar
-        search={search}
-        onSearch={setSearch}
-        searchPlaceholder="Search enquiry, customer, style…"
-        activeCount={activeCount}
-        dateFilter={dt.bind}
-        onReset={() => {
-          dt.reset();
-          setStatus("all");
-          setSeason("all");
-        }}
-        right={`${filtered.length} of ${costSheets.length}`}
+      ) : (
+      <ListBand
+        title="Prepare Product Cost Sheet"
+        actions={perms.canCreate ? <Button onClick={() => setOpen(true)}>Prepare Cost Sheet</Button> : undefined}
+        toolbar={
+          <FilterBar
+            search={search}
+            onSearch={setSearch}
+            searchPlaceholder="Search enquiry, customer, style…"
+            searchWide
+            activeCount={activeCount}
+            dateFilter={dt.bind}
+            onReset={() => {
+              dt.reset();
+              setStatus("all");
+              setSeason("all");
+            }}
+            right={`${filtered.length} of ${costSheets.length}`}
+          >
+            <div>
+              <Label htmlFor="flt-status">Status</Label>
+              <Select id="flt-status" value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="all">All</option>
+                {COST_SHEET_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s.charAt(0).toUpperCase() + s.slice(1)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="flt-season">Season</Label>
+              <Select id="flt-season" value={season} onChange={(e) => setSeason(e.target.value)}>
+                <option value="all">All</option>
+                {seasons.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </FilterBar>
+        }
       >
-        <div>
-          <Label htmlFor="flt-status">Status</Label>
-          <Select id="flt-status" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="all">All</option>
-            {COST_SHEET_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s.charAt(0).toUpperCase() + s.slice(1)}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="flt-season">Season</Label>
-          <Select id="flt-season" value={season} onChange={(e) => setSeason(e.target.value)}>
-            <option value="all">All</option>
-            {seasons.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </Select>
-        </div>
-      </FilterBar>
-
-      <DataTable
-        columns={withCreatedColumns(columns, filtered)}
-        rows={filtered}
-        getKey={(c) => c.id}
-        empty="No cost sheets yet. Prepare one against an enquiry to get started."
-      />
-    </div>
+        <DataTable
+          columns={withCreatedColumns(columns, filtered)}
+          rows={filtered}
+          getKey={(c) => c.id}
+          empty="No cost sheets yet. Prepare one against an enquiry to get started."
+        />
+      </ListBand>
+    )
   );
 }

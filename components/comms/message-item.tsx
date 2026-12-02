@@ -1,6 +1,15 @@
 "use client";
 
-import { MentionList, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions } from "./mention-list";
+import {
+  MentionList,
+  mentionAnchor,
+  mentionBest,
+  mentionCandidates,
+  mentionOftenCount,
+  textareaCaret,
+  useFrequentMentions,
+  type MentionAt,
+} from "./mention-list";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
@@ -486,7 +495,7 @@ export function MessageItem({
           >
             <span className="shrink-0">replied to a thread:</span>
             {/* truncate-reveal: exempt -- the click opens the whole thread beside the chat */}
-            <span className="min-w-0 truncate font-semibold text-primary group-hover/tr:underline">{threadSnippet}</span>
+            <span className="min-w-0 truncate font-normal text-[var(--mention-fg,#1264a3)] group-hover/tr:underline">{threadSnippet}</span>
           </button>
         ) : (
           <p className="text-[12.5px] leading-[18px] text-muted-foreground">replied to a thread</p>
@@ -1111,9 +1120,16 @@ function EditBox({
   // at the start or after a space opens the chat's active members, never me;
   // ↑ ↓ move, Enter / Tab pick, Esc closes the list only. A pick inserts
   // "@Name " and is remembered so save turns it into a real mention token.
-  const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
+  // `at`: BESIDE THE "@", NOT ABOVE THE WHOLE BOX (user 2026-11-28, artifact
+  // "Pulse Edit @ Placement", option A: "edit pannupothu mention ipdi mela poga
+  // kudathu pakkathula than irukkanum"). Above the box, a long message pushed the
+  // list under the channel header with its top rows cut off. Now it rests just
+  // above the @'s line, as the message box does, and below it only when the
+  // chat has no room above. null = the old spot, if it cannot be measured.
+  const [mention, setMention] = useState<{ query: string; from: number; at: MentionAt | null } | null>(null);
   const [hi, setHi] = useState(0);
   const [picked, setPicked] = useState<Map<string, string>>(() => new Map());
+  const hostRef = useRef<HTMLDivElement>(null);
   // Every member, scrolled (mention-list.tsx) — no longer the first six.
   const frequentMentions = useFrequentMentions(message.conversation_id);
   const candidates = !mention ? [] : mentionCandidates(members, mention.query, meId, frequentMentions);
@@ -1124,8 +1140,23 @@ function EditBox({
     }
     const before = el.value.slice(0, el.selectionStart);
     const hit = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(before);
-    setMention(hit ? { query: hit[2], from: before.length - hit[2].length - 1 } : null);
-    setHi(hit ? mentionBest(mentionCandidates(members, hit[2], meId, frequentMentions), hit[2]) : 0);
+    if (!hit) {
+      setMention(null);
+      setHi(0);
+      return;
+    }
+    const from = before.length - hit[2].length - 1;
+    let at: MentionAt | null = null;
+    try {
+      // Measured here, in the event, never in render: it reads the DOM.
+      let pane: HTMLElement | null = el.parentElement;
+      while (pane && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+      if (hostRef.current) at = mentionAnchor(textareaCaret(el, from), hostRef.current, pane?.getBoundingClientRect().top ?? 0);
+    } catch {
+      at = null;
+    }
+    setMention({ query: hit[2], from, at });
+    setHi(mentionBest(mentionCandidates(members, hit[2], meId, frequentMentions), hit[2]));
   }
   function pickMention(x: CommMember) {
     const el = boxRef.current;
@@ -1215,14 +1246,15 @@ function EditBox({
   }
 
   return (
-    <div className="relative mt-1 space-y-1">
+    <div ref={hostRef} className="relative mt-1 space-y-1">
       {mention && candidates.length > 0 && (
         <MentionList
           candidates={candidates}
           oftenCount={mentionOftenCount(candidates, mention.query, frequentMentions)}
           hi={hi}
           onPick={pickMention}
-          className="absolute bottom-full left-0 z-30 mb-1"
+          style={mention.at ?? undefined}
+          className={mention.at ? "absolute z-30" : "absolute bottom-full left-0 z-30 mb-1"}
         />
       )}
       {/* caps-input: exempt -- a chat message is prose (lib/comms/types.ts) */}

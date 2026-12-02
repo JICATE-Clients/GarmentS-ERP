@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import {
   createTaActivity,
   updateTaActivity,
@@ -22,11 +23,13 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { Ban, CalendarRange, CheckCircle2, ListChecks } from "lucide-react";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
-import { StatusPill } from "@/components/ui/status-pill";
+import { StatusPill } from "@/components/ui/status-pill";
+
 import { activeTone } from "@/lib/ui/status-tone";
 import { LookupDialogPicker } from "@/components/masters/lookup-dialog-picker";
 import { withCreatedColumns } from "@/components/ui/created-columns";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { ListBand } from "@/components/ui/list-band";
 import {
   createdByFacet,
   createdDateFacet,
@@ -89,6 +92,8 @@ interface Props {
   canDelete: boolean;
   masterCanCreate: boolean;
   masterCanEdit: boolean;
+  /** The page's "← Orders" link, drawn on the list band. */
+  back?: ReactNode;
 }
 
 export function TaMastersClient({
@@ -99,6 +104,7 @@ export function TaMastersClient({
   canDelete,
   masterCanCreate,
   masterCanEdit,
+  back,
 }: Props) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
@@ -145,6 +151,12 @@ export function TaMastersClient({
   }
 
   useCreateIntent(() => openCreate());
+
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(formOpen ? editingId : null, (id) => {
+    const hit = activities.find((x) => x.id === id);
+    if (hit) openEdit(hit);
+  });
 
   function openEdit(a: TaActivity) {
     setEditingId(a.id);
@@ -277,22 +289,11 @@ export function TaMastersClient({
       : []),
   ];
 
-  return (
-    <div className="space-y-4">
-      {canCreate && (
-        <div className="flex justify-end">
-          {formOpen ? (
-            <Button variant="outline" size="md" onClick={closeForm}>
-              Cancel
-            </Button>
-          ) : (
-            <Button onClick={openCreate}>New activity</Button>
-          )}
-        </div>
-      )}
-
-      {formOpen && (
-        <Card>
+  // THE SAMPLE ENTRY BAND (2026-11-30, Orders wave): "New activity" sits on the
+  // band, and an open form REPLACES the register (its own Cancel goes back).
+  if (formOpen) {
+    return (
+      <Card>
           <CardHeader>
             <CardTitle>{editingId ? "Edit TA activity" : "New TA activity"}</CardTitle>
           </CardHeader>
@@ -392,23 +393,36 @@ export function TaMastersClient({
             </form>
           </CardBody>
         </Card>
-      )}
+    );
+  }
 
-      <FilterBar
-        search={query}
-        onSearch={setQuery}
-        searchPlaceholder="Search short name, activity or type…"
-        activeCount={facets.activeCount}
-        onReset={facets.activeCount ? facets.reset : undefined}
-        panel={facets.panel}
-      />
-
+  return (
+    <ListBand
+      title="TA Activity"
+      actions={
+        <>
+          {back}
+          {canCreate && <Button onClick={openCreate}>New activity</Button>}
+        </>
+      }
+      toolbar={
+        <FilterBar
+            searchWide
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="Search short name, activity or type…"
+          activeCount={facets.activeCount}
+          onReset={facets.activeCount ? facets.reset : undefined}
+          panel={facets.panel}
+        />
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, activities)}
         rows={filtered}
         getKey={(a) => a.id}
         empty={activities.length ? "No activities match these filters." : "No T&A activities defined yet."}
       />
-    </div>
+    </ListBand>
   );
 }

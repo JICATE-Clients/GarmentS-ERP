@@ -1,3 +1,4 @@
+import { ListBand } from "@/components/ui/list-band";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Plus } from "lucide-react";
@@ -78,10 +79,8 @@ export default async function DeliveryReturnsPage({ searchParams }: { searchPara
 
   const rows = await listDcReturns();
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Delivery Return"
-        description="Goods sent on a returnable General DC, coming back — same item, no loss, no bill"
+    <ListBand
+      title="Delivery Return"
         actions={
           canPost ? (
             <Link href="/purchase/delivery-returns?new=1" className={buttonClasses({ size: "md" })}>
@@ -90,8 +89,9 @@ export default async function DeliveryReturnsPage({ searchParams }: { searchPara
             </Link>
           ) : null
         }
-      />
+    >
+      {/* The list's header is the Sample Entry band (2026-11-30, Purchase wave). */}
       <DeliveryReturnsList rows={rows} />
-    </div>
+    </ListBand>
   );
 }

@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import { Building2, CalendarRange } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useRecordPlace } from "@/lib/use-record-place";
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +13,7 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { RowActions } from "@/components/ui/row-actions";
 import { rowActionsColumn } from "@/components/ui/row-actions-column";
 import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { useToast } from "@/components/ui/toast";
 import { useCreateIntent } from "@/lib/use-create-intent";
 import { fmtDate } from "@/lib/format";
@@ -116,6 +118,12 @@ export function TaDepartmentAssignScreen({ rows, data, perms }: Props) {
 
   useCreateIntent(() => openAdd());
 
+  /* The tab remembers the open record (user 2026-12-01, "Keep My Place Audit" A). */
+  useRecordPlace(mode === "edit" ? editId : null, (id) => {
+    const hit = rows.find((x) => x.id === id);
+    if (hit) openEdit(hit);
+  });
+
   function openEdit(r: TaDepartmentAssign) {
     setEditId(r.id);
     setEnteredDate(r.entered_date ?? today());
@@ -203,12 +211,12 @@ export function TaDepartmentAssignScreen({ rows, data, perms }: Props) {
     ];
     return (
       <div className="space-y-4">
-        <PageHeader
+        <ListBand
           title="TA Department Assign"
-          description="Assign Time & Action activities to a department at a location, flagging the owner."
           actions={perms.canCreate ? <Button onClick={openAdd}>New Assignment</Button> : undefined}
-        />
-        <FilterBar
+          toolbar={
+          <FilterBar
+          searchWide
           search={query}
           onSearch={setQuery}
           searchPlaceholder="Search Entry No, location or department…"
@@ -216,12 +224,15 @@ export function TaDepartmentAssignScreen({ rows, data, perms }: Props) {
           onReset={facets.activeCount ? facets.reset : undefined}
           panel={facets.panel}
         />
+          }
+        >
         <DataTable
           columns={withCreatedColumns(columns, rows)}
           rows={filtered}
           getKey={(r) => r.id}
           empty={rows.length ? "No assignments match these filters." : "No assignments yet."}
         />
+        </ListBand>
       </div>
     );
   }

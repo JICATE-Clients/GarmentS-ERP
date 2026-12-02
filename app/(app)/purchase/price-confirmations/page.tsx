@@ -1,8 +1,8 @@
+import { ListBand } from "@/components/ui/list-band";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listPriceConfirmations } from "@/lib/purchase/price-confirmation-service";
 import { getVendorsForPicker } from "@/lib/purchase/po-service";
 import { PriceConfirmationForm } from "./price-confirmation-form";
-import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -82,19 +82,17 @@ export default async function PriceConfirmationsPage() {
   ];
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Price Confirmations"
-        description="Confirm vendor rates before creating purchase orders"
+    <ListBand
+      title="Price Confirmations"
         actions={canCreate ? <PriceConfirmationForm vendors={vendors} /> : undefined}
-      />
-
+    >
+      {/* The list's header is the Sample Entry band (2026-11-30, Purchase wave). */}
       <DataTable
         columns={withCreatedColumns(columns, pcs)}
         rows={pcs}
         getKey={(r) => r.id}
         empty="No price confirmations yet."
       />
-    </div>
+    </ListBand>
   );
 }

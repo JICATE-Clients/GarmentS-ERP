@@ -39,7 +39,8 @@ import {
 import { loadMessages, loadMessagesById } from "@/lib/comms/live-reads";
 import { attachmentDownloadUrl } from "@/lib/comms/attachment-actions";
 import { shareMessage, useCanShare } from "@/lib/comms/share-file";
-import { mentionIds, plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
+import { setConversationPrefs } from "@/lib/comms/channel-actions";
+import { chatIsMuted, mentionIds, plainText, type AttachmentInput, type CommAttachment, type CommMessage, type ConversationDetail, type MessagePage } from "@/lib/comms/types";
 import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
 import { DetailsSheet } from "./details-sheet";
@@ -47,6 +48,8 @@ import { ChannelDetailsSheet } from "./channel-details-sheet";
 import { ChannelNotifyMenu } from "./channel-notify-menu";
 import { announceChannelsChanged } from "./sidebar-channels";
 import type { ChannelAbilities } from "@/lib/comms/channels";
+import { useQueryClient } from "@tanstack/react-query";
+import { freshen, readChat, writeChat } from "@/lib/comms/chat-cache";
 import { applyReaction } from "@/lib/comms/reactions";
 import { MessageItem, QUICK_REACTIONS, type MessageActions } from "./message-item";
 import { EmojiPicker } from "./emoji-picker";
@@ -175,7 +178,11 @@ export function ConversationView({
   meId,
   abilities = null,
   focus = null,
+  syncOnMount = false,
 }: {
+  /** Drawn from memory with no server page behind it (the shell's in-browser switch,
+   *  comms-shell.tsx): read the latest page once on mount and lay it over. */
+  syncOnMount?: boolean;
   conversation: ConversationDetail;
   initialPage: MessagePage;
   meId: string;
@@ -194,12 +201,49 @@ export function ConversationView({
   // On a phone the shell follows the on-screen keyboard (use-phone-keyboard.ts).
   usePhoneKeyboardViewport();
 
-  const [messages, setMessages] = useState<CommMessage[]>(initialPage.messages);
+  /* FROM MEMORY FIRST (2026-11-28, lib/comms/chat-cache.ts). A chat opened before in
+     this tab starts from what was loaded then — every older page included — with the
+     server's fresh latest page laid over its newest window, so going back to a chat
+     keeps its history and its place in it. A first visit starts from the server page
+     alone, as before. */
+  const qc = useQueryClient();
+  const [start] = useState(() => freshen(readChat(qc, conversation.id), initialPage));
+  const [messages, setMessages] = useState<CommMessage[]>(start.messages);
   // The other person's HR photo in a direct chat's header (lib/comms/photos.ts).
   const otherId = conversation.kind === "direct" ? (conversation.members.find((x) => x.user_id !== meId && !x.removed_at)?.user_id ?? null) : null;
   const headerPhoto = useUserPhoto(otherId);
   const otherPresence = usePresence(otherId);
-  const [cursor, setCursor] = useState<string | null>(initialPage.next_cursor);
+  const [cursor, setCursor] = useState<string | null>(start.cursor);
+  // …and back into memory as it changes (new messages, edits, older pages loaded).
+  useEffect(() => {
+    writeChat(qc, conversation.id, { conversation, meId, abilities, messages, cursor });
+  }, [qc, conversation, meId, abilities, messages, cursor]);
+  /* THE BACKGROUND SYNC OF A CHAT OPENED FROM MEMORY. The shell's in-browser switch
+     draws the cached chat at once and asks the server for nothing; this reads the
+     latest page once and lays it over the newest window (`freshen`), keeping older
+     history and its cursor. A failed read leaves what is on screen. */
+  const cursorNow = useRef(cursor);
+  useEffect(() => {
+    cursorNow.current = cursor;
+  }, [cursor]);
+  useEffect(() => {
+    if (!syncOnMount) return;
+    let live = true;
+    void loadMessages(conversation.id, null).then((r) => {
+      if (!live || !r.ok) return;
+      let nextCursor: string | null = cursorNow.current;
+      setMessages((prev) => {
+        const f = freshen({ conversation, meId, abilities, messages: prev, cursor: cursorNow.current }, r.page);
+        nextCursor = f.cursor;
+        return f.messages;
+      });
+      setCursor(() => nextCursor);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount: the view is keyed by chat
+  }, []);
   const [pending, setPending] = useState<Pending[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
@@ -267,7 +311,11 @@ export function ConversationView({
   // Messages | Files under the header (user 2026-11-23, artifact "Pulse Messages
   // Files", option A). The view is keyed by chat, so each chat opens on Messages.
   const [chatTab, setChatTab] = useState<"messages" | "files">("messages");
-  const [mutedNow, setMutedNow] = useState<boolean>(!!conversation.me?.muted);
+  // An announcement channel's ⋮ Mute is its "Mute and hide" (0942): every
+  // channel now starts on "Just mentions", which sets the old `muted` flag too.
+  const [mutedNow, setMutedNow] = useState<boolean>(() =>
+    conversation.me ? chatIsMuted({ kind: conversation.kind, muted: !!conversation.me.muted, notify_level: conversation.me.notify_level }) : false,
+  );
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [menuBusy, startMenu] = useTransition();
@@ -985,7 +1033,10 @@ export function ConversationView({
                   onClick: () =>
                     startMenu(async () => {
                       const next = !mutedNow;
-                      const r = await setMuted(id, next);
+                      const r =
+                        conversation.kind === "channel"
+                          ? await setConversationPrefs({ conversation_id: id, notify_level: next ? "none" : "mentions" })
+                          : await setMuted(id, next);
                       if (!r.ok) return toastError(r.error);
                       setMutedNow(next);
                     }),
@@ -1073,6 +1124,38 @@ export function ConversationView({
     }
     return [...shown, ...notes.filter((n) => !floor || n.at >= floor)].sort((a, b) => a.at.localeCompare(b.at));
   }, [messages, channel, cursor, conversation.members, meId]);
+
+  /*
+   * "N UNREAD MESSAGES" (user 2026-11-30, artifact "Pulse Day And Unread").
+   * A band above the first message someone else sent after I last read this
+   * chat. The read mark is FROZEN when the chat opens — `markRead` moves it the
+   * moment the chat is on screen, and a band that vanished then would never be
+   * seen. It is re-taken only when a different chat opens (state adjusted
+   * during render, keyed on `id`), so it stays put while I read and send.
+   */
+  const myReadAt = conversation.members.find((x) => x.user_id === meId)?.last_read_at ?? null;
+  const [readMark, setReadMark] = useState({ id, at: myReadAt });
+  if (readMark.id !== id) setReadMark({ id, at: myReadAt });
+  const unread = useMemo(() => {
+    const at = readMark.at;
+    if (!at) return null;
+    const after = messages.filter((m) => m.author_id !== meId && m.kind !== "system" && m.created_at > at);
+    return after.length ? { firstId: after[0].id, count: after.length } : null;
+  }, [messages, meId, readMark.at]);
+
+  // Open at the band, not at the bottom — once per chat. The bottom-hold above
+  // runs first in the same commit; this then moves the list to the band and
+  // lets go of the bottom so a resize does not pull it back down.
+  const bandShownFor = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!unread || bandShownFor.current === id || focus) return;
+    const el = listRef.current;
+    const band = document.getElementById(`unread-band-${instance}`);
+    if (!el || !band) return;
+    bandShownFor.current = id;
+    el.scrollTop += band.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }, [unread, id, focus, instance]);
 
   return (
     // `data-chat-page`: on a phone the conversation takes the whole screen and
@@ -1503,6 +1586,13 @@ export function ConversationView({
                   <span className="h-px flex-1 bg-border" role="separator" />
                   <JumpToDayPill label={dayLabel(m.created_at)} onJump={(t) => void jumpToDay(t)} />
                   <span className="h-px flex-1 bg-border" role="separator" />
+                </div>
+              )}
+              {unread?.firstId === m.id && (
+                <div id={`unread-band-${instance}`} className="my-2 flex justify-center bg-surface-muted/80 py-1.5" role="separator">
+                  <span className="rounded-full bg-surface px-3 pb-[5px] pt-1 text-xs font-semibold leading-tight text-muted-foreground shadow-[0_1px_.5px_rgba(11,20,26,.13)]">
+                    {unread.count} unread message{unread.count === 1 ? "" : "s"}
+                  </span>
                 </div>
               )}
               {(() => {
@@ -1969,14 +2059,24 @@ export function ConversationView({
   );
 }
 
-/** A chat's day pill: Today, Yesterday, else the date (DD/MM/YYYY). */
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/**
+ * A chat's day pill: Today, Yesterday, the WEEKDAY for the rest of the last
+ * week (user 2026-11-30, artifact "Pulse Day And Unread": "Saturday", as the
+ * phone chat apps do), else the date (DD/MM/YYYY). A weekday is only ever used
+ * for 2–6 days back, so it can never name two different days.
+ */
 function dayLabel(iso: string): string {
   const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
   const today = new Date();
   if (dayKey(iso) === dayKey(today.toISOString())) return "Today";
-  today.setDate(today.getDate() - 1);
-  if (dayKey(iso) === dayKey(today.toISOString())) return "Yesterday";
-  return isNaN(d.getTime()) ? "" : fmtDate(iso);
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const back = Math.round((startOf(today) - startOf(d)) / 86_400_000);
+  if (back === 1) return "Yesterday";
+  if (back >= 2 && back <= 6) return WEEKDAYS[d.getDay()];
+  return fmtDate(iso);
 }
 
 /**

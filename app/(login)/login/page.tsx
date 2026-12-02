@@ -7,6 +7,7 @@ import Image from "next/image";
 import { Eye, EyeOff } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { resetWorkspaceTabs } from "@/lib/workspace-tabs";
+import { clearKeptTyping } from "@/lib/use-kept-typing";
 import { Input } from "@/components/ui/input";
 
 /** Field skin for the light-green login (see `app/(login)/layout.tsx`). The
@@ -158,6 +159,8 @@ function LoginForm() {
 export default function LoginPage() {
   // A new session starts with no tabs — never the last person's (see resetWorkspaceTabs).
   useEffect(() => resetWorkspaceTabs(), []);
+  // Nor the last person's unsaved typing (2026-12-01, "Keep My Typing").
+  useEffect(() => clearKeptTyping(), []);
   return (
     <Suspense fallback={null}>
       <LoginForm />

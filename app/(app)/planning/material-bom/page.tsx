@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listMaterialBoms } from "@/lib/planning/bom-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -69,28 +69,25 @@ export default async function MaterialBomPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Accessories Plan"
-        description="Production BOM — cloths, yarn process, fabric process sequences."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/material-bom/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Accessories Plan"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/material-bom/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, boms)}
         rows={boms}
         getKey={(r) => r.id}
         empty="No material BOMs yet."
       />
-    </div>
+    </ListBand>
   );
 }

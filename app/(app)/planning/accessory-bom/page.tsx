@@ -3,7 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { requirePermission, can } from "@/lib/auth/server";
 import { listAccessoryBoms } from "@/lib/planning/bom-service";
 import { fmtDate } from "@/lib/format";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListBand } from "@/components/ui/list-band";
 import { DataTable } from "@/components/ui/data-table";
 import type { Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -81,28 +81,25 @@ export default async function AccessoryBomPage() {
   ]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Accessory BOM"
-        description="Purchased and in-factory accessories \u2014 items, consumptions, processes."
-        actions={
-          canCreate ? (
-            <Link
-              href="/planning/accessory-bom/new"
-              className={buttonClasses({ size: "md" })}
-            >
-              New
-            </Link>
-          ) : undefined
-        }
-      />
-
+    <ListBand
+      title="Accessory BOM"
+      actions={
+        canCreate ? (
+          <Link
+            href="/planning/accessory-bom/new"
+            className={buttonClasses({ size: "md" })}
+          >
+            New
+          </Link>
+        ) : undefined
+      }
+    >
       <DataTable
         columns={withCreatedColumns(columns, boms)}
         rows={boms}
         getKey={(r) => r.id}
         empty="No accessory BOMs yet."
       />
-    </div>
+    </ListBand>
   );
 }

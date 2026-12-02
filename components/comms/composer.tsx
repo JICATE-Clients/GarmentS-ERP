@@ -1,6 +1,6 @@
 "use client";
 
-import { MentionList, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions } from "./mention-list";
+import { MentionList, mentionAnchor, mentionBest, mentionCandidates, mentionOftenCount, useFrequentMentions, type MentionAt } from "./mention-list";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
@@ -50,6 +50,7 @@ import { cn } from "@/lib/utils";
 import { discardUpload, verifyUpload } from "@/lib/comms/attachment-actions";
 import { ACCEPT_ATTR, ATTACHMENT_TYPES_LABEL } from "@/lib/comms/attachments";
 import { uploadWithProgress } from "@/lib/comms/upload";
+import { shrinkImage } from "@/lib/files/shrink-image";
 import { ComposerEmojiPanel } from "./emoji-picker";
 import { fileSize } from "./message-body";
 import { RecordPickerSheet } from "./record-picker-sheet";
@@ -58,6 +59,7 @@ import { ClipRecorder, type ClipKind } from "./clip-recorder";
 import { CameraScreen, type CameraMode } from "./camera-screen";
 import { ContactSheet, EventSheet, PollSheet } from "./attach-sheets";
 import { STICKER_TOKEN, contactBody } from "@/lib/comms/cards";
+import { blockText, MentionHighlight, mentionHighlightKey, mentionSource, mentionSpans, setMentionSource } from "./mention-highlight";
 
 type FormatKey = "b" | "i" | "u" | "s" | "link" | "ol" | "ul" | "quote" | "code" | "codeblock";
 
@@ -105,6 +107,20 @@ const ACTIVE: Record<FormatKey, string> = {
   codeblock: "codeBlock",
 };
 
+/** Pasted HTML with every link whose words start with "@" replaced by those words. */
+function unwrapAtLinks(html: string): string {
+  if (!/<a/i.test(html) || typeof DOMParser === "undefined") return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  let changed = false;
+  for (const a of Array.from(doc.querySelectorAll("a"))) {
+    const words = (a.textContent ?? "").trim();
+    if (!/^@\S/.test(words)) continue;
+    a.replaceWith(doc.createTextNode(words));
+    changed = true;
+  }
+  return changed ? doc.body.innerHTML : html;
+}
+
 /** The text of the caret's own line, up to the caret (mentions read it). */
 function textBeforeCaret(ed: Editor): string {
   const { $from } = ed.state.selection;
@@ -139,6 +155,14 @@ type Upload = {
   path?: string;
   file?: AttachmentInput;
   error?: string;
+  /**
+   * A PICTURE SHOWS AS ITSELF (user 2026-12-02, artifact "Pulse Image Preview" —
+   * https://claude.ai/artifact/KzEYh7MnWgykNX9TLZPwKD). An image waiting in the box
+   * was a file name ("Screenshot 2026-12-02 0925 36.jpg"), so two screenshots looked
+   * the same and the wrong one went. This is a local `blob:` URL of the file being
+   * sent — shown at once, before the upload ends — and revoked when it leaves the box.
+   */
+  preview?: string;
 };
 
 /**
@@ -267,13 +291,29 @@ export function Composer({
     setText(fill.text);
   }
   const [uploads, setUploads] = useState<Upload[]>([]);
+  /** Every preview URL still alive, so leaving the chat frees them (`Upload.preview`). */
+  const previews = useRef(new Set<string>());
+  useEffect(() => {
+    const live = previews.current;
+    return () => {
+      for (const url of live) URL.revokeObjectURL(url);
+      live.clear();
+    };
+  }, []);
+  const dropPreview = (url?: string) => {
+    if (!url) return;
+    URL.revokeObjectURL(url);
+    previews.current.delete(url);
+  };
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // What the operator sees → the token sent: "@Name" → <@uuid>, "[PO PO-0012]" → <rec:…>.
   const [picked, setPicked] = useState<Map<string, string>>(new Map());
   const [linking, setLinking] = useState(false);
-  // `from` is the document position of the "@" being typed.
-  const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
+  // `from` is the document position of the "@" being typed; `at` is where the
+  // list hangs, just above it (null = the box's top-left, if it cannot be measured).
+  const [mention, setMention] = useState<{ query: string; from: number; at: MentionAt | null } | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [hi, setHi] = useState(0);
   // The Link button's address box: the URL being typed, or null while shut.
   const [linkAsk, setLinkAsk] = useState<string | null>(null);
@@ -301,6 +341,8 @@ export function Composer({
           link: { openOnClick: false, autolink: true, defaultProtocol: "https", protocols: ["http", "https"] },
         }),
         Placeholder.configure({ placeholder: chat ? chatPlaceholder : placeholder }),
+        // Blue @mentions while typing (mention-highlight.ts).
+        MentionHighlight,
       ],
       editorProps: {
         attributes: {
@@ -327,6 +369,12 @@ export function Composer({
         },
         handleKeyDown: (_view, e) => keyRef.current(e),
         handlePaste: (_view, e) => pasteRef.current(e),
+        // A MENTION COPIED OUT OF SLACK (user 2026-11-28, artifact "Pulse Mixed
+        // Mentions"): Slack puts "@NOOR" on the clipboard as a link to their
+        // Slack profile. Pasted as a link it was a dark underlined word that
+        // alerted nobody; unwrapped to plain "@NOOR", the send turns it into a
+        // real mention when the name is a member here (withMemberMentions).
+        transformPastedHTML: (html) => unwrapAtLinks(html),
       },
       onUpdate: ({ editor: ed }) => {
         setText(docToMessage(ed.getJSON()));
@@ -338,6 +386,17 @@ export function Composer({
     // Once per box: it is keyed by conversation.
     [],
   );
+  // The members or the picks changed: hand them to the highlighter and have it
+  // repaint (a meta-only transaction — the document and the caret do not move).
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    setMentionSource(editor, { members, meId, labels: [...picked.keys()] });
+    try {
+      editor.view.dispatch(editor.state.tr.setMeta(mentionHighlightKey, true));
+    } catch {
+      /* the editor's view is not mounted yet: its first draw reads the ref */
+    }
+  }, [editor, members, meId, picked]);
   // 0876: a swipe-to-reply puts the caret in the box, as WhatsApp does.
   useEffect(() => {
     if (focusKey > 0) editor?.commands.focus("end");
@@ -416,8 +475,21 @@ export function Composer({
       return;
     }
     const m = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(textBeforeCaret(ed));
-    setMention(m ? { query: m[2], from: ed.state.selection.from - m[2].length - 1 } : null);
-    setHi(m ? mentionBest(mentionCandidates(members, m[2], meId, frequentMentions), m[2]) : 0);
+    if (!m) {
+      setMention(null);
+      setHi(0);
+      return;
+    }
+    const from = ed.state.selection.from - m[2].length - 1;
+    let at: MentionAt | null = null;
+    try {
+      // Measured here, in the editor's event, never in render: it reads the DOM.
+      if (rootRef.current) at = mentionAnchor(ed.view.coordsAtPos(from), rootRef.current);
+    } catch {
+      at = null; // A position the view cannot draw yet: the list keeps its old corner.
+    }
+    setMention({ query: m[2], from, at });
+    setHi(mentionBest(mentionCandidates(members, m[2], meId, frequentMentions), m[2]));
   }
 
   function pickMention(m: CommMember) {
@@ -514,7 +586,10 @@ export function Composer({
   const patchUpload = (key: string, next: Partial<Upload>) =>
     setUploads((u) => u.map((x) => (x.key === key ? { ...x, ...next } : x)));
 
-  async function addFiles(files: FileList | File[] | null) {
+  /** `original`: 📎 ▸ Document — the operator chose the file itself, so it is
+   *  sent as it is. Every other way in (gallery, drop, paste) shrinks a photo
+   *  first (lib/files/shrink-image.ts). */
+  async function addFiles(files: FileList | File[] | null, { original = false }: { original?: boolean } = {}) {
     if (!files || files.length === 0) return;
     const list = Array.from(files);
     if (uploads.length + list.length > ATTACHMENTS_PER_MESSAGE) {
@@ -524,7 +599,8 @@ export function Composer({
     setProblem(null);
     // Files upload side by side; each chip follows its own progress.
     await Promise.all(
-      list.map(async (file) => {
+      list.map(async (picked) => {
+        const file = original ? picked : await shrinkImage(picked);
         const bad = attachmentProblem(file);
         if (bad) {
           setProblem(`${file.name}: ${bad}`);
@@ -532,7 +608,9 @@ export function Composer({
         }
         const key = crypto.randomUUID();
         const path = attachmentPath(conversationId, file.name, key);
-        setUploads((u) => [...u, { key, name: file.name, size: file.size, status: "uploading", progress: 0, path }]);
+        const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
+        if (preview) previews.current.add(preview);
+        setUploads((u) => [...u, { key, name: file.name, size: file.size, status: "uploading", progress: 0, path, preview }]);
         const up = await uploadWithProgress(supabase, path, file, (f) => patchUpload(key, { progress: f }));
         if (!up.ok) {
           patchUpload(key, { status: "failed", error: up.error });
@@ -556,6 +634,7 @@ export function Composer({
 
   function removeUpload(u: Upload) {
     setUploads((x) => x.filter((y) => y.key !== u.key));
+    dropPreview(u.preview);
     // An uploaded file nobody will send is deleted now, not left for the
     // nightly sweep. The server deletes only the caller's own, unattached file.
     if (u.path && u.status !== "uploading") void discardUpload(u.path);
@@ -613,7 +692,9 @@ export function Composer({
   }
 
   /** A recorded clip: uploaded, checked (0761) and posted on its own, like a sticker. */
-  async function sendClip(file: File, caption: string | null = null): Promise<boolean> {
+  async function sendClip(shot: File, caption: string | null = null): Promise<boolean> {
+    // A camera photo is shrunk like a gallery one; a video clip passes through.
+    const file = await shrinkImage(shot);
     const bad = attachmentProblem(file);
     if (bad) {
       setProblem(`${file.name}: ${bad}`);
@@ -653,6 +734,7 @@ export function Composer({
     setBusy(false);
     if (ok) {
       setText("");
+      for (const u of uploads) dropPreview(u.preview);
       setUploads([]);
       setPicked(new Map());
       editor?.chain().clearContent().unsetAllMarks().focus().run();
@@ -688,6 +770,19 @@ export function Composer({
         e.stopPropagation();
         setMention(null);
         return true;
+      }
+    }
+    // ONE BACKSPACE TAKES A WHOLE MENTION (artifact "Blue Mentions"): with the
+    // caret right after a blue name, the name goes at once, as in Slack.
+    if (editor && e.key === "Backspace" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && editor.state.selection.empty) {
+      const { $from } = editor.state.selection;
+      if ($from.parent.isTextblock) {
+        const hit = mentionSpans(blockText($from.parent), mentionSource(editor)).find((s) => s.to === $from.parentOffset);
+        if (hit) {
+          e.preventDefault();
+          editor.chain().focus().deleteRange({ from: $from.start() + hit.from, to: $from.start() + hit.to }).run();
+          return true;
+        }
       }
     }
     // Ctrl+B / I / U are the editor's own keys. ENTER NEVER SENDS (user
@@ -741,6 +836,16 @@ export function Composer({
   const [tall, setTall] = useState(false);
   if (tall && !hasText) setTall(false);
   const stacked = chat && stackTools && tall && hasText;
+  /* SLACK'S BOX FOR A LONG THREAD REPLY (user 2026-11-28, screenshots 142843 /
+     142854, artifact "Thread Long Reply", option A): once a thread reply wraps,
+     the pill gives way to the plain box a channel uses, which is Slack's —
+     formatting bar on top, the text growing to about three quarters of the
+     panel and scrolling inside, "Also send to #channel" and the icons with Send
+     underneath. It returns to the pill when the box is emptied (Send clears
+     it). Only the drawing switches: `chat` still decides the keys, the
+     placeholder and the draft, so nothing about sending changes. Replaces the
+     2026-11-25 "icons step below" strip, which stopped the box at six lines. */
+  const boxChat = chat && !stacked;
   useEffect(() => {
     if (!stackTools || !editor) return;
     let dom: HTMLElement;
@@ -781,7 +886,18 @@ export function Composer({
 
   return (
     <div
-      className={cn("relative bg-surface", chat ? "px-2 py-2" : "border-t border-border p-3", dragging && "bg-primary-soft/40 ring-2 ring-inset ring-primary")}
+      ref={rootRef}
+      className={cn(
+        "relative bg-surface",
+        chat ? "px-2 py-2" : "border-t border-border p-3",
+        dragging && "bg-primary-soft/40 ring-2 ring-inset ring-primary",
+        // THE BOX FITS THE PANEL (user 2026-11-28, screenshot 143536, artifact
+        // "Thread Box Fit", option A): the long-reply box was capped at 55% of
+        // the WINDOW, so on a 768px laptop its icon row and Send went under the
+        // taskbar. Now the whole composer is capped at three quarters of the
+        // thread panel and only the text area gives way (min-h-0 flex-1, below).
+        stacked && "flex max-h-[75%] min-h-0 flex-col",
+      )}
       onDragOver={onDragOver}
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
@@ -837,13 +953,65 @@ export function Composer({
           oftenCount={mentionOftenCount(candidates, mention.query, frequentMentions)}
           hi={hi}
           onPick={pickMention}
-          className="absolute bottom-full left-3 z-20 mb-1"
+          style={mention.at ?? undefined}
+          className={mention.at ? "absolute z-20" : "absolute bottom-full left-3 z-20 mb-1"}
         />
       )}
 
       {uploads.length > 0 && (
-        <ul className="mb-2 flex flex-wrap gap-2" aria-label="Attachments">
-          {uploads.map((u) => (
+        <ul className="mb-2 flex flex-wrap items-start gap-2" aria-label="Attachments">
+          {uploads.map((u) =>
+            u.preview ? (
+              /* A PICTURE: the image itself, 80px square, size in its corner, the ✕
+                 on top, the upload bar along its foot. A failed one keeps its picture
+                 with a red edge and says why underneath. */
+              <li key={u.key} className="w-20" title={u.name}>
+                <div
+                  className={cn(
+                    "relative h-20 w-20 overflow-hidden rounded-md border bg-surface-muted",
+                    u.status === "failed" ? "border-danger" : "border-border",
+                  )}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- a local blob: preview, not a served image */}
+                  <img
+                    src={u.preview}
+                    alt={u.name}
+                    className={cn("h-full w-full object-cover", u.status !== "done" && "opacity-70")}
+                  />
+                  <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[10px] font-semibold text-white">
+                    {fileSize(u.size)}
+                  </span>
+                  {(u.status === "uploading" || u.status === "checking") && (
+                    <span className="absolute inset-0 flex items-center justify-center" aria-live="polite">
+                      <Loader2 className="h-5 w-5 animate-spin text-white drop-shadow" aria-hidden />
+                      <span className="sr-only">{u.status === "checking" ? "Checking…" : `${Math.round(u.progress * 100)}%`}</span>
+                    </span>
+                  )}
+                  {u.status === "uploading" && (
+                    <span
+                      role="progressbar"
+                      aria-label={`Uploading ${u.name}`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(u.progress * 100)}
+                      className="absolute inset-x-0 bottom-0 block h-1 bg-black/30"
+                    >
+                      <span className="block h-full bg-primary transition-[width]" style={{ width: `${Math.round(u.progress * 100)}%` }} />
+                    </span>
+                  )}
+                  {/* button-shape: exempt -- a round close chip on a picture */}
+                  <button
+                    type="button"
+                    onClick={() => removeUpload(u)}
+                    aria-label={`Remove ${u.name}`}
+                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white hover:bg-danger"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                {u.status === "failed" && <p className="mt-0.5 text-[10px] leading-tight text-danger">{u.error}</p>}
+              </li>
+            ) : (
             <li
               key={u.key}
               className={cn(
@@ -889,7 +1057,8 @@ export function Composer({
                 <X className="h-3.5 w-3.5" />
               </button>
             </li>
-          ))}
+            ),
+          )}
         </ul>
       )}
 
@@ -899,7 +1068,7 @@ export function Composer({
           and `order-*` puts them in WhatsApp's places; the formatting bar and
           the @ button stand down (Ctrl+B / I / U and typing @ still work).
           A channel keeps the box with its toolbar. */}
-      {chat && aaOn && (
+      {boxChat && aaOn && (
         <div
           role="toolbar"
           aria-label="Formatting"
@@ -911,14 +1080,15 @@ export function Composer({
       )}
       <div
         className={cn(
-          chat
+          boxChat
             ? "relative flex items-end gap-2"
             : "rounded-lg border border-border bg-surface focus-within:border-primary focus-within:ring-1 focus-within:ring-primary",
+          stacked && "flex min-h-0 flex-col",
         )}
       >
         {/* PULSE COMPACT (user 2026-10-31): in a chat the formatting buttons
             join the action row under the box instead of a bar of their own. */}
-        {format !== "off" && !chat && (
+        {format !== "off" && !boxChat && (
           <div
             role="toolbar"
             aria-label="Formatting"
@@ -955,7 +1125,7 @@ export function Composer({
           editor={editor}
           onClick={() => editor?.commands.focus()}
           className={
-            chat
+            boxChat
               ? cn(
                   "order-3 max-h-[calc(100dvh-210px)] min-h-[44px] min-w-0 flex-1 cursor-text overflow-y-auto rounded-3xl border-2 border-transparent bg-[#f0f2f5] py-2.5 pl-11 pr-[156px] text-base focus-within:border-primary md:text-sm focus-within:bg-surface dark:bg-surface-muted max-md:max-h-[50dvh] max-md:pr-[120px]",
                   // A phone gives the words the 📹 🎤 room back once typing starts.
@@ -964,20 +1134,15 @@ export function Composer({
                   hasText && "max-md:pr-[48px]",
                   // `peer`: the icon strip below follows the pill's focus colour.
                   "peer",
-                  stacked && "pb-[46px] pl-4 pr-4 max-md:pr-4 max-h-[13rem] max-md:max-h-[13rem]",
                   clipKind && "hidden",
                 )
-              : "max-h-[calc(100dvh-210px)] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[50dvh] md:text-sm"
+              : cn(
+                  "max-h-[calc(100dvh-210px)] min-h-14 w-full cursor-text overflow-y-auto px-3 py-2 text-base max-md:max-h-[50dvh] md:text-sm",
+                  // The thread's Slack box: the text takes what the panel leaves.
+                  stacked && "max-h-none min-h-0 flex-1 max-md:max-h-none",
+                )
           }
         />
-        {/* The strip the icons sit on under a long message (`stacked`): text
-            scrolled down passes beneath it, not under the icons. */}
-        {stacked && !clipKind && (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute bottom-[2px] left-[2px] right-[52px] z-[5] h-[42px] rounded-b-[22px] border-t border-border bg-[#f0f2f5] peer-focus-within:bg-surface dark:bg-surface-muted dark:peer-focus-within:bg-surface"
-          />
-        )}
         {clipKind && (
           <ClipRecorder
             key={clipKind}
@@ -991,6 +1156,9 @@ export function Composer({
           <CameraScreen
             key={camera}
             initialMode={camera}
+            members={members}
+            meId={meId}
+            frequentMentions={frequentMentions}
             onSend={sendClip}
             onClose={() => setCamera(null)}
             onProblem={setProblem}
@@ -1000,14 +1168,14 @@ export function Composer({
             }}
           />
         )}
-        <div className={cn(chat ? (clipKind ? "hidden" : "contents") : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1", !chat && clipKind && "hidden")}>
+        <div className={cn(boxChat ? (clipKind ? "hidden" : "contents") : "relative flex flex-wrap items-center gap-0.5 px-1 pb-1", !boxChat && clipKind && "hidden")}>
           <input
             ref={fileRef}
             type="file"
             multiple
             accept={ACCEPT_ATTR}
             className="hidden"
-            onChange={(e) => void addFiles(e.target.files)}
+            onChange={(e) => void addFiles(e.target.files, { original: true })}
             aria-hidden
             tabIndex={-1}
           />
@@ -1017,7 +1185,7 @@ export function Composer({
           <input ref={mediaRef} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mp4,.mov,.webm" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={audioRef} type="file" multiple accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/wav,audio/x-wav,audio/webm,.mp3,.m4a,.aac,.ogg,.wav" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={stickerRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => void sendSticker(e.target.files?.[0])} />
-          <span title={`Attach: ${ATTACHMENT_TYPES_LABEL}`} className={cn(chat && "absolute bottom-[5px] right-14 z-10")}>
+          <span title={`Attach: ${ATTACHMENT_TYPES_LABEL}`} className={cn(boxChat && "absolute bottom-[5px] right-14 z-10")}>
             <AttachMenu onPick={pickAttach} disabled={stickering} />
           </span>
           {/* button-shape: exempt -- in a chat, a 34px icon inside the message pill, the same box as the 😊 and 📎 beside it */}
@@ -1028,7 +1196,7 @@ export function Composer({
             // Keeps focus (and the phone keyboard) on the box.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              if (chat) {
+              if (boxChat) {
                 writeAa(!aaOn);
                 return;
               }
@@ -1038,12 +1206,12 @@ export function Composer({
               setFormat(shown ? "off" : "on");
             }}
             aria-label="Show or hide formatting"
-            aria-expanded={chat ? aaOn : format === "auto" ? undefined : format === "on"}
+            aria-expanded={boxChat ? aaOn : format === "auto" ? undefined : format === "on"}
             title="Show or hide formatting"
             className={cn(
               "text-[15px] font-bold underline underline-offset-[3px]",
-              chat && "absolute bottom-[5px] right-[92px] z-10 h-[34px] w-[34px] text-[#54656f] max-md:hidden dark:text-[#aebac1]",
-              chat && aaOn && "bg-primary-soft text-primary dark:text-primary",
+              boxChat && "absolute bottom-[5px] right-[92px] z-10 h-[34px] w-[34px] text-[#54656f] max-md:hidden dark:text-[#aebac1]",
+              boxChat && aaOn && "bg-primary-soft text-primary dark:text-primary",
             )}
           >
             <span aria-hidden>Aa</span>
@@ -1068,12 +1236,12 @@ export function Composer({
               aria-label={k === "video" ? "Record a video clip" : "Record a voice clip"}
               title={k === "video" ? "Record a video clip" : "Record a voice clip"}
               className={cn(
-                chat && "absolute bottom-[5px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
-                chat && (k === "video" ? "right-[164px] max-md:right-[128px]" : "right-[128px] max-md:right-[92px]"),
-                chat && hasText && "max-md:hidden",
+                boxChat && "absolute bottom-[5px] z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]",
+                boxChat && (k === "video" ? "right-[164px] max-md:right-[128px]" : "right-[128px] max-md:right-[92px]"),
+                boxChat && hasText && "max-md:hidden",
               )}
             >
-              {k === "video" ? <Video className={chat ? "h-5 w-5" : "h-4 w-4"} /> : <Mic className={chat ? "h-5 w-5" : "h-4 w-4"} />}
+              {k === "video" ? <Video className={boxChat ? "h-5 w-5" : "h-4 w-4"} /> : <Mic className={boxChat ? "h-5 w-5" : "h-4 w-4"} />}
             </Button>
           ))}
           {/* button-shape: exempt -- in a chat, the 34px 😊 inside the message pill (WhatsApp's row, 2026-10-31) */}
@@ -1088,9 +1256,9 @@ export function Composer({
             aria-label="Emoji"
             aria-expanded={!!emojiAt}
             title="Emoji"
-            className={cn(chat && "absolute bottom-[5px] left-1 z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]")}
+            className={cn(boxChat && "absolute bottom-[5px] left-1 z-10 h-[34px] w-[34px] text-[#54656f] dark:text-[#aebac1]")}
           >
-            <Smile className={chat ? "h-5 w-5" : "h-4 w-4"} />
+            <Smile className={boxChat ? "h-5 w-5" : "h-4 w-4"} />
           </Button>
           <Button
             type="button"
@@ -1100,12 +1268,12 @@ export function Composer({
             onClick={startMention}
             aria-label="Mention someone"
             title="Mention someone (@)"
-            className={cn(chat && "hidden")}
+            className={cn(boxChat && "hidden")}
           >
             <AtSign className="h-4 w-4" />
           </Button>
-          {!chat && <span className="flex-1" />}
-          {chat ? (
+          {!boxChat && <span className="flex-1" />}
+          {boxChat ? (
             // button-shape: exempt -- Pulse's round Send (user 2026-10-29, the colourful redesign), a single glyph in a circle like every chat app's
             <button
               type="button"
@@ -1132,9 +1300,9 @@ export function Composer({
             <ComposerEmojiPanel anchor={emojiAt} onClose={() => setEmojiAt(null)} onPick={(emoji) => insertAtCaret(emoji)} />
           )}
         </div>
-        {footer && !chat && <div className="border-t border-border px-3 py-1.5">{footer}</div>}
+        {footer && !boxChat && <div className="border-t border-border px-3 py-1.5">{footer}</div>}
       </div>
-      {footer && chat && <div className="pl-4 pt-1.5">{footer}</div>}
+      {footer && boxChat && <div className="pl-4 pt-1.5">{footer}</div>}
       <div
         className={cn(
           "mt-1 items-center justify-between gap-2 text-[11px] text-muted-foreground",

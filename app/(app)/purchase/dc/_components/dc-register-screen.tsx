@@ -132,6 +132,7 @@ export function DcRegisterScreen({
 
   return (
     <MasterListShell<DcRegisterRow>
+      band={{ title: "Delivery Challans" }}
       rows={shown}
       dense="spacing"
       filterLeading={

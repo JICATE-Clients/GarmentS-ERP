@@ -1,42 +1,66 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AlertTriangle, BellRing, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useNotifications } from "@/lib/notifications/use-notifications";
 import type { Notification } from "@/lib/notifications/types";
+import { playForAlert, unlockAlertSound } from "@/lib/notifications/sound";
 import { cn } from "@/lib/utils";
 
 /**
- * The Service Desk alerts that are worth interrupting someone for
- * (service-desk-plan §4 "Pop-up"): a ticket breached its SLA, sat untouched for
- * days, was overridden to Urgent, or arrived in your pool. Everything else stays
- * in the bell, unannounced — a pop-up for every reply would teach people to
- * dismiss them unread.
+ * EVERY NEW ALERT POPS UP AND SOUNDS WHILE THE APP IS OPEN (user 2026-12-02,
+ * artifact "Notifications & Sound" — https://claude.ai/artifact/8ouyrCAm48mqrYHEEutdpy).
+ *
+ * Before this, an alert arriving with Raagam in front only raised the bell count:
+ * no card, no sound — and app/sw.ts now stays quiet while a window is in front
+ * (the OS pop-up and this card would otherwise both fire). This WAS the Resolve
+ * Hub pop-up (`components/resolve/live/resolve-popup.tsx`), widened to every
+ * module; its card and its rules carry over unchanged.
+ *
+ * ONE RULE KEPT FROM THE SERVICE DESK (service-desk-plan §4 "Pop-up"): a
+ * `resolve.*` alert pops only when it is worth interrupting someone for — a
+ * breach, a stale ticket, an Urgent override, a new ticket in your pool. A
+ * Service Desk reply stays in the bell, silent, as it always did.
+ *
+ * NOT FOR THE PAGE YOU ARE ON. An alert whose link is the screen already open
+ * (the Pulse chat you are reading) neither pops nor sounds — you are looking at it.
+ *
+ * Mounted ONCE in the app shell. Only rows that ARRIVE while the tab is open pop
+ * up (`onInsert`) — the first load and a refocus refetch never replay old alerts.
+ * Not a modal: it never registers with `lib/reload-guard.ts`, never takes focus.
  */
-const POPUP_EVENTS = new Set(["resolve.sd_breach", "resolve.sd_stale", "resolve.sd_urgent", "resolve.sd_new"]);
+const RESOLVE_POPUP_EVENTS = new Set(["resolve.sd_breach", "resolve.sd_stale", "resolve.sd_urgent", "resolve.sd_new"]);
 const MAX_SHOWN = 3;
-const TTL_MS = 15000;
+const TTL_MS = 8000;
+/** A warning or danger alert stays long enough to be read across the room. */
+const TTL_URGENT_MS = 20000;
 
 type Shown = Notification & { event_key?: string | null };
 
-/**
- * Mounted ONCE in the app shell (`app/(app)/layout.tsx`, beside `PushPrompt`).
- * It reads the same `useNotifications` stream as the bell through its
- * `onInsert` callback, so only rows that ARRIVE while the tab is open pop up —
- * the initial fetch and a refocus refetch never replay old alerts.
- *
- * Not a modal: it never registers with `lib/reload-guard.ts`, never takes
- * focus, and the silent auto-update can reload under it.
- */
-export function ResolvePopup() {
+function worthInterrupting(n: Shown, pathname: string): boolean {
+  if (n.event_key?.startsWith("resolve.") && !RESOLVE_POPUP_EVENTS.has(n.event_key)) return false;
+  const target = n.href?.split(/[?#]/)[0];
+  if (target && target === pathname) return false;
+  return true;
+}
+
+export function AlertPopup() {
   const router = useRouter();
+  const pathname = usePathname();
   const [shown, setShown] = useState<Shown[]>([]);
-  const onInsert = useCallback((n: Shown) => {
-    if (!n.event_key || !POPUP_EVENTS.has(n.event_key)) return;
-    setShown((prev) => [n, ...prev.filter((p) => p.id !== n.id)].slice(0, MAX_SHOWN));
-  }, []);
+  useEffect(() => unlockAlertSound(), []);
+  const onInsert = useCallback(
+    (n: Shown) => {
+      if (n.read_at || !worthInterrupting(n, pathname)) return;
+      // A Pulse alert's tone is MessageChime's: it rings for every message, and
+      // ringing here too would sound the first message of a chat twice.
+      if (!n.event_key?.startsWith("comms.")) playForAlert(n.id);
+      setShown((prev) => [n, ...prev.filter((p) => p.id !== n.id)].slice(0, MAX_SHOWN));
+    },
+    [pathname],
+  );
   const { markRead } = useNotifications({ onInsert });
   const dismiss = useCallback((id: string) => setShown((prev) => prev.filter((p) => p.id !== id)), []);
 
@@ -62,13 +86,13 @@ export function ResolvePopup() {
 function PopupCard({ n, onDismiss, onOpen }: { n: Shown; onDismiss: (id: string) => void; onOpen: () => void }) {
   const [paused, setPaused] = useState(false);
   const { id } = n;
+  const alarm = n.type === "danger" || n.type === "warning";
   useEffect(() => {
     if (paused) return;
-    const t = setTimeout(() => onDismiss(id), TTL_MS);
+    const t = setTimeout(() => onDismiss(id), alarm ? TTL_URGENT_MS : TTL_MS);
     return () => clearTimeout(t);
-  }, [paused, id, onDismiss]);
+  }, [paused, id, onDismiss, alarm]);
 
-  const alarm = n.type === "danger" || n.type === "warning";
   return (
     <div
       role="alert"
@@ -89,6 +113,7 @@ function PopupCard({ n, onDismiss, onOpen }: { n: Shown; onDismiss: (id: string)
           <p className="text-sm font-semibold text-foreground">{n.title}</p>
           {n.body && <p className="mt-0.5 line-clamp-3 text-xs text-muted-foreground">{n.body}</p>}
         </div>
+        {/* button-shape: exempt -- a round ✕ chip on a pop-up card */}
         <button
           type="button"
           onClick={() => onDismiss(id)}

@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import {
   CheckSquare,
+  Crop,
   FileText,
   ImageIcon,
   ChevronLeft,
@@ -18,6 +19,9 @@ import { useLocked, useRequiredHold } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { Truncated } from "@/components/ui/truncated";
 import { SketchThumbnail, useSignedUrl } from "@/components/ui/sketch-thumbnail";
+import { usePdfThumbnail } from "@/components/ui/pdf-thumbnail";
+import { PdfImagePicker } from "@/components/ui/pdf-image-picker";
+import { UploadProgressList, useUploadQueue, type UploadItem } from "@/components/ui/upload-progress";
 import { createClient } from "@/lib/supabase/client";
 import { coverOf, isImageFile, normalizePrimary } from "@/lib/orders/amendments/style-gallery";
 import { cn } from "@/lib/utils";
@@ -299,7 +303,6 @@ export function FileAttachments({
   const locked = useLocked();
   const disabled = ownDisabled || locked;
   const inputRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** A file is being dragged over the add control — paints the drop ring. */
   const [dragging, setDragging] = useState(false);
@@ -320,6 +323,38 @@ export function FileAttachments({
    * above every early return".
    */
   const [slide, setSlide] = useState<{ key: string; index: number } | null>(null);
+  /** The PDF whose "Pick image" sheet is open (`primaryToggle` controls only). */
+  const [pickFrom, setPickFrom] = useState<AttachmentRow | null>(null);
+  /**
+   * THE ROWS AS OF THE LAST CHANGE WE MADE. A queued upload lands long after the
+   * render that queued it, and two can land before the parent re-renders — so the
+   * landing appends to this, not to the `rows` its closure captured, or the second
+   * file would overwrite the first.
+   */
+  const rowsRef = useRef(rows);
+  useEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
+  /**
+   * EVERY FILE GOES THROUGH THE UPLOAD QUEUE (user 2026-12-02): name, size, bar,
+   * sent / left, speed, time left, status, and Retry on a failure — see
+   * `components/ui/upload-progress.tsx`. A file becomes a row only once it has
+   * landed, so a failed upload never leaves a row pointing at nothing.
+   */
+  const onUploaded = useCallback(
+    (item: UploadItem<AttachmentRow>) => {
+      const next = [...rowsRef.current, item.meta];
+      rowsRef.current = next;
+      onChange(next);
+      /* Land the carousel on what was just added — the operator's next
+         question is "is that the right file", and the answer should not be
+         behind a ›. */
+      setSlide({ key: item.meta.key, index: next.length - 1 });
+    },
+    [onChange],
+  );
+  const queue = useUploadQueue<AttachmentRow>(onUploaded);
+  const busy = queue.active;
   /** Where a touch swipe began; null while no swipe is being tracked. */
   const swipeFrom = useRef<{ x: number; y: number } | null>(null);
   /** A swipe just changed slide — swallow the click that ends it. */
@@ -342,7 +377,8 @@ export function FileAttachments({
   const maxBytes = maxSizeMb * 1024 * 1024;
 
   /**
-   * OPEN THE FILE DIALOG — unless an upload is already running.
+   * OPEN THE FILE DIALOG. While an upload runs, more files join the queue
+   * (2026-12-02) — this used to refuse the click until the first had finished.
    *
    * THE BUTTON IS NEVER `disabled` WHILE BUSY (client 2026-09-30,
    * doc/order/budgetupdate.md §4: "uploading … caused active cursor focus to
@@ -352,70 +388,45 @@ export function FileAttachments({
    * disabled element to `<body>`, so the next Tab or Enter started from
    * wherever `restoreFocusIfLost` guessed, usually the next row. Refusing the
    * click here keeps the same "one upload at a time" rule without ever
-   * taking focus away; `aria-busy` tells a screen reader why nothing happens.
+   * taking focus away; `aria-busy` tells a screen reader an upload is running.
    */
   function pickFiles() {
-    if (busy) return;
     inputRef.current?.click();
   }
 
-  async function handleFiles(files: FileList) {
+  function handleFiles(files: FileList) {
     setError(null);
-    const supabase = createClient();
-    const added: AttachmentRow[] = [];
-
-    setBusy(true);
-    try {
-      for (const file of Array.from(files)) {
-        if (!accepted.includes(file.type)) {
-          const words = acceptedWords(accepted);
-          setError(
-            `${file.name}: only ${words} ${words.includes(" ") ? "are" : "is"} accepted.`,
-          );
-          continue;
-        }
-        if (file.size > maxBytes) {
-          setError(`${file.name}: over the ${maxSizeMb} MB limit.`);
-          continue;
-        }
-        const ext = file.name.split(".").pop() ?? "bin";
-        const path = `${folder}/${crypto.randomUUID()}.${ext}`;
-        const { error: upErr } = await supabase.storage
-          .from(bucket)
-          .upload(path, file, { upsert: false, contentType: file.type });
-        if (upErr) {
-          setError(`${file.name}: ${upErr.message}`);
-          continue;
-        }
-        added.push({
-          key: crypto.randomUUID(),
-          // Guessed from the type and never final — the operator can re-label
-          // it. A PDF is far more often the order sheet than a sketch.
-          doc_kind:
-            file.type === "application/pdf"
-              ? (kinds.find((k) => k.value !== "sketch")?.value ?? "")
-              : (kinds.find((k) => k.value === "sketch")?.value ?? kinds[0]?.value ?? ""),
-          file_name: file.name,
-          storage_path: path,
-          mime_type: file.type,
-          size_bytes: file.size,
-          /* Decided HERE and nowhere else — see `styleRefNo`. An order-level
-             control leaves it null, which is what the three original variants
-             all do and what every row predating 0479 holds. */
-          style_ref_no: styleRefNo,
-        });
+    for (const file of Array.from(files)) {
+      if (!accepted.includes(file.type)) {
+        const words = acceptedWords(accepted);
+        setError(
+          `${file.name}: only ${words} ${words.includes(" ") ? "are" : "is"} accepted.`,
+        );
+        continue;
       }
-      if (added.length) {
-        onChange([...rows, ...added]);
-        /* Land the carousel on what was just added — the operator's next
-           question is "is that the right file", and the answer should not be
-           behind a ›. */
-        setSlide({ key: added[0].key, index: rows.length });
+      if (file.size > maxBytes) {
+        setError(`${file.name}: over the ${maxSizeMb} MB limit.`);
+        continue;
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
-    } finally {
-      setBusy(false);
+      const ext = file.name.split(".").pop() ?? "bin";
+      const path = `${folder}/${crypto.randomUUID()}.${ext}`;
+      queue.add(file, bucket, path, {
+        key: crypto.randomUUID(),
+        // Guessed from the type and never final — the operator can re-label
+        // it. A PDF is far more often the order sheet than a sketch.
+        doc_kind:
+          file.type === "application/pdf"
+            ? (kinds.find((k) => k.value !== "sketch")?.value ?? "")
+            : (kinds.find((k) => k.value === "sketch")?.value ?? kinds[0]?.value ?? ""),
+        file_name: file.name,
+        storage_path: path,
+        mime_type: file.type,
+        size_bytes: file.size,
+        /* Decided HERE and nowhere else — see `styleRefNo`. An order-level
+           control leaves it null, which is what the three original variants
+           all do and what every row predating 0479 holds. */
+        style_ref_no: styleRefNo,
+      });
     }
   }
 
@@ -427,11 +438,11 @@ export function FileAttachments({
    * checks is how the two would come to disagree.
    *
    * Only a drag carrying FILES is claimed (`types` includes "Files"): a text
-   * selection dragged across the row is not ours to swallow. Disabled or busy
-   * refuses the drop outright rather than queueing it — a disabled control
-   * that still takes a drop is a disabled control that is not disabled.
+   * selection dragged across the row is not ours to swallow. Disabled refuses
+   * the drop outright — a disabled control that still takes a drop is a
+   * disabled control that is not disabled. Busy no longer does: the file queues.
    */
-  const canDrop = !disabled && !busy;
+  const canDrop = !disabled;
   const carriesFiles = (e: DragEvent) =>
     Array.from(e.dataTransfer.types ?? []).includes("Files");
   const dropProps = {
@@ -480,6 +491,38 @@ export function FileAttachments({
         ),
       ),
     );
+  }
+
+  /**
+   * A PICTURE CUT FROM A PDF BECOMES THE COVER (client 2026-11-30: pick the
+   * garment drawing inside the tech pack as the Primary Sample Image). It is
+   * uploaded as a new file of the picture kind beside the PDF, starred, and every
+   * other star on the same style is cleared — the same rule as `togglePrimary`.
+   * The PDF itself is untouched.
+   */
+  async function addPictureFromPdf(from: AttachmentRow, picture: Blob, pageNo: number) {
+    const supabase = createClient();
+    const path = `${folder}/${crypto.randomUUID()}.jpg`;
+    const { error: upErr } = await supabase.storage
+      .from(bucket)
+      .upload(path, picture, { upsert: false, contentType: "image/jpeg" });
+    if (upErr) throw new Error(upErr.message);
+    const style = from.style_ref_no?.trim() || "";
+    const base = from.file_name.replace(/\.pdf$/i, "");
+    const added: AttachmentRow = {
+      key: crypto.randomUUID(),
+      doc_kind: kinds.find((k) => k.value === "sketch")?.value ?? kinds[0]?.value ?? "",
+      file_name: `${base} p${pageNo}.jpg`,
+      storage_path: path,
+      mime_type: "image/jpeg",
+      size_bytes: picture.size,
+      style_ref_no: from.style_ref_no ?? styleRefNo,
+      is_primary: true,
+    };
+    const cleared = rows.map((x) => ((x.style_ref_no?.trim() || "") === style && x.is_primary ? { ...x, is_primary: false } : x));
+    onChange(normalizePrimary([...cleared, added]));
+    setSlide({ key: added.key, index: rows.length });
+    setPickFrom(null);
   }
 
   function togglePrint(row: AttachmentRow) {
@@ -547,6 +590,23 @@ export function FileAttachments({
     />
   );
 
+  /* The "pick an image from this PDF" sheet. Mounted only while open, keyed by
+     the file, so each opening starts on page 1 with no box. */
+  const picker = pickFrom ? (
+    <PdfImagePicker
+      key={pickFrom.key}
+      bucket={bucket}
+      path={pickFrom.storage_path}
+      fileName={pickFrom.file_name}
+      onClose={() => setPickFrom(null)}
+      onPick={(picture, pageNo) => addPictureFromPdf(pickFrom, picture, pageNo)}
+    />
+  ) : null;
+  /** Each file on its way up: name, size, bar, left, speed, time left, Retry. */
+  const progress = <UploadProgressList queue={queue} className="mt-1.5" />;
+  /** Offered on a PDF tile where the control has a cover to set. */
+  const pickImage = primaryToggle && !disabled ? (r: AttachmentRow) => setPickFrom(r) : null;
+
   /* The hidden input, the add button and the error line — everything the
      `control` variant is, and the top half of `panel`. */
   const addControl = (
@@ -569,9 +629,10 @@ export function FileAttachments({
         ) : (
           <Upload className="h-4 w-4 shrink-0" />
         )}
-        {busy ? "Uploading" : "+ Add file"}
+        {busy ? `Uploading ${queue.items.filter((it) => it.status === "waiting" || it.status === "uploading").length}…` : "+ Add file"}
       </Button>
       {fileInput}
+      {picker}
     </>
   );
 
@@ -583,6 +644,7 @@ export function FileAttachments({
     return (
       <>
         {addControl}
+        {progress}
         {error && <p className="mt-1 text-xs text-danger">{error}</p>}
       </>
     );
@@ -604,13 +666,19 @@ export function FileAttachments({
             onRemove={() => onChange(rows.filter((x) => x.key !== r.key))}
             onTogglePrimary={primaryToggle ? () => togglePrimary(r) : undefined}
             onTogglePrint={printToggle ? () => togglePrint(r) : undefined}
+            onPickImage={pickImage ? () => pickImage(r) : undefined}
           />
         </li>
       ))}
     </ul>
   ) : null;
 
-  if (variant === "tiles") return tileList;
+  if (variant === "tiles") return (
+    <>
+      {tileList}
+      {picker}
+    </>
+  );
 
   /**
    * ONE STYLE ROW'S DOCUMENTS (client 2026-08-31): "the Add File control is
@@ -722,6 +790,8 @@ export function FileAttachments({
               : "Click"}
         </Button>
         {fileInput}
+        {picker}
+        {progress}
         {error && <p className="text-xs text-danger">{error}</p>}
         {rows.length > 1 ? carousel() : tileList}
       </div>
@@ -744,6 +814,7 @@ export function FileAttachments({
           {/* toolbar-size: exempt -- in-editor add control, not a header row */}
           {addControl}
         </div>
+        {progress}
         {error && <p className="text-xs text-danger">{error}</p>}
       </div>
     );
@@ -770,6 +841,7 @@ export function FileAttachments({
         <ul className="space-y-1.5">{rows.map(fileRow)}</ul>
       )}
 
+      {progress}
       {error && <p className="text-xs text-danger">{error}</p>}
     </div>
   );
@@ -863,6 +935,7 @@ export function FileAttachments({
           }}
           onTogglePrimary={primaryToggle ? () => togglePrimary(r) : undefined}
           onTogglePrint={printToggle ? () => togglePrint(r) : undefined}
+          onPickImage={pickImage ? () => pickImage(r) : undefined}
           overlay={
             <>
               <button
@@ -952,6 +1025,48 @@ export function FileAttachments({
  * adds the chip, the remove and the stacking. Two components rather than one
  * because the page-header chip must not grow controls it has no room for.
  */
+const isPdf = (r: AttachmentRow) =>
+  (r.mime_type ?? "").toLowerCase() === "application/pdf" || /\.pdf$/i.test(r.file_name ?? "");
+
+/**
+ * A PDF TILE SHOWS ITS FIRST PAGE (client 2026-11-30: "the upload dropzone
+ * renders a live page thumbnail inside the container"). Same 4:3 box and
+ * `object-contain` as a picture tile, so a carousel paging from a sketch to the
+ * tech pack does not jump. While the page draws the box holds a quiet pulse;
+ * a PDF that cannot be drawn (too big, damaged, no signature) is the chip again.
+ */
+function PdfFace({
+  row: r,
+  bucket,
+  onOpen,
+  fallback,
+}: {
+  row: AttachmentRow;
+  bucket: string;
+  onOpen: () => void;
+  fallback: ReactNode;
+}) {
+  const { url, loading } = usePdfThumbnail(bucket, r.storage_path, { width: 240, sizeBytes: r.size_bytes });
+  if (!url && !loading) return <>{fallback}</>;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={`${r.file_name} — open`}
+      aria-label={`Open ${r.file_name}`}
+      className="relative block aspect-[4/3] w-full overflow-hidden rounded border border-border bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element -- a page drawn in the browser, not an asset
+        <img src={url} alt="" className="h-full w-full object-contain" />
+      ) : (
+        <span aria-hidden className="block h-full w-full animate-pulse bg-surface-muted" />
+      )}
+      <span className="absolute left-1 top-1 rounded bg-foreground/70 px-1 text-[10px] font-semibold leading-4 text-background">PDF</span>
+    </button>
+  );
+}
+
 function AttachmentTile({
   row: r,
   bucket,
@@ -960,10 +1075,13 @@ function AttachmentTile({
   onRemove,
   onTogglePrimary,
   onTogglePrint,
+  onPickImage,
   slide = false,
   overlay = null,
 }: {
   row: AttachmentRow;
+  /** A PDF only: open "Pick the sample image" on it (`primaryToggle` controls). */
+  onPickImage?: () => void;
   bucket: string;
   disabled?: boolean;
   onOpen: () => void;
@@ -1034,8 +1152,26 @@ function AttachmentTile({
           size="lg"
           fallback={chip}
         />
+      ) : isPdf(r) ? (
+        <PdfFace row={r} bucket={bucket} onOpen={onOpen} fallback={chip} />
       ) : (
         chip
+      )}
+      {isPdf(r) && onPickImage && (
+        /* PICK THE PICTURE OUT OF THE PDF (client 2026-11-30). Always painted,
+           not hover-only like the ✕: it is the reason the tech pack is here, and
+           a hidden button is one nobody finds. Off the Tab path (an action, not
+           a field — "Tab lands on fields"). */
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={onPickImage}
+          title="Pick the garment picture from this PDF — it becomes the primary image"
+          className="absolute bottom-1 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded border border-border bg-surface/95 px-1.5 py-0.5 text-[11px] font-medium text-primary shadow-sm hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Crop className="h-3 w-3 shrink-0" aria-hidden />
+          Pick image
+        </button>
       )}
       {!disabled && (
         /* ON HOVER AND ON FOCUS, never permanently: at 144px the tile is mostly
