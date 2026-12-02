@@ -58,6 +58,17 @@ const FALLBACK_NOTE = "No one is set up to receive this alert, so it came to you
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
+/**
+ * How hard the phone calls for attention (app/sw.ts `VIBRATE`). A danger or
+ * warning alert (overdue, escalated, dangerous) is `urgent`; a mandatory event —
+ * one that moves work, an approval waiting on someone — is `action`; the rest
+ * `normal`. Both of the first two stay on screen until tapped.
+ */
+function urgencyOf(type: string, mandatory: boolean): "urgent" | "action" | "normal" {
+  if (type === "danger" || type === "warning") return "urgent";
+  return mandatory ? "action" : "normal";
+}
+
 let vapidReady = false;
 function configureVapid(): boolean {
   if (vapidReady) return true;
@@ -333,6 +344,7 @@ export async function notify(
       module: mod.label,
       tag: options.dedupeKey ? `${event}:${options.dedupeKey}` : undefined,
       ts: Date.now(),
+      level: urgencyOf(type, NOTIFICATION_EVENTS[event].mandatory),
     });
     const ok: string[] = [];
     const failed: string[] = [];
