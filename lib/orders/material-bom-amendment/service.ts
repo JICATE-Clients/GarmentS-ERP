@@ -132,11 +132,16 @@ export async function listMaterialBomStatus(): Promise<
  */
 export async function listMaterialBomAmendments(): Promise<MaterialBomAmendment[]> {
   const s = await createClient();
-  const { data } = await s
-    .from("material_bom_amendments")
-    .select(MBA_DOC_SELECT)
-    // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22: "in every module the listing … I need like 1,2,3 order wise"). Newest-first was the default before; queues, pickers, logs and "latest" lookups keep their own order.
-    .order("created_at", { ascending: true });
+  /* PAGED (`fetchAll`): plans grow with every order, and a whole-table read stops at 1,000
+     rows silently (AGENTS.md). Entry order, 1, 2, 3 (user 2026-09-22), `id` the tie-break. */
+  const { data } = await fetchAll((a, b) =>
+    s
+      .from("material_bom_amendments")
+      .select(MBA_DOC_SELECT)
+      .order("created_at", { ascending: true })
+      .order("id")
+      .range(a, b),
+  );
   return withCreators(((data ?? []) as unknown as MaterialBomAmendment[]).map(shapeMba));
 }
 
