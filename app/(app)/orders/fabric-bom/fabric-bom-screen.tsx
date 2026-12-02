@@ -37,6 +37,7 @@
 
 import { RaiseRevisionLink } from "@/components/orders/raise-revision-link";
 import { OverrideBanner, useOverrideCommit, type OverrideSaveRequest } from "@/components/orders/override-commit";
+import { SourceTag } from "@/components/orders/source-tag";
 import { areaOverride } from "@/lib/orders/overrides/override-modules";
 import type { OverrideEditState } from "@/lib/orders/overrides/types";
 import {
@@ -88,6 +89,7 @@ import {
 import { RecordPicker } from "@/components/masters/record-picker";
 import { Sheet } from "@/components/ui/sheet";
 import { CopySourceChooser, PreviewChip } from "@/components/orders/copy-source-chooser";
+import { SampleThumb } from "@/components/sales/sample-thumb";
 import { SubSheetFooter } from "@/components/orders/sub-sheet-footer";
 import { Truncated } from "@/components/ui/truncated";
 import { Toggle } from "@/components/ui/toggle";
@@ -585,6 +587,8 @@ type ManualEntryRow = {
    *  FALSE — THE DEFAULT since 2026-09-04 — asks once and writes the answer to
    *  every size. See `blankManualEntry` below. */
   size_wise: boolean;
+  /** 0955 — the approved-sample fill filled this entry (the rail's SAMPLE tag). */
+  from_sample: boolean;
   /** WHICH PANELS THIS WEIGHT COVERS — (coordinate, component) PAIRS since
    *  0569. A Set item declares one component under TWO coordinates (TOP's ALL
    *  BODY and BOTTOM's ALL BODY), so the component id alone cannot say which
@@ -1040,6 +1044,8 @@ const blankManualEntry = (key: string, style_ref_no = ""): ManualEntryRow => ({
      every size; the planner switches this ON only when the sizes genuinely
      differ. */
   size_wise: false,
+  // 0955. TYPED until `fillFromSample` fills it.
+  from_sample: false,
   panels: [],
   sizes: [],
 });
@@ -2631,6 +2637,7 @@ export function FabricBomScreen({
            saved with `size_wise = true` still reads true; only the fallback
            for "nothing was ever saved here" flipped. */
         size_wise: e.size_wise ?? false,
+        from_sample: e.from_sample ?? false,
         /* THE PAIR AS STORED (0569). A row written before that migration —
            or one its backfill could not settle — carries a null coordinate,
            which stays null here: it means "unstated", and `panelTaken` reads it
@@ -5371,6 +5378,7 @@ export function FabricBomScreen({
               ...e,
               ...(p.panels && e.panels.length === 0 ? { panels: p.panels } : {}),
               ...(p.size_wise !== undefined ? { size_wise: p.size_wise } : {}),
+              from_sample: true,
               sizes,
             };
           }),
@@ -6467,6 +6475,18 @@ export function FabricBomScreen({
              opening on its first item is the ordinary case. `child-grid.tsx`'s
              own note on the prop carries the full argument. */
           defaultOpenKey={manualEntries[0]?.key ?? null}
+          /* ALL / TO FILL / DONE (user 2026-12-02, v2 mock-up, "do") — Done is the green
+             dot below, read by the same test; everything else is To fill. */
+          railFilters={(() => {
+            const done = (e: (typeof manualEntries)[number]) =>
+              !!e.item_id &&
+              manualProblem(entryLike(e), orderSizesFor(e.style_ref_no), gsmForStructure(e.structure_id)) === null &&
+              !notOnAllocation(e);
+            return [
+              { key: "todo", label: "To fill", match: (e: (typeof manualEntries)[number]) => !done(e) },
+              { key: "done", label: "Done", match: done },
+            ];
+          })()}
           /* THREE STATES, THE SAME READING `manualProblem` already gives the
              Save gate and the entry's own inline problem message: idle before
              a fabric is named, warn once one is named and `manualProblem`
@@ -6530,10 +6550,16 @@ export function FabricBomScreen({
                   <Truncated className="block text-[12.5px] font-medium leading-tight text-foreground">
                     {entryFabricRow(e)?.name || "New fabric"}
                   </Truncated>
-                  {subtitle && (
-                    <Truncated className="block text-[10px] leading-tight text-muted-foreground">
-                      {subtitle}
-                    </Truncated>
+                  {(e.item_id || subtitle) && (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {/* SAMPLE / TYPED (0955, user 2026-12-02 v2) — only once a fabric is named. */}
+                      {e.item_id && <SourceTag sample={e.from_sample} />}
+                      {subtitle && (
+                        <Truncated className="block min-w-0 text-[10px] leading-tight text-muted-foreground">
+                          {subtitle}
+                        </Truncated>
+                      )}
+                    </span>
                   )}
                 </span>
               </div>
@@ -7763,6 +7789,31 @@ export function FabricBomScreen({
            panels are simply empty, and an empty panel the operator opened is an
            answer — a grey button is not. */
         const reason = r.item_id ? null : "Choose the fabric first";
+        /* SOLID SAYS "SOLID", YARN DYED AND MELANGE OPEN THE DETAIL (client 2026-12-02:
+           "Solid fabric hides the Mixing Details; Yarn Dyed and Melange show it"). This
+           RE-INTRODUCES part of the 2026-09-02 gate the client withdrew on 09-03, and it
+           is built to avoid the three faults that withdrawal records:
+           - NOT A GREY BUTTON. A Solid row shows the word "Solid" with the reason in its
+             tooltip, so the cell answers what it is rather than looking broken.
+           - ONLY ONCE THE TYPE IS KNOWN. A blank row, or a fabric whose type is not
+             exactly Solid, keeps the button (Melange, Yarn Dyed, Printed, unknown).
+           - NEVER STRANDS DATA. A Solid row that already holds mixing (a yarn or a
+             value on any repeat) keeps the button, so what was typed stays reachable.
+             The "Color n" names `openDetail` plants are not data and do not count. */
+        if (r.item_id && fabricTypeOf(r.item_id).trim().toLowerCase() === "solid") {
+          const addr = ydAddress(ydAddressOf(r));
+          const holdsMixing = ydRepeats.some((x) => ydAddress(x) === addr && (!!x.yarn_item_id || x.value != null));
+          if (!holdsMixing) {
+            return (
+              <span
+                className="block text-xs text-muted-foreground"
+                title="A solid fabric is dyed as a whole roll, so it has no yarn mixing to enter."
+              >
+                Solid
+              </span>
+            );
+          }
+        }
         return (
           /**
            * THE REASON HANGS ON THE WRAPPER, NOT ON THE BUTTON — and that is the
@@ -9796,8 +9847,8 @@ export function FabricBomScreen({
             intro="Adds the size details and fabric lines this BOM does not have yet. Style and combo are not copied — they belong to the other order."
             items={copySources}
             getId={(o) => o.id}
-            searchText={(o) => [o.code, o.customer, o.orderNo]}
-            searchPlaceholder="Search BOM, customer or order…"
+            searchText={(o) => [o.code, o.customer, o.orderNo, o.smp_no, o.style_ref_no]}
+            searchPlaceholder="Search SMP No, style, customer or order…"
             filters={
               pickedOrder?.customer_name
                 ? [{ key: "customer", label: "This customer", test: (o) => o.customer === pickedOrder.customer_name }]
@@ -9810,8 +9861,16 @@ export function FabricBomScreen({
             }
             renderRow={(o) => (
               <span className="flex items-center justify-between gap-3">
-                <span className="min-w-0">
-                  <span className="block font-mono text-xs font-medium text-foreground">{o.code}</span>
+                {/* THE SAMPLE'S PICTURE LEADS THE CARD (client 2026-12-02: "restore the
+                    photo in Copy from") — Accessories Plan's card, same thumbnail. */}
+                <SampleThumb path={o.cover_path} label={o.style_ref_no} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-baseline gap-2">
+                    <span className="shrink-0 font-mono text-xs font-medium text-foreground">{o.code}</span>
+                    {o.smp_no || o.style_ref_no ? (
+                      <Truncated touch={false} text={[o.smp_no, o.style_ref_no].filter(Boolean).join(" · ")} className="block text-xs font-semibold text-primary" />
+                    ) : null}
+                  </span>
                   {/* Selects on click, so `touch={false}` — see BomCopySheet. */}
                   <Truncated
                     touch={false}
@@ -9991,6 +10050,19 @@ export function FabricBomScreen({
             loading={orderLoading}
             error={orderErr}
             order={order}
+            /* The Manual rail's three states, by the rail's own test (renderListItem),
+               over every style's entries. */
+            progress={entries.reduce(
+              (a, e) => {
+                const problem = e.item_id
+                  ? manualProblem(entryLike(e), orderSizesFor(e.style_ref_no), gsmForStructure(e.structure_id))
+                  : null;
+                const st = !e.item_id ? "idle" : problem === null && !notOnAllocation(e) ? "ok" : "warn";
+                a[st] += 1;
+                return a;
+              },
+              { ok: 0, warn: 0, idle: 0 },
+            )}
           />
 
           {/**
@@ -11730,6 +11802,7 @@ export function FabricBomScreen({
         loop_length: numOrNull(e.loop_length),
         assort_color_wise: e.assort_color_wise,
         size_wise: e.size_wise,
+        from_sample: e.from_sample,
         panels: e.panels,
         /* THE TICKED COLOURWAYS (0567). Sent whole; the server reads them only
            when `assort_color_wise` is on. */
@@ -11929,11 +12002,10 @@ export function FabricBomScreen({
              "+ New" sits on the band. */
           band={{
             title: "Fabric Plan",
-            actions: perms.canCreate ? (
-              <Button size="md" onClick={() => openNew(null)}>
-                + New Fabric Plan
-              </Button>
-            ) : undefined,
+            /* NO "+ New Fabric Plan" (client 2026-12-02): a plan is started from its
+               order's Pending card, which opens it with the order named and the lines
+               seeded from the combos. The blank editor only reached an order that might
+               already have a plan, refused at Save. */
           }}
           tasks={tasks}
           noun="fabric"
@@ -12025,7 +12097,15 @@ export function FabricBomScreen({
                   rule's "an unfilled field shows NOTHING", which in a meta line
                   means no orphan separator either. */}
               {orderIdentity?.ref && <span>· {orderIdentity.ref}</span>}
-              {orderIdentity?.style && <span>· {orderIdentity.style}</span>}
+              {/* Not when it repeats the ref — "THE REF IS THE NAME NOW" (2026-08-25) makes the
+                  two the same string on most orders, and the band read "1000104493 ·
+                  1000104493" (2026-12-02). */}
+              {orderIdentity?.style && orderIdentity.style !== orderIdentity.ref && <span>· {orderIdentity.style}</span>}
+              {/* Delivery on the band (2026-12-02, v2), off the queue's row for this order. */}
+              {(() => {
+                const d = tasks.find((t) => t.id === form.garment_order_id)?.delivery_date;
+                return d ? <span>· Delivery {fmtDate(d)}</span> : null;
+              })()}
               {orderIdentity?.article && <span>· {orderIdentity.article}</span>}
               {/* THE ORDER UNIT — Pcs, or Sets on a set-pack order (client spec
                   point 8, moved here from a line column on the client's call,
@@ -12045,7 +12125,8 @@ export function FabricBomScreen({
               {pickedOrder?.unit_kind && (
                 <span>· {pickedOrder.unit_kind === "sets" ? "Sets" : "Pcs"}</span>
               )}
-              {form.bom_date && <span>· {fmtDate(form.bom_date)}</span>}
+              {/* Named, now that Delivery sits on the same line (2026-12-02). */}
+              {form.bom_date && <span>· Plan date {fmtDate(form.bom_date)}</span>}
               {/* COUNTS WHAT THE TAB DRAWS — allocations, not panels.
                   `filledLines` counts PANELS carrying a fabric and stays the
                   right input to the Save gate, which cares about every line it
@@ -12541,11 +12622,15 @@ function ProductionStrip({
   error,
   order,
   picked,
+  progress,
 }: {
   loading: boolean;
   error: string | null;
   order: OrderProductionInput | null;
   picked: boolean;
+  /** Fabrics done / needing attention / not started — the Manual rail's own three states,
+   *  counted by the screen (2026-12-02, v2). */
+  progress?: { ok: number; warn: number; idle: number };
 }) {
   if (!picked) return null;
 
@@ -12555,23 +12640,52 @@ function ProductionStrip({
   else if (!order) body = <span className="text-muted-foreground">—</span>;
   else {
     const total = order.approvals.reduce((a, r) => a + (Number(r.qty) || 0), 0);
+    /* FIGURES, NOT A SENTENCE (2026-12-02, v2 mock-up) — the same treatment as Accessories
+       Plan's strip: each term a figure with its word under it, PO pcs in the theme colour. */
+    const fig = (v: string, label: string, lead = false) => (
+      <span className="flex flex-col leading-tight">
+        <span className={cn("tabular-nums font-semibold", lead ? "text-[17px] text-primary" : "text-[15px] text-foreground")}>{v}</span>
+        <span className="text-[10.5px] text-muted-foreground">{label}</span>
+      </span>
+    );
     body = (
-      <span className="text-muted-foreground">
-        {order.combos.length} {order.combos.length === 1 ? "colourway" : "colourways"} · PO{" "}
-        <span className="font-medium tabular-nums text-foreground">{fmtNumber(total)}</span> pcs ·
-        excess {order.excessPct}%
-        {order.rejectionRuleChosen ? " · rejection rule applied" : " · no rejection rule"}
+      <span className="flex flex-wrap items-start gap-x-5 gap-y-1">
+        {fig(fmtNumber(total), "PO pcs", true)}
+        {fig(String(order.combos.length), order.combos.length === 1 ? "colourway" : "colourways")}
+        {fig(`${order.excessPct}%`, "excess")}
+        <span className="self-center text-[11px] text-muted-foreground">
+          {order.rejectionRuleChosen ? "Rejection rule applied" : "No rejection rule"}
+        </span>
       </span>
     );
   }
 
+  const n = progress ? progress.ok + progress.warn + progress.idle : 0;
+  const pct = (k: number) => `${n ? (k / n) * 100 : 0}%`;
   return (
     /* NO FILL — the client's 2026-09-03 "just same white color", the same rule
        `component-map-sheet.tsx`'s header row states in full. The border already
        makes this read as a note rather than as body text. */
-    <div className="mt-3 rounded-md border border-border px-3 py-2 text-xs">
-      <span className="mr-2 font-medium text-foreground">Planning against:</span>
+    <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-border px-3 py-2 text-xs">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Planning against</span>
       {body}
+      {progress && n > 0 ? (
+        <span className="ml-auto flex items-center gap-2">
+          <span
+            className="flex h-2 w-40 overflow-hidden rounded-full bg-muted"
+            role="img"
+            aria-label={`${progress.ok} complete, ${progress.warn} need attention, ${progress.idle} not started`}
+          >
+            <span className="h-full bg-success" style={{ width: pct(progress.ok) }} />
+            <span className="h-full bg-warning" style={{ width: pct(progress.warn) }} />
+            <span className="h-full bg-border-strong" style={{ width: pct(progress.idle) }} />
+          </span>
+          <span className="tabular-nums font-semibold text-foreground">
+            {progress.ok} of {n}
+          </span>
+          <span className="text-muted-foreground">fabrics complete</span>
+        </span>
+      ) : null}
     </div>
   );
 }

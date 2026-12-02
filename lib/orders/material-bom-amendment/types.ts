@@ -463,6 +463,8 @@ export interface MbaItem {
    * about. See 0474 for the argument in full.
    */
   is_foc: boolean;
+  /** 0955 — the approved-sample fill wrote this line (SAMPLE tag on the rail). */
+  from_sample?: boolean;
   /** The budget's rate for this material before it is confirmed (0588). The
    *  Budget pull pre-fills the material line's rate from it. Any line. */
   estimated_rate: number | null;
@@ -961,6 +963,8 @@ export const mbaItemInput = z
        ordinary answer, and marking it required would hold the keyboard cursor on
        a tick box that can never be blank. */
     is_foc: z.coerce.boolean().default(false),
+    // 0955 — the SAMPLE tag. A fact the fill records, never typed.
+    from_sample: z.coerce.boolean().default(false),
     /* 0588 — the Advised Items facts. `estimated_rate` is non-negative, as its
        column is; the text is capitalised in the schema (AGENTS.md "CAPITALS").
        The two stamps pass THROUGH unchanged: the database writes them

@@ -220,9 +220,19 @@ export async function listBomCopySources(): Promise<BomCopySource[]> {
     .filter((r) => (r.items ?? []).length > 0)
     .map((r) => {
       const styles = [...(r.garment_order?.styles ?? [])].sort((a, b) => a.sno - b.sno);
-      const first = styles[0];
-      const sheet = one(first?.sheet);
-      const files = one(sheet?.style)?.files ?? [];
+      /* THE FIRST LINE WITH A PICTURE, not merely the first line (2026-12-02, "restore
+         photo in Copy from"): an order whose first style was booked without a sample
+         showed a blank card even when its second style had one. */
+      const withCover = styles
+        .map((st) => {
+          const sh = one(st.sheet);
+          const fs = one(sh?.style)?.files ?? [];
+          return { st, sh, fs, cover: coverOf(fs.map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null };
+        })
+        .find((x) => x.cover);
+      const first = withCover?.st ?? styles[0];
+      const sheet = withCover?.sh ?? one(first?.sheet);
+      const files = withCover?.fs ?? one(sheet?.style)?.files ?? [];
       return {
         bom_id: r.id,
         code: r.code,

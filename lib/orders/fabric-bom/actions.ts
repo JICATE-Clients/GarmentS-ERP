@@ -280,6 +280,8 @@ function normalizeManualEntries(data: FabricBomInput) {
          of this default; the schema has already resolved it, so the coalesce is
          the belt on the braces rather than a second opinion. */
       size_wise: e.size_wise ?? false,
+      // 0955 — the SAMPLE tag; not in any blank-entry test.
+      from_sample: e.from_sample ?? false,
       sno: 0,
       /* DEDUPED ON THE PAIR (0569), because `uq_ofbmc_entry_panel` would reject
          the second copy and take the whole save with it. Keyed through

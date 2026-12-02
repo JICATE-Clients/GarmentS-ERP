@@ -42,6 +42,7 @@ import { HUG } from "@/components/ui/created-columns";
    sentence and the six-across cards, shared with Fabric BOM rather than
    drawn a second time there. See the header comment on that file. */
 import { BomQueue } from "@/components/orders/bom-queue";
+import { SourceTag } from "@/components/orders/source-tag";
 import type { CardStat } from "@/components/masters/mobile-card-list";
 import { useToast } from "@/components/ui/toast";
 import { fmtDate, fmtNumber } from "@/lib/format";
@@ -380,6 +381,8 @@ type ItemRow = {
    * represent, so it needs none of the string-holding every numeric here does.
    */
   is_foc: boolean;
+  /** 0955 — the approved-sample fill wrote this line (the rail's SAMPLE tag). */
+  from_sample: boolean;
   /* 0588 — Advised Items. `estimated_rate` is typed on the line (any line);
      `pending_reason` only while the line is To be advised. The other four are
      CARRIED AND NEVER SHOWN here: brand and artwork are filled in when the
@@ -559,6 +562,8 @@ const blankItem = (key: string): ItemRow => ({
   // 0474. Off by default and for the plainer reason `send_out` gives: a BOM is a
   // list of what we buy, and free-issue is the exception the customer declares.
   is_foc: false,
+  // 0955. A new line is TYPED; only `fillFromSample` sets it.
+  from_sample: false,
   estimated_rate: "",
   pending_reason: "",
   brand: null,
@@ -3210,6 +3215,7 @@ export function MbaMasterScreen({
            selected the column must read as "not free of cost", never crash the
            editor open. 0474. */
         is_foc: c.is_foc ?? false,
+        from_sample: c.from_sample ?? false,
         estimated_rate: c.estimated_rate != null ? String(c.estimated_rate) : "",
         pending_reason: c.pending_reason ?? "",
         brand: c.brand ?? null,
@@ -3376,6 +3382,8 @@ export function MbaMasterScreen({
              does not apply; a wrongly-blank FOC is the safer half only if the
              source is untrusted, and a chosen copy source is not. */
           is_foc: c.is_foc ?? false,
+          // 0955. A COPY IS NOT THE SAMPLE — copied lines read TYPED.
+          from_sample: false,
           /* THE ADVISED FACTS TRAVEL WITH `type`, which this copy already
              carries: a line copied as To be advised without its reason would
              arrive holding the cursor on a blank it cannot explain. The
@@ -3492,6 +3500,7 @@ export function MbaMasterScreen({
           item_id: a.item_id,
           style_ref_no: a.style_ref_no,
           specification: a.specification,
+          from_sample: true,
           // A Direct trim: both blank, held mandatory, typed by the operator.
           no_of_items: a.no_of_items,
           per_pieces: a.no_of_items ? "1" : "",
@@ -3510,6 +3519,7 @@ export function MbaMasterScreen({
                 ...x,
                 ...(p.no_of_items ? { no_of_items: p.no_of_items, per_pieces: "1" } : {}),
                 ...(p.specification ? { specification: p.specification } : {}),
+                from_sample: true,
               };
             })
             // The seeded blank line makes way for the filled ones.
@@ -3598,6 +3608,7 @@ export function MbaMasterScreen({
         combination: c.combination || null,
         send_out: c.send_out,
         is_foc: c.is_foc,
+        from_sample: c.from_sample,
         estimated_rate: numOrNull(c.estimated_rate),
         // ONLY WHILE ADVISED — an Available line has no reason to be pending,
         // and the schema requires one exactly when it is To be advised.
@@ -4061,16 +4072,35 @@ export function MbaMasterScreen({
     const before = t.needsPurchase ?? t.excessCalc;
     const lifted = t.final - before;
 
+    /* THE WHOLE CHAIN, ONE HOP PER RULE (user 2026-12-02, v2 mock-up: "why do I buy 500 when
+       the order needs 205?"). It started at "Order needs" with the excess already in it, so the
+       first hop the operator could not see was the one they type (Exc %). Now: what the order
+       consumes → + excess → (unit change) → + row MOQ / Round To → Final. A hop that changed
+       nothing is drawn faded; the MOQ / Round To hop is the one that most often decides the
+       figure, so it is the one in the warning colour when it moved it. White, bordered — the
+       ribbon's grey ground went with the v2 page. */
+    const added = t.calc != null ? t.excessCalc - t.calc : 0;
     return (
-      <div className="mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 rounded-md bg-surface-muted px-3 py-2">
-        <Figure label="Order needs" value={t.excessCalc} unit={t.uom} decimals={t.decimals} />
+      <div className="mt-2 flex w-fit max-w-full flex-wrap items-center gap-x-1 gap-y-2 rounded-lg border border-border bg-surface px-3 py-2">
+        {t.calc != null && <Figure label="Order needs" value={t.calc} unit={t.uom} decimals={t.decimals} />}
+        {t.calc != null && (
+          <Step label={added > 1e-9 ? `+ ${fmtQty(added, t.decimals)} excess` : "no excess"} faded={!(added > 1e-9)} />
+        )}
+        <Figure label={t.calc != null ? "With excess" : "Order needs"} value={t.excessCalc} unit={t.uom} decimals={t.decimals} />
         {converted != null && (
           <Step label={`= ${fmtQty(converted, t.finalDecimals)} ${t.finalUom}`} />
         )}
-        {lifted > 1e-9 && (
-          <Step label={`+ ${fmtQty(lifted, t.finalDecimals)} ${t.finalUom} from row MOQ / Round To`} />
+        {lifted > 1e-9 ? (
+          <span className="flex flex-col items-center px-3 leading-tight text-warning">
+            <span className="text-sm">&rarr;</span>
+            <span className="whitespace-nowrap text-[9px] font-semibold">
+              + {fmtQty(lifted, t.finalDecimals)} {t.finalUom} for MOQ / Round To
+            </span>
+          </span>
+        ) : (
+          <Step label="MOQ / Round To added nothing" faded />
         )}
-        <div className="ml-auto flex flex-col items-end rounded-md bg-accent-soft px-3 py-1">
+        <div className="ml-2 flex flex-col items-end rounded-md bg-accent-soft px-3 py-1">
           <span className="text-[9px] uppercase tracking-wider text-accent/85">Final quantity</span>
           <span className="text-lg font-semibold tabular-nums leading-tight text-accent">
             {fmtQty(t.final, t.finalDecimals)}
@@ -4739,6 +4769,19 @@ export function MbaMasterScreen({
   /** ITEM COLOR OWED ON A COLOUR-WISE ROW (client 2026-09-21) — the Save
    *  gate's half; the star and the hold are on the cell (`renderColour`). */
   const colourMissing = missingItemColours(colourFacts);
+
+  /* THE PROGRESS BESIDE "PLANNING AGAINST" (2026-12-02, v2) — the three states the line
+     list's dots show (`renderListItem`: no material = not started, a refusal = needs
+     attention, else complete), counted once. A plain const: below no early return that
+     matters, and cheap. */
+  const lineProgress = items.reduce(
+    (a, r) => {
+      const state = !r.item_id ? "idle" : lineTotals.get(r.key)?.refusal ? "warn" : "ok";
+      a[state] += 1;
+      return a;
+    },
+    { ok: 0, warn: 0, idle: 0 },
+  );
 
   /**
    * WHAT IS STOPPING A SAVE, AND WHICH SECTION HOLDS IT — derived, never
@@ -6456,6 +6499,13 @@ export function MbaMasterScreen({
                 value={form.garment_order_id}
                 onChange={pickOrder}
                 required
+                /* LOCKED ONCE NAMED (user 2026-12-02, screenshot 4465: "disable the garment
+                   order entry updating"). A plan belongs to one order: it is opened from that
+                   order's Pending card (the "+ New" door is gone), and re-pointing it would
+                   carry this order's lines onto another. `disabled` also takes the ✕ — the
+                   same lock Fabric Plan's order field has had since 2026-09. A wrong pick
+                   is undone with Cancel. */
+                disabled={!!form.garment_order_id}
               />
             </Field>
           </FieldRow>
@@ -6469,6 +6519,7 @@ export function MbaMasterScreen({
             error={orderProdError}
             order={orderProd}
             picked={!!form.garment_order_id}
+            progress={lineProgress}
           />
 
           {copyBar}
@@ -6544,6 +6595,21 @@ export function MbaMasterScreen({
                unpredictable distance down the page — and moved it again every
                time a different line was opened. */
             masterDetail
+            /* THE LINE LIST FROM THE FIRST LINE, 280px (user 2026-12-02, v2 mock-up
+               https://claude.ai/artifact/PcMB74PKTzfb4v8apxk2vC, "yes implement it").
+               At one line the rail used to hide (`mdActive` needs two rows), so a
+               new plan opened as a bare form and only turned into a list once a
+               second material arrived — the screenshot the client called dull. Fabric
+               Plan has passed `railAlways` since its own client ask. */
+            railAlways
+            railWidthPx={280}
+            /* ALL / TO FILL / DONE (user 2026-12-02, v2 mock-up, "do"). The same three-state
+               test as the dots and `lineProgress`: Done is a green dot; To fill is grey
+               (no material) or amber (started, cannot answer). */
+            railFilters={[
+              { key: "todo", label: "To fill", match: (r) => !r.item_id || !!lineTotals.get(r.key)?.refusal },
+              { key: "done", label: "Done", match: (r) => !!r.item_id && !lineTotals.get(r.key)?.refusal },
+            ]}
             /* OPENS ON THE FIRST LINE RATHER THAN NOTHING (client 2026-09-22:
                "material bom inside the item while opening in close state make
                it the first item should defaultly open"). This rail mounted on
@@ -6610,10 +6676,18 @@ export function MbaMasterScreen({
                     >
                       {name ?? lineLabel(row)}
                     </Truncated>
-                    {(basis || ratio) && (
-                      <Truncated className="block text-[10px] leading-tight text-muted-foreground">
-                        {[basis, ratio].filter(Boolean).join(" · ")}
-                      </Truncated>
+                    {(name || basis || ratio) && (
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {/* SAMPLE / TYPED (0955, user 2026-12-02 v2): who wrote the line —
+                            the approved-sample fill, or the operator. Only on a line with a
+                            material; a blank line has no author yet. */}
+                        {name && <SourceTag sample={row.from_sample} />}
+                        {(basis || ratio) && (
+                          <Truncated className="block min-w-0 text-[10px] leading-tight text-muted-foreground">
+                            {[basis, ratio].filter(Boolean).join(" · ")}
+                          </Truncated>
+                        )}
+                      </span>
                     )}
                   </span>
                   {/* THE FIGURE THE LINE PRODUCES, so twenty lines can be checked
@@ -6628,8 +6702,14 @@ export function MbaMasterScreen({
                       consumption unit is chosen is dropped here rather than
                       shown: on a list row it reads as part of the number. */}
                   <span className="shrink-0 text-right leading-tight">
+                    {/* NO "Needs attention" WORDS (2026-12-02, v2): the amber dot already says it,
+                        and the ~90px they took cut every name in a 280px list to "LABEL /
+                        WASHC…". The reason is the line's own ribbon, one click away, and the
+                        row's tooltip below. */}
                     {t?.refusal ? (
-                      <span className="text-[10px] font-medium text-warning">Needs attention</span>
+                      <span className="text-[12px] font-semibold text-warning" title={t.refusal} aria-label={`Needs attention: ${t.refusal}`}>
+                        !
+                      </span>
                     ) : t?.final != null ? (
                       <>
                         {/* `fmtQty`, NOT `fmtNumber`: the latter is a bare
@@ -7294,11 +7374,10 @@ export function MbaMasterScreen({
              "+ New" sits on the band. */
           band={{
             title: "Accessories Plan",
-            actions: perms.canCreate ? (
-              <Button size="md" onClick={() => openAdd(null)}>
-                + New Accessories Plan
-              </Button>
-            ) : undefined,
+            /* NO "+ New Accessories Plan" (client 2026-12-02): a plan is started from
+               its order's Pending card, which opens it with the order already named and
+               filled from the approved sample. The blank-editor door also let a second
+               plan be raised for an order that already had one. */
           }}
           tasks={tasks}
           noun="material"
@@ -7394,7 +7473,20 @@ export function MbaMasterScreen({
           meta: (
             <>
               {selectedOrder?.customer_name && <span>{selectedOrder.customer_name}</span>}
-              {form.amend_date && <span>· {fmtDate(form.amend_date)}</span>}
+              {/* STYLE AND DELIVERY ON THE BAND (2026-12-02, v2 mock-up: "the title band says
+                  what the plan is"). Read off the queue's own row for this order
+                  (`style_nos`, `delivery_date`), so no second read. */}
+              {(() => {
+                const task = tasks.find((t) => t.id === form.garment_order_id);
+                return task ? (
+                  <>
+                    {task.style_nos.length > 0 && <span>· Style {task.style_nos.join(", ")}</span>}
+                    {task.delivery_date && <span>· Delivery {fmtDate(task.delivery_date)}</span>}
+                  </>
+                ) : null;
+              })()}
+              {/* Named, now that Delivery sits beside it — two bare dates read as one twice. */}
+              {form.amend_date && <span>· Plan date {fmtDate(form.amend_date)}</span>}
             </>
           ),
           right: (
@@ -7538,11 +7630,15 @@ function ProductionStrip({
   error,
   order,
   picked,
+  progress,
 }: {
   loading: boolean;
   error: string | null;
   order: OrderProductionInput | null;
   picked: boolean;
+  /** How many lines are done / need attention / not started — the same three states the
+   *  line list's dots use (`renderListItem`), counted once by the screen (2026-12-02, v2). */
+  progress?: { ok: number; warn: number; idle: number };
 }) {
   if (!picked) return null;
 
@@ -7590,36 +7686,61 @@ function ProductionStrip({
     );
     const target = po + exc + appr + rej;
 
-    const term = (label: string, n: number) => (
-      <>
-        {" + "}
-        <span className="font-medium tabular-nums text-foreground">{fmtNumber(n)}</span>{" "}
-        {label}
-      </>
+    /* THE SUM AS FIGURES (user 2026-12-02, v2 mock-up): it was one grey sentence, so the
+       total — the number every requirement below multiplies — read last. Each term is a
+       figure with its word under it; the total is the theme colour. Same terms, same
+       order, same arithmetic as before. */
+    const fig = (n: number, label: string, total = false) => (
+      <span className="flex flex-col leading-tight">
+        <span className={cn("tabular-nums font-semibold", total ? "text-[17px] text-primary" : "text-[15px] text-foreground")}>{fmtNumber(n)}</span>
+        <span className="text-[10.5px] text-muted-foreground">{label}</span>
+      </span>
     );
-
+    const op = (c: string) => <span className="self-start pt-0.5 font-semibold text-muted-foreground">{c}</span>;
     body = (
-      <span className="text-muted-foreground">
-        {order.approvals.length} approval {order.approvals.length === 1 ? "line" : "lines"} ·{" "}
-        {order.combos.length} {order.combos.length === 1 ? "combo" : "combos"} ·{" "}
-        <span className="font-medium tabular-nums text-foreground">{fmtNumber(po)}</span> PO
-        {exc > 0 && term(`excess (${order.excessPct}%)`, exc)}
-        {appr > 0 && term("approval pcs", appr)}
-        {rej > 0 && term("rejection", rej)}
-        {" = "}
-        <span className="font-semibold tabular-nums text-foreground">{fmtNumber(target)}</span> pcs
-        {" to make"}
-        {/* Said only when it is NOT applied. With a rule chosen its contribution
-            is a term above, which says so better than a label can. */}
-        {!order.rejectionRuleChosen && " · no rejection rule"}
+      <span className="flex flex-wrap items-start gap-x-2.5 gap-y-1">
+        {fig(po, "PO pcs")}
+        {exc > 0 && <>{op("+")}{fig(exc, `excess ${order.excessPct}%`)}</>}
+        {appr > 0 && <>{op("+")}{fig(appr, "approval")}</>}
+        {rej > 0 && <>{op("+")}{fig(rej, "rejection")}</>}
+        {op("=")}
+        {fig(target, "pcs to make", true)}
+        <span className="ml-1 self-center text-[11px] text-muted-foreground">
+          {order.approvals.length} approval {order.approvals.length === 1 ? "line" : "lines"} ·{" "}
+          {order.combos.length} {order.combos.length === 1 ? "combo" : "combos"}
+          {/* Said only when it is NOT applied. With a rule chosen its contribution
+              is a term above, which says so better than a label can. */}
+          {!order.rejectionRuleChosen && " · no rejection rule"}
+        </span>
       </span>
     );
   }
 
+  /* "IS THIS PLAN FINISHED?" — answered beside the sum (v2): a bar of the lines' three
+     states and "n of m complete". Counted from the same test the line list's dots use. */
+  const total = progress ? progress.ok + progress.warn + progress.idle : 0;
+  const pct = (n: number) => `${total ? (n / total) * 100 : 0}%`;
   return (
-    <div className="rounded-md border border-border bg-surface-muted px-3 py-2 text-xs">
-      <span className="mr-2 font-medium text-foreground">Planning against:</span>
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Planning against</span>
       {body}
+      {progress && total > 0 ? (
+        <span className="ml-auto flex items-center gap-2">
+          <span
+            className="flex h-2 w-40 overflow-hidden rounded-full bg-muted"
+            role="img"
+            aria-label={`${progress.ok} complete, ${progress.warn} need attention, ${progress.idle} not started`}
+          >
+            <span className="h-full bg-success" style={{ width: pct(progress.ok) }} />
+            <span className="h-full bg-warning" style={{ width: pct(progress.warn) }} />
+            <span className="h-full bg-border-strong" style={{ width: pct(progress.idle) }} />
+          </span>
+          <span className="tabular-nums font-semibold text-foreground">
+            {progress.ok} of {total}
+          </span>
+          <span className="text-muted-foreground">complete</span>
+        </span>
+      ) : null}
     </div>
   );
 }

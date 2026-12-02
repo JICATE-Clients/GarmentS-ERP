@@ -210,8 +210,10 @@ const T_LABEL = "text-[11px] font-semibold uppercase tracking-wide text-muted-fo
  * from `md` up, which is every desktop this grid is for. Same trap
  * `price-matrix.tsx` documents; same answer.
  */
+/* `px-2.5` — 10px either side of the value (user 2026-12-02, v2 mock-up: "give some
+   breathing room" after the cells were cut too tight). Was `px-1.5`. */
 const BOX =
-  "h-[26px] @2xl/editor:h-[26px] text-[12.5px] md:text-[12.5px] rounded-none border-0 bg-transparent px-1.5";
+  "h-[26px] @2xl/editor:h-[26px] text-[12.5px] md:text-[12.5px] rounded-none border-0 bg-transparent px-2.5";
 
 /** Nine columns. Sums to ~840px, so it WRAPS rather than scrolling sideways —
  *  the operator had a sideways-scrolling grid removed on 2026-08-10 and
@@ -227,8 +229,15 @@ const BOX =
  * (Scope, Item Color, Specification, Size / Spec each give up 8–16px of their
  * floor) and the two derived figures (4.5 → 4.25rem), so the grid grows ~56px
  * rather than ~130: 872px at its floor, inside the ~995px pane at 1536. */
+/* FIXED TRACKS, NO `1fr` (user 2026-12-02, v2: "size holds much space … compact the cell,
+ * fit with value"). The four descriptive columns were `minmax(…, 1fr)`, so the grid took the
+ * whole pane and handed the spare width to columns holding "S" or "WHITE". Each now has the
+ * width its values need — Combination 104 · Item Color 104 · Specification 112 · Size / Spec 80
+ * — and the grid's wrapper is `w-fit`, so the table ends where its last column does: 952px,
+ * inside the ~983px pane left beside the 280px line list at 1536. A longer value truncates
+ * in its cell (the box is an input; the whole value is still there to read and edit). */
 const COLS =
-  "grid-cols-[2rem_minmax(88px,1fr)_minmax(96px,1fr)_minmax(72px,1fr)_minmax(64px,1fr)_3.75rem_3.75rem_3.5rem_4.25rem_4.25rem_3.5rem_4.75rem_4.75rem]";
+  "grid-cols-[2rem_6.5rem_6.5rem_7rem_5rem_3.75rem_3.75rem_3.5rem_4.25rem_4.25rem_3.5rem_4.75rem_4.75rem]";
 
 /* `COLS_COMBO` WENT WITH THE COLUMN IT SIZED (2026-08-26). The combination is
    a GROUP HEADING or the row's own identity now, and neither needs a track —
@@ -393,7 +402,9 @@ export function BomSliceGrid({
     [row.label, row.combination, sizeLabel].filter((x) => !!x && String(x).trim()).join(", ");
 
   return (
-    <div className="mt-4 rounded-lg border border-border">
+    /* `w-fit max-w-full`: the table hugs its fixed tracks (see `COLS`) instead of
+       stretching to the pane. */
+    <div className="mt-4 w-fit max-w-full rounded-lg border border-border">
       {caption}
 
       {/* `data-grid-body` + `data-grid-row` ARE THE WHOLE KEYBOARD. A tick box is
