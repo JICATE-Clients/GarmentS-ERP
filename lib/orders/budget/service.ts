@@ -1999,11 +1999,17 @@ export const BUDGET_HEAD_SELECT =
 
 export async function listOrderBudgetHeads(): Promise<OrderBudget[]> {
   const s = await createClient();
-  const { data, error } = await s
-    .from("order_budgets")
-    .select(BUDGET_HEAD_SELECT)
-    // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22), the same order as listOrderBudgets.
-    .order("created_at", { ascending: true });
+  /* PAGED (`fetchAll`): budgets grow with every order, and a whole-table read stops at
+     1,000 rows silently (AGENTS.md). Entry order, 1, 2, 3 (user 2026-09-22), with `id` as
+     the tie-break so the pages are stable. */
+  const { data, error } = await fetchAll((a, b) =>
+    s
+      .from("order_budgets")
+      .select(BUDGET_HEAD_SELECT)
+      .order("created_at", { ascending: true })
+      .order("id")
+      .range(a, b),
+  );
   // A FAILED QUERY IS AN ERROR, NOT AN EMPTY LIST (as listOrderBudgets).
   if (error) throw new Error(`Could not read the budgets: ${error.message}`);
   return shapeBudgets(((data ?? []) as unknown as OrderBudget[]).map((b) => ({ ...b, lines: [] })));

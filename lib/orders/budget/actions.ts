@@ -17,6 +17,8 @@ import {
   type OrderBudget,
   type OrderBudgetInput,
 } from "./types";
+import { sampleBaselineOf } from "@/lib/orders/sample-link/baseline";
+import type { SampleComparison } from "@/lib/orders/sample-link/baseline-calc";
 import {
   budgetFiguresOf,
   fabricProcessBreakdown,
@@ -1136,6 +1138,33 @@ export async function loadFabricProcessBreakdown(
     return { ok: true, groups, refusals };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "The Fabric BOMs could not be read" };
+  }
+}
+
+/**
+ * THE APPROVED SAMPLE QUOTE FOR AN ORDER, FOR THE MERCHANDISER (2026-12-02, artifact
+ * "Budget Screen Plan": "see what the MD will see"). The MD's approval already compares
+ * every budget with the sample quote its styles link to (`sampleBaselineOf` →
+ * `quoteViewOf`); until now only the approver saw it, after the budget was sent. The
+ * Budget screen asks for the same comparison while the budget is being built, so the
+ * figures the merchandiser reads are, by construction, the ones the MD will read.
+ *
+ *   { ok: true, sample: null }   no style of the order links an approved sample
+ *   { ok: true, sample }         the comparison, or its own refusal (`sample.ok === false`)
+ *   { ok: false, error }         the read failed — the panel says so; nothing is blocked
+ */
+export async function loadBudgetSampleQuote(
+  orderId: string,
+): Promise<{ ok: true; sample: SampleComparison | null } | { ok: false; error: string }> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)) {
+    return { ok: true, sample: null };
+  }
+  if (!(await can("orders", "view"))) return { ok: false, error: "You do not have access to budgets." };
+  try {
+    return { ok: true, sample: await sampleBaselineOf(orderId) };
+  } catch (e) {
+    console.error("[budget] loadBudgetSampleQuote", e);
+    return { ok: false, error: "The sample quote could not be read." };
   }
 }
 
