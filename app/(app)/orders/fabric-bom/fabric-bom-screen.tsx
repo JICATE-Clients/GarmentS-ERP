@@ -57,9 +57,7 @@ import {
   Waypoints,
   Ruler,
   Spool,
-  CalendarClock,
   Copy,
-  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RowHoverRemove } from "@/components/ui/row-hover-remove";
@@ -88,7 +86,7 @@ import {
 } from "@/components/masters/master-full-screen";
 import { RecordPicker } from "@/components/masters/record-picker";
 import { Sheet } from "@/components/ui/sheet";
-import { CopySourceChooser, PreviewChip } from "@/components/orders/copy-source-chooser";
+import { CopySourceCard, CopySourceChooser } from "@/components/orders/copy-source-chooser";
 import { SampleThumb } from "@/components/sales/sample-thumb";
 import { SubSheetFooter } from "@/components/orders/sub-sheet-footer";
 import { Truncated } from "@/components/ui/truncated";
@@ -256,7 +254,6 @@ import {
   yarnPurchaseWithConversion,
 } from "@/lib/orders/fabric-bom/loose-conversion";
 import { colorLossesFromDraft, colorLossesToDraft } from "@/lib/orders/fabric-bom/color-loss";
-import { TaHubPointer } from "@/components/orders/ta/ta-hub-pointer";
 import { yarnStageProblems } from "@/lib/orders/fabric-bom/yarn-stage-routes";
 import type {
   BomTaskRow,
@@ -6449,6 +6446,9 @@ export function FabricBomScreen({
              from the 2026-09-04 "same as Material BOM" parity above, for
              this call site only; Components and Material BOM are untouched. */
           railWidthPx={180}
+          /* THIN LIST + PANES THAT FIT — same as Accessories Plan (user 2026-12-02, plans v2). */
+          railThin
+          fitHeight="calc(100dvh - 15rem)"
           /* LOAD-BEARING, THE SAME WAY IT IS ON COMPONENTS. Every column in
              `manualEntryColumns` declares a `width` — it was written for the
              `<table>` this replaces — so without `fill` the card would hug
@@ -7120,6 +7120,26 @@ export function FabricBomScreen({
   };
 
 
+  /* MIXING FOLLOWS THE FABRIC'S TYPE (client 2026-12-02: "Solid hides the Mixing Details;
+     Yarn Dyed and Melange show it" — then, the same day, "Mixing Uom · No Of Colors ·
+     Detail … hide it in the UI dynamically, based on the type").
+     - A row: a Solid fabric leaves all three cells EMPTY (Detail says "Solid"). Any other
+       type — Yarn Dyed, Melange, Printed, a blank type — keeps them.
+     - The table: while NO named fabric needs them, the three columns go altogether, the
+       way the Process columns go while no fabric is combo-wise (`shownRouteColumns`).
+     - NEVER STRANDS DATA: a Solid row that already holds a Mixing Uom, a colour count or
+       mixing on any repeat keeps its controls, so what was typed stays reachable. */
+  const isSolidFabric = (itemId: string | null) =>
+    !!itemId && fabricTypeOf(itemId).trim().toLowerCase() === "solid";
+  const holdsMixing = (r: LineRow) => {
+    if (r.mixing_uom_id || r.no_of_colors != null) return true;
+    const addr = ydAddress(ydAddressOf(r));
+    return ydRepeats.some((x) => ydAddress(x) === addr && (!!x.yarn_item_id || x.value != null));
+  };
+  const mixingLive = (r: LineRow) => !isSolidFabric(r.item_id) || holdsMixing(r);
+  const anyMixing = lines.some((l) => !!l.item_id && mixingLive(l));
+  const MIXING_HEADERS = new Set(["Mixing Uom", "No Of Colors", "Detail"]);
+
   const lineColumns: ChildGridColumn<LineRow>[] = [
 
   /* THE ROW IS LEGACY'S FabricAllocation ROW, COLUMN FOR COLUMN (client
@@ -7626,6 +7646,8 @@ export function FabricBomScreen({
            for the same reason, and these two must agree or the hold and the Save
            gate part company. */
         const mandatory = isYarnDyed(fabricTypeOf(r.item_id));
+        // A Solid fabric: an empty cell, and no hold (see `mixingLive`).
+        if (!mixingLive(r)) return <RequiredScope required={false} label="Mixing Uom">{null}</RequiredScope>;
         return (
           <RequiredScope required={mandatory} label="Mixing Uom">
             <RecordPicker
@@ -7680,7 +7702,7 @@ export function FabricBomScreen({
          own. A colour count typed against a Solid is unused by the requirement
          engine and visible enough to correct; a cell that vanishes as the fabric
          lands is not. */
-      cell: (r) => (
+      cell: (r) => !mixingLive(r) ? null : (
         <Input
             className="h-8 text-right"
             type="number"
@@ -7800,19 +7822,18 @@ export function FabricBomScreen({
            - NEVER STRANDS DATA. A Solid row that already holds mixing (a yarn or a
              value on any repeat) keeps the button, so what was typed stays reachable.
              The "Color n" names `openDetail` plants are not data and do not count. */
-        if (r.item_id && fabricTypeOf(r.item_id).trim().toLowerCase() === "solid") {
-          const addr = ydAddress(ydAddressOf(r));
-          const holdsMixing = ydRepeats.some((x) => ydAddress(x) === addr && (!!x.yarn_item_id || x.value != null));
-          if (!holdsMixing) {
+        if (!mixingLive(r)) {
             return (
+              /* A TAG, NOT GREY TEXT (user 2026-12-02: "not reflected in the UI clearly") —
+                 the faint word read as an empty cell. Neutral, not a status colour: Solid is
+                 a kind of fabric, not a state. */
               <span
-                className="block text-xs text-muted-foreground"
-                title="A solid fabric is dyed as a whole roll, so it has no yarn mixing to enter."
+                className="inline-flex h-6 items-center rounded-md border border-border-strong bg-muted px-2 text-[11px] font-semibold text-foreground"
+                title="A solid fabric is dyed as a whole roll, so it has no Mixing Details to enter."
               >
                 Solid
               </span>
             );
-          }
         }
         return (
           /**
@@ -7862,6 +7883,8 @@ export function FabricBomScreen({
       },
     },
   ];
+
+  const shownLineColumns = anyMixing ? lineColumns : lineColumns.filter((c) => !MIXING_HEADERS.has(c.header));
 
   // ---- the requirement, recomputed as the operator types -------------------
 
@@ -9812,43 +9835,22 @@ export function FabricBomScreen({
               source is excluded, and a permanently empty dropdown is the
               "permanently closed gate" this module has already been told off
               for once. */}
-          {(copySources.length > 0 || (!!form.garment_order_id && bomWritable)) && (
-            <div className="mb-3 flex items-center justify-end gap-2">
-              {copySources.length > 0 && (
-                <Button type="button" variant="outline" size="sm" onClick={() => setCopyOpen(true)}>
-                  <Copy className="h-4 w-4" aria-hidden />
-                  Copy from…
-                </Button>
-              )}
-              {/* FILL FROM APPROVED SAMPLE (user 2026-11-16) — the linked sample
-                  costing's fabrics, blank cells only; nothing saved until Save. */}
-              {!!form.garment_order_id && bomWritable && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fillFromSample()}
-                  disabled={isPending}
-                  title="Fill Manual and empty fabric routes from the approved sample costing — blank cells only"
-                >
-                  <Sparkles className="h-4 w-4" aria-hidden />
-                  Fill from Approved Sample
-                </Button>
-              )}
-            </div>
-          )}
+          {/* THE BUTTONS MOVED TO THE HEADER (user 2026-12-02, screenshot 4472): "Fill from
+              Approved Sample" is gone — the sample fills itself when the editor opens
+              (`fillFromSample(true)`), so the button repeated it — and Copy from… took the
+              header slot the Reports button left, so no row of its own sits above the fields. */}
           {/* A SEARCHABLE CHOOSER, NOT A DROPDOWN (user 2026-10-16). It used to
               be a `<Select>` used as a command, unsearchable however many BOMs
               there were. Still additive: Copy adds only what is not here. */}
           <CopySourceChooser<(typeof copySources)[number]>
             open={copyOpen}
             onClose={() => setCopyOpen(false)}
-            title="Copy from another fabric BOM"
-            intro="Adds the size details and fabric lines this BOM does not have yet. Style and combo are not copied — they belong to the other order."
+            title="Copy from"
+            intro="Adds the size details and fabric lines this plan does not have yet. Style and combo are not copied — they belong to the other order."
             items={copySources}
             getId={(o) => o.id}
-            searchText={(o) => [o.code, o.customer, o.orderNo, o.smp_no, o.style_ref_no]}
-            searchPlaceholder="Search SMP No, style, customer or order…"
+            searchText={(o) => [o.code, o.customer, o.orderNo, o.re_no, o.smp_no, o.style_ref_no]}
+            searchPlaceholder="Search SMP No, style, customer or RE No…"
             filters={
               pickedOrder?.customer_name
                 ? [{ key: "customer", label: "This customer", test: (o) => o.customer === pickedOrder.customer_name }]
@@ -9859,42 +9861,27 @@ export function FabricBomScreen({
                 ? [{ label: `This customer · ${pickedOrder.customer_name}`, test: (o) => o.customer === pickedOrder.customer_name }]
                 : undefined
             }
-            renderRow={(o) => (
-              <span className="flex items-center justify-between gap-3">
-                {/* THE SAMPLE'S PICTURE LEADS THE CARD (client 2026-12-02: "restore the
-                    photo in Copy from") — Accessories Plan's card, same thumbnail. */}
-                <SampleThumb path={o.cover_path} label={o.style_ref_no} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-baseline gap-2">
-                    <span className="shrink-0 font-mono text-xs font-medium text-foreground">{o.code}</span>
-                    {o.smp_no || o.style_ref_no ? (
-                      <Truncated touch={false} text={[o.smp_no, o.style_ref_no].filter(Boolean).join(" · ")} className="block text-xs font-semibold text-primary" />
-                    ) : null}
-                  </span>
-                  {/* Selects on click, so `touch={false}` — see BomCopySheet. */}
-                  <Truncated
-                    touch={false}
-                    text={[o.customer, o.orderNo].filter(Boolean).join(" · ") || "—"}
-                    className="block text-xs text-muted-foreground"
-                  />
-                </span>
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                  {o.lines} {o.lines === 1 ? "line" : "lines"}
-                </span>
-              </span>
-            )}
-            renderPreview={(o) => (
-              <span className="flex flex-wrap gap-1">
-                <PreviewChip>{o.dias} {o.dias === 1 ? "size detail" : "size details"}</PreviewChip>
-                <PreviewChip>{o.lines} fabric {o.lines === 1 ? "line" : "lines"}</PreviewChip>
-                <PreviewChip>Only what is missing is added</PreviewChip>
-              </span>
-            )}
+            renderRow={(o) => {
+              /* THE SHARED CARD (user 2026-12-02: "the finalized costing Copy from UI,
+                 globally") — Sample Costing's and Accessories Plan's row, one list, no
+                 right-hand preview. The plan's code moved into the muted line. */
+              const approved = !!o.garment_order_id && !!raiseFor[o.garment_order_id];
+              return (
+                <CopySourceCard
+                  picture={o.cover_path}
+                  pictureBucket={o.cover_bucket}
+                  lead={o.smp_no}
+                  title={o.style_ref_no}
+                  meta={[o.re_no ?? o.orderNo ?? o.code, o.customer, `${o.lines} ${o.lines === 1 ? "line" : "lines"}`].filter(Boolean).join(" · ")}
+                  status={approved ? { state: "updated", label: "Approved" } : { state: "pending", label: "Under Progress" }}
+                />
+              );
+            }}
             onCopy={(id) => {
               setCopyOpen(false);
               copyFromBom(id);
             }}
-            copyLabel={(o) => `Copy from ${o.code}`}
+            copyLabel={(o) => `Copy ${o.re_no ?? o.code}`}
             emptyHint="No other fabric BOM to copy from yet."
           />
           {/**
@@ -10043,9 +10030,15 @@ export function FabricBomScreen({
                 value={pickedOrder?.delivery_date ? fmtDate(pickedOrder.delivery_date) : ""}
               />
             </Field>
-          </FieldRow>
 
+          {/* ONE ROW: the four fields · Planning against (user 2026-12-02: "into single row
+              ui alignment", screenshot 4472) — the same move Material BOM got the same day.
+              The strip is a CHILD of the FieldRow, not a sibling: the row's box is a
+              container and has no width of its own beside a flex sibling. The fields stay
+              first in the DOM, so Tab starts on Garment order and the strip (no fields) is
+              passed over. A narrow pane wraps the strip under the fields. */}
           <ProductionStrip
+            className="min-w-0 flex-[1_1_34rem]"
             picked={!!form.garment_order_id}
             loading={orderLoading}
             error={orderErr}
@@ -10064,6 +10057,7 @@ export function FabricBomScreen({
               { ok: 0, warn: 0, idle: 0 },
             )}
           />
+          </FieldRow>
 
           {/**
            * ---------------- Palette panels (0490) — MERGED IN 2026-09-09
@@ -10519,7 +10513,7 @@ export function FabricBomScreen({
           const allocationGrid = (rows: LineRow[], styleRef: string) => (
           <div data-grid-style="sheet" data-grid-cells="flat" className="[&_table]:table-fixed">
           <ChildGrid<LineRow>
-            columns={lineColumns}
+            columns={shownLineColumns}
             /* ONE ROW PER ALLOCATION, not per panel — see `allocationRows`.
                `lines` is still what Save writes and what Components reads; this
                tab asks a different question of the same array. On a
@@ -10597,7 +10591,7 @@ export function FabricBomScreen({
                breakpoint. */
             renderMobileRow={(row) => (
               <FieldGrid>
-                {lineColumns.map((c, ci) => (
+                {shownLineColumns.map((c, ci) => (
                   /* The blank end row holds nothing mandatory — `tailRow` releases
                      the table cells; a row rendered here releases its own. */
                   <Field key={ci} label={c.header} required={c.required && !isBlankAllocation(row)} size="sm">
@@ -11628,25 +11622,10 @@ export function FabricBomScreen({
         </SectionBody>
       ),
     },
-    /* T&A — FABRIC STEPS 6–11 (0609, doc/order/fabricbom tanda.md). Yarn PO →
-       yarn GRN → knitting delivery → knitting receipt → process delivery →
-       finished roll in, dated back from cutting. Its own sidebar row for an
-       afternoon; moved here on the client's word (2026-09-21) because it is
-       this document's follow-through. `FabricTaTab` fetches its own data, so
-       the editor holds no tracker state. */
-    {
-      key: "ta",
-      label: "T&A",
-      icon: CalendarClock,
-      content: (
-        <SectionBody title="T&A">
-          {/* ENTERED ON THE T&A HUB SINCE 2026-11-26 (user: "enter all the T&A
-              in the separate T&A hub, not inside the entries") — the same
-              `FabricTaTab`, on the order's Fabric tab there. */}
-          <TaHubPointer garmentOrderId={form.garment_order_id} tab="fabric" what="fabric T&A steps (6–11)" />
-        </SectionBody>
-      ),
-    },
+    /* NO T&A SECTION (user 2026-12-02: "remove T&A tab from inside both Accessories Plan
+       and Fabric Plan") — the same call Accessories Plan got on 2026-12-01. It had been a
+       pointer to the T&A Hub since 2026-11-26, where fabric T&A steps 6–11 are entered
+       (`FabricTaTab`, the order's Fabric tab). Fabric Process is the last section again. */
   ];
 
   // ---- saving --------------------------------------------------------------
@@ -12144,14 +12123,13 @@ export function FabricBomScreen({
              read stored rows keyed on `bom_id`. `editId` rather than `dirty`:
              a SAVED BOM being re-opened with unrelated edits pending still has
              a real, printable requirement on file. */
-          right: editId ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="md"
-              onClick={() => setReportsBomId(editId)}
-            >
-              Reports
+          /* NO REPORTS BUTTON IN THE EDITOR (user 2026-12-02: "no need that report button
+             inside of that screen") — the queue card's Reports action still opens both
+             reports. The slot holds Copy from… instead. */
+          right: copySources.length > 0 ? (
+            <Button type="button" variant="outline" size="md" onClick={() => setCopyOpen(true)}>
+              <Copy className="h-4 w-4" aria-hidden />
+              Copy from…
             </Button>
           ) : null,
         }}
@@ -12623,7 +12601,9 @@ function ProductionStrip({
   order,
   picked,
   progress,
+  className,
 }: {
+  className?: string;
   loading: boolean;
   error: string | null;
   order: OrderProductionInput | null;
@@ -12642,18 +12622,20 @@ function ProductionStrip({
     const total = order.approvals.reduce((a, r) => a + (Number(r.qty) || 0), 0);
     /* FIGURES, NOT A SENTENCE (2026-12-02, v2 mock-up) — the same treatment as Accessories
        Plan's strip: each term a figure with its word under it, PO pcs in the theme colour. */
+    /* ONE LINE AT FIELD HEIGHT (user 2026-12-02, screenshot 4472) — the strip sits beside
+       the header fields now, so each word goes BESIDE its figure, not under it. */
     const fig = (v: string, label: string, lead = false) => (
-      <span className="flex flex-col leading-tight">
-        <span className={cn("tabular-nums font-semibold", lead ? "text-[17px] text-primary" : "text-[15px] text-foreground")}>{v}</span>
+      <span className="flex items-baseline gap-1 whitespace-nowrap">
+        <span className={cn("tabular-nums font-semibold", lead ? "text-[16px] text-primary" : "text-[14px] text-foreground")}>{v}</span>
         <span className="text-[10.5px] text-muted-foreground">{label}</span>
       </span>
     );
     body = (
-      <span className="flex flex-wrap items-start gap-x-5 gap-y-1">
+      <span className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         {fig(fmtNumber(total), "PO pcs", true)}
         {fig(String(order.combos.length), order.combos.length === 1 ? "colourway" : "colourways")}
         {fig(`${order.excessPct}%`, "excess")}
-        <span className="self-center text-[11px] text-muted-foreground">
+        <span className="whitespace-nowrap text-[11px] text-muted-foreground">
           {order.rejectionRuleChosen ? "Rejection rule applied" : "No rejection rule"}
         </span>
       </span>
@@ -12666,13 +12648,13 @@ function ProductionStrip({
     /* NO FILL — the client's 2026-09-03 "just same white color", the same rule
        `component-map-sheet.tsx`'s header row states in full. The border already
        makes this read as a note rather than as body text. */
-    <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-border px-3 py-2 text-xs">
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Planning against</span>
+    <div className={cn("flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border px-3 py-1 text-xs", className)}>
+      <span className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Planning against</span>
       {body}
       {progress && n > 0 ? (
         <span className="ml-auto flex items-center gap-2">
           <span
-            className="flex h-2 w-40 overflow-hidden rounded-full bg-muted"
+            className="flex h-2 w-28 overflow-hidden rounded-full bg-muted"
             role="img"
             aria-label={`${progress.ok} complete, ${progress.warn} need attention, ${progress.idle} not started`}
           >
@@ -12683,7 +12665,7 @@ function ProductionStrip({
           <span className="tabular-nums font-semibold text-foreground">
             {progress.ok} of {n}
           </span>
-          <span className="text-muted-foreground">fabrics complete</span>
+          <span className="whitespace-nowrap text-muted-foreground">fabrics complete</span>
         </span>
       ) : null}
     </div>

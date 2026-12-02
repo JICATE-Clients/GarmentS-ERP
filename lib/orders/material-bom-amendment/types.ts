@@ -565,6 +565,9 @@ export interface MbaItemSlice {
   /** Which style this override is for (0464). Part of the key: without it every
    *  style on a style-basis line shared one typed figure. */
   style_ref_no: string | null;
+  /** Which Pack Type (0956) — part of the key; NULL off a Pack Ref No line. Optional
+   *  so a row read before 0956 is applied still type-checks. */
+  pack_type?: string | null;
   chosen: boolean;
   size_wise: boolean;
   item_color_id: string | null;
@@ -756,6 +759,10 @@ export const mbaItemSliceInput = z.object({
    *  re-cased, so upper-casing it here would be this module inventing a spelling
    *  the rest of Orders does not use. */
   style_ref_no: nullableText,
+  /** Which Pack Type (0956) — PART OF THE KEY, or a Pack Ref No line's SOLID and
+   *  5PCS PACK rows resolve to each other's figure. Written upper-cased by the
+   *  engine (`refineByPack`), so plain text here. */
+  pack_type: nullableText,
   /** Legacy's "Choose" tick. FALSE means this row buys none of the material. */
   chosen: z.coerce.boolean().default(true),
   /** Legacy's "Size wise" tick — splits THIS row into its sizes. */
@@ -1049,6 +1056,7 @@ export const mbaItemInput = z
         sl.country_id ?? "",
         sl.combination ?? "",
         sl.style_ref_no ?? "",
+        sl.pack_type ?? "",
       ].join(":");
       if (seenSlice.has(key)) {
         ctx.addIssue({
@@ -1155,8 +1163,10 @@ export type BomCopySource = {
   style_count: number;
   /** SMP/26-27/… — the linked sample costing's enquiry. */
   smp_no: string | null;
-  /** The sample style's cover in `sample-docs`, for `SampleThumb`. */
+  /** The card's picture, for `SampleThumb` — the ORDER's own style file
+   *  (`garment-order-docs`) first, else the linked sample's (`sample-docs`). */
   cover_path: string | null;
+  cover_bucket: "sample-docs" | "garment-order-docs";
 };
 
 /** The rows `copyMaterialBomFrom` hands back, shaped for the form. Quantities

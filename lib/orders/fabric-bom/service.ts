@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isInactive } from "@/lib/masters/inactive";
 import { isYarnDyedFabricType } from "@/lib/masters/fabric-name";
 import { withCreators } from "@/lib/created-by";
-import { coverOf } from "@/lib/orders/amendments/style-gallery";
+import { coverOf, orderCover } from "@/lib/orders/amendments/style-gallery";
 import { FABRIC_BOM_DOC_SELECT, shapeFabricBom } from "./doc-select";
 import {
   bomTaskRows,
@@ -133,8 +133,15 @@ export type FabricBomCopySource = {
   /** The card's picture and sample (client 2026-12-02: "restore photo in Copy from") —
    *  the first style line whose linked approved sample has a picture. Null without one. */
   cover_path: string | null;
+  /** Which bucket `cover_path` is in — the order's own style file, else the sample's. */
+  cover_bucket: "sample-docs" | "garment-order-docs";
   smp_no: string | null;
   style_ref_no: string | null;
+  /** The plan's order, for the card's Approved / Under Progress pill (the screen's
+   *  `raiseFor`, the same test Accessories Plan's Copy from reads). */
+  garment_order_id: string | null;
+  /** The order's RE No — the card's identity line, as on Accessories Plan's. */
+  re_no: string | null;
 };
 
 /**
@@ -153,11 +160,13 @@ export async function listFabricBomCopySources(): Promise<FabricBomCopySource[]>
   const BASE = "id, code, dias:order_fabric_bom_dias(count), lines:order_fabric_bom_lines(count), ";
   const RICH =
     BASE +
-    "garment_order:garment_order_amendments(code, po_no, customer:customers(name), " +
+    "garment_order:garment_order_amendments(id, code, po_no, customer:customers(name), sales_order:sales_orders(order_number), " +
+    "files:garment_order_amendment_files(storage_path, mime_type, doc_kind, is_primary, file_name, style_ref_no), " +
     "styles:garment_order_amendment_styles(sno, style_ref_no, " +
     "sheet:cost_sheets!sample_cost_sheet_id(opp:opportunities!opportunity_id(code), " +
     "style:styles!style_id(files:sample_style_files(storage_path, mime_type, doc_kind, is_primary, file_name)))))";
-  const PLAIN = BASE + "garment_order:garment_order_amendments(code, po_no, customer:customers(name))";
+  const PLAIN =
+    BASE + "garment_order:garment_order_amendments(id, code, po_no, customer:customers(name), sales_order:sales_orders(order_number))";
   /* THE NEWEST 500, shown oldest first as before — a chooser of every plan ever made would
      stop silently at PostgREST's 1000 rows (AGENTS.md "A WHOLE-TABLE READ STOPS AT 1000
      ROWS"), and the plans worth copying are the recent ones. */
@@ -176,9 +185,12 @@ export async function listFabricBomCopySources(): Promise<FabricBomCopySource[]>
     id: string;
     code: string | null;
     garment_order: {
+      id: string;
       code: string | null;
       po_no: string | null;
+      sales_order: { order_number: string | null } | null;
       customer: { name: string | null } | null;
+      files?: (FileRow & { style_ref_no: string | null })[] | null;
       styles?: { sno: number; style_ref_no: string | null; sheet: One<{ opp: One<{ code: string | null }>; style: One<{ files: FileRow[] | null }> }> }[] | null;
     } | null;
     dias: { count: number }[] | null;
@@ -198,6 +210,7 @@ export async function listFabricBomCopySources(): Promise<FabricBomCopySource[]>
         })
         .find((x) => x.cover) ?? null;
       const first = styles[0];
+      const own = orderCover(r.garment_order?.files ?? [], (pick?.st ?? first)?.style_ref_no ?? null);
       return {
         id: r.id,
         code: r.code ?? "(no code)",
@@ -205,9 +218,12 @@ export async function listFabricBomCopySources(): Promise<FabricBomCopySource[]>
         orderNo: r.garment_order?.po_no ?? r.garment_order?.code ?? null,
         dias: r.dias?.[0]?.count ?? 0,
         lines: r.lines?.[0]?.count ?? 0,
-        cover_path: pick?.cover ?? null,
+        cover_path: own ?? pick?.cover ?? null,
+        cover_bucket: own ? ("garment-order-docs" as const) : ("sample-docs" as const),
         smp_no: one((pick?.sheet ?? one(first?.sheet))?.opp)?.code ?? null,
         style_ref_no: (pick?.st ?? first)?.style_ref_no?.trim() || null,
+        garment_order_id: r.garment_order?.id ?? null,
+        re_no: r.garment_order?.sales_order?.order_number ?? null,
       };
     })
     .filter((r) => r.dias > 0 || r.lines > 0);

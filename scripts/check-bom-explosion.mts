@@ -236,15 +236,10 @@ refute("#26 is not #3 — the trim colour is its own axis", keyOf(26), keyOf(3))
 console.log("\n§5  an unavailable axis REFUSES rather than bucketing");
 
 check("an available grain says so", axesAvailable(["style_ref", "colour"]), true);
-check(
-  "Pack Ref No refuses and names what is missing",
-  refusalOf(axesAvailable(["style_ref", "pack"])),
-  "Pack Ref No is not on the order yet — no packing reference to split by",
-);
-/* THE DANGEROUS ALTERNATIVE. Treating the missing axis as one bucket produces
-   the SAME rows as the grain without it — a silently coarser split that reads
-   as a correct answer, which is the blank-supply-type failure. */
-refute("...it does not silently behave as if the axis were absent", axesAvailable(["pack"]), true);
+/* PACK IS AVAILABLE SINCE 2026-12-02 — it reads the Quantities row's Pack Type. The
+   "never one silent bucket" guarantee moved to the engine: an order with no Pack Type
+   typed is refused by name (§9), not grouped into one row that looks like a split. */
+check("Pack Ref No is an available axis", axesAvailable(["style_ref", "pack"]), true);
 
 console.log("\n§6  grouping keys — NULL is a value, and it is not 'any'");
 
@@ -468,7 +463,7 @@ const ORDER_TOTAL = 740; // 300 + 200 + 240, the fixture's approvals
  */
 for (const axes of producibleGrains()) {
   const label = serializeAxes(axes) || "(whole order)";
-  const rows = slicesForAxes(axes, ORDER);
+  const rows = slicesForAxes(axes, axes.includes("pack") ? withPacks(ORDER) : ORDER);
   if (isRefusal(rows)) {
     failed++;
     console.error(`FAIL  '${label}' should be producible: ${rows.refused}`);
@@ -516,10 +511,44 @@ check(
 
 console.log("\n§9  a grain that cannot be produced REFUSES by name");
 
+/* NO PACK TYPE TYPED: it still builds — one "(no pack type)" row, the whole order. */
+const pkNone = slicesForAxes(["pack"], ORDER);
 check(
-  "Pack Ref No refuses before any work",
-  refusalOf(slicesForAxes(["style_ref", "pack"], ORDER)),
-  "Pack Ref No is not on the order yet — no packing reference to split by",
+  "Pack Ref No with no Pack Type typed builds one labelled row",
+  isRefusal(pkNone) ? pkNone.refused : pkNone.map((s) => s.label),
+  ["(no pack type)"],
+);
+check("...holding the whole order", totalOf(pkNone), totalOf(slicesForAxes([], ORDER)));
+
+/* PACK REF NO SPLITS BY THE QUANTITIES ROW'S PACK TYPE (2026-12-02). The fixture's
+   destinations are given two pack types — USA rows "SOLID", CHINA rows "5PCS PACK" —
+   so the split must follow the destination's own pieces and sum back to the order. */
+function withPacks(o: OrderProductionInput): OrderProductionInput {
+  return {
+    ...o,
+    assortSizes: o.assortSizes.map((a) => ({
+      ...a,
+      pack_type: a.country_id === CT_US ? "solid " : "5PCS PACK",
+    })),
+  };
+}
+const ORDER_PK = withPacks(ORDER);
+const pkTotal = totalOf(slicesForAxes([], ORDER_PK));
+const pk = slicesForAxes(["pack"], ORDER_PK);
+check("#19 Pack Ref No: one row per Pack Type", isRefusal(pk) ? pk.refused : pk.length, 2);
+check("...case and spaces folded (\"solid \" is SOLID)", isRefusal(pk) ? null : pk.map((s) => s.label).sort(), ["5PCS PACK", "SOLID"]);
+check("...and the rows sum to the order", totalOf(pk), pkTotal);
+const pkc = slicesForAxes(["colour", "pack"], ORDER_PK);
+check("#20 Pack Ref No / Order Color: colour × pack", isRefusal(pkc) ? pkc.refused : pkc.length, 4);
+check("...summing to the order", totalOf(pkc), pkTotal);
+const pks = slicesForAxes(["size", "pack"], ORDER_PK);
+check("#21 Pack Ref No / Order Size sums to the order", totalOf(pks), pkTotal);
+const pkcs = slicesForAxes(["colour", "size", "pack"], ORDER_PK);
+check("#22 Pack Ref No / Order Color / Order Size sums to the order", totalOf(pkcs), pkTotal);
+check(
+  "...and every row is distinctly keyed",
+  isRefusal(pkcs) ? null : new Set(pkcs.map((s) => s.key)).size === pkcs.length,
+  true,
 );
 /* {colour} ALONE — the client's #26, DECIDED AND SERVED on 2026-08-27. It used
    to refuse by name, on the argument that a colourway belongs to a style and
@@ -656,13 +685,14 @@ check("{size, country} likewise", basisForAxes(["size", "country"]), null);
 check("the whole-order grain is named 'order'", basisForAxes([]), "order");
 refute("...and is emphatically not nameless", basisForAxes([]), null);
 
-/* HOW THE THIRTEEN PRODUCIBLE GRAINS SPLIT. Six carry a legacy name and seven do
+/* HOW THE SEVENTEEN PRODUCIBLE GRAINS SPLIT. Six carry a legacy name and eleven do
    not, which is exactly the set 0456's nullable `basis` exists to hold. It was
-   nine and three until the four coarsened colour grains joined on 2026-08-27 —
-   none of which has a legacy name, because none was expressible before. */
+   nine and three until the four coarsened colour grains joined on 2026-08-27, and
+   seven until the four pack grains joined on 2026-12-02 — none of which has a
+   legacy name, because none was expressible before. */
 const named = producibleGrains().filter((g) => basisForAxes(g) !== null);
 check("six producible grains carry a legacy name", named.length, 6);
-check("...and seven do not", producibleGrains().length - named.length, 7);
+check("...and eleven do not", producibleGrains().length - named.length, 11);
 
 /* -------------------------------------------------------------------------
    THE CLIENT'S 22-ROW ATTRIBUTE LIST
@@ -710,17 +740,11 @@ for (const r of CLIENT_GRAIN_MATRIX) {
   );
 }
 
-/* SEVENTEEN NOW PRODUCE — thirteen until 2026-08-27, plus #3, #4, #15 and #17
-   when the client's #26 decision landed. The five that still refuse are the pack
-   rows, and they refuse for a reason no decision can lift: `pack` has no column
-   on this schema. */
-check("seventeen of the client's rows produce", servedRows().length, 17);
-check("...and five refuse", blockedRows().length, 5);
-check(
-  "...all five for want of pack data",
-  blockedRows().filter((r) => r.blocked === "pack_no_data").length,
-  5,
-);
+/* ALL TWENTY-TWO PRODUCE — thirteen until 2026-08-27, seventeen once the client's
+   #26 decision landed, and the five pack rows since 2026-12-02, when `pack` began
+   reading the Quantities row's Pack Type. */
+check("all twenty-two of the client's rows produce", servedRows().length, 22);
+check("...and none is blocked", blockedRows().length, 0);
 /* FIVE OF THE THIRTEEN CARRY `trim_colour` and produce their base grain's rows.
    Counted so that reclassifying one back to "blocked" — the mistake this file
    already made once — fails here rather than silently removing an option. */
@@ -779,7 +803,7 @@ const servedKeys = servedRows().map((r) => serializeAxes(orderAxesOf(r.axes)));
    #10 "Style / Combination" plans exactly what #6 "Style" plans. So the distinct
    count is 13 - 5 = 8, and asserting THAT rather than uniqueness is what keeps
    the duplication intentional instead of merely tolerated. */
-check("the seventeen cover twelve distinct order grains", new Set(servedKeys).size, 12);
+check("the twenty-two cover sixteen distinct order grains", new Set(servedKeys).size, 16);
 
 /* THE ENGINE SERVES NINE AND THE CLIENT NAMED EIGHT - and the ninth is kept.
    `producibleGrains()` must be EXACTLY the served rows plus `EXTRA_SERVED`:
@@ -1002,12 +1026,21 @@ check(
 check("one style: Order Color / Order Size sums to the order", totalOf(c1), ONE_STYLE_TOTAL);
 check("one style: Order Color sums to the order", totalOf(slicesForAxes(["colour"], ORDER_1S)), ONE_STYLE_TOTAL);
 
-/* Widening is NOT a blanket amnesty: {colour, country} widens to
-   {style_ref, colour, country}, which no plan produces, and is still refused. */
+/* WIDENING ONLY WHERE THE WIDER GRAIN HAS A PLAN (2026-12-02, "check every attribute").
+   {colour, country} would widen to {style_ref, colour, country}, which no plan
+   produces — this vector used to assert it was REFUSED, so the client's #15
+   "Country / Order Color" (served in the matrix) refused on every single-style order,
+   i.e. on all 35 live plans. It now falls through to COARSENED and is summed from the
+   full matrix, as a multi-style order already was. */
 check(
-  "one style: an unreachable grain is still refused after widening",
-  refusalOf(slicesForAxes(["colour", "country"], ORDER_1S)) !== null,
-  true,
+  "one style: Country / Order Color is served, not refused",
+  refusalOf(slicesForAxes(["colour", "country"], ORDER_1S)),
+  null,
+);
+check(
+  "one style: Country / Order Color sums to the order",
+  totalOf(slicesForAxes(["colour", "country"], ORDER_1S)),
+  ONE_STYLE_TOTAL,
 );
 /* -------------------------------------------------------------------------
    §14  COLOUR ACROSS STYLES SUMS — the client's #26, decided 2026-08-27

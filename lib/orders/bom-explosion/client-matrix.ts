@@ -70,7 +70,7 @@ import type { Axis } from "@/lib/orders/bom-explosion/exploder";
    carried is not lost — it is correct about production targets and is preserved
    in `COARSENED`'s header, which explains why a purchase may sum where a target
    may not absorb. */
-export type BlockedReason = "order_no_constant" | "pack_no_data";
+export type BlockedReason = "order_no_constant";
 
 /**
  * The sentence an operator reads. Written in the operator's vocabulary, not the
@@ -80,7 +80,9 @@ export type BlockedReason = "order_no_constant" | "pack_no_data";
 export const BLOCKED_REASONS: Record<BlockedReason, string> = {
   order_no_constant:
     "One BOM covers one order, so Order No cannot split it — this is the whole order",
-  pack_no_data: "Pack Ref No is not on the order yet — there is no packing reference to split by",
+  /* `pack_no_data` WAS HERE until 2026-12-02, when Pack Ref No began reading the
+     Pack Type on each Quantities row (`refineByPack`, compose.ts). An order with
+     none typed is now refused by the engine itself (`NO_PACK_TYPE`). */
 };
 
 /**
@@ -94,7 +96,6 @@ export const BLOCKED_REASONS: Record<BlockedReason, string> = {
  */
 export const BLOCKED_SHORT: Record<BlockedReason, string> = {
   order_no_constant: "one BOM is one order",
-  pack_no_data: "not on the order yet",
 };
 
 /** One row of the client's list. */
@@ -182,11 +183,11 @@ export const CLIENT_GRAIN_MATRIX: ClientGrainRow[] = [
   { sno: 15, label: "Country / Order Color", axes: ["colour", "country"], blocked: null },
   { sno: 16, label: "Country / Country Size", axes: ["size", "country"], blocked: null },
   { sno: 17, label: "Country / Order Color / Order Size", axes: ["colour", "size", "country"], blocked: null },
-  { sno: 18, label: "Pack", axes: ["pack"], blocked: "pack_no_data", foldedInto: 19 },
-  { sno: 19, label: "Pack Ref No", axes: ["pack"], blocked: "pack_no_data" },
-  { sno: 20, label: "Pack Ref No / Order Color", axes: ["colour", "pack"], blocked: "pack_no_data" },
-  { sno: 21, label: "Pack Ref No / Order Size", axes: ["size", "pack"], blocked: "pack_no_data" },
-  { sno: 22, label: "Pack Ref No / Order Color / Order Size", axes: ["colour", "size", "pack"], blocked: "pack_no_data" },
+  { sno: 18, label: "Pack", axes: ["pack"], blocked: null, foldedInto: 19 },
+  { sno: 19, label: "Pack Ref No", axes: ["pack"], blocked: null },
+  { sno: 20, label: "Pack Ref No / Order Color", axes: ["colour", "pack"], blocked: null },
+  { sno: 21, label: "Pack Ref No / Order Size", axes: ["size", "pack"], blocked: null },
+  { sno: 22, label: "Pack Ref No / Order Color / Order Size", axes: ["colour", "size", "pack"], blocked: null },
 ];
 
 /**
