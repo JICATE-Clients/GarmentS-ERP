@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { requirePermission } from "@/lib/auth/server";
-import { listRuns, getLocations } from "@/lib/hr/payroll-service";
+import { can, requirePermission } from "@/lib/auth/server";
+import { listRuns } from "@/lib/hr/payroll-service";
 import { fmtDate } from "@/lib/format";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
-import { NewRunForm } from "./new-run-form";
+import { ListBand } from "@/components/ui/list-band";
+import { NewRunButton } from "./new-run-form";
 import type { RunRow } from "@/lib/hr/payroll-service";
 import type { PayrollStatus } from "@/lib/hr/types";
 import type { StatusTone } from "@/components/ui/status-pill";
@@ -89,12 +90,12 @@ const columns: Column<RunRow>[] = [
 export default async function PayrollPage() {
   await requirePermission("hr_payroll", "view");
 
-  const [runs, locations] = await Promise.all([listRuns(), getLocations()]);
+  const [runs, canCreate] = await Promise.all([listRuns(), can("hr_payroll", "create")]);
 
   return (
-    /* The band, the New run button and the form that replaces the register all
-       live in NewRunForm (2026-11-30, the Sample Entry band). */
-    <NewRunForm locations={locations}>
+    /* The Sample Entry band (master 2026-11-30) carries the New run button; New run opens its
+       own screen, /hr/payroll/new (2026-12-02), so nothing replaces the register here. */
+    <ListBand title="Payroll runs" actions={canCreate ? <NewRunButton /> : undefined}>
       <DataTable
         columns={withCreatedColumns(columns, runs)}
         rows={runs}
@@ -102,6 +103,6 @@ export default async function PayrollPage() {
         empty="No payroll runs yet. Use 'New run' to create one."
         onRowHref={(row) => `/hr/payroll/${row.id}`}
       />
-    </NewRunForm>
+    </ListBand>
   );
 }

@@ -254,6 +254,9 @@ export default function LiveClient({
     return m;
   }, [devices]);
 
+  // A plain lookup over three units — no memo needed.
+  const unitName = new Map(locations.map((l) => [l.id, l.name]));
+
   const columns: Column<PunchRow>[] = [
     {
       header: "Time",
@@ -290,6 +293,15 @@ export default function LiveClient({
     {
       header: "Device",
       cell: (p) => <Truncated>{deviceLabel[p.device_sn] ?? p.device_sn}</Truncated>,
+    },
+    /* THE PUNCH'S OWN UNIT (user 2026-12-02), not the device's today: since 0949 a punch keeps
+       the unit it was taken in, so a device moved from HO to Unit 3 shows its old punches as HO
+       and its new ones as Unit 3. A dash = taken before its device was given a unit. */
+    {
+      header: "Unit",
+      cell: (p) => (
+        <span className="whitespace-nowrap">{(p.location_id && unitName.get(p.location_id)) || "—"}</span>
+      ),
     },
     {
       header: "User ID on device",

@@ -1,6 +1,6 @@
 import "server-only";
 import { readPunches } from "@/lib/hr/punch-read";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { listCategoryTimings } from "@/lib/masters/category-timing-service";
 import type { CategoryTiming, PersonKind } from "@/lib/masters/category-timing-types";
 import { listDevices, type DeviceRow } from "./punch-service";
@@ -275,7 +275,10 @@ type PersonRow = {
  * bounds the read when only a slice is wanted.
  */
 async function punchesSince(fromIso: string, toIso?: string): Promise<RawPunch[]> {
-  const s = await createClient();
+  /* Every device, whatever its unit (user 2026-12-02), as Attendance reads them: the people on this
+     dashboard come from `enrolledPeople()` through RLS, and a punch counts only when its card
+     number matches one of them — so a person who punched at another unit's device is still in. */
+  const s = createAdminClient();
   try {
     const { rows } = await readPunches<RawPunch & { id: number }>(s, "id, user_id, punch_time", fromIso, toIso);
     return rows;

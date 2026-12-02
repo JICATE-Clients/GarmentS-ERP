@@ -1,5 +1,5 @@
 import "server-only";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { addDays, isoDateInTZ } from "@/lib/calendar";
 import { readPunches } from "@/lib/hr/punch-read";
 
@@ -73,19 +73,22 @@ export async function getMovementRegister(from: string, to: string): Promise<Mov
   const sel =
     "id, name, code, biometric_id, department_id, department:departments!department_id(name, short_name)";
   // People and punches side by side: neither needs the other to be asked.
-  const [staff, workers, read] = await Promise.all([
+  /* TWO READS, ONE RULE EACH (user 2026-12-02). A KNOWN person's punches count from EVERY device,
+     whatever its unit — the people are still the reader's own (staff / workers through RLS), so a
+     Unit 3 person who punched at the HO device is not shown as missing. An UNKNOWN card (nobody
+     here holds that number) keeps the unit rule: it is listed only from the reader's own units,
+     so one unit never sees another unit's stray cards. */
+  type P = { id: number; user_id: string; punch_time: string };
+  const failed = (e: unknown): never => {
+    // A failed read is an error, not an empty register (AGENTS.md).
+    console.error("[movement-register] punches failed", e);
+    throw new Error("Could not read the punches. Try again.");
+  };
+  const [staff, workers, everyDevice, ownUnits] = await Promise.all([
     s.from("staff").select(sel).not("biometric_id", "is", null),
     s.from("workers").select(sel).not("biometric_id", "is", null),
-    readPunches<{ id: number; user_id: string; punch_time: string }>(
-      s,
-      "id, user_id, punch_time",
-      fromIso,
-      toIso,
-    ).catch((e) => {
-      // A failed read is an error, not an empty register (AGENTS.md).
-      console.error("[movement-register] punches failed", e);
-      throw new Error("Could not read the punches. Try again.");
-    }),
+    readPunches<P>(createAdminClient(), "id, user_id, punch_time", fromIso, toIso).catch(failed),
+    readPunches<P>(s, "id, user_id, punch_time", fromIso, toIso).catch(failed),
   ]);
   if (staff.error) console.error("[movement-register] staff failed", staff.error);
   if (workers.error) console.error("[movement-register] workers failed", workers.error);
@@ -103,8 +106,11 @@ export async function getMovementRegister(from: string, to: string): Promise<Mov
     }
   }
 
-  const punches = read.rows;
-  const capped = read.capped;
+  const known = (pu: P) => byBio.has(String(pu.user_id ?? "").trim());
+  const punches = [...everyDevice.rows.filter(known), ...ownUnits.rows.filter((pu) => !known(pu))].sort(
+    (a, b) => a.punch_time.localeCompare(b.punch_time) || a.id - b.id,
+  );
+  const capped = everyDevice.capped || ownUnits.capped;
 
   const rows = new Map<string, MovementRow>();
   for (const pu of punches) {

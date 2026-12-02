@@ -34,6 +34,8 @@ export interface PunchRow {
   received_at: string;
   direction: "in" | "out" | "both";
   verify_mode: number | null;
+  /** The unit the punch was taken in — the device's unit when it arrived (0949). */
+  location_id: string | null;
 }
 
 /** Every device that has ever dialled in, most recently heard from first. */
@@ -84,7 +86,7 @@ export async function listPunchesToday(
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("punches")
-    .select("id, device_sn, user_id, punch_time, received_at, direction, verify_mode")
+    .select("id, device_sn, user_id, punch_time, received_at, direction, verify_mode, location_id")
     .gte("punch_time", fromIso)
     .order("punch_time", { ascending: false })
     .limit(limit);

@@ -3,15 +3,18 @@
 import { revalidatePath } from "next/cache";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { can, getAppUser } from "@/lib/auth/server";
+import { resolveWriteLocation } from "@/lib/auth/location";
 import { writeAudit } from "@/lib/audit";
 import { payrollRunInput } from "@/lib/hr/types";
 import type { PayrollRunInput } from "@/lib/hr/types";
 import {
   computeWorkerPayroll,
   computeContractorNetting,
-  computeStaffSalary,
+  computeStaffMonth,
   money,
 } from "@/lib/hr/calc";
+import { getAttendanceSheet } from "@/lib/hr/attendance-correction-service";
+import { endOfMonth } from "@/lib/calendar";
 import {
   getSettings,
   getActiveWorkers,
@@ -48,6 +51,12 @@ export async function createRun(
   const user = await getAppUser();
   const supabase = await createClient();
 
+  /* THE RUN IS FOR THE UNIT YOU ARE WORKING IN (user 2026-12-02: "in respective location we can
+     generate this pay, why here only we need to get the location"). The topbar unit decides it,
+     on the server — never a value the screen sends — so a run cannot land in a unit by mistake. */
+  const unit = await resolveWriteLocation();
+  if (!unit.ok) return { ok: false, error: unit.error };
+
   const { data: run, error } = await supabase
     .from("payroll_runs")
     .insert({
@@ -55,7 +64,7 @@ export async function createRun(
       period_type: parsed.data.period_type,
       period_start: parsed.data.period_start,
       period_end: parsed.data.period_end,
-      location_id: parsed.data.location_id ?? null,
+      location_id: unit.locationId,
       notes: parsed.data.notes ?? null,
       status: "draft",
       created_by: user?.id ?? null,
@@ -197,18 +206,71 @@ export async function calculatePayroll(runId: string): Promise<ActionResult> {
       }
     }
   } else {
-    // staff run
+    /* STAFF RUN FROM ATTENDANCE (user 2026-12-02) — `computeStaffMonth` in calc.ts holds the
+       formula. The month's days come from the SAME sheet the Attendance screen shows
+       (getAttendanceSheet), so a correction HR makes there is what payroll pays. The sheet is
+       read for every unit (`system`); only the run's own staff (RLS, getActiveStaff) get a line. */
+    const monthStart = run.period_start;
+    const monthEnd = endOfMonth(monthStart);
+    if (!monthStart.endsWith("-01") || run.period_end !== monthEnd) {
+      return { ok: false, error: "A staff run must cover one whole month (1st to the last day)." };
+    }
     const staff = await getActiveStaff(run.location_id);
-    const staffInserts: Record<string, unknown>[] = [];
+    let sheet: Awaited<ReturnType<typeof getAttendanceSheet>>;
+    try {
+      sheet = await getAttendanceSheet(monthStart.slice(0, 7), "staff", undefined, { system: true });
+    } catch (e) {
+      return { ok: false, error: `Could not read the month's attendance: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    const daysOf = new Map(sheet.people.map((p) => [p.id, p.totals]));
+    // A half day: a day split between two codes (a half leave, or HR's HD correction).
+    const halfOf = new Map(
+      sheet.people.map((p) => [p.id, p.days.filter((d) => d.counted && d.parts.some((x) => x.w < 1)).length]),
+    );
 
+    // Each person's running allowances (Salary section / Pay ▸ Amendments).
+    const { data: adjRows, error: adjErr } = await supabase
+      .from("hr_adjustments")
+      .select("employee_id, label, amount, rate_basis")
+      .eq("employee_type", "staff")
+      .eq("kind", "allowance")
+      .eq("recurring", true)
+      .eq("status", "active")
+      .in("employee_id", staff.length ? staff.map((s) => s.id) : ["00000000-0000-0000-0000-000000000000"]);
+    if (adjErr) return { ok: false, error: `Could not read the allowances: ${adjErr.message}` };
+    const allowancesOf = new Map<string, { label: string; amount: number; basis: "day" | "month" }[]>();
+    for (const a of (adjRows ?? []) as { employee_id: string; label: string; amount: number; rate_basis: string | null }[]) {
+      const list = allowancesOf.get(a.employee_id) ?? [];
+      list.push({ label: a.label, amount: Number(a.amount) || 0, basis: a.rate_basis === "day" ? "day" : "month" });
+      allowancesOf.set(a.employee_id, list);
+    }
+
+    const staffInserts: Record<string, unknown>[] = [];
     for (const s of staff) {
-      const result = computeStaffSalary(s, settings);
+      const t = daysOf.get(s.id);
+      const presentDays = t ? t.present + t.od : 0;
+      const cutDays = t ? t.absent + t.lop + t.sl + t.pending : 0;
+      const result = computeStaffMonth(
+        {
+          monthlySalary: s.monthly_salary,
+          esiApplicable: s.esi_applicable,
+          pfApplicable: s.pf_applicable,
+          joinedDate: s.joined_date,
+          leavingDate: (s as { date_of_leaving?: string | null }).date_of_leaving ?? null,
+          monthStart,
+          monthEnd,
+          presentDays,
+          cutDays,
+          allowances: allowancesOf.get(s.id) ?? [],
+        },
+        settings,
+      );
       staffInserts.push({
         payroll_run_id: runId,
         worker_id: null,
         staff_id: s.id,
         worker_type: null,
-        days_worked: 0,
+        days_worked: presentDays,
         ot_hours: 0,
         ot_wage: 0,
         actual_gross: result.gross,
@@ -220,6 +282,38 @@ export async function calculatePayroll(runId: string): Promise<ActionResult> {
         total_net: result.net,
         details: {
           monthly_salary: s.monthly_salary,
+          rule: result.rule,
+          dayRate: result.dayRate,
+          presentDays,
+          cutDays,
+          salaryEarned: result.salaryEarned,
+          allowances: result.allowances,
+          allowanceTotal: result.allowanceTotal,
+          noAttendance: !t,
+          /* THE MONTH'S DAYS, as the line was paid (user 2026-12-02, from another app's attendance
+             card: working days, present, paid leave, loss of pay, week off, holiday, half day, not
+             processed, total paid days). paidDays + lossOfPay = workingDays. */
+          days: t
+            ? {
+                totalDays: t.totalDays,
+                workingDays: t.workingDays,
+                present: t.present,
+                od: t.od,
+                paidLeave: t.cl + t.el + t.co,
+                cl: t.cl,
+                el: t.el,
+                co: t.co,
+                lossOfPay: t.absent + t.lop + t.sl,
+                absent: t.absent,
+                lop: t.lop,
+                sl: t.sl,
+                pending: t.pending,
+                weekOff: t.weekOff,
+                holidays: t.holidays,
+                halfDays: halfOf.get(s.id) ?? 0,
+                paidDays: t.present + t.od + t.cl + t.el + t.co,
+              }
+            : null,
           esiRate: settings.esi_rate,
           pfRate: settings.pf_rate,
         },
@@ -302,6 +396,65 @@ export async function approvePayroll(runId: string): Promise<ActionResult> {
 
   await writeAudit({
     action: "payroll_run.approved",
+    entityType: "payroll_run",
+    entityId: runId,
+    metadata: { code: run.code, run_kind: run.run_kind },
+  });
+
+  revalidatePayroll(runId);
+  return { ok: true };
+}
+
+// ---------- unapprove ----------
+
+/**
+ * APPROVED → CALCULATED (user 2026-12-02: "add unapprove button"). Only before Lock: a locked
+ * run's journal is in the accounts. The advance repayments approval recorded are taken back
+ * first (0950, hr_payroll_unsettle_advances), so approving again cannot count them twice.
+ */
+export async function unapprovePayroll(runId: string): Promise<ActionResult> {
+  if (!(await can("hr_payroll", "approve"))) throw new Error("Forbidden");
+
+  const supabase = await createClient();
+  const { data: runRaw } = await supabase
+    .from("payroll_runs")
+    .select("id, status, code, run_kind")
+    .eq("id", runId)
+    .maybeSingle();
+  const run = runRaw as { id: string; status: string; code: string | null; run_kind: string } | null;
+  if (!run) return { ok: false, error: "Run not found" };
+  if (run.status !== "approved") {
+    return {
+      ok: false,
+      error: run.status === "locked" || run.status === "paid"
+        ? "A locked run cannot be unapproved — its journal is already in the accounts. Correct it in next month's run."
+        : "Only an approved run can be unapproved.",
+    };
+  }
+
+  const { error: uErr } = await supabase.rpc("hr_payroll_unsettle_advances", { p_run_id: runId });
+  if (uErr) {
+    if (uErr.code !== "PGRST202") return { ok: false, error: `Advances could not be taken back: ${uErr.message}` };
+    // 0950 not run yet: safe only when approval recorded no advance repayment for this run.
+    const { count } = await supabase
+      .from("hr_advance_recoveries")
+      .select("id", { count: "exact", head: true })
+      .eq("payroll_run_id", runId)
+      .eq("settled", true);
+    if ((count ?? 0) > 0) {
+      return { ok: false, error: "This run repaid advances when it was approved. Run migration 0950 first, then unapprove." };
+    }
+  }
+
+  const { error } = await supabase
+    .from("payroll_runs")
+    .update({ status: "calculated", approved_by: null, approved_at: null })
+    .eq("id", runId)
+    .eq("status", "approved");
+  if (error) return { ok: false, error: error.message };
+
+  await writeAudit({
+    action: "payroll_run.unapproved",
     entityType: "payroll_run",
     entityId: runId,
     metadata: { code: run.code, run_kind: run.run_kind },
