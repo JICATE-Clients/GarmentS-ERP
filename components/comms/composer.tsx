@@ -155,6 +155,14 @@ type Upload = {
   path?: string;
   file?: AttachmentInput;
   error?: string;
+  /**
+   * A PICTURE SHOWS AS ITSELF (user 2026-12-02, artifact "Pulse Image Preview" —
+   * https://claude.ai/artifact/KzEYh7MnWgykNX9TLZPwKD). An image waiting in the box
+   * was a file name ("Screenshot 2026-12-02 0925 36.jpg"), so two screenshots looked
+   * the same and the wrong one went. This is a local `blob:` URL of the file being
+   * sent — shown at once, before the upload ends — and revoked when it leaves the box.
+   */
+  preview?: string;
 };
 
 /**
@@ -283,6 +291,20 @@ export function Composer({
     setText(fill.text);
   }
   const [uploads, setUploads] = useState<Upload[]>([]);
+  /** Every preview URL still alive, so leaving the chat frees them (`Upload.preview`). */
+  const previews = useRef(new Set<string>());
+  useEffect(() => {
+    const live = previews.current;
+    return () => {
+      for (const url of live) URL.revokeObjectURL(url);
+      live.clear();
+    };
+  }, []);
+  const dropPreview = (url?: string) => {
+    if (!url) return;
+    URL.revokeObjectURL(url);
+    previews.current.delete(url);
+  };
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // What the operator sees → the token sent: "@Name" → <@uuid>, "[PO PO-0012]" → <rec:…>.
@@ -586,7 +608,9 @@ export function Composer({
         }
         const key = crypto.randomUUID();
         const path = attachmentPath(conversationId, file.name, key);
-        setUploads((u) => [...u, { key, name: file.name, size: file.size, status: "uploading", progress: 0, path }]);
+        const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
+        if (preview) previews.current.add(preview);
+        setUploads((u) => [...u, { key, name: file.name, size: file.size, status: "uploading", progress: 0, path, preview }]);
         const up = await uploadWithProgress(supabase, path, file, (f) => patchUpload(key, { progress: f }));
         if (!up.ok) {
           patchUpload(key, { status: "failed", error: up.error });
@@ -610,6 +634,7 @@ export function Composer({
 
   function removeUpload(u: Upload) {
     setUploads((x) => x.filter((y) => y.key !== u.key));
+    dropPreview(u.preview);
     // An uploaded file nobody will send is deleted now, not left for the
     // nightly sweep. The server deletes only the caller's own, unattached file.
     if (u.path && u.status !== "uploading") void discardUpload(u.path);
@@ -709,6 +734,7 @@ export function Composer({
     setBusy(false);
     if (ok) {
       setText("");
+      for (const u of uploads) dropPreview(u.preview);
       setUploads([]);
       setPicked(new Map());
       editor?.chain().clearContent().unsetAllMarks().focus().run();
@@ -933,8 +959,59 @@ export function Composer({
       )}
 
       {uploads.length > 0 && (
-        <ul className="mb-2 flex flex-wrap gap-2" aria-label="Attachments">
-          {uploads.map((u) => (
+        <ul className="mb-2 flex flex-wrap items-start gap-2" aria-label="Attachments">
+          {uploads.map((u) =>
+            u.preview ? (
+              /* A PICTURE: the image itself, 80px square, size in its corner, the ✕
+                 on top, the upload bar along its foot. A failed one keeps its picture
+                 with a red edge and says why underneath. */
+              <li key={u.key} className="w-20" title={u.name}>
+                <div
+                  className={cn(
+                    "relative h-20 w-20 overflow-hidden rounded-md border bg-surface-muted",
+                    u.status === "failed" ? "border-danger" : "border-border",
+                  )}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- a local blob: preview, not a served image */}
+                  <img
+                    src={u.preview}
+                    alt={u.name}
+                    className={cn("h-full w-full object-cover", u.status !== "done" && "opacity-70")}
+                  />
+                  <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[10px] font-semibold text-white">
+                    {fileSize(u.size)}
+                  </span>
+                  {(u.status === "uploading" || u.status === "checking") && (
+                    <span className="absolute inset-0 flex items-center justify-center" aria-live="polite">
+                      <Loader2 className="h-5 w-5 animate-spin text-white drop-shadow" aria-hidden />
+                      <span className="sr-only">{u.status === "checking" ? "Checking…" : `${Math.round(u.progress * 100)}%`}</span>
+                    </span>
+                  )}
+                  {u.status === "uploading" && (
+                    <span
+                      role="progressbar"
+                      aria-label={`Uploading ${u.name}`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(u.progress * 100)}
+                      className="absolute inset-x-0 bottom-0 block h-1 bg-black/30"
+                    >
+                      <span className="block h-full bg-primary transition-[width]" style={{ width: `${Math.round(u.progress * 100)}%` }} />
+                    </span>
+                  )}
+                  {/* button-shape: exempt -- a round close chip on a picture */}
+                  <button
+                    type="button"
+                    onClick={() => removeUpload(u)}
+                    aria-label={`Remove ${u.name}`}
+                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white hover:bg-danger"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                {u.status === "failed" && <p className="mt-0.5 text-[10px] leading-tight text-danger">{u.error}</p>}
+              </li>
+            ) : (
             <li
               key={u.key}
               className={cn(
@@ -980,7 +1057,8 @@ export function Composer({
                 <X className="h-3.5 w-3.5" />
               </button>
             </li>
-          ))}
+            ),
+          )}
         </ul>
       )}
 
