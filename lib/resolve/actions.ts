@@ -6,7 +6,8 @@ import { getAppUser } from "@/lib/auth/server";
 import { resolveWriteLocation } from "@/lib/auth/location";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { checkDuplicateName } from "@/lib/masters/dup-guard";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { deleteOrDeactivate } from "@/lib/masters/delete-guard";
 import { canRh } from "./auth";
 import { toCsv } from "./csv";
 import { drainOutbox } from "./outbox";
@@ -427,6 +428,39 @@ export async function setTradeInactive(id: string, inactive: boolean): Promise<R
   if (error) return fail(dbError(error));
   revalidateSetup();
   return ok();
+}
+
+/**
+ * Delete a repair type (user 2026-12-02: "delete panna mudiyatha"). A type nothing
+ * points at — a typo like "I" — is REMOVED; one a job, team or place uses is only
+ * switched off, so old jobs keep their type name (`deleteOrDeactivate`).
+ *
+ * Routing rules are the one reference that guard cannot see: their FK is ON DELETE
+ * CASCADE, so a delete would silently take the operator's rule with it. They are
+ * counted here first, across every unit (the rules table is unit-scoped by RLS, and a
+ * rule in another unit is still a rule), and a type with a rule is switched off too.
+ */
+export async function deleteTrade(id: string): Promise<Result<{ inactive: boolean; usedBy?: string }>> {
+  const gate = await adminGate();
+  if (gate) return fail(gate);
+  if (!ticketIdSchema.safeParse(id).success) return fail("That trade could not be found");
+  const s = await createClient();
+  const rules = await createAdminClient()
+    .from("rh_routing_overrides")
+    .select("id", { count: "exact", head: true })
+    .eq("trade_id", id);
+  if (rules.error) return fail("Could not check whether this is in use — not deleted.");
+  let res: Awaited<ReturnType<typeof deleteOrDeactivate>>;
+  if ((rules.count ?? 0) > 0) {
+    const { error } = await s.from("rh_trades").update({ inactive: true }).eq("id", id);
+    if (error) return fail(dbError(error));
+    res = { ok: true, inactive: true, usedBy: "Special Rules" };
+  } else {
+    res = await deleteOrDeactivate(s, "rh_trades", id, "inactive");
+    if (!res.ok) return fail(res.error);
+  }
+  revalidateSetup();
+  return ok({ inactive: res.inactive, usedBy: res.usedBy });
 }
 
 export async function savePlace(v: PlaceInput): Promise<Result<{ id: string }>> {
