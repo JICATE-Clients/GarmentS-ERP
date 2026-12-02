@@ -141,3 +141,6 @@ __pycache__/
 # output. Ignored here ALSO so Tailwind's content scan never reads them.
 /desktop/node_modules/
 /desktop/dist/
+
+# Raagam tracked live keys in env.local; GarmentS never tracks it (AGENTS.md)
+env.local

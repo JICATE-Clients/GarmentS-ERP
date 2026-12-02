@@ -4,24 +4,55 @@
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
 
-# ONE Supabase project only (STANDING — CRITICAL)
+# GarmentS ERP — what this repo is (STANDING — CRITICAL)
 
-**This repo works against the Raagam Roja Supabase project and NO OTHER**
-(user 2026-10-26: "we should only work on this raagam roja supabase project
-only, this is very important").
+**GarmentS ERP is a COPY of Raagam ERP** (`JICATE-Clients/Raagam-exports`), created
+2026-12-02. It shares Raagam's code but has its **own Supabase project, its own
+deployment, and its own AI features**. Everything below this section was written
+for Raagam and still applies to the code; where it names Raagam's Supabase project
+(`xcidbfgujrxginrgvbjw`, "Raagam Roja"), that project is NOT this repo's.
 
-- **Project ref: `xcidbfgujrxginrgvbjw`** — `https://xcidbfgujrxginrgvbjw.supabase.co`,
-  the same ref as `NEXT_PUBLIC_SUPABASE_URL` and the `supabase` server in `.mcp.json`.
-- **Every Supabase MCP call names this ref and nothing else** — SQL, migrations,
-  logs, advisors, edge functions, branches, type generation. The Supabase account
-  can see other projects; listing them is allowed, reading or writing them is not.
-- **Never create, pause, restore, delete or modify any other project**, and never
-  create a new project or organisation, even if a tool offers it.
-- **If a tool, error or doc points at a different ref, STOP and ask the user** —
-  never "fix" it by switching projects, and never change the ref in `.mcp.json`
-  or `.env*`.
-- A database write (migration, `execute_sql` that changes data, branch merge)
-  still needs the user's go-ahead first, even on this project.
+## ONE Supabase project only — GarmentS's own
+
+- **Project ref: `GARMENTS_REF_PENDING`** — not created yet (2026-12-02). Until the
+  user gives the ref, **make NO Supabase call at all** from this repo: no SQL, no
+  migration, no logs. There is no `.mcp.json` until then, on purpose.
+- **NEVER read or write Raagam's project `xcidbfgujrxginrgvbjw`** from this repo —
+  not even a read. It is another client's live database. If a tool, env file, doc
+  or error points at it, STOP and ask the user.
+- Once the ref exists: every Supabase MCP call names it and nothing else; never
+  create, pause, restore, delete or modify any other project; a database write
+  (migration, data-changing `execute_sql`, branch merge) needs the user's go-ahead.
+- Secrets live in `.env.local` (git-ignored) and in the deployment's settings —
+  never in a tracked file. (Raagam tracks an `env.local` with live keys; it was
+  removed here on day one.)
+
+## Code flows ONE WAY: Raagam → GarmentS (STANDING)
+
+- `upstream` = Raagam-exports, **fetch only** (`git remote set-url --push upstream
+  DISABLED`). `origin` = GarmentS-ERP.
+- Take Raagam's work with `git fetch upstream` then merge `upstream/master` into a
+  branch here, and open the PR on GarmentS. **Never push to Raagam and never open
+  a PR from this repo into Raagam** — GarmentS's AI work must not reach Raagam.
+- Each Raagam migration that arrives by merge must ALSO be applied to GarmentS's
+  own database (with the user's go-ahead). The file arriving is not the column
+  existing.
+
+## AI features are GarmentS-only, and kept apart (STANDING)
+
+- New AI code lives in its own places — `lib/ai/`, `components/ai/`,
+  `app/(app)/ai/` — so merges from Raagam rarely touch it. Where a shared Raagam
+  screen needs an AI entry point, add ONE small call into those folders rather
+  than editing the screen heavily.
+- Every AI feature is gated by `aiFeaturesEnabled()` (`lib/ai/feature-flag.ts`,
+  env `AI_FEATURES=on`), set only in GarmentS's deployment.
+- AI provider keys go in `.env.local` / the deployment settings only.
+- **GarmentS-only migrations are numbered from 5000** (`5000_ai_….sql`).
+  Raagam's own run below that (0953 on 2026-12-01) and keep growing, so the two
+  repos never produce two different files with one number.
+- Raagam's existing AI (AI costing, tech-pack reader, AI usage billing) came over
+  with the copy. New GarmentS AI is built BESIDE it, not by rewriting it, so
+  Raagam's versions still merge in cleanly.
 
 # Project conventions
 

@@ -24,7 +24,7 @@
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 
-const PROJECT_REF = "xcidbfgujrxginrgvbjw";
+const PROJECT_REF = "GARMENTS_REF_PENDING"; // GarmentS project ref — set once created
 const NAME = "check-budget-heads";
 
 const env = Object.fromEntries(

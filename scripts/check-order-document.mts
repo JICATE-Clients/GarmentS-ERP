@@ -34,7 +34,7 @@ import {
   normalizeOrderDocument,
 } from "../lib/orders/amendments/order-document.ts";
 
-const PROJECT_REF = "xcidbfgujrxginrgvbjw";
+const PROJECT_REF = "GARMENTS_REF_PENDING"; // GarmentS project ref — set once created
 
 const env = Object.fromEntries(
   readFileSync(".env.local", "utf8")

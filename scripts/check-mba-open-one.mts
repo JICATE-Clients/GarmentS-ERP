@@ -27,7 +27,7 @@ import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { MBA_DOC_SELECT, shapeMba } from "../lib/orders/material-bom-amendment/doc-select.ts";
 
-const PROJECT_REF = "xcidbfgujrxginrgvbjw";
+const PROJECT_REF = "GARMENTS_REF_PENDING"; // GarmentS project ref — set once created
 const NAME = "check-mba-open-one";
 
 const env = Object.fromEntries(

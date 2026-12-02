@@ -27,7 +27,7 @@ import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { FABRIC_BOM_DOC_SELECT, shapeFabricBom } from "../lib/orders/fabric-bom/doc-select.ts";
 
-const PROJECT_REF = "xcidbfgujrxginrgvbjw";
+const PROJECT_REF = "GARMENTS_REF_PENDING"; // GarmentS project ref — set once created
 const NAME = "check-fabric-bom-open-one";
 
 const env = Object.fromEntries(
