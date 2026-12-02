@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Play, Volume2, VolumeX } from "lucide-react";
+import { BellRing, Play, Volume2, VolumeX } from "lucide-react";
+import { sendMyUrgentTestAlert } from "@/lib/notifications/actions";
 import { ToggleGroup } from "@/components/ui/segmented";
 import {
   ALERT_TONES,
@@ -24,6 +25,42 @@ import {
  */
 export function SoundSettings() {
   const [prefs, setPrefs] = useState<SoundPrefs>(readSoundPrefs);
+  /** The urgent self-test's progress line ("Arrives in 10 s — switch away now"). */
+  const [test, setTest] = useState<{ tone: "info" | "ok" | "err"; text: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+
+  /**
+   * SEND ME AN URGENT ALERT — the artifact's "Send an urgent one", for real.
+   * `delayS` 0 tests the app OPEN (pop-up + tone here); 10 leaves time to switch
+   * to another app or lock the screen, which tests the phone's own pop-up, sound
+   * and buzz. The wait runs in this tab, so the tab must stay open meanwhile.
+   */
+  async function sendTest(delayS: number) {
+    if (testing) return;
+    setTesting(true);
+    try {
+      for (let s = delayS; s > 0; s--) {
+        setTest({ tone: "info", text: `Arrives in ${s} s — switch to another app or lock the screen now.` });
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      setTest({ tone: "info", text: "Sending…" });
+      const res = await sendMyUrgentTestAlert();
+      setTest(
+        res.ok
+          ? {
+              tone: "ok",
+              text: res.pushSent
+                ? `Sent — to this screen and ${res.pushSent} device${res.pushSent === 1 ? "" : "s"}.`
+                : "Sent to this screen. No device has alerts turned on, so nothing reaches the phone when the app is closed.",
+            }
+          : { tone: "err", text: res.error },
+      );
+    } catch {
+      setTest({ tone: "err", text: "Could not send — check the connection and try again." });
+    } finally {
+      setTesting(false);
+    }
+  }
   const save = (p: Partial<SoundPrefs>) => {
     const next = { ...prefs, ...p };
     setPrefs(next);
@@ -82,6 +119,34 @@ export function SoundSettings() {
             <Play className="h-3 w-3" aria-hidden /> Test
           </button>
         </div>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {/* button-shape: exempt -- inline text actions in a menu row */}
+        <button
+          type="button"
+          disabled={testing}
+          onClick={() => void sendTest(0)}
+          className="flex items-center gap-1 rounded px-1.5 py-1 text-xs font-semibold text-danger hover:bg-surface-muted disabled:opacity-60"
+        >
+          <BellRing className="h-3.5 w-3.5" aria-hidden /> Send me an urgent test alert
+        </button>
+        {/* button-shape: exempt -- inline text action in a menu row */}
+        <button
+          type="button"
+          disabled={testing}
+          onClick={() => void sendTest(10)}
+          className="rounded px-1.5 py-1 text-xs font-semibold text-muted-foreground hover:bg-surface-muted hover:text-foreground disabled:opacity-60"
+        >
+          …in 10 s
+        </button>
+      </div>
+      {test && (
+        <p
+          role="status"
+          className={test.tone === "err" ? "text-xs text-danger" : test.tone === "ok" ? "text-xs text-success" : "text-xs text-muted-foreground"}
+        >
+          {test.text}
+        </p>
       )}
     </div>
   );
