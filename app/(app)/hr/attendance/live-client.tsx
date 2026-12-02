@@ -304,7 +304,7 @@ export default function LiveClient({
       ),
     },
     {
-      header: "User ID on device",
+      header: "Biometric ID",
       cell: (p) => <span className="tabular-nums">{p.user_id}</span>,
     },
     {

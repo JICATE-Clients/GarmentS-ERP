@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { addDays, isoDateInTZ } from "@/lib/calendar";
 import { readPunches } from "@/lib/hr/punch-read";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * DAILY MOVEMENT REGISTER — every punch a person made on a day, in order, as
@@ -49,6 +50,8 @@ export interface MovementRegister {
   departments: MovementDepartment[];
   /** True when the range held more punches than one read is allowed to carry. */
   capped: boolean;
+  /** People of ANOTHER unit who punched on this unit's devices — counted, never listed or named here. */
+  otherUnitPeople: number;
 }
 
 /** The widest range one request reads; a month of a full factory is ~200k punches. */
@@ -84,12 +87,26 @@ export async function getMovementRegister(from: string, to: string): Promise<Mov
     console.error("[movement-register] punches failed", e);
     throw new Error("Could not read the punches. Try again.");
   };
-  const [staff, workers, everyDevice, ownUnits] = await Promise.all([
+  /* "NOT LINKED" MEANS NOBODY IN THE ERP HOLDS THE CARD (user 2026-12-02, Unit 3 showed 62 HO staff
+     punching at its gate as "Not linked to anyone"). Whether a card is held anywhere is read past RLS,
+     numbers only — a card held by another unit's person is that unit's row, counted here, not named. */
+  const admin = createAdminClient();
+  const [staff, workers, everyDevice, ownUnits, allStaffBio, allWorkerBio] = await Promise.all([
     s.from("staff").select(sel).not("biometric_id", "is", null),
     s.from("workers").select(sel).not("biometric_id", "is", null),
     readPunches<P>(createAdminClient(), "id, user_id, punch_time", fromIso, toIso).catch(failed),
     readPunches<P>(s, "id, user_id, punch_time", fromIso, toIso).catch(failed),
+    fetchAll<{ biometric_id: string | null }>((a, b) =>
+      admin.from("staff").select("biometric_id").not("biometric_id", "is", null).order("id").range(a, b),
+    ),
+    fetchAll<{ biometric_id: string | null }>((a, b) =>
+      admin.from("workers").select("biometric_id").not("biometric_id", "is", null).order("id").range(a, b),
+    ),
   ]);
+  if (allStaffBio.error || allWorkerBio.error) failed(allStaffBio.error ?? allWorkerBio.error);
+  const heldAnywhere = new Set(
+    [...(allStaffBio.data ?? []), ...(allWorkerBio.data ?? [])].map((r) => String(r.biometric_id ?? "").trim()).filter(Boolean),
+  );
   if (staff.error) console.error("[movement-register] staff failed", staff.error);
   if (workers.error) console.error("[movement-register] workers failed", workers.error);
 
@@ -107,7 +124,9 @@ export async function getMovementRegister(from: string, to: string): Promise<Mov
   }
 
   const known = (pu: P) => byBio.has(String(pu.user_id ?? "").trim());
-  const punches = [...everyDevice.rows.filter(known), ...ownUnits.rows.filter((pu) => !known(pu))].sort(
+  const elsewhere = (pu: P) => !known(pu) && heldAnywhere.has(String(pu.user_id ?? "").trim());
+  const otherUnitPeople = new Set(ownUnits.rows.filter(elsewhere).map((pu) => String(pu.user_id).trim())).size;
+  const punches = [...everyDevice.rows.filter(known), ...ownUnits.rows.filter((pu) => !known(pu) && !elsewhere(pu))].sort(
     (a, b) => a.punch_time.localeCompare(b.punch_time) || a.id - b.id,
   );
   const capped = everyDevice.capped || ownUnits.capped;
@@ -155,5 +174,5 @@ export async function getMovementRegister(from: string, to: string): Promise<Mov
     .map(([id, name]) => ({ id, name }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  return { rows: list, departments, capped };
+  return { rows: list, departments, capped, otherUnitPeople };
 }
