@@ -54,7 +54,9 @@ export function AlertPopup() {
   const onInsert = useCallback(
     (n: Shown) => {
       if (n.read_at || !worthInterrupting(n, pathname)) return;
-      playForAlert(n.id);
+      // A Pulse alert's tone is MessageChime's: it rings for every message, and
+      // ringing here too would sound the first message of a chat twice.
+      if (!n.event_key?.startsWith("comms.")) playForAlert(n.id);
       setShown((prev) => [n, ...prev.filter((p) => p.id !== n.id)].slice(0, MAX_SHOWN));
     },
     [pathname],

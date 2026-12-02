@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
-import { notify } from "@/lib/notifications/notify";
+import { notify, pushAgain } from "@/lib/notifications/notify";
 
 /**
  * Who hears about a message (spec §6), through the EXISTING `notify()` — one
@@ -131,20 +131,24 @@ export async function notifyForMessage(args: {
     .is("read_at", null)
     .in("user_id", recipients);
   const waiting = new Set(((open ?? []) as { user_id: string }[]).map((r) => r.user_id));
+  const alert = {
+    title: conv.kind === "direct" ? `New message from ${who}` : `${who} ${where}`,
+    body: conv.kind === "direct" ? "Direct message" : "New message",
+    href,
+    type: "info" as const,
+  };
+  // ONE POP-UP PER CHAT ON THE PHONE, AND IT RINGS FOR EVERY MESSAGE (2026-12-02).
+  // Those still holding an unread alert get no second row (the bell stays one per
+  // chat) but their phone buzzes again: `pushAgain` replaces the chat's pop-up.
+  const tag = `comms:${conversationId}`;
+  const again = recipients.filter((u) => waiting.has(u));
   recipients = recipients.filter((u) => !waiting.has(u));
-  if (recipients.length === 0) return;
-
-  await notify(
-    event,
-    { userIds: recipients },
-    {
-      title: conv.kind === "direct" ? `New message from ${who}` : `${who} ${where}`,
-      body: conv.kind === "direct" ? "Direct message" : "New message",
-      href,
-      type: "info",
-    },
-    { dedupeKey: messageId, actorId: senderId, fallbackToAdmins: false },
-  );
+  await Promise.all([
+    again.length ? pushAgain(event, again, alert, { tag, actorId: senderId }) : Promise.resolve(),
+    recipients.length
+      ? notify(event, { userIds: recipients }, alert, { dedupeKey: messageId, actorId: senderId, fallbackToAdmins: false, pushTag: tag })
+      : Promise.resolve(),
+  ]);
 }
 
 /** 0942 applied? Its seed row for comms.channel_post is the sign. Cached per server instance once true. */
