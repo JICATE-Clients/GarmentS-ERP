@@ -1,0 +1,62 @@
+{
+  "source": "Raagam Roja (xcidbfgujrxginrgvbjw), read by the user, read-only, 2026-12-02, with scripts/schema-fingerprint.sql. Structure only — names and hashes, no data.",
+  "rows": {
+    "tables": {
+      "n": 656,
+      "fp": "b82c0679022e74f7b0f35042a5452ce7"
+    },
+    "columns": {
+      "n": 8510,
+      "fp": "b1b041bc6ebd985c49a66d791c1ace7f"
+    },
+    "functions": {
+      "n": 1117,
+      "fp": "0a7b813e3e666d0d5de093d47b864aee"
+    },
+    "views": {
+      "n": 9,
+      "fp": "6054999d88d29fb36a729c6a69f07bce"
+    },
+    "triggers": {
+      "n": 722,
+      "fp": "89abacf25942477e999312ce2be2b61e"
+    },
+    "policies": {
+      "n": 2165,
+      "fp": "7818613a812d4531a2b3f2f6e298aec9"
+    },
+    "indexes": {
+      "n": 1913,
+      "fp": "2a2763b2c115d29831ae8b08aec59cce"
+    },
+    "types": {
+      "n": 0,
+      "fp": null
+    },
+    "storage_policies": {
+      "n": 46,
+      "fp": "fe6ac541541cccab7a22c4829fa36c6a"
+    },
+    "buckets": {
+      "n": 15,
+      "fp": "comm-channel-photos,comm-files,company-assets,employee-photos,garment-order-docs,hr-people-docs,hr-policy-docs,hr-resumes,hr-timeoff-files,hr-training-certs,order-approval-docs,order-community-files,resolve-photos,sample-docs,signatures"
+    },
+    "realtime_tables": {
+      "n": 19,
+      "fp": "840f7de1bd65edfa8edeaa1cf704bf0c"
+    },
+    "extensions": {
+      "n": 6,
+      "fp": "btree_gist,pg_stat_statements,pgcrypto,plpgsql,supabase_vault,uuid-ossp"
+    },
+    "policy_defs": {
+      "n": 2165,
+      "fp": "869c512cfd21242ef6fe7a2fb8523b31"
+    },
+    "function_defs": {
+      "n": 1116,
+      "fp": "ef64f0863347efdc7b43fbf7ca889e70"
+    }
+  },
+  "counts_updated": "2026-12-03: counts re-read on Raagam by the user (read-only): tables 656, columns 8510, functions 1117, triggers 722, policies 2165, indexes 1913. Only the counts (n) were refreshed; the fingerprints (fp) are still the 2026-12-02 ones."
+}

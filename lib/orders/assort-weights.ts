@@ -91,6 +91,9 @@ export type SizeWeight = {
    *  has something to group on. THE DATA HALF: without it the country basis
    *  compiles, runs and groups everything under one blank destination. */
   country_id?: string | null;
+  /** The destination row's Pack Type, for the Material BOM's Pack Ref No grains
+   *  (2026-12-02). Same data-half reason as `country_id` above. */
+  pack_type?: string | null;
 };
 
 /**
@@ -243,6 +246,7 @@ export function assortSizeWeights(
         // The DESTINATION's, like the style above it — an assort line belongs to
         // the quantity row it hangs off, and that row is one destination.
         country_id: q.country_id ?? null,
+        pack_type: q.pack_type ?? null,
       }));
     });
   });

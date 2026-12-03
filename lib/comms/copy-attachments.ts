@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
+import { fileKey, storedFileId } from "./file-id";
 import { COMM_BUCKET } from "./types";
 
 /** An attachment as stored on a message — the shape `comm_send_message` takes back. */
@@ -37,7 +38,7 @@ export async function copyAttachments(
   for (const p of source) {
     const fromMime = p.mime_type.split("/")[1]?.match(/^[a-z0-9]{1,8}/i)?.[0];
     const ext = (p.storage_path.match(/\.([a-z0-9]{1,8})$/i)?.[1] ?? fromMime ?? "bin").toLowerCase();
-    const dest = `${conversationId}/${crypto.randomUUID()}.${ext}`;
+    const dest = `${conversationId}/${fileKey(storedFileId(p.storage_path))}.${ext}`;
     // STORAGE'S COPY, THEN A RE-UPLOAD (2026-11-20, "A file could not be
     // copied" on a thread reply sent to # Developers). The copy call failed in
     // production and its reason was thrown away, so nothing said why. If copy

@@ -95,7 +95,7 @@ export default async function FabricRequirementPage({
             yarns={yarnSheetRows(data.yarns, data.names)}
             cloth={data.cloth}
             meta={{
-              company: data.company.name ?? "RAAGAM EXPORTS",
+              company: data.company.name ?? "GARMENT ERP",
               address: data.company.address,
               gstin: data.company.gstin,
               docNo: data.bom.code,

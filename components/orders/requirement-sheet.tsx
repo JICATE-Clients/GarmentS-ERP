@@ -62,7 +62,7 @@ export function RequirementSheetDocument({ data }: { data: RequirementSheetData 
           ) : (
             <div className="mb-5">
               <SheetMasthead
-                company={{ name: data.company.name ?? "RAAGAM EXPORTS" }}
+                company={{ name: data.company.name ?? "GARMENT ERP" }}
                 kind="Accessories Requirement"
                 reNo={data.order.scNo ?? null}
               />

@@ -295,7 +295,7 @@ export function drawSheetMasthead(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13);
   doc.setTextColor(...INK);
-  doc.text((opts.company ?? "RAAGAM EXPORTS").toUpperCase(), textX, top + 13);
+  doc.text((opts.company ?? "GARMENT ERP").toUpperCase(), textX, top + 13);
   if (opts.unit) {
     doc.setFontSize(6.8);
     doc.setTextColor(...INK_3);

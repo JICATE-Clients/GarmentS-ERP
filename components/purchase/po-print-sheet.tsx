@@ -93,7 +93,7 @@ export function PoPrintSheet({ data }: { data: PoPrintData }) {
       <article className="po-sheet mx-auto max-w-[1100px] space-y-3 bg-white pb-6 text-[12px] text-[#17202b]">
         <div className="po-keep">
           <SheetMasthead
-            company={{ name: data.company.name ?? "RAAGAM EXPORTS", unit: data.company.unit, logo: data.company.logo }}
+            company={{ name: data.company.name ?? "GARMENT ERP", unit: data.company.unit, logo: data.company.logo }}
             kind={data.title}
             reNo={data.code}
             meta={<span className="tabular-nums">{data.orderDate ? fmtDate(data.orderDate) : null}</span>}
@@ -235,7 +235,7 @@ export function PoPrintSheet({ data }: { data: PoPrintData }) {
               [
                 "Authorised Signatory",
                 <span key="ok">
-                  For {data.company.name ?? "RAAGAM EXPORTS"}
+                  For {data.company.name ?? "GARMENT ERP"}
                   {data.approvedBy ? (
                     <span className="block text-[10.5px] text-[#16643a]">
                       Digitally approved by {data.approvedBy}

@@ -74,6 +74,7 @@ import { ColorLossControl } from "@/components/orders/color-loss-control";
 import { colorLossSeed, isColorWiseFor } from "@/lib/orders/fabric-bom/color-loss";
 import { RecordPicker } from "@/components/masters/record-picker";
 import { LookupDialogPicker } from "@/components/masters/lookup-dialog-picker";
+import { isInactive } from "@/lib/masters/inactive";
 import {
   baseProcessMissing,
   baseProcessRepeated,
@@ -270,8 +271,27 @@ export function FabricProcessGrid({
    */
   lossColours?: readonly string[] | null;
 }) {
+  /* PROCESS WISE BY DEFAULT (client 2026-12-02: "In Fabric Process, the selection mode
+     defaults to Process Wise"). Stamped the moment a step is STARTED — the first edit to a
+     blank step that is not the Loss for cell itself — never on the seeded blank row:
+     `loss_for_id` counts as "filled" in the blank-step test (processes.ts), so a default on
+     the factory row would save every untouched row as a phantom step. Matched on the
+     lookup's CODE, never its name, and skipped when the value is switched off. */
+  const processWiseId = (() => {
+    const hit = lookups.lossFor.find((l) => (l.code ?? "").toLowerCase() === "process_wise");
+    return hit && !isInactive(hit) ? hit.id : null;
+  })();
   const patch = (key: string, next: Partial<FabricProcessRow>) =>
-    onChange(rows.map((r) => (r.key === key ? { ...r, ...next } : r)));
+    onChange(
+      rows.map((r) => {
+        if (r.key !== key) return r;
+        const merged = { ...r, ...next };
+        if (processWiseId && !r.loss_for_id && !("loss_for_id" in next) && merged.loss_for_id == null) {
+          merged.loss_for_id = processWiseId;
+        }
+        return merged;
+      }),
+    );
 
   const colourWise = !!colours;
   const componentWise = !!components;
@@ -856,9 +876,14 @@ export function FabricProcessGrid({
           label="Loss for"
           compact
           options={lookups.lossFor}
-          value={r.loss_for_id}
+          /* SHOWN FROM THE FIRST PAINT (user 2026-12-02: "not reflected in the UI clearly").
+             The value is still STAMPED only when the step is started (see `processWiseId`),
+             so the untouched blank row is not saved as a phantom step — but the cell reads
+             PROCESS WISE from the moment the tab opens, on that row too. Clearing the cell
+             returns it to the default rather than to a blank it would not show. */
+          value={r.loss_for_id ?? processWiseId}
           onChange={(id) => {
-            const next = id || null;
+            const next = id || processWiseId || null;
             /* THE Loss for FIELD IS THE SWITCH (client 2026-09-21): COLOR WISE
                turns the Loss % box into the [Color Loss] list, seeded with the
                step's current loss for every colour; PROCESS WISE empties it. */

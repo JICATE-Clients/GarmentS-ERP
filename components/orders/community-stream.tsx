@@ -384,7 +384,7 @@ function MessageRow({
           {isBot && <Bot className="h-4 w-4 text-info" />}
           {/* NULL author on a bot row is a real value, not a lookup miss — so it
               prints the bot's own label and never a dash. */}
-          {isBot ? "Raagam" : (message.author_name ?? "Unknown user")}
+          {isBot ? "Garment ERP" : (message.author_name ?? "Unknown user")}
           {isMine && !isBot && (
             <span className="font-normal text-muted-foreground">(you)</span>
           )}

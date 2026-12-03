@@ -170,6 +170,8 @@ export interface FabricBomManualEntry {
    *  FALSE, the default since 2026-09-04, asks once and writes that answer to
    *  every size. */
   size_wise: boolean;
+  /** 0955 — filled by the approved-sample fill (SAMPLE tag). */
+  from_sample?: boolean;
   components: FabricBomManualComponent[];
   /** Which colourways this weight is for (0567) — EMPTY unless
    *  `assort_color_wise` is on, in which case the engine reads exactly these
@@ -659,6 +661,8 @@ export const fabricBomManualEntryInput = z.object({
      omits the field used to save TRUE against a screen showing the toggle off —
      the row then read back size-wise having never been switched on. */
   size_wise: z.coerce.boolean().default(false),
+  // 0955 — recorded by the fill, never typed.
+  from_sample: z.coerce.boolean().default(false),
   /* WHICH PANELS THIS WEIGHT COVERS — (coordinate, component) PAIRS since
      0569, where it was a bare list of component ids. A Set item declares one
      component under TWO coordinates, so the id alone cannot say which panel is

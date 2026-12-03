@@ -30,10 +30,10 @@ import { TYPE_SCALE_INIT_SCRIPT } from "@/lib/type-scale";
  */
 
 export const metadata: Metadata = {
-  title: "Raagam ERP",
-  description: "Raagam Exports — garment export ERP",
-  applicationName: "Raagam ERP",
-  appleWebApp: { capable: true, statusBarStyle: "default", title: "Raagam" },
+  title: "Garment ERP",
+  description: "Garment ERP — demo garment export system",
+  applicationName: "Garment ERP",
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "Garment ERP" },
   icons: { apple: "/icons/apple-touch-icon-180x180.png" },
 };
 

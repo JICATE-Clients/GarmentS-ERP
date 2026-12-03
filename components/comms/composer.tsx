@@ -49,7 +49,8 @@ import {
 import { cn } from "@/lib/utils";
 import { discardUpload, verifyUpload } from "@/lib/comms/attachment-actions";
 import { ACCEPT_ATTR, ATTACHMENT_TYPES_LABEL } from "@/lib/comms/attachments";
-import { uploadWithProgress } from "@/lib/comms/upload";
+import { fileId, fileKey } from "@/lib/comms/file-id";
+import { fileInChat, uploadWithProgress, type UploadSession } from "@/lib/comms/upload";
 import { shrinkImage } from "@/lib/files/shrink-image";
 import { ComposerEmojiPanel } from "./emoji-picker";
 import { fileSize } from "./message-body";
@@ -150,11 +151,14 @@ type Upload = {
   key: string;
   name: string;
   size: number;
-  status: "uploading" | "checking" | "done" | "failed";
+  /** held: the same file is already in this chat; it waits for "Send anyway". */
+  status: "uploading" | "checking" | "done" | "failed" | "held";
   progress: number;
   path?: string;
   file?: AttachmentInput;
   error?: string;
+  /** Failed on the connection: it can carry on. */
+  retry?: boolean;
   /**
    * A PICTURE SHOWS AS ITSELF (user 2026-12-02, artifact "Pulse Image Preview" —
    * https://claude.ai/artifact/KzEYh7MnWgykNX9TLZPwKD). An image waiting in the box
@@ -163,6 +167,16 @@ type Upload = {
    * sent — shown at once, before the upload ends — and revoked when it leaves the box.
    */
   preview?: string;
+};
+
+/** What an upload needs to carry on after it stopped. Kept beside the chips, not in them. */
+type UploadJob = {
+  id: string | null;
+  file: File;
+  path: string;
+  session: UploadSession;
+  uploaded: boolean;
+  state: "held" | "going" | "stopped" | "done";
 };
 
 /**
@@ -291,6 +305,7 @@ export function Composer({
     setText(fill.text);
   }
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const jobs = useRef(new Map<string, UploadJob>());
   /** Every preview URL still alive, so leaving the chat frees them (`Upload.preview`). */
   const previews = useRef(new Set<string>());
   useEffect(() => {
@@ -323,6 +338,7 @@ export function Composer({
   const keyRef = useRef<(e: globalThis.KeyboardEvent) => boolean>(() => false);
   // Same for paste: it calls `addFiles`, which reads the current uploads.
   const pasteRef = useRef<(e: ClipboardEvent) => boolean>(() => false);
+  const runRef = useRef<(key: string) => Promise<void>>(async () => {});
   const editor = useEditor(
     {
       immediatelyRender: false,
@@ -597,47 +613,92 @@ export function Composer({
       return;
     }
     setProblem(null);
+    // Cleared now, so picking the same file again is noticed while it uploads.
+    if (fileRef.current) fileRef.current.value = "";
     // Files upload side by side; each chip follows its own progress.
     await Promise.all(
       list.map(async (picked) => {
-        const file = original ? picked : await shrinkImage(picked);
+        // The id is the picked file's own: shrinking a photo may not give the same bytes twice.
+        const [id, file] = await Promise.all([fileId(picked), original ? picked : shrinkImage(picked)]);
         const bad = attachmentProblem(file);
         if (bad) {
           setProblem(`${file.name}: ${bad}`);
           return;
         }
+        // ONE FILE, ONE UPLOAD (user 2026-12-03, artifact "Pulse file upload — now vs new").
+        const twin = id ? Array.from(jobs.current).find(([, j]) => j.id === id) : undefined;
+        if (twin) {
+          setProblem(`${picked.name} is already picked.`);
+          if (twin[1].state === "stopped") void runUpload(twin[0]);
+          return;
+        }
         const key = crypto.randomUUID();
-        const path = attachmentPath(conversationId, file.name, key);
+        const path = attachmentPath(conversationId, file.name, fileKey(id));
+        jobs.current.set(key, { id, file, path, session: {}, uploaded: false, state: "held" });
         const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
         if (preview) previews.current.add(preview);
         setUploads((u) => [...u, { key, name: file.name, size: file.size, status: "uploading", progress: 0, path, preview }]);
-        const up = await uploadWithProgress(supabase, path, file, (f) => patchUpload(key, { progress: f }));
-        if (!up.ok) {
-          patchUpload(key, { status: "failed", error: up.error });
+        if (id && (await fileInChat(supabase, conversationId, id).catch(() => false))) {
+          patchUpload(key, { status: "held" });
           return;
         }
-        // The server reads the first bytes before the file may be sent (0761).
-        patchUpload(key, { status: "checking", progress: 1 });
-        const v = await verifyUpload(path);
-        if (!v.ok) {
-          patchUpload(key, { status: "failed", error: v.error, path: undefined });
-          return;
-        }
-        patchUpload(key, {
-          status: "done",
-          file: { storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size },
-        });
+        await runUpload(key);
       }),
     );
-    if (fileRef.current) fileRef.current.value = "";
   }
+
+  /** Upload, or carry on with, one picked file: Resume, Send anyway and the internet coming back all end here. */
+  async function runUpload(key: string) {
+    const job = jobs.current.get(key);
+    if (!job || job.state === "going" || job.state === "done") return;
+    const { file, path } = job;
+    job.state = "going";
+    patchUpload(key, { status: "uploading", error: undefined, retry: false });
+    const stop = (error: string, retry: boolean, saved = 0) => {
+      if (retry) job.state = "stopped";
+      else jobs.current.delete(key); // Picked again, it starts as a new file.
+      patchUpload(key, { status: "failed", error, retry, progress: saved });
+    };
+    if (!job.uploaded) {
+      const up = await uploadWithProgress(supabase, path, file, (f) => patchUpload(key, { progress: f }), undefined, job.session).catch(() => null);
+      if (!up) return stop("Upload failed. Check the connection.", true);
+      if (!up.ok) return stop(up.error, !!up.retry, up.saved);
+      job.uploaded = true;
+    }
+    if (!jobs.current.has(key)) return void discardUpload(path); // Removed while it uploaded.
+    // The server reads the first bytes before the file may be sent (0761).
+    patchUpload(key, { status: "checking", progress: 1 });
+    const v = await verifyUpload(path).catch(() => null);
+    if (!v) return stop("Uploaded, but not checked yet.", true, 1);
+    if (!v.ok) {
+      stop(v.error, false);
+      patchUpload(key, { path: undefined });
+      return;
+    }
+    job.state = "done";
+    patchUpload(key, {
+      status: "done",
+      file: { storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size },
+    });
+  }
+
+  const stoppedWords = (u: Upload) => (u.retry && u.progress > 0 && u.progress < 1 ? `Stopped at ${Math.round(u.progress * 100)}%` : u.error);
+
+  /** The chip's way on: a file already in the chat, or an upload the connection stopped. */
+  const uploadAgain = (u: Upload) =>
+    (u.status === "held" || (u.status === "failed" && u.retry)) && (
+      <Button variant="outline" size="sm" onClick={() => void runUpload(u.key)}>
+        {u.status === "held" ? "Send anyway" : u.progress > 0 ? "Resume" : "Try again"}
+      </Button>
+    );
 
   function removeUpload(u: Upload) {
     setUploads((x) => x.filter((y) => y.key !== u.key));
+    jobs.current.delete(u.key);
     dropPreview(u.preview);
     // An uploaded file nobody will send is deleted now, not left for the
     // nightly sweep. The server deletes only the caller's own, unattached file.
-    if (u.path && u.status !== "uploading") void discardUpload(u.path);
+    if (u.path && u.status !== "uploading" && u.status !== "held") void discardUpload(u.path);
   }
 
   function onDragOver(e: DragEvent<HTMLDivElement>) {
@@ -734,8 +795,13 @@ export function Composer({
     setBusy(false);
     if (ok) {
       setText("");
-      for (const u of uploads) dropPreview(u.preview);
-      setUploads([]);
+      // A file that stopped half way did not go with this message: it stays, to be resumed.
+      const gone = uploads.filter((u) => !(u.status === "failed" && u.retry));
+      for (const u of gone) {
+        dropPreview(u.preview);
+        jobs.current.delete(u.key);
+      }
+      setUploads((now) => now.filter((x) => !gone.some((u) => u.key === x.key)));
       setPicked(new Map());
       editor?.chain().clearContent().unsetAllMarks().focus().run();
     }
@@ -821,7 +887,17 @@ export function Composer({
   useEffect(() => {
     keyRef.current = onKeyDown;
     pasteRef.current = onPaste;
+    runRef.current = runUpload;
   });
+  // The internet is back: every upload it stopped carries on by itself.
+  useEffect(() => {
+    const live = jobs.current;
+    const on = () => {
+      for (const [key, j] of live) if (j.state === "stopped") void runRef.current(key);
+    };
+    window.addEventListener("online", on);
+    return () => window.removeEventListener("online", on);
+  }, []);
 
   const hasText = text.trim().length > 0;
   /* THE ICONS STEP BELOW A LONG MESSAGE (user 2026-11-25, screenshot 122512,
@@ -965,11 +1041,11 @@ export function Composer({
               /* A PICTURE: the image itself, 80px square, size in its corner, the ✕
                  on top, the upload bar along its foot. A failed one keeps its picture
                  with a red edge and says why underneath. */
-              <li key={u.key} className="w-20" title={u.name}>
+              <li key={u.key} className={u.status === "failed" || u.status === "held" ? "w-28" : "w-20"} title={u.name}>
                 <div
                   className={cn(
                     "relative h-20 w-20 overflow-hidden rounded-md border bg-surface-muted",
-                    u.status === "failed" ? "border-danger" : "border-border",
+                    u.status === "failed" ? "border-danger" : u.status === "held" ? "border-warning" : "border-border",
                   )}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element -- a local blob: preview, not a served image */}
@@ -1009,14 +1085,17 @@ export function Composer({
                     <X className="h-3 w-3" />
                   </button>
                 </div>
-                {u.status === "failed" && <p className="mt-0.5 text-[10px] leading-tight text-danger">{u.error}</p>}
+                {u.status === "failed" && <p className="my-0.5 text-[10px] leading-tight text-danger">{stoppedWords(u)}</p>}
+                {u.status === "held" && <p className="my-0.5 text-[10px] leading-tight text-warning">Already in this chat</p>}
+                {uploadAgain(u)}
               </li>
             ) : (
             <li
               key={u.key}
               className={cn(
-                "flex max-w-[16rem] items-center gap-2 rounded-md border px-2 py-1 text-xs",
-                u.status === "failed" ? "border-danger text-danger" : "border-border bg-surface-muted",
+                "flex items-center gap-2 rounded-md border px-2 py-1 text-xs",
+                u.status === "failed" || u.status === "held" ? "max-w-full flex-wrap" : "max-w-[16rem]",
+                u.status === "failed" ? "border-danger text-danger" : u.status === "held" ? "border-warning bg-warning-soft" : "border-border bg-surface-muted",
               )}
             >
               {u.status === "uploading" || u.status === "checking" ? (
@@ -1039,15 +1118,18 @@ export function Composer({
                   </span>
                 )}
               </span>
-              <span className="shrink-0 text-muted-foreground" aria-live="polite">
+              <span className={cn("shrink-0", u.status === "held" ? "text-warning" : "text-muted-foreground")} aria-live="polite">
                 {u.status === "failed"
-                  ? u.error
+                  ? stoppedWords(u)
+                  : u.status === "held"
+                    ? "Already in this chat"
                   : u.status === "uploading"
                     ? `${Math.round(u.progress * 100)}%`
                     : u.status === "checking"
                       ? "Checking…"
                       : fileSize(u.size)}
               </span>
+              {uploadAgain(u)}
               <button
                 type="button"
                 onClick={() => removeUpload(u)}

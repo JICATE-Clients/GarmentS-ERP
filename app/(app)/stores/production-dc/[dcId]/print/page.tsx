@@ -40,7 +40,7 @@ export default async function ProductionDcPrintPage({ params }: { params: Promis
   const totalReceived = dc.lines.reduce((a, l) => a + l.received_qty, 0);
   const totalShort = dc.lines.reduce((a, l) => a + l.shortage_qty, 0);
   const uoms = [...new Set(dc.lines.map((l) => l.uom).filter(Boolean))];
-  const companyName = cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS";
+  const companyName = cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP";
   const toGst = gstOf(dc.to_location_id);
 
   const facts = presentFacts([

@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Truncated } from "@/components/ui/truncated";
 import { useToast } from "@/components/ui/toast";
 import { forwardMessage, forwardTargets, type ForwardTarget } from "@/lib/comms/forward-actions";
+import { sendConfirmed, sendKey } from "@/lib/comms/send-key";
 import { nameCase } from "@/lib/comms/name-case";
 import { plainText, type CommMessage } from "@/lib/comms/types";
 import { cn } from "@/lib/utils";
@@ -188,21 +189,31 @@ export function ForwardSheet({ messages, onClose }: { messages: CommMessage[]; o
     if (!open || picked.length === 0 || pending) return;
     start(async () => {
       setError(null);
+      // The same forward to the same chat keeps its id until it is confirmed (send-key.ts).
+      const note = caption.trim() || null;
+      const message_ids = messages.map((m) => m.id);
+      const keyOf = (id: string) => JSON.stringify(["forward", id, note, ...message_ids]);
       const r = await forwardMessage({
-        message_ids: messages.map((m) => m.id),
-        targets: picked.map((id) => ({ conversation_id: id, client_id: crypto.randomUUID() })),
-        caption: caption.trim() || null,
-      });
+        message_ids,
+        targets: picked.map((id) => ({ conversation_id: id, client_id: sendKey(keyOf(id)) })),
+        caption: note,
+      }).catch(() => ({ ok: false as const, error: "No answer from the server. Check your internet and press Forward again; it will not be sent twice." }));
       if (!r.ok) {
         setError(r.error);
         return;
       }
+      for (const id of picked) if (!r.failed.includes(id)) sendConfirmed(keyOf(id));
       if (r.sent === 0) {
         setError(r.error ?? "Nothing was forwarded. Try again.");
         return;
       }
       toast.success(r.sent === 1 ? "Forwarded." : `Forwarded to ${r.sent} chats.`);
-      if (r.failed > 0) toast.error(`${r.failed} chat${r.failed === 1 ? "" : "s"} could not be reached. ${r.error ?? ""}`.trim());
+      if (r.failed.length > 0) {
+        // Only the chats that missed it stay picked, so Forward again reaches those alone.
+        setPicked(r.failed);
+        setError(`${r.failed.length} chat${r.failed.length === 1 ? "" : "s"} could not be reached. ${r.error ?? ""}`.trim());
+        return;
+      }
       reset();
       onClose();
     });

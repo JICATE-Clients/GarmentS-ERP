@@ -1,5 +1,5 @@
 /**
- * RAAGAM ERP — WINDOWS DESKTOP SHELL (user 2026-11-19: "Build desktop app").
+ * GARMENT ERP — WINDOWS DESKTOP SHELL (user 2026-11-19: "Build desktop app").
  *
  * WHY THIS EXISTS. In a browser-installed app, Chrome draws the taskbar count
  * itself (dark circle) and no web page can change it. A desktop app draws the
@@ -7,7 +7,7 @@
  * WHERE it goes: every taskbar count is an "overlay icon" at the bottom-right.
  *
  * What it does, and nothing more:
- *   - opens the live Raagam site (raagam.config.json "url", or RAAGAM_URL) in
+ *   - opens the live Garment ERP site (site.config.json "url", or GARMENT_URL) in
  *     one window, with its own saved login;
  *   - shows the red count the web app sends (components/pwa/app-badge.tsx
  *     draws it and calls window.raagamDesktop.setBadge);
@@ -22,9 +22,9 @@ const path = require("node:path");
 const fs = require("node:fs");
 
 function readUrl() {
-  if (process.env.RAAGAM_URL) return process.env.RAAGAM_URL;
+  if (process.env.GARMENT_URL) return process.env.GARMENT_URL;
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "raagam.config.json"), "utf8"));
+    const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "site.config.json"), "utf8"));
     return typeof cfg.url === "string" ? cfg.url.trim() : "";
   } catch {
     return "";
@@ -35,7 +35,7 @@ const START_URL = readUrl();
 let win = null;
 let plainIcon = null; // the icon with no count, to go back to at 0
 
-app.setAppUserModelId("in.raagam.erp.desktop");
+app.setAppUserModelId("in.garment.erp.desktop");
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -57,7 +57,7 @@ if (!app.requestSingleInstanceLock()) {
       height: 860,
       minWidth: 360,
       minHeight: 500,
-      title: "Raagam ERP",
+      title: "Garment ERP",
       icon: iconPath,
       autoHideMenuBar: true,
       webPreferences: {
@@ -72,8 +72,8 @@ if (!app.requestSingleInstanceLock()) {
       win.loadURL(
         "data:text/html;charset=utf-8," +
           encodeURIComponent(
-            "<body style='font-family:system-ui;padding:40px'><h2>Raagam ERP</h2>" +
-              "<p>No site address is set. Put the live Raagam URL in <b>raagam.config.json</b> (\"url\") and build again.</p></body>",
+            "<body style='font-family:system-ui;padding:40px'><h2>Garment ERP</h2>" +
+              "<p>No site address is set. Put the live Garment ERP URL in <b>site.config.json</b> (\"url\") and build again.</p></body>",
           ),
       );
       return;
@@ -82,7 +82,7 @@ if (!app.requestSingleInstanceLock()) {
     const origin = new URL(START_URL).origin;
     win.loadURL(START_URL);
 
-    // Raagam pages stay in the window; anything else opens in the browser.
+    // Garment ERP pages stay in the window; anything else opens in the browser.
     const isOwn = (url) => {
       try {
         return new URL(url).origin === origin;
@@ -106,7 +106,7 @@ if (!app.requestSingleInstanceLock()) {
     });
   });
 
-  // The red count. Only the Raagam page may set it.
+  // The red count. Only the Garment ERP page may set it.
   ipcMain.on("raagam:badge", (e, msg) => {
     if (!win || e.sender !== win.webContents) return;
     const count = Number(msg && msg.count) || 0;

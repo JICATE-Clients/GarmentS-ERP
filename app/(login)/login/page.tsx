@@ -53,14 +53,14 @@ function LoginForm() {
     <div className="grid gap-8">
       <div className="flex items-center gap-3">
         <Image
-          src="/brand/raagam-mark.png"
+          src="/brand/garment-mark.png"
           alt=""
           width={40}
           height={40}
           className="h-10 w-10 shrink-0 rounded-full"
         />
         <span className="text-base font-extrabold tracking-[0.08em]">
-          RAAGAM EXPORTS
+          GARMENT ERP
         </span>
       </div>
 
@@ -151,7 +151,7 @@ function LoginForm() {
         </button>
       </form>
 
-      <p className="text-xs text-[#6b7f58]">© 2026 Raagam Exports</p>
+      <p className="text-xs text-[#6b7f58]">© 2026 Garment ERP</p>
     </div>
   );
 }

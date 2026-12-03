@@ -14,13 +14,20 @@ for Raagam and still applies to the code; where it names Raagam's Supabase proje
 
 ## ONE Supabase project only — GarmentS's own
 
-- **Project ref: `GARMENTS_REF_PENDING`** — not created yet (2026-12-02). Until the
-  user gives the ref, **make NO Supabase call at all** from this repo: no SQL, no
-  migration, no logs. There is no `.mcp.json` until then, on purpose.
-- **NEVER read or write Raagam's project `xcidbfgujrxginrgvbjw`** from this repo —
-  not even a read. It is another client's live database. If a tool, env file, doc
-  or error points at it, STOP and ask the user.
-- Once the ref exists: every Supabase MCP call names it and nothing else; never
+- **Project ref: `oxgqrffsrrcfahjevwsb`** — given by the user 2026-12-02 and wired
+  into `.mcp.json` (Supabase hosted MCP, `project_ref` pinned in the URL, project
+  scope). Any other ref appearing in a tool, env file or error is a mistake: STOP.
+- **Raagam's project `xcidbfgujrxginrgvbjw` is SCHEMA-READ-ONLY from this repo**
+  (user 2026-12-02). It may be read for its SCHEMA ONLY — the catalog, a
+  schema-only dump — for the one-time copy into GarmentS and later schema syncs.
+  **No data rows, no writes, no keys** (never its service-role key, DB password or
+  anon key in any GarmentS file). It is another client's live database; anything
+  beyond a schema read — or a tool, env file, doc or error pointing GarmentS's app
+  at it — STOP and ask the user.
+- **Writes to `oxgqrffsrrcfahjevwsb` go through the PROJECT-scoped `supabase`
+  server in `.mcp.json`** (locked to the ref), never the account-wide Supabase
+  plugin.
+- Every Supabase MCP call names `oxgqrffsrrcfahjevwsb` and nothing else; never
   create, pause, restore, delete or modify any other project; a database write
   (migration, data-changing `execute_sql`, branch merge) needs the user's go-ahead.
 - Secrets live in `.env.local` (git-ignored) and in the deployment's settings —
@@ -53,6 +60,14 @@ for Raagam and still applies to the code; where it names Raagam's Supabase proje
 - Raagam's existing AI (AI costing, tech-pack reader, AI usage billing) came over
   with the copy. New GarmentS AI is built BESIDE it, not by rewriting it, so
   Raagam's versions still merge in cleanly.
+
+## The app is called Garment ERP, with dummy branding (STANDING)
+
+GarmentS is a demo (user 2026-12-03): no Raagam name, logo or photo where a person can see
+it. **After every merge from Raagam run `npm run rebrand`**; `npm run check:brand` (inside
+`build:check`) fails if the name is back. It leaves comments, variable names and storage keys
+(`raagam-theme`) alone on purpose, so merges stay clean. All artwork is drawn by
+`scripts/generate-pwa-icons.mjs` — keep ours if a merge touches `public/brand` or `public/icons`.
 
 # Project conventions
 

@@ -23,6 +23,8 @@ import { FavoritesProvider } from "@/components/favorites/favorites-provider";
 import { PresenceProvider } from "@/components/comms/presence";
 import { CommsReadSync } from "@/components/comms/read-sync";
 import { AppBadge } from "@/components/pwa/app-badge";
+import { aiFeaturesEnabled } from "@/lib/ai/feature-flag";
+import { AskGarments } from "@/components/ai/ask-garments";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const user = await requireUser();
@@ -156,6 +158,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                   <MobileNav stores={stores} />
                   <PushPrompt userId={user.id} />
                   <AlertPopup />
+                  {/* GarmentS-only AI (AGENTS.md): one call into components/ai, off unless AI_FEATURES=on. */}
+                  {aiFeaturesEnabled() && <AskGarments />}
                   <MessageChime />
                 </div>
               </div>

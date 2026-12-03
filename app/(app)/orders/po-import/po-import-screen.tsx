@@ -12,14 +12,17 @@ import { Field, FieldRow, FIELD_WIDTH_CSS } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { RecordPicker } from "@/components/masters/record-picker";
+import { Truncated } from "@/components/ui/truncated";
 import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { createPoImport, savePoDraft } from "@/lib/orders/po-import/actions";
-import { draftSizeLabels, draftTotals, unresolved, type PoMasters } from "@/lib/orders/po-import/seed";
-import { sizeKey } from "@/lib/orders/po-import/match";
+import { createLookupValue } from "@/lib/masters/lookup-quick";
+import { draftSizeLabels, draftStyleKeys, draftTotals, missingSizes, unresolved, type PoMasters } from "@/lib/orders/po-import/seed";
+import { styleKey } from "@/lib/orders/amendments/style-key";
+import { matchCountry, sizeKey } from "@/lib/orders/po-import/match";
 import {
   PO_IMPORT_ACCEPT,
   PO_IMPORT_BUCKET,
@@ -83,27 +86,82 @@ export function PoImportScreen({
   const totals = stored ? draftTotals(stored.draft) : null;
   const open = stored ? unresolved(stored) : [];
 
-  const sizeOptions = masters.sizes;
+  const [addedSizes, setAddedSizes] = useState<PoMasters["sizes"]>([]);
+  const sizeOptions = [...masters.sizes, ...addedSizes];
+  const newSizes = stored ? missingSizes(stored) : [];
+  const shipTo = !!stored?.draft.lines.some((l) => l.country);
   const liveCustomers = masters.customers.filter((c) => !c.inactive || c.id === stored?.customer_id);
   const liveCountries = masters.countries.filter((c) => !c.inactive || c.id === stored?.country_id);
+
+  // A size heading is a picker once the size list holds something, plain text before that.
+  const sizeWidth = sizeOptions.length ? FIELD_WIDTH_CSS.hug : FIELD_WIDTH_CSS.num;
+  const gridWidth = `calc(${shipTo ? 4 : 3} * ${FIELD_WIDTH_CSS.code} + 1.75rem + ${sizes.length} * ${sizeWidth} + 2 * ${FIELD_WIDTH_CSS.num})`;
+  const samplesOf = (customerId: string | null) =>
+    (masters.samples ?? []).filter((x) => !customerId || x.buyer_id === customerId || x.buyer_id === null);
 
   function edit(fn: (s: PoImportStored) => PoImportStored) {
     setStored((s) => (s ? fn(s) : s));
     setDirty(true);
   }
+  /** A cell somebody answered is no longer one to check. */
+  const settled = (d: PoImportStored["draft"], at: string, patch: object) =>
+    d.uncertain.filter((p) => !Object.keys(patch).some((k) => p === `${at}.${k}`));
   const setHeader = (patch: Partial<PoImportStored["draft"]["header"]>) =>
-    edit((s) => ({ ...s, draft: { ...s.draft, header: { ...s.draft.header, ...patch } } }));
+    edit((s) => ({
+      ...s,
+      draft: { ...s.draft, header: { ...s.draft.header, ...patch }, uncertain: settled(s.draft, "header", patch) },
+    }));
+  /** The marks below a removed line move up with their lines. */
+  const removeLine = (i: number) =>
+    edit((s) => ({
+      ...s,
+      draft: {
+        ...s.draft,
+        lines: s.draft.lines.filter((_, j) => j !== i),
+        uncertain: s.draft.uncertain.flatMap((p) => {
+          const m = /^lines\.(\d+)(.*)$/.exec(p);
+          if (!m || Number(m[1]) < i) return [p];
+          return Number(m[1]) === i ? [] : [`lines.${Number(m[1]) - 1}${m[2]}`];
+        }),
+      },
+    }));
   const setLine = (i: number, patch: Partial<PoDraftLine>) =>
-    edit((s) => ({ ...s, draft: { ...s.draft, lines: s.draft.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) } }));
+    edit((s) => ({
+      ...s,
+      draft: {
+        ...s.draft,
+        lines: s.draft.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)),
+        uncertain: settled(s.draft, `lines.${i}`, patch),
+      },
+    }));
+  /** One press puts every size the PO prints into the size list and matches it (user 2026-12-03). */
+  const addSizesToList = () =>
+    startTransition(async () => {
+      for (const z of newSizes) {
+        const r = await createLookupValue("size", z.label, null);
+        if (!r.ok) {
+          toastError(`${z.label}: ${r.error}`);
+          return;
+        }
+        setAddedSizes((xs) => [...xs, { id: r.id, name: z.label }]);
+        edit((s) => ({ ...s, size_map: { ...s.size_map, [z.key]: r.id } }));
+      }
+    });
   const setSizeQty = (i: number, label: string, qty: number) =>
     edit((s) => ({
       ...s,
       draft: {
         ...s.draft,
+        uncertain: settled(s.draft, `lines.${i}`, { sizes: 0 }),
         lines: s.draft.lines.map((l, j) => {
           if (j !== i) return l;
-          const rest = l.sizes.filter((z) => sizeKey(z.size) !== label);
-          return { ...l, sizes: qty > 0 ? [...rest, { size: label, qty }] : rest };
+          // In place, and a cleared cell stays as 0: the columns are read off these rows, so
+          // dropping or moving one made its column jump or vanish while it was being typed in.
+          const held = l.sizes.some((z) => sizeKey(z.size) === label);
+          return {
+            ...l,
+            sizes: held ? l.sizes.map((z) => (sizeKey(z.size) === label ? { ...z, qty } : z)) : [...l.sizes, { size: label, qty }],
+          };
         }),
       },
     }));
@@ -182,8 +240,8 @@ export function PoImportScreen({
   function createOrder() {
     if (!current) return;
     const go = () => router.push(`/orders/garment-orders?draft=${current.id}`);
-    if (dirty) saveDraft(go);
-    else go();
+    // Always saved first: a match made on opening this page is not in the stored draft yet.
+    saveDraft(go);
   }
 
   function addSize() {
@@ -287,17 +345,25 @@ export function PoImportScreen({
       )}
 
       {current && (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <div className="space-y-4" data-focus-scope>
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           {/* ---- the buyer's own file ---- */}
           <Card>
             <CardBody className="space-y-2">
-              <p className="text-sm font-semibold">{current.file_name}</p>
+              <div className="flex items-baseline justify-between gap-2">
+                <Truncated className="text-sm font-semibold">{current.file_name}</Truncated>
+                {current.previewUrl && (
+                  <a href={current.previewUrl} target="_blank" rel="noreferrer" className="shrink-0 text-xs text-primary hover:underline">
+                    Open full size
+                  </a>
+                )}
+              </div>
               <Preview url={current.previewUrl} fileName={current.file_name} mime={current.mime_type} />
             </CardBody>
           </Card>
 
           {/* ---- what was read ---- */}
-          <div className="min-w-0 space-y-4" data-focus-scope>
+          <div className="min-w-0 space-y-4">
             {problem && (
               <p className="rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger">{problem}</p>
             )}
@@ -322,13 +388,84 @@ export function PoImportScreen({
                         <li key={o}>{o}</li>
                       ))}
                     </ul>
+                    {newSizes.length > 0 && (
+                      <Button variant="outline" className="mt-2" onClick={addSizesToList} disabled={isPending}>
+                        <Plus className="h-4 w-4" /> Add {newSizes.length === 1 ? "this size" : `these ${newSizes.length} sizes`}
+                      </Button>
+                    )}
                   </div>
                 )}
+
+                {/* Asked first (user 2026-12-03): the sample is what the two plans and the budget fill from. */}
+                <Card>
+                  <CardBody className="space-y-2">
+                    <p className="text-sm font-semibold">Which sample is this order from?</p>
+                    {/* default-row: exempt -- one row per style the PO names, never typed in */}
+                    <div data-grid-style="sheet" data-grid-cells="flat">
+                      <table className="w-full table-fixed border-collapse text-sm">
+                        <thead>
+                          <tr className="text-left text-xs">
+                            <th className="px-2 py-1" style={{ width: FIELD_WIDTH_CSS.code }}>Style Ref</th>
+                            <th className="px-2 py-1">Description</th>
+                            <th className="px-2 py-1 text-right" style={{ width: FIELD_WIDTH_CSS.num }}>Qty</th>
+                            <th className="px-2 py-1" style={{ width: FIELD_WIDTH_CSS.name }}>Approved Sample No</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {draftStyleKeys(stored.draft).map((k) => {
+                            const lines = stored.draft.lines.filter((l) => styleKey(l.style_ref_no) === k);
+                            return (
+                              <tr key={k} data-grid-row>
+                                <td className="px-2 py-1 font-semibold">{k}</td>
+                                <td>
+                                  <Input
+                                    aria-label={`Description of ${k}`}
+                                    value={lines[0]?.description ?? ""}
+                                    onChange={(e) =>
+                                      edit((s) => ({
+                                        ...s,
+                                        draft: {
+                                          ...s.draft,
+                                          lines: s.draft.lines.map((l) =>
+                                            styleKey(l.style_ref_no) === k ? { ...l, description: e.target.value || null } : l,
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                  />
+                                </td>
+                                <td className="px-2 py-1 text-right tabular-nums">
+                                  {fmtNumber(lines.reduce((a, l) => a + l.sizes.reduce((b, z) => b + z.qty, 0), 0))}
+                                </td>
+                                <td className={cn(!stored.sample_map[k] && samplesOf(stored.customer_id).length > 0 && "bg-warning-soft")}>
+                                  <RecordPicker
+                                    label={`Approved sample for ${k}`}
+                                    compact
+                                    items={samplesOf(stored.customer_id).map((x) => ({ id: x.id, code: x.costing_code, name: x.label }))}
+                                    usedIds={Object.entries(stored.sample_map).flatMap(([o, id]) => (o !== k && id ? [id] : []))}
+                                    emptyHint={
+                                      masters.samples ? "No approved sample for this buyer yet." : "The approved samples could not be read."
+                                    }
+                                    value={stored.sample_map[k] ?? null}
+                                    onChange={(id) => edit((s) => ({ ...s, sample_map: { ...s.sample_map, [k]: id } }))}
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      The Fabric Plan, Accessories Plan and Budget fill from it. Leave it blank for an order with no sample.
+                    </p>
+                  </CardBody>
+                </Card>
 
                 <Card>
                   <CardBody className="space-y-3">
                     <p className="text-sm font-semibold">Order header</p>
-                    {/* Customer (party) + PO No (term) + 2 dates (code) ≈ 200+176+144+144 = 664px + gaps: one row at xl. */}
+                    {/* 200 + 144 + 144 + 88 + 112 = 688px + 4 gaps: one row beside the PO at 1536. */}
                     <FieldRow>
                       <Field label="Customer" w="party">
                         <div className={warn("header.customer_name", !stored.customer_id)}>
@@ -337,14 +474,23 @@ export function PoImportScreen({
                             compact
                             items={liveCustomers.map((c) => ({ id: c.id, code: c.code ?? null, name: c.name, inactive: c.inactive ?? false }))}
                             value={stored.customer_id}
-                            onChange={(id) => edit((s) => ({ ...s, customer_id: id }))}
+                            onChange={(id) =>
+                              edit((s) => ({
+                                ...s,
+                                customer_id: id,
+                                // Another buyer's sample does not follow the order to this one.
+                                sample_map: Object.fromEntries(
+                                  Object.entries(s.sample_map).map(([k, v]) => [k, samplesOf(id).some((x) => x.id === v) ? v : null]),
+                                ),
+                              }))
+                            }
                           />
                         </div>
-                        {stored.draft.header.customer_name && (
+                        {!stored.customer_id && stored.draft.header.customer_name && (
                           <p className="mt-0.5 text-xs text-muted-foreground">PO says: {stored.draft.header.customer_name}</p>
                         )}
                       </Field>
-                      <Field label="PO No" w="term">
+                      <Field label="PO No" w="code">
                         {/* caps-input: exempt -- the buyer's PO number is kept exactly as typed (client 2026-09-30, budgetupdate.md §2) */}
                         <Input
                           uppercase={false}
@@ -363,19 +509,6 @@ export function PoImportScreen({
                           onChange={(e) => setHeader({ po_date: e.target.value || null })}
                         />
                       </Field>
-                      <Field label="Delivery Date" w="code">
-                        <Input
-                          type="date"
-                          min="2000-01-01"
-                          max="2099-12-31"
-                          value={stored.draft.header.delivery_date ?? ""}
-                          className={warn("header.delivery_date")}
-                          onChange={(e) => setHeader({ delivery_date: e.target.value || null })}
-                        />
-                      </Field>
-                    </FieldRow>
-                    {/* Currency (hug) + Season (code) + Country (term) = 88+144+176. */}
-                    <FieldRow>
                       <Field label="Currency" w="hug">
                         <div className={warn("header.currency", !!stored.draft.header.currency && !stored.currency_code)}>
                           <Select
@@ -391,55 +524,64 @@ export function PoImportScreen({
                           </Select>
                         </div>
                       </Field>
-                      <Field label="Season" w="code">
+                      <Field label="Season" w="range">
                         <Input
                           value={stored.draft.header.season ?? ""}
                           className={warn("header.season")}
                           onChange={(e) => setHeader({ season: e.target.value || null })}
                         />
                       </Field>
-                      <Field label="Country" w="term">
-                        <div className={warn("header.country", !!stored.draft.header.country && !stored.country_id)}>
-                          <RecordPicker
-                            label="Country"
-                            compact
-                            items={liveCountries.map((c) => ({ id: c.id, code: c.code ?? null, name: c.name, inactive: c.inactive ?? false }))}
-                            value={stored.country_id}
-                            onChange={(id) => edit((s) => ({ ...s, country_id: id }))}
+                      {!stored.draft.lines.every((l) => l.delivery_date) && (
+                        <Field label="Delivery Date" w="code">
+                          <Input
+                            type="date"
+                            min="2000-01-01"
+                            max="2099-12-31"
+                            value={stored.draft.header.delivery_date ?? ""}
+                            className={warn("header.delivery_date")}
+                            onChange={(e) => setHeader({ delivery_date: e.target.value || null })}
                           />
-                        </div>
-                      </Field>
+                        </Field>
+                      )}
+                      {!stored.draft.lines.every((l) => l.country) && (
+                        <Field label="Country" w="term">
+                          <div className={warn("header.country", !!stored.draft.header.country && !stored.country_id)}>
+                            <RecordPicker
+                              label="Country"
+                              compact
+                              items={liveCountries.map((c) => ({ id: c.id, code: c.code ?? null, name: c.name, inactive: c.inactive ?? false }))}
+                              value={stored.country_id}
+                              onChange={(id) => edit((s) => ({ ...s, country_id: id }))}
+                            />
+                          </div>
+                        </Field>
+                      )}
                     </FieldRow>
                   </CardBody>
                 </Card>
-
+              </>
+            )}
+          </div>
+        </div>
+        {stored && (
                 <Card>
                   <CardBody className="space-y-2">
-                    <div className="flex flex-wrap items-end justify-between gap-2">
-                      <p className="text-sm font-semibold">Lines · size-wise quantities</p>
-                      <div className="flex items-end gap-2">
-                        <Field label="New size" w="hug">
-                          <Input value={newSize} onChange={(e) => setNewSize(e.target.value)} />
-                        </Field>
-                        {/* toolbar-size: exempt -- a dense control inside the lines card, not the page's header row */}
-                        <Button size="sm" variant="outline" onClick={addSize} disabled={!newSize.trim()}>
-                          <Plus className="h-4 w-4" /> Size
-                        </Button>
-                      </div>
-                    </div>
+                    <p className="text-sm font-semibold">Quantities by size</p>
                     {/* default-row: exempt -- the rows are what was read from the buyer's PO, not a typing surface opened empty */}
+                    {/* The scroll is outside the sheet: its own rule makes an inner one visible. */}
                     <div className="overflow-x-auto">
-                      <table className="w-full border-collapse text-sm">
+                      <div data-grid-style="sheet" data-grid-cells="flat">
+                      <table className="table-fixed border-collapse text-sm" style={{ width: gridWidth }}>
                         <thead>
                           <tr className="border-b text-left text-xs text-muted-foreground">
-                            <th className="px-1 py-1 font-medium" style={{ width: FIELD_WIDTH_CSS.term }}>Style Ref</th>
+                            <th className="px-1 py-1 font-medium" style={{ width: FIELD_WIDTH_CSS.code }}>Style Ref</th>
                             <th className="px-1 py-1 font-medium" style={{ width: FIELD_WIDTH_CSS.code }}>Colour</th>
-                            <th className="px-1 py-1 font-medium" style={{ width: FIELD_WIDTH_CSS.term }}>Description</th>
+                            {shipTo && <th className="px-1 py-1 font-medium" style={{ width: FIELD_WIDTH_CSS.code }}>Ship To</th>}
                             {sizes.map((label) => {
                               const mapped = stored.size_map[label] ?? null;
                               return (
-                                <th key={label} className="px-1 py-1 font-medium" style={{ width: FIELD_WIDTH_CSS.num }}>
-                                  <div className={cn(!mapped && AMBER)}>
+                                <th key={label} className="px-1 py-1 font-medium" style={{ width: sizeWidth }}>
+                                  {sizeOptions.length === 0 ? label : (<div className={cn(!mapped && AMBER)}>
                                     <Select
                                       aria-label={`Size ${label}`}
                                       value={mapped ?? ""}
@@ -454,7 +596,7 @@ export function PoImportScreen({
                                         </option>
                                       ))}
                                     </Select>
-                                  </div>
+                                  </div>)}
                                 </th>
                               );
                             })}
@@ -483,13 +625,15 @@ export function PoImportScreen({
                                     onChange={(e) => setLine(i, { colour: e.target.value || null })}
                                   />
                                 </td>
-                                <td className="px-1 py-1">
-                                  <Input
-                                    value={l.description ?? ""}
-                                    className={warn(`lines.${i}.description`)}
-                                    onChange={(e) => setLine(i, { description: e.target.value || null })}
-                                  />
-                                </td>
+                                {shipTo && (
+                                  <td className="px-1 py-1">
+                                    <Input
+                                      value={l.country ?? ""}
+                                      className={warn(`lines.${i}.country`, !!l.country && !matchCountry(l.country, masters.countries))}
+                                      onChange={(e) => setLine(i, { country: e.target.value || null })}
+                                    />
+                                  </td>
+                                )}
                                 {sizes.map((label) => {
                                   const q = l.sizes.find((z) => sizeKey(z.size) === label)?.qty ?? 0;
                                   return (
@@ -530,9 +674,7 @@ export function PoImportScreen({
                                     {/* Hover ✕ (user 2026-10-12, erp-row-hover-remove). */}
                                     <RowHoverRemove
                                       label={`Remove line ${i + 1}`}
-                                      onClick={() =>
-                                        edit((s) => ({ ...s, draft: { ...s.draft, lines: s.draft.lines.filter((_, j) => j !== i) } }))
-                                      }
+                                      onClick={() => removeLine(i)}
                                     />
                                   </div>
                                 </td>
@@ -541,7 +683,9 @@ export function PoImportScreen({
                           })}
                         </tbody>
                       </table>
+                      </div>
                     </div>
+                    <div className="flex flex-wrap items-center gap-2">
                     {/* toolbar-size: exempt -- a grid's "+ Add line", dense on purpose like every ChildGrid's */}
                     <Button
                       size="sm"
@@ -554,7 +698,7 @@ export function PoImportScreen({
                             ...s.draft,
                             lines: [
                               ...s.draft.lines,
-                              { style_ref_no: null, description: null, colour: null, sizes: [], unit_price: null, delivery_date: null },
+                              { style_ref_no: null, description: null, colour: null, sizes: [], unit_price: null, delivery_date: null, country: null },
                             ],
                           },
                         }))
@@ -562,6 +706,14 @@ export function PoImportScreen({
                     >
                       <Plus className="h-4 w-4" /> Add line
                     </Button>
+                    <div style={{ width: FIELD_WIDTH_CSS.hug }}>
+                      <Input aria-label="New size" value={newSize} onChange={(e) => setNewSize(e.target.value)} />
+                    </div>
+                    {/* toolbar-size: exempt -- a dense control under the grid, beside its "+ Add line" */}
+                    <Button size="sm" variant="ghost" onClick={addSize} disabled={!newSize.trim()}>
+                      <Plus className="h-4 w-4" /> Add size
+                    </Button>
+                    </div>
 
                     {totals && (
                       <TotalsCheck
@@ -577,9 +729,7 @@ export function PoImportScreen({
                     )}
                   </CardBody>
                 </Card>
-              </>
-            )}
-          </div>
+        )}
         </div>
       )}
     </div>
@@ -597,11 +747,11 @@ function Preview({ url, fileName, mime }: { url: string | null; fileName: string
   if (!url) return <p className="text-sm text-muted-foreground">The file preview could not be opened.</p>;
   const kind = poFileKind(fileName, mime);
   if (kind === "pdf") {
-    return <iframe src={url} title={fileName} className="h-[75vh] w-full rounded-md border" />;
+    return <iframe src={`${url}#toolbar=0&view=FitH`} title={fileName} className="h-[26rem] w-full rounded-md border" />;
   }
   if (kind === "image") {
     // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed URL; next/image would cache it
-    return <img src={url} alt={fileName} className="max-h-[75vh] w-full rounded-md border object-contain" />;
+    return <img src={url} alt={fileName} className="max-h-[26rem] w-full rounded-md border object-contain" />;
   }
   return (
     <p className="text-sm text-muted-foreground">

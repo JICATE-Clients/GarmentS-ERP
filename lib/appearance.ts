@@ -132,7 +132,7 @@ export const FONTS: readonly FontOption[] = [
   {
     id: "inter",
     label: "Inter",
-    source: "Raagam default (also Shopify Polaris)",
+    source: "Brand default (also Shopify Polaris)",
     family: "var(--font-inter)",
   },
   {
@@ -198,7 +198,7 @@ export const FONTS: readonly FontOption[] = [
 export const ACCENTS: readonly AccentOption[] = [
   {
     id: "raagam",
-    label: "Raagam Blue",
+    label: "Brand Blue",
     source: "the brand blue (globals.css)",
     // Mirrors globals.css for the menu swatch and the contrast check; never emitted.
     light: {
@@ -307,7 +307,7 @@ export const ACCENTS: readonly AccentOption[] = [
      * way the skin drew the logo green before its blue.
      */
     id: "raagam-green",
-    label: "Raagam Green",
+    label: "Brand Green",
     source: "the logo lime #85c325, deepened to Tailwind lime 700",
     light: {
       primary: "#4d7c0f",
@@ -359,7 +359,7 @@ export const ACCENTS: readonly AccentOption[] = [
   },
   {
     id: "raagam-gradient",
-    label: "Raagam Gradient",
+    label: "Brand Gradient",
     // The logo's own pair: brand blue into the brand green. The green end is
     // `--success`'s value, not the raw lime (#85c227 manages 2.16:1 under
     // white text), and it only ever paints the bar and primary buttons.

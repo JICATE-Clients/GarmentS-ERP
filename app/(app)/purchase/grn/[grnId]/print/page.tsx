@@ -38,7 +38,7 @@ export default async function GrnSlipPage({ params }: { params: Promise<{ grnId:
   const cs = (k: string) => (typeof c?.[k] === "string" && (c[k] as string).trim() ? (c[k] as string) : null);
   const u = (unit ?? null) as { name: string | null; gst_number: string | null } | null;
   const draft = grn.status === "draft";
-  const companyName = cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS";
+  const companyName = cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP";
   const totals = lines.reduce(
     (a, l) => ({ recd: a.recd + (Number(l.received_qty) || 0), acc: a.acc + (Number(l.accepted_qty) || 0), rej: a.rej + (Number(l.rejected_qty) || 0) }),
     { recd: 0, acc: 0, rej: 0 },

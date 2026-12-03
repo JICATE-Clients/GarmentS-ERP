@@ -28,7 +28,7 @@ import { TrackBack } from "../track-back";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Concern status — Raagam Exports",
+  title: "Concern status — Garment ERP",
   robots: { index: false, follow: false },
   // The token is in this page's URL; never send it on as a Referer.
   referrer: "no-referrer",
@@ -53,8 +53,8 @@ export default async function TrackedComplaintPage({ params }: { params: Promise
       <div className="mx-auto w-full max-w-lg space-y-5">
         <header className="text-center">
           <Image
-            src="/brand/raagam-wordmark.png"
-            alt="Raagam Exports"
+            src="/brand/garment-wordmark.png"
+            alt="Garment ERP"
             width={431}
             height={184}
             priority

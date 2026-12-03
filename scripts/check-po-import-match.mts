@@ -129,19 +129,19 @@ const draft: PoDraft = {
     delivery_date: null,
     currency: "$",
     season: "ss27",
-    ship_mode: "SEA",
     country: "United States",
   },
   lines: [
-    { style_ref_no: "as-101", description: "crew tee", colour: "navy", sizes: [{ size: "S", qty: 100 }, { size: "M", qty: 200 }, { size: "XL", qty: 50 }], unit_price: 4.5, delivery_date: "2026-12-01" },
-    { style_ref_no: "AS-101", description: null, colour: "white", sizes: [{ size: "S", qty: 80 }, { size: "M", qty: 120 }], unit_price: 4.5, delivery_date: "2026-12-01" },
-    { style_ref_no: "B-7", description: "jogger", colour: "black", sizes: [{ size: "32", qty: 300 }], unit_price: 9, delivery_date: "2026-11-20" },
-    { style_ref_no: "B-7", description: null, colour: "grey", sizes: [{ size: "32", qty: 100 }], unit_price: 9.25, delivery_date: "2026-12-15" },
+    { style_ref_no: "as-101", description: "crew tee", colour: "navy", sizes: [{ size: "S", qty: 100 }, { size: "M", qty: 200 }, { size: "XL", qty: 50 }], unit_price: 4.5, delivery_date: "2026-12-01", country: null },
+    { style_ref_no: "AS-101", description: null, colour: "white", sizes: [{ size: "S", qty: 80 }, { size: "M", qty: 120 }], unit_price: 4.5, delivery_date: "2026-12-01", country: null },
+    { style_ref_no: "B-7", description: "jogger", colour: "black", sizes: [{ size: "32", qty: 300 }], unit_price: 9, delivery_date: "2026-11-20", country: null },
+    { style_ref_no: "B-7", description: null, colour: "grey", sizes: [{ size: "32", qty: 100 }], unit_price: 9.25, delivery_date: "2026-12-15", country: null },
   ],
   stated_total_qty: 950,
   stated_total_value: 6100,
   uncertain: ["header.po_date"],
   notes: null,
+  pictures: [],
 };
 const masters: PoMasters = { customers, sizes, currencies, countries, styles };
 const stored = autoMatch(storedFromDraft(draft), masters);
@@ -150,7 +150,7 @@ eq("auto currency", stored.currency_code, "USD");
 eq("auto country", stored.country_id, "k-us");
 eq("auto size map", stored.size_map, { S: "s-s", M: "s-m", XL: null, "32": "s-32" });
 eq("auto style map", stored.style_map, { "AS-101": "st-1", "B-7": null });
-eq("unresolved names the unmatched size", unresolved(stored), ['Size "XL" matches no size']);
+eq("unresolved names the unmatched size", unresolved(stored), ["Not in your size list: XL"]);
 eq("totals", draftTotals(draft), { qty: 950, value: 6100 });
 
 const kept = autoMatch({ ...stored, customer_id: "c-oxb" }, masters);
@@ -178,10 +178,31 @@ eq("every quantity row carries the imported PO, as typed", seed.quantities.every
 eq("country carried to quantities", seed.quantities.every((q) => q.country_id === "k-us"), true);
 eq("nothing invented for tabs the PO cannot fill", [seed.dyeings.length, seed.prints.length, seed.taActivities!.length], [0, 0, 0]);
 
+// Upload and save (GarmentS 2026-12-03): what Order Entry demands and the PO already answers.
+const split: PoDraft = { ...draft, lines: [
+  { ...draft.lines[2], description: "MENS FLEECE JOGGER", country: "United States" },
+  { ...draft.lines[2], colour: "grey", country: "United Kingdom" },
+] };
+const full = buildPoSeed(autoMatch(storedFromDraft(split), masters), { ...masters, styleCategories: [{ id: "g-j", name: "JOGGER" }, { id: "g-t", name: "T-SHIRT" }], assortmentTypes: [{ id: "a-ss", code: "solid_solid" }] }).seed;
+eq("one quantity row per destination", full.quantities.map((q) => [q.country_id, q.po_qty]), [["k-us", 300], ["k-uk", 300]]);
+eq("assortment and earlier shipment filled", [full.quantities[0].assortment_type_id, full.quantities[0].earlier_shipment_date], ["a-ss", "2026-11-13"]);
+eq("category, unit and description from the PO", [full.styles[0].style_category_id, full.styles[0].unit_kind, full.styles[0].description], ["g-j", "piece", "MENS FLEECE JOGGER"]);
+
+// Which sample (user 2026-12-03): one exact name of this buyer's, else it is asked.
+const smp = (id: string, style_name: string, buyer_id: string | null) => ({ id, style_name, buyer_id, label: id, smp_no: id, costing_code: id, version: 1 });
+const buyer = autoMatch(storedFromDraft(split), masters).customer_id!;
+const withSamples = (samples: ReturnType<typeof smp>[]) => autoMatch(storedFromDraft(split), { ...masters, samples });
+const sampleOf = (samples: ReturnType<typeof smp>[]) => Object.values(withSamples(samples).sample_map)[0];
+eq("the buyer's sample of that name is picked", sampleOf([smp("s1", "Mens Fleece Jogger", buyer)]), "s1");
+eq("another buyer's is not", sampleOf([smp("s1", "Mens Fleece Jogger", "c-other")]), null);
+eq("two of one name are asked", sampleOf([smp("s1", "Mens Fleece Jogger", buyer), smp("s2", "Mens Fleece Jogger", buyer)]), null);
+const linked = buildPoSeed(withSamples([smp("s1", "Mens Fleece Jogger", buyer)]), { ...masters, styleCategories: [{ id: "g-j", name: "JOGGER" }] }).seed.styles[0];
+eq("a linked sample answers category and unit itself", [linked.sample_cost_sheet_id, linked.style_category_id, linked.unit_kind], ["s1", null, null]);
+
 // ---------------------------------------------------------------- request shape (no key, no call)
 const pdfReq = poReadRequest({ kind: "pdf", base64: "AAAA" });
 eq("model", pdfReq.model, PO_READER_MODEL);
-eq("model is the skill default", PO_READER_MODEL, "claude-opus-5-5");
+eq("model is the cost default unless AI_READER_MODEL overrides it", PO_READER_MODEL, process.env.AI_READER_MODEL?.trim() || "claude-haiku-5-5");
 eq("fallbacks default form + its header", [pdfReq.fallbacks, pdfReq.betas], ["default", ["server-side-fallback-2026-07-01"]]);
 eq("structured output format", (pdfReq.output_config.format as { type: string }).type, "json_schema");
 eq("pdf → document block first", (pdfReq.messages[0].content as { type: string }[]).map((b) => b.type), ["document", "text"]);

@@ -188,7 +188,7 @@ export async function exportCuttingChartPdf(c: CuttingChart, output: PdfOutput =
     doc.setFillColor(133, 194, 39);
     doc.roundedRect(M + 23.5, top + 23.5, 7, 7, 1.5, 1.5, "F");
   }
-  const company = (co.name ?? "RAAGAM EXPORTS").toUpperCase();
+  const company = (co.name ?? "GARMENT ERP").toUpperCase();
   const docName = " — CUTTING CHART";
   doc.setFont("helvetica", "bold");
   doc.setFontSize(14);

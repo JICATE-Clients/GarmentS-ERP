@@ -115,8 +115,12 @@ const AXIS_LABELS: Record<Axis, string> = {
  * AXES WITH NO DATA SOURCE ON THIS SCHEMA, and the reason each is listed rather
  * than silently absent.
  *
- * `pack` — the client's matrix uses "Pack Ref No" in four permutations (#11,
- * #15, #25, #27) and **no such column exists**. `garment_order_amendment_pack_types`
+ * `pack` — LISTED HERE UNTIL 2026-12-02, and now served: it reads the Pack Type
+ * typed on each Quantities row (`garment_order_amendment_quantities.pack_type`),
+ * and an order with none typed is refused by name in `slicesForAxes`, never
+ * silently bucketed. The reasoning below is why it was held back, kept for the
+ * record: the client's matrix uses "Pack Ref No" in four permutations (#11,
+ * #15, #25, #27) and no such column existed then. `garment_order_amendment_pack_types`
  * holds a `pack_type` text; the order-side `order_pack_ratios.assort_no` is the
  * nearest identifier and hangs off the `sales_orders` scaffold, not the
  * amendment. Treating a missing axis as "everything in one bucket" is the
@@ -146,9 +150,10 @@ const AXIS_LABELS: Record<Axis, string> = {
  * anything. `resolveRowPoNo` in `lib/orders/po-no.ts` is where that metadata is
  * read instead, on the documents that bill the lot.
  */
-const UNAVAILABLE: Partial<Record<Axis, string>> = {
-  pack: "Pack Ref No is not on the order yet — no packing reference to split by",
-};
+/* EMPTY SINCE 2026-12-02 (user: "pack ref not working — fix it"). `pack` now reads
+   the Quantities row's Pack Type (`refineByPack` in compose.ts), so no axis is
+   unavailable. Kept as the one place a future column-less axis is declared. */
+const UNAVAILABLE: Partial<Record<Axis, string>> = {};
 
 // ---------------------------------------------------------------------------
 // Storage
@@ -325,6 +330,7 @@ export type ExplodedSlice = {
   size_id?: string | null;
   item_color_id?: string | null;
   country_id?: string | null;
+  pack_type?: string | null;
 };
 
 /** NUL, so a value containing the separator cannot forge another row's key —
@@ -352,10 +358,8 @@ function valueOn(axis: Axis, slice: ExplodedSlice): string | null {
     case "country":
       return slice.country_id ?? null;
     case "pack":
-      // Unreachable through `axesAvailable`, and answered rather than thrown:
-      // a grain that got here without being checked must not take the screen
-      // down. It produces one bucket, which `axesAvailable` is what stops.
-      return null;
+      // The Quantities row's Pack Type (2026-12-02), carried by `refineByPack`.
+      return slice.pack_type == null ? null : slice.pack_type.trim().toUpperCase();
   }
 }
 

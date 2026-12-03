@@ -49,7 +49,7 @@ export default async function IndentPrintPage({ params }: { params: Promise<{ in
   const nameOf = new Map(((names ?? []) as { id: string; full_name: string | null }[]).map((n) => [n.id, n.full_name]));
   const person = (id: string | null) => (id ? (nameOf.get(id) ?? null) : null);
   const orderNo = (so as { order_number?: string | null } | null)?.order_number ?? null;
-  const companyName = cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS";
+  const companyName = cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP";
 
   const showApproved = lines.some((l) => l.approved_qty != null);
   const total = lines.reduce((t, l) => t + (Number(l.quantity) || 0), 0);

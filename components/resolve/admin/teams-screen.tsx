@@ -18,7 +18,7 @@ import { MasterListShell } from "@/components/masters/master-list-shell";
 import { useDuplicateName, dupFieldProps } from "@/lib/masters/use-duplicate-check";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { activeTone } from "@/lib/ui/status-tone";
-import { saveTeam } from "@/lib/resolve/actions";
+import { deleteTeam, saveTeam } from "@/lib/resolve/actions";
 import { AvatarStack } from "@/components/resolve/admin/avatar-stack";
 import type { TeamRow } from "@/lib/resolve/service";
 
@@ -131,18 +131,11 @@ export function TeamsScreen({
     });
   }
 
-  function toggleInactive(r: TeamRow) {
+  function remove(r: TeamRow) {
     startTransition(async () => {
-      const res = await saveTeam({
-        id: r.id,
-        trade_id: r.trade_id,
-        name: r.name,
-        lead_id: r.lead_id,
-        inactive: true,
-        members: r.members.map((m) => ({ profile_id: m.profile_id, active: m.active })),
-      });
+      const res = await deleteTeam(r.id);
       if (res.ok) {
-        success(`${r.name} switched off.`);
+        success(`${r.name} deleted.`);
         router.refresh();
       } else error(res.error);
     });
@@ -189,9 +182,8 @@ export function TeamsScreen({
         columns={teamColumns}
         actions={{
           onEdit: openEdit,
-          onDelete: toggleInactive,
+          onDelete: remove,
           menuAs: "icons",
-          deleteDisabledReason: (r) => (r.inactive ? "Already switched off" : null),
         }}
         rowLabel={(r) => r.name}
         empty="No teams in this unit yet."
@@ -206,7 +198,7 @@ export function TeamsScreen({
             ),
           pill: (r) => <StatusPill tone={activeTone(!r.inactive)}>{r.inactive ? "Inactive" : "Active"}</StatusPill>,
           onEdit: openEdit,
-          onDelete: toggleInactive,
+          onDelete: remove,
         }}
         isPending={isPending}
       />

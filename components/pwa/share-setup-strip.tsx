@@ -79,8 +79,8 @@ export function ShareSetupStrip() {
             <p className="font-semibold text-foreground">Share from WhatsApp straight into Pulse</p>
             <p className="mt-0.5 text-muted-foreground">
               {canPrompt
-                ? "Install the app once and Raagam Pulse appears in your phone's Share list."
-                : "In Chrome tap ⋮ → Install app (or open the Raagam Pulse icon if it is already installed)."}
+                ? "Install the app once and Garment Pulse appears in your phone's Share list."
+                : "In Chrome tap ⋮ → Install app (or open the Garment Pulse icon if it is already installed)."}
             </p>
             {canPrompt && (
               <Button type="button" size="sm" onClick={() => void promptInstall()} className="mt-2">
@@ -92,7 +92,7 @@ export function ShareSetupStrip() {
         )}
         {variant === "reinstall" && (
           <p className="text-muted-foreground">
-            <span className="font-semibold text-foreground">Raagam Pulse not in your Share list?</span>{" "}
+            <span className="font-semibold text-foreground">Garment Pulse not in your Share list?</span>{" "}
             Long-press the app icon → Uninstall, then install it again from Chrome. Your chats stay.
           </p>
         )}

@@ -73,6 +73,8 @@ import { fmtDate } from "@/lib/format";
 import { glowVars } from "@/lib/ui/buyer-glow";
 import { cn } from "@/lib/utils";
 import { useChatDrafts } from "@/lib/comms/drafts";
+import { useUnsentChats, type OutboxStatus } from "@/lib/comms/outbox";
+import { MessageStatus } from "./message-status";
 import { clockTime, fileSize, initials } from "./message-body";
 import { CommunityAvatar } from "./community-avatar";
 import { NewCommunitySheet } from "./new-community-sheet";
@@ -228,6 +230,8 @@ export function ConversationList({
   const me = useAppUser();
   // Chats with a half-typed message (lib/comms/drafts.ts): the row says "Draft".
   const drafts = useChatDrafts();
+  // Chats holding a message that has not gone (lib/comms/outbox.ts).
+  const unsent = useUnsentChats();
 
   // YOUR OWN SECTIONS (user 2026-11-05, artifact "section ⋮ menu": "Create new
   // section"). Kept in THIS BROWSER, per login — there is no table for them
@@ -710,6 +714,7 @@ export function ConversationList({
       when={when(c.last_message_at)}
       active={c.id === activeId}
       draft={c.id === activeId ? null : drafts.get(c.id) ?? null}
+      unsent={c.id === activeId ? null : unsent.get(c.id) ?? null}
       community={c.community_id ? communityName.get(c.community_id) ?? null : null}
       menu={rowMenu(c)}
     />
@@ -1881,12 +1886,15 @@ function Row({
   menu,
   sectioned = false,
   draft = null,
+  unsent = null,
 }: {
   c: ConversationSummary;
   when: string;
   active: boolean;
   /** The text left unsent in this chat's box (lib/comms/drafts.ts), or null. */
   draft?: string | null;
+  /** A message of mine here that has not gone: said under the name, like a draft. */
+  unsent?: OutboxStatus | null;
   /** Under a Groups / Channels heading: the heading says the kind, so the row drops its Group / Channel tag. */
   sectioned?: boolean;
   /** 0775: the community this group is in — its name replaces the Group tag. */
@@ -1920,7 +1928,7 @@ function Row({
         href={`/comms/c/${c.id}`}
         {...hold.props}
         aria-current={active ? "page" : undefined}
-        aria-label={`${label}${unread ? `, ${unread} unread` : ""}${c.mention_count && !active ? `, ${c.mention_count} mentioning you` : ""}${c.favorite ? ", favourite" : ""}${draft ? ", draft" : ""}`}
+        aria-label={`${label}${unread ? `, ${unread} unread` : ""}${c.mention_count && !active ? `, ${c.mention_count} mentioning you` : ""}${c.favorite ? ", favourite" : ""}${draft ? ", draft" : ""}${unsent === "failed" ? ", message not sent" : unsent ? ", message still sending" : ""}`}
         // ONE LINE, A PILL (user 2026-11-05, chat-app mockup): avatar, name,
         // marks, count and time on a single 36px row; 44px on a phone for the thumb.
         className={cn(
@@ -1939,7 +1947,7 @@ function Row({
           // in. Laptop: 34px rows, 14px icon to name, the name 46px in. Each is
           // the same as its section heading's words (FoldToggle), so names and
           // headings line up. Reverses 2026-11-14's compact 36px / 30px rows.
-          draft ? "py-1" : "h-8 md:h-[34px] max-md:h-10",
+          draft || unsent ? "py-1" : "h-8 md:h-[34px] max-md:h-10",
           // The row stays lit while its ⌄ menu is open (artifact "row ⌄ on hover").
           active ? "bg-primary-soft md:bg-primary" : "hover:bg-surface-muted group-has-[[aria-expanded=true]]/row:bg-surface-muted",
           quiet(c) && !active && "opacity-60",
@@ -1974,7 +1982,8 @@ function Row({
               active ? "font-bold max-md:text-primary md:text-primary-foreground" : unread > 0 || mentions > 0 ? "font-extrabold text-heading" : "font-normal text-foreground",
             )}
           />
-          {draft && (
+          {unsent && <MessageStatus status={unsent} className="text-[13px] leading-[18px]" />}
+          {draft && !unsent && (
             <span className="flex min-w-0 items-baseline gap-1 text-[13px] leading-[18px]">
               <span className="shrink-0 font-semibold text-success">Draft:</span>
               <Truncated text={draftLine(draft)} className="min-w-0 flex-1 text-muted-foreground" />

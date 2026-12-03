@@ -207,7 +207,7 @@ function QuoteLetterhead({ model, idx }: { model: QuotationModel; idx: number })
               </span>
             )}
             <div className="min-w-0">
-              <div className="text-[16px] font-extrabold uppercase tracking-[.01em]">{model.company.name ?? "Raagam Exports"}</div>
+              <div className="text-[16px] font-extrabold uppercase tracking-[.01em]">{model.company.name ?? "Garment ERP"}</div>
               {model.company.unit ? (
                 <div className="text-[11.5px] uppercase tracking-[.06em] text-[#5a6a79]">{model.company.unit}</div>
               ) : null}

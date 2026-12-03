@@ -160,7 +160,7 @@ check(
   KEY_AXES.length,
 );
 for (const axis of KEY_AXES) {
-  const blank = { combo: null, size_id: null, country_id: null, combination: null, style_ref_no: null };
+  const blank = { combo: null, size_id: null, country_id: null, combination: null, style_ref_no: null, pack_type: null };
   refute(
     `sliceKey reads ${axis}, so muting it is meaningful`,
     sliceKey({ ...blank, [axis]: "X" }),
@@ -176,6 +176,7 @@ check(
     country_id: null,
     combination: null,
     style_ref_no: null,
+    pack_type: null,
     no_of_items: null,
     per_pieces: null,
     excess_pct: null,
@@ -432,7 +433,19 @@ check(
 // typed combination. Every trailing empty segment must be PRESENT rather than
 // trimmed: dropping them would make "NAVY:M" and "NAVY:M:USA" differ only by a
 // suffix, and the next axis added would collide with this one.
-check("the key normalises every half", sliceKey(at(" navy ", M)), `NAVY:${M}:::`);
+check("the key normalises every half", sliceKey(at(" navy ", M)), `NAVY:${M}::::`);
+// THE PACK TYPE IS AN AXIS (0956): a Pack Ref No line's SOLID and 5PCS PACK rows
+// carry nothing else, so they must key apart — and case/space must not split them.
+refute(
+  "two Pack Types key apart",
+  sliceKey({ combo: null, size_id: null, pack_type: "SOLID" }),
+  sliceKey({ combo: null, size_id: null, pack_type: "5PCS PACK" }),
+);
+check(
+  "...and \" solid \" is SOLID",
+  sliceKey({ combo: null, size_id: null, pack_type: " solid " }),
+  sliceKey({ combo: null, size_id: null, pack_type: "SOLID" }),
+);
 
 // ---------------------------------------------------------------------------
 // THE COLLISION 0463 EXISTS TO PREVENT.

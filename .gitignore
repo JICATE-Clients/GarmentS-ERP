@@ -64,8 +64,19 @@ yarn-error.log*
 .env*
 !.env.example
 
-# MCP config — contains a Supabase access token (secret); never commit
+# MCP config — kept LOCAL (user 2026-12-03, reversing 2026-12-02's "tracked").
+# It names the Supabase project and can carry a token; each machine keeps its own.
 .mcp.json
+.mcp.*.json
+
+# Secrets and keys of any other shape — never committed
+*.key
+*.p12
+*.pfx
+service-account*.json
+*credentials*.json
+/secrets/
+/supabase/.env*
 
 # Claude Code local tooling, plans & machine-specific settings.
 #

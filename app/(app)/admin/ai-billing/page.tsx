@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, type Column } from "@/components/ui/data-table";
-import { fmtDate, fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
-import { getAiUsageReport, type UsageLine } from "@/lib/ai/billing";
+import { fmtDateTime, fmtFixed, fmtMoney, fmtNumber } from "@/lib/format";
+import { getAiReads, getAiUsageReport, type UsageLine } from "@/lib/ai/billing";
 import { AI_FEATURE_LABEL, type AiFeature } from "@/lib/ai/usage";
 import { currentMonthIst, isDay, monthEnd, shiftDay, shiftMonth, todayIst } from "@/lib/ai/month";
 import { requireProvider } from "@/lib/ai/provider";
-import { AiBillingBar, type AiView } from "./ai-billing-bar";
+import { AiBillingBar } from "./ai-billing-bar";
 
 /**
  * AI Billing — the SOFTWARE PROVIDER's page (0942 · 0945, MD decision 2026-11-27).
@@ -15,7 +15,7 @@ import { AiBillingBar, type AiView } from "./ai-billing-bar";
  * everyone outside PROVIDER_ADMIN_EMAILS — the client's Super Admin included.
  *
  * Read as: what the AI cost US (Anthropic, USD at list price, shown in ₹ at today's live rate)
- * against what the CLIENT pays (billable tokens × rate), by feature and by day, for any range.
+ * against what the CLIENT pays (billable tokens × rate), by feature — or read by read, once a feature is picked.
  */
 
 const usd = (v: number) => `$${fmtFixed(v, 4)}`;
@@ -41,18 +41,22 @@ function Tile({ label, value, sub }: { label: string; value: ReactNode; sub?: Re
   );
 }
 
-function columns(first: { header: string; cell: (r: UsageLine) => ReactNode }): Column<UsageLine>[] {
+/** `grouped`: each row sums many reads, so it also shows how many and the average cost of one. */
+function columns(first: { header: string; cell: (r: UsageLine) => ReactNode }, grouped = false): Column<UsageLine>[] {
+  const perRead = (r: UsageLine) =>
+    r.calls ? <Money usdValue={r.costUsd / r.calls} inrValue={r.costInr == null ? null : r.costInr / r.calls} /> : "—";
   return [
     first,
-    { header: "Calls", align: "right", cell: (r) => fmtNumber(r.calls) },
+    ...(grouped ? [{ header: "Calls", align: "right" as const, cell: (r: UsageLine) => fmtNumber(r.calls) }] : []),
     { header: "Input Tokens", align: "right", cell: (r) => fmtNumber(r.inputTokens) },
     { header: "Output Tokens", align: "right", cell: (r) => fmtNumber(r.outputTokens) },
     { header: "Cache Tokens", align: "right", cell: (r) => fmtNumber(r.cacheTokens) },
     { header: "Billable Tokens", align: "right", cell: (r) => fmtNumber(r.billableTokens) },
-    { header: "Our Cost (USD / ₹)", align: "right", cell: (r) => <Money usdValue={r.costUsd} inrValue={r.costInr} /> },
-    { header: "Client Pays (₹)", align: "right", cell: (r) => fmtMoney(r.clientInr) },
+    { header: "Our Cost", align: "right", cell: (r) => <Money usdValue={r.costUsd} inrValue={r.costInr} /> },
+    ...(grouped ? [{ header: "Per Read", align: "right" as const, cell: perRead }] : []),
+    { header: "Client Pays", align: "right", cell: (r) => fmtMoney(r.clientInr) },
     {
-      header: "Margin (₹)",
+      header: "Margin",
       align: "right",
       cell: (r) => <span className={r.marginInr != null && r.marginInr < 0 ? "text-destructive" : undefined}>{inr(r.marginInr)}</span>,
     },
@@ -61,7 +65,7 @@ function columns(first: { header: string; cell: (r: UsageLine) => ReactNode }): 
 
 const isTotal = (r: UsageLine) => (r.key === "total" ? "font-semibold" : undefined);
 
-type Search = { from?: string; to?: string; feature?: string; view?: string };
+type Search = { from?: string; to?: string; feature?: string };
 
 export default async function AiBillingPage({ searchParams }: { searchParams: Promise<Search> }) {
   await requireProvider();
@@ -73,9 +77,9 @@ export default async function AiBillingPage({ searchParams }: { searchParams: Pr
   let to = isDay(sp.to) ? sp.to : today;
   if (from > to) [from, to] = [to, from];
   const feature = sp.feature && sp.feature in AI_FEATURE_LABEL ? (sp.feature as AiFeature) : null;
-  const view: AiView = sp.view === "date" ? "date" : "feature";
 
   const report = await getAiUsageReport(from, to, feature);
+  const reads = feature ? await getAiReads(report, feature) : null;
   const { settings, total } = report;
   const lastMonth = shiftMonth(month, -1);
 
@@ -86,7 +90,6 @@ export default async function AiBillingPage({ searchParams }: { searchParams: Pr
         from={from}
         to={to}
         feature={feature ?? ""}
-        view={view}
         settings={settings}
         features={(Object.keys(AI_FEATURE_LABEL) as AiFeature[]).map((f) => ({ value: f, label: AI_FEATURE_LABEL[f] }))}
         periods={[
@@ -120,23 +123,21 @@ export default async function AiBillingPage({ searchParams }: { searchParams: Pr
           <Tile label="Margin" value={inr(total.marginInr)} sub={`×${settings.multiplier} at ₹${settings.price_per_1k} / 1K`} />
         </div>
 
-        {/* One table, chosen by the View switch in the filters. */}
-        {view === "feature" ? (
+        {/* All features: one row each. One feature picked: every single read of it. */}
+        {reads ? (
           <DataTable
-            columns={columns({ header: "Feature", cell: (r) => r.label })}
+            columns={columns({ header: "Read On", cell: (r) => fmtDateTime(r.label) })}
+            rows={reads}
+            getKey={(r) => r.key}
+            empty="Not used in this range."
+          />
+        ) : (
+          <DataTable
+            columns={columns({ header: "Feature", cell: (r) => r.label }, true)}
             rows={[...report.byFeature, total]}
             getKey={(r) => r.key}
             paginate={false}
             rowClassName={isTotal}
-          />
-        ) : (
-          <DataTable
-            columns={columns({ header: "Date", cell: (r) => (r.key === "total" ? r.label : fmtDate(r.key)) })}
-            rows={report.byDay.length ? [...report.byDay, total] : []}
-            getKey={(r) => r.key}
-            paginate={false}
-            rowClassName={isTotal}
-            empty="No AI used in this range."
           />
         )}
       </div>

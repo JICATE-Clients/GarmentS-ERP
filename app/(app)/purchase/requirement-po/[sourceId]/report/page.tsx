@@ -34,7 +34,7 @@ export default async function RePurchaseStatusPage({ params }: { params: Promise
       <article className="rps-sheet mx-auto max-w-[1100px] bg-white pb-6 text-[12px] text-[#17202b]">
         <div className="mb-4">
           <SheetMasthead
-            company={{ name: data.company.name ?? "RAAGAM EXPORTS", logo: data.company.logo }}
+            company={{ name: data.company.name ?? "GARMENT ERP", logo: data.company.logo }}
             kind={`${data.kindLabel} Purchase Status`}
             reNo={data.sourceNo}
             meta={data.deliveryDate ? <span className="tabular-nums">Delivery {fmtDate(data.deliveryDate)}</span> : null}

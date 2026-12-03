@@ -20,7 +20,7 @@ import type { RejectionPrintData } from "@/lib/purchase/rejection-print";
 export function RejectionDcPrintSheet({ data }: { data: RejectionPrintData }) {
   const toReplace = data.lines.filter((l) => l.action === "replace");
   const toCredit = data.lines.filter((l) => l.action === "return");
-  const companyName = data.company.name ?? "RAAGAM EXPORTS";
+  const companyName = data.company.name ?? "GARMENT ERP";
   const uoms = [...new Set(data.lines.map((l) => l.uom).filter(Boolean))];
   const totalQty = data.lines.reduce((a, l) => a + l.qty, 0);
   const gst = Math.round((data.total - data.taxable) * 100) / 100;

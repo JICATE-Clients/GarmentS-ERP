@@ -1,31 +1,10 @@
-import { requirePermission, can } from "@/lib/auth/server";
-import { PageHeader } from "@/components/ui/page-header";
-import { listAdjustments, getEmployees } from "@/lib/hr/extras-service";
-import { AdjustmentsClient } from "./adjustments-client";
-import { listAllowances } from "@/lib/masters/allowance-service";
-import { listDeductions } from "@/lib/masters/deduction-service";
-import { isInactive } from "@/lib/masters/inactive";
+import { redirect } from "next/navigation";
 
-export default async function AdjustmentsPage() {
-  await requirePermission("hr_payroll", "view");
-  const [rows, employees, canCreate, canEdit, canDelete, allowances, deductions] = await Promise.all([
-    listAdjustments(),
-    getEmployees(),
-    can("hr_payroll", "create"),
-    can("hr_payroll", "edit"),
-    can("hr_payroll", "delete"),
-    listAllowances(),
-    listDeductions(),
-  ]);
-  // The type is picked from the masters on HR ▸ Pay ▸ Pay Setup (0936); a switched-off type is not offered.
-  const types = {
-    allowance: allowances.filter((a) => !isInactive(a)).map((a) => ({ id: a.id, name: a.name })),
-    deduction: deductions.filter((d) => !isInactive(d)).map((d) => ({ id: d.id, name: d.name })),
-  };
-  return (
-    <div className="space-y-4">
-      <PageHeader title="Allowances & Deductions" description="Recurring or one-off pay allowances and deductions per employee." />
-      <AdjustmentsClient rows={rows} employees={employees} canCreate={canCreate} canEdit={canEdit} canDelete={canDelete} types={types} />
-    </div>
-  );
+/* OFF THE MENU (user 2026-12-02: "remove both, if i wanna add, ill let u know"). Recurring
+   allowances are set on the person's Salary section and in Pay ▸ Amendments, so an old link
+   lands there. The `hr_adjustments` rows are untouched and `adjustments-client.tsx` is kept:
+   to restore the screen, bring back this page's body from git (before 2026-12-02) and its
+   row in lib/nav/module-groups.ts. */
+export default function AdjustmentsPage() {
+  redirect("/hr/amendments");
 }

@@ -654,6 +654,12 @@ export type CopyableBudget = {
     re_no: string | null;
     customer_name: string | null;
   } | null;
+  /** The Copy from card (2026-12-02, the shared `CopySourceCard`): the first order's
+   *  cover picture (its own style file, else its sample's), SMP No and Style. */
+  cover_path: string | null;
+  cover_bucket: "sample-docs" | "garment-order-docs";
+  smp_no: string | null;
+  style_ref_no: string | null;
 };
 
 /**

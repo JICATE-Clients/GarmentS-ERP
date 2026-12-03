@@ -50,7 +50,7 @@ export function PushToggle() {
   if (support === "ios-needs-install") {
     return (
       <p className="px-2 py-1.5 text-xs text-muted-foreground">
-        To get alerts on iPhone: tap Share ▸ Add to Home Screen, then open Raagam from the home screen.
+        To get alerts on iPhone: tap Share ▸ Add to Home Screen, then open Garment ERP from the home screen.
       </p>
     );
   }

@@ -37,12 +37,13 @@ const SYSTEM = [
   "CONSTRUCTION: one short line per construction note (seam, hem, neck finish, stitch type and gauge) in `construction`. These are not processes.",
   "RATES: only real prices the document prints. $0.00 is not a price — then return an empty list.",
   "",
-  "`product`: the product / style number, product name, description, season, ground colour(s) and the buyer or source named on the document.",
-  "`uncertain` lists the paths you are not sure of, like \"components.1.gsm\". `notes` says what a costing person must know — above all when the document CONTRADICTS ITSELF (two different style numbers, two different GSMs for one fabric): name both values and where each appears.",
+  "`product`: the product / style number, product name and description named on the document.",
+  "`uncertain` lists the paths you are not sure of, like \"components.1.gsm\". `notes`: AT MOST 3 lines separated by a line break, each under 15 words, in plain words for a merchandiser — only a contradiction that could change the cost (two style numbers, two GSMs for one fabric), naming both values. Never list empty cells, what you left out, or anything already in another field. Null when there is none.",
+  "`picture`: where the WHOLE GARMENT is best shown, so it can be cut out as the style's photo. Prefer a front view in colour (a photo or rendered sketch with its artwork), then a front flat sketch. Never a logo, a label, an artwork-only panel, a fabric swatch or a construction detail. Give five numbers [page, left, top, right, bottom]: the 1-based page of this document, then the box as percentages (0-100) of that page from its top-left corner, tight around the front view only, with the sleeves and hem inside. An empty list when no whole garment is shown.",
 ].join("\n");
 
 const INSTRUCTION =
-  "Read this tech pack and return the product, the size run, the components with their role, fabric and GSM, the graded measurement chart, the trims, the processes, the construction notes, and any real printed prices.";
+  "Read this tech pack and return the product, the size run, the components with their role, fabric and GSM, the graded measurement chart, the trims, the processes, the construction notes, any real printed prices, and where the garment is pictured.";
 
 export function techPackRequest(input: TechPackInput) {
   const doc: Anthropic.Beta.BetaContentBlockParam =

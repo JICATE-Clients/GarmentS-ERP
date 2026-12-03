@@ -96,7 +96,7 @@ export const DECIDE_REFUSAL: Record<string, string> = {
   comment_too_long: "The comment is too long (2000 characters at most).",
   bad_files: "One of the attached files could not be accepted. Please attach it again.",
   not_found: "This link is not valid.",
-  expired: "This link has expired. Please ask Raagam Exports for a new one.",
+  expired: "This link has expired. Please ask Garment ERP for a new one.",
   approved: "This item has already been approved.",
   rework: "Rework has already been requested for this item.",
   revoked: "This link was replaced by a newer one. Please use the latest email.",

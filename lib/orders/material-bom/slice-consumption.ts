@@ -39,6 +39,8 @@ export type SliceOverride = {
   combination?: string | null;
   /** Which style, part of the key since 0464 — see `SliceKey`. */
   style_ref_no?: string | null;
+  /** Which Pack Type, part of the key since 0956 — see `SliceKey`. */
+  pack_type?: string | null;
   no_of_items: number | null;
   per_pieces: number | null;
   /** The wastage buffer for this row (0450). NULL inherits the line's. */
@@ -98,6 +100,15 @@ export type SliceKey = {
    * whole-set comparison catches a MISSING key.
    */
   style_ref_no?: string | null;
+  /**
+   * WHICH PACK TYPE, AND IT IS PART OF THE KEY (0956, 2026-12-02).
+   *
+   * The fourth of the family. A "Pack Ref No" row carries its Pack Type and
+   * nothing else, so without it SOLID and 5PCS PACK key alike and one typed
+   * figure answers for both — and `uq_mba_req_slice` refuses the second
+   * requirement row outright. Both stores gained the column in one migration.
+   */
+  pack_type?: string | null;
 };
 
 /** The line's own figures, which every slice falls back to. */
@@ -120,7 +131,7 @@ const norm = (v: string | null | undefined) => (v ?? "").trim().toUpperCase();
  * two different questions resolving to one stored answer.
  */
 export function sliceKey(s: SliceKey): string {
-  return `${norm(s.combo)}:${s.size_id ?? ""}:${s.country_id ?? ""}:${norm(s.combination)}:${norm(s.style_ref_no)}`;
+  return `${norm(s.combo)}:${s.size_id ?? ""}:${s.country_id ?? ""}:${norm(s.combination)}:${norm(s.style_ref_no)}:${norm(s.pack_type)}`;
 }
 
 /**
@@ -133,7 +144,7 @@ export function sliceKey(s: SliceKey): string {
  * argument `OVERRIDE_FIELDS` records one field along, and the same family of
  * defect 0449, 0463 and 0464 each arrived as.
  */
-export const KEY_AXES = ["combo", "size_id", "country_id", "combination", "style_ref_no"] as const;
+export const KEY_AXES = ["combo", "size_id", "country_id", "combination", "style_ref_no", "pack_type"] as const;
 
 export type KeyAxis = (typeof KEY_AXES)[number];
 
@@ -186,6 +197,7 @@ export function toOverrides(
         country_id?: string | null;
         combination?: string | null;
         style_ref_no?: string | null;
+        pack_type?: string | null;
         no_of_items?: number | null;
         per_pieces?: number | null;
         excess_pct?: number | null;
@@ -201,6 +213,7 @@ export function toOverrides(
     country_id: sl.country_id ?? null,
     combination: sl.combination ?? null,
     style_ref_no: sl.style_ref_no ?? null,
+    pack_type: sl.pack_type ?? null,
     no_of_items: sl.no_of_items ?? null,
     per_pieces: sl.per_pieces ?? null,
     excess_pct: sl.excess_pct ?? null,
@@ -221,6 +234,7 @@ export const OVERRIDE_FIELDS = [
   "country_id",
   "combination",
   "style_ref_no",
+  "pack_type",
   "no_of_items",
   "per_pieces",
   "excess_pct",

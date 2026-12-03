@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
 import { CHAT_WALL_MASK } from "@/lib/comms/chat-wall";
 import { cardKind } from "@/lib/comms/cards";
-import { ArrowLeft, BellPlus, Bookmark, Check, Copy, FileText, Forward, Hash, Info, Loader2, Lock, Megaphone, MessageCircle, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Share2, Star, Trash2, Users, WifiOff, X } from "lucide-react";
+import { ArrowLeft, BellPlus, Bookmark, Check, Clock, Copy, FileText, Forward, Hash, Info, Loader2, Lock, Megaphone, MessageCircle, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Search, Share2, Star, Trash2, Users, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PulseConfirm } from "./pulse-confirm";
 import { useRubberBand } from "./use-rubber-band";
@@ -26,7 +26,6 @@ import {
   hideMessage,
   joinChannel,
   markRead,
-  sendMessage,
   setPinned,
   setSaved,
   setReaction,
@@ -54,7 +53,7 @@ import { applyReaction } from "@/lib/comms/reactions";
 import { MessageItem, QUICK_REACTIONS, type MessageActions } from "./message-item";
 import { EmojiPicker } from "./emoji-picker";
 import { emojiName } from "@/lib/comms/emoji";
-import { MessageBody, dayKey, initials } from "./message-body";
+import { dayKey, initials } from "./message-body";
 import { AVATAR_TINT, avatarStyle } from "./conversation-list";
 import { PinnedSheet } from "./pinned-sheet";
 import { MessageInfoSheet } from "./message-info-sheet";
@@ -68,17 +67,8 @@ import { suggestReplies } from "@/lib/comms/smart-reply-actions";
 import { PhotoImg, useUserPhoto } from "./person-photo";
 import { ruleReplies } from "@/lib/comms/smart-reply-rules";
 import { PRESENCE_WORD, WithPresence, usePresence } from "./presence";
-
-type Pending = {
-  client_id: string;
-  body: string | null;
-  attachments: AttachmentInput[];
-  /** 0876: the message this reply quotes (swipe to reply). */
-  quote?: CommMessage | null;
-  status: "sending" | "failed" | "sent";
-  error?: string;
-  server_id?: string;
-};
+import { queueMessage, useOnline, useOutbox } from "@/lib/comms/outbox";
+import { PendingRow } from "./message-status";
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
@@ -164,13 +154,11 @@ function grouped(m: CommMessage, prev: CommMessage | undefined): boolean {
  * idempotent), and a reconnect, a tab coming back into view or the network
  * returning ring the same bell, so a missed event heals itself.
  *
- * ## OPTIMISTIC SEND, WITH RETRY ON THE SAME KEY
+ * ## OPTIMISTIC SEND
  *
- * A sent message shows at once as "Sending…". The `client_id` is minted once;
- * Retry resends the SAME id, so a send that reached the database before the
- * connection dropped comes back as the existing row instead of a duplicate.
- * The pending bubble stays until the re-read contains its server id — no
- * flicker between "sent" and "arrived".
+ * A sent message shows at once, and says whether it is waiting, sending, sent or
+ * not sent (lib/comms/outbox.ts, message-status.tsx). Its row stays until the
+ * re-read contains its server id — no flicker between "sent" and "arrived".
  */
 export function ConversationView({
   conversation,
@@ -244,7 +232,12 @@ export function ConversationView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount: the view is keyed by chat
   }, []);
-  const [pending, setPending] = useState<Pending[]>([]);
+  const outbox = useOutbox(conversation.id);
+  const online = useOnline();
+  const pending = useMemo(
+    () => outbox.filter((p) => !(p.status === "sent" && messages.some((m) => m.id === p.server_id))),
+    [outbox, messages],
+  );
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   // WhatsApp's light bounce past the last message (use-rubber-band.ts). The band is
@@ -377,8 +370,15 @@ export function ConversationView({
     setLiveError(null);
     const fresh = r.page.messages;
     setMessages((prev) => merge(prev, fresh));
-    setPending((p) => p.filter((x) => !(x.status === "sent" && fresh.some((m) => m.id === x.server_id))));
   }, [id]);
+
+  // ONE RE-READ PER SEND, NOT TWO (artifact "Pulse at chat speed", change 4): the
+  // message's own Realtime INSERT already rings the re-read below. Only while
+  // Realtime is down does a finished send fetch it itself.
+  const justSent = pending.filter((p) => p.status === "sent").map((p) => p.server_id).join(",");
+  useEffect(() => {
+    if (justSent && !realtimeUp.current) void refreshLatest();
+  }, [justSent, refreshLatest]);
 
   // ---- Realtime doorbell + recovery -------------------------------------------
   useEffect(() => {
@@ -634,33 +634,12 @@ export function ConversationView({
   }
 
   // ---- Sending ------------------------------------------------------------------
-  async function deliver(p: Pending) {
-    setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "sending", error: undefined } : y)));
-    const r = await sendMessage({
-      conversation_id: id,
-      client_id: p.client_id,
-      body: p.body,
-      attachments: p.attachments,
-      quote_of_id: p.quote?.id ?? null,
-    });
-    if (r.ok) {
-      setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "sent", server_id: r.id } : y)));
-      // ONE RE-READ PER SEND, NOT TWO (artifact "Pulse at chat speed", change
-      // 4): the message's own Realtime INSERT already rings the re-read above.
-      // Only while Realtime is down does the send fetch it itself.
-      if (!realtimeUp.current) void refreshLatest();
-    } else {
-      setPending((x) => x.map((y) => (y.client_id === p.client_id ? { ...y, status: "failed", error: r.error } : y)));
-    }
-  }
-
   async function send(body: string | null, attachments: AttachmentInput[]): Promise<boolean> {
-    const p: Pending = { client_id: crypto.randomUUID(), body, attachments, status: "sending", quote: quoteOf };
+    const quote = quoteOf && { id: quoteOf.id, author_id: quoteOf.author_id, author_name: quoteOf.author_name };
     setQuoteOf(null);
     stick.current = true;
-    setPending((x) => [...x, p]);
-    void deliver(p);
-    return true; // queued: the box clears, the bubble carries the outcome
+    queueMessage(meId, { conversation_id: id, body, attachments, quote });
+    return true; // queued: the box clears, the row carries the outcome
   }
 
   // ---- Message actions ------------------------------------------------------------
@@ -1085,11 +1064,16 @@ export function ConversationView({
   // CHATS ARE FLAT TOO (user 2026-11-14, artifact "Pulse Flat Messages",
   // "apply"): direct and group chats now draw the same Slack rows as a channel
   // — no bubble, no border, no doodle wall, everyone on the left under their
-  // photo and name. The read ticks went too (user 2026-11-14: "remove this
-  // tick mark") — MessageItem's `ticks` is no longer passed. The header,
+  // photo and name. The bare read ticks went too (user 2026-11-14: "remove
+  // this tick mark"). The header,
   // quick replies and system notes stay chat-only.
+  // SENT / SEEN IS BACK, AS WORDS (user 2026-12-03, message-status.tsx).
   const channel = conversation.kind === "channel";
   const wall = false;
+  // Not the ones merely sending: that is over in a moment, and the box would jump.
+  const waitingCount = pending.filter((p) => p.status === "waiting").length;
+  const failedCount = pending.filter((p) => p.status === "failed").length;
+  const unsentNote = [waitingCount && `${waitingCount} pending`, failedCount && `${failedCount} failed`].filter(Boolean).join(", ");
   const bubble = null;
 
   // ONLY "WHO ADDED WHOM" IN A CHANNEL (same day, "remove the channel only
@@ -1255,15 +1239,18 @@ export function ConversationView({
             <Megaphone className="h-4 w-4" />
           </span>
         ) : chat ? (
+          // The photo and the name open Contact / Group info, as WhatsApp's do (user 2026-12-03).
+          // button-shape: exempt -- the chat's photo, not an action button
+          <button type="button" tabIndex={-1} aria-hidden onClick={() => setDetailsOpen(true)} className="flex shrink-0">
           <WithPresence userId={otherId} size="md">
           <span
-            aria-hidden
             style={avatarStyle(conversation.title)}
             className={cn("flex h-[30px] w-[30px] shrink-0 items-center justify-center overflow-hidden text-[11.5px] font-bold", AVATAR_TINT, chat === "group" ? "rounded-lg" : "rounded-full")}
           >
             {headerPhoto ? <PhotoImg src={headerPhoto} /> : chat === "group" && !conversation.name ? <Users className="h-4 w-4" /> : initials(conversation.title)}
           </span>
           </WithPresence>
+          </button>
         ) : conversation.kind === "channel" ? null : (
           // A channel's lock / # now sits inside its name box, below.
           <KindIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -1297,7 +1284,19 @@ export function ConversationView({
         ) : (
         <div className="min-w-0 flex-1">
           <h1 className="break-words text-[13.5px] font-semibold leading-snug text-heading">
-            {announcement ? "Announcements" : conversation.kind === "channel" ? conversation.title.replace(/^#/, "") : conversation.title}
+            {announcement ? (
+              "Announcements"
+            ) : conversation.kind === "channel" ? (
+              conversation.title.replace(/^#/, "")
+            ) : (
+              <button
+                type="button"
+                onClick={() => setDetailsOpen(true)}
+                className="max-w-full break-words rounded text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {conversation.title}
+              </button>
+            )}
           </h1>
           {otherId && (
             // Online / Away / Offline under a direct chat's name (user 2026-11-12, option C).
@@ -1454,6 +1453,11 @@ export function ConversationView({
         style={wall ? ({ "--pulse-wall": CHAT_WALL_MASK } as CSSProperties) : undefined}
       >
 
+      {!online && (
+        <p role="status" className="flex items-center gap-2 bg-foreground px-3 py-2 text-[13px] font-semibold text-background">
+          <WifiOff className="h-4 w-4 shrink-0" aria-hidden /> No internet. Your messages will send when you are back online.
+        </p>
+      )}
       {/* The pull's signal at either end (use-rubber-band.ts). Zero-height and
           outside the scroller, so it adds nothing to the list's scroll height. */}
       <div className="relative h-0" aria-hidden>
@@ -1609,6 +1613,7 @@ export function ConversationView({
                     actions={actions}
                     highlight={m.id === flashId}
                     seen={isSeen(m)}
+                    ticks
                     editRequest={editAsk?.id === m.id ? editAsk.n : 0}
                     selecting={selecting}
                   />
@@ -1734,44 +1739,9 @@ export function ConversationView({
           );
         })}
 
-        {pending
-          .filter((p) => !(p.status === "sent" && messages.some((m) => m.id === p.server_id)))
-          .map((p) => (
-            <div key={p.client_id} className="flex gap-3 px-3 py-1 opacity-80">
-              <div className="w-8 shrink-0" />
-              <div className="min-w-0 flex-1">
-                {p.quote && (
-                  <p className="mb-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
-                    <Reply className="h-3 w-3" aria-hidden /> Replying to {p.quote.author_id === meId ? "yourself" : (p.quote.author_name ?? "Former user")}
-                  </p>
-                )}
-                {p.body && <MessageBody body={p.body} names={names} meId={meId} />}
-                {p.attachments.length > 0 && (
-                  <p className="text-xs text-muted-foreground">{p.attachments.map((a) => a.file_name).join(", ")}</p>
-                )}
-                {p.status === "failed" ? (
-                  <p className="flex flex-wrap items-center gap-2 text-xs text-danger" role="alert">
-                    Not sent — {p.error}
-                    <button type="button" className="font-semibold underline" onClick={() => void deliver(p)}>
-                      Retry
-                    </button>
-                    <button
-                      type="button"
-                      className="font-semibold underline"
-                      onClick={() => setPending((x) => x.filter((y) => y.client_id !== p.client_id))}
-                    >
-                      Discard
-                    </button>
-                  </p>
-                ) : (
-                  <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                    {p.status === "sending" && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
-                    {p.status === "sending" ? "Sending…" : "Sent"}
-                  </p>
-                )}
-              </div>
-            </div>
-          ))}
+        {pending.map((p) => (
+          <PendingRow key={p.client_id} message={p} names={names} meId={meId} />
+        ))}
 
         {focusNote && (
           <p className="py-2 text-center text-xs text-muted-foreground" role="status">
@@ -1825,6 +1795,11 @@ export function ConversationView({
         </div>
       )}
       <div className={cn(selecting && "hidden")}>
+      {unsentNote && (
+        <p role="status" className="flex items-center gap-2 bg-warning-soft px-3 py-1.5 text-[13px] font-semibold text-warning">
+          <Clock className="h-4 w-4 shrink-0" aria-hidden /> {unsentNote}
+        </p>
+      )}
       {canWrite && chat && (
         <QuickReplies
           conversationId={id}

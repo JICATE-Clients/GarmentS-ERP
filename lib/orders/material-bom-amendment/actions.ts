@@ -263,6 +263,9 @@ function normalizeItems(data: MaterialBomAmendmentInput) {
          `lib/purchase/types.ts`. Said here because a flag with no reader looks
          like a wiring bug to the next person who greps for one. */
       is_foc: c.is_foc ?? false,
+      // 0955 — named for the reason every column on this literal records.
+      // NOT in the blank-row filter below: it is not something an operator typed.
+      from_sample: c.from_sample ?? false,
       /* 0588 — the Advised Items facts, named here for the reason every column
          on this literal records: it is the whole write. The two stamps are
          sent back as read so the database (`stamp_advised_conversion`) can keep
@@ -545,6 +548,7 @@ function sliceFlags(
     country_id?: string | null;
     combination?: string | null;
     style_ref_no?: string | null;
+    pack_type?: string | null;
     chosen?: boolean;
     size_wise?: boolean;
     item_color_id?: string | null;
@@ -566,6 +570,8 @@ function sliceFlags(
         // keys alike, so one row's Choose / Size-wise ticks answer for all of
         // them.
         style_ref_no: sl.style_ref_no ?? null,
+        // And the Pack Type (0956), for a Pack Ref No line's rows.
+        pack_type: sl.pack_type ?? null,
       }),
       sl,
     );
@@ -1049,6 +1055,11 @@ function requirementRows(
           // here would let two destinations collide on an otherwise identical
           // key.
           country_id: slice.country_id ?? null,
+          // The Pack Type (0956) — in `uq_mba_req_slice`, so a Pack Ref No line's
+          // SOLID and 5PCS PACK rows do not collide. SENT ONLY WHEN SET: every
+          // other grain leaves it to the column's NULL, so a plan with no pack line
+          // saves exactly as before even where 0956 is not yet applied.
+          ...(slice.pack_type ? { pack_type: slice.pack_type } : {}),
           /*
            * THE TRIM COLOUR, and it is in `uq_mba_req_slice` since 0454.
            *
@@ -1375,6 +1386,7 @@ async function writeChildren(
           country_id: sl.country_id ?? null,
           combination: sl.combination ?? null,
           style_ref_no: sl.style_ref_no ?? null,
+          pack_type: sl.pack_type ?? null,
           chosen: sl.chosen ?? true,
           size_wise: sl.size_wise ?? false,
           item_color_id: sl.item_color_id ?? null,
@@ -1429,6 +1441,9 @@ async function writeChildren(
         // Which style (0464). Part of `uq_mba_slice_line_combo_size`, so omitting
         // it would collapse every style's row onto one key and fail the insert.
         style_ref_no: sl.style_ref_no ?? null,
+        // Which Pack Type (0956). Part of `uq_mba_slice_line_combo_size` too.
+        // Sent only when set, for the same reason as the requirement row's.
+        ...(sl.pack_type ? { pack_type: sl.pack_type } : {}),
         // Legacy's two ticks (0449). `chosen` DEFAULTS TRUE, so writing it is
         // what makes an unticked row survive a save at all.
         chosen: sl.chosen ?? true,
@@ -1959,6 +1974,8 @@ export async function copyMaterialBomFrom(
        nobody buys, which is the exact state 0474 exists to end; the operator
        would meet it as "this line will not receive" long after the copy. */
     is_foc: (c.is_foc as boolean) ?? false,
+    // 0955. A copy is not the sample's work.
+    from_sample: false,
     moq: numOrNull(c.moq),
     // TRAVELS WITH THE RECIPE (0437). A rounding step is a property of how this
     // material is BOUGHT — a gross of buttons is a gross whichever order needs

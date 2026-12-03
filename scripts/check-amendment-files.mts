@@ -15,22 +15,6 @@
  *
  * Runs under `tsx` for `check-bom-requirement.mts`'s reason: the module imports
  * a `@/lib/...` alias at runtime and Node's ESM resolver does not read it.
- *
- * ## THE OTHER FILE RULE IS NOT IN THIS SUITE, AND THAT IS WORTH KNOWING
- *
- * "Every style carries at least one document" — `stylesMissingFiles` and
- * `styleFileMessage` — is vectored in **`check-customer-dedup.mts`**, not here
- * (`npm run check:customer-dedup`). Not because it belongs there by subject, but
- * because that suite is where the pure rules exported from
- * `lib/orders/amendments/types.ts` are exercised, and those two live there
- * rather than in `file-rows.ts` so the SCREEN can import them: the screen's
- * `styleFileMissing` and the server's `styleFileProblem` are one predicate, and
- * a suite per module is what keeps the import graph honest.
- *
- * Written down because a reader looking for the file rule looks in the
- * file-named suite first and concludes it is untested (T3-styles, who did
- * exactly that). This file covers `normalizeFileRows` — which rows get WRITTEN;
- * that one covers which styles are IN BREACH.
  */
 import { normalizeFileRows, type FileRowInput } from "../lib/orders/amendments/file-rows.ts";
 

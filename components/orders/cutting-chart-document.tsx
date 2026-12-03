@@ -95,7 +95,7 @@ export function CuttingChartDocument({ chart }: { chart: CuttingChart }) {
             )}
             <div className="min-w-0 flex-1 text-center">
               <div className="text-[18px] font-extrabold uppercase tracking-[.01em]">
-                <span className="text-[#17202b]">{c.name ?? "RAAGAM EXPORTS"}</span>
+                <span className="text-[#17202b]">{c.name ?? "GARMENT ERP"}</span>
                 <span className="text-[#037bb8]"> — Cutting Chart</span>
               </div>
               {c.unit && (

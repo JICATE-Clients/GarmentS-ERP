@@ -5,31 +5,29 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { ToggleGroup } from "@/components/ui/segmented";
 import { Field, FieldRow } from "@/components/ui/field";
 import { useToast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { saveAiBillingSettings } from "@/lib/ai/billing-actions";
 import type { AiBillingSettings } from "@/lib/ai/billing";
 
-export type AiView = "feature" | "date";
 export type Period = { key: string; label: string; from: string; to: string };
 
 /**
  * AI Billing's ONE ROW (user 2026-11-27: "multiple duplicate, make it clean and single row"):
  *
- *   Period ▾ · From · To · Feature ▾ · [By Feature | By Date]      Multiplier · Rate/1K · Save
+ *   Period ▾ · From · To · Feature ▾      Multiplier · Rate/1K · Save
  *
  * - Period replaces the four quick-range links: they and the dates said the same thing twice.
  *   Picking a period fills the dates; typing a date the presets don't match reads "Custom".
  * - Every filter applies on change — no Apply button. All of it lives in the URL.
+ * - No By Feature / By Date tabs (user 2026-12-03): the Feature box and the dates already say it.
  * - The live USD rate is not here: it is shown once, in the Our Cost tile.
  */
 export function AiBillingBar({
   from,
   to,
   feature,
-  view,
   features,
   periods,
   settings,
@@ -37,7 +35,6 @@ export function AiBillingBar({
   from: string;
   to: string;
   feature: string;
-  view: AiView;
   features: { value: string; label: string }[];
   periods: Period[];
   settings: AiBillingSettings;
@@ -55,10 +52,10 @@ export function AiBillingBar({
   const valid = mult.trim() !== "" && Number.isFinite(m) && m >= 1 && m <= 100 && price.trim() !== "" && Number.isFinite(p) && p >= 0;
   const period = periods.find((x) => x.from === from && x.to === to)?.key ?? "custom";
 
-  function go(next: Partial<{ from: string; to: string; feature: string; view: AiView }>) {
-    const n = { from, to, feature, view, ...next };
+  function go(next: Partial<{ from: string; to: string; feature: string }>) {
+    const n = { from, to, feature, ...next };
     if (n.from > n.to) return; // a half-typed range waits for its other end
-    const q = new URLSearchParams({ from: n.from, to: n.to, view: n.view });
+    const q = new URLSearchParams({ from: n.from, to: n.to });
     if (n.feature) q.set("feature", n.feature);
     router.push(`/admin/ai-billing?${q}`);
   }
@@ -84,69 +81,63 @@ export function AiBillingBar({
         if (dirty && valid) save();
       }}
     >
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        {/* A definite width: FieldRow is a size container and collapses to nothing
-            inside a shrink-wrapping flex item. */}
-        <div className="w-[56rem] max-w-full">
-          <FieldRow nowrap>
-            <Field label="Period" w="code">
-              <Select
-                value={period}
-                onChange={(e) => {
-                  const x = periods.find((p2) => p2.key === e.target.value);
-                  if (x) go({ from: x.from, to: x.to });
-                }}
-              >
-                {periods.map((x) => (
-                  <option key={x.key} value={x.key}>
-                    {x.label}
+      {/* One row from 59.5rem (40.5 filters + 1 gap + 18 settings); below that the settings sit
+          under the filters, flush left, and the divider goes. Definite widths because FieldRow
+          is a size container and collapses to nothing inside a shrink-wrapping flex item. */}
+      <div className="@container/bar">
+        <div className="flex flex-col gap-3 @min-[59.5rem]/bar:flex-row @min-[59.5rem]/bar:items-end @min-[59.5rem]/bar:justify-between @min-[59.5rem]/bar:gap-4">
+          <div className="w-[40.5rem] max-w-full">
+            <FieldRow gap="tight">
+              <Field label="Period" w="code">
+                <Select
+                  value={period}
+                  onChange={(e) => {
+                    const x = periods.find((p2) => p2.key === e.target.value);
+                    if (x) go({ from: x.from, to: x.to });
+                  }}
+                >
+                  {periods.map((x) => (
+                    <option key={x.key} value={x.key}>
+                      {x.label}
+                    </option>
+                  ))}
+                  <option value="custom" disabled>
+                    Custom
                   </option>
-                ))}
-                <option value="custom" disabled>
-                  Custom
-                </option>
-              </Select>
-            </Field>
-            <Field label="From" w="code">
-              <Input type="date" value={from} max={to} onChange={(e) => e.target.value && go({ from: e.target.value })} />
-            </Field>
-            <Field label="To" w="code">
-              <Input type="date" value={to} min={from} onChange={(e) => e.target.value && go({ to: e.target.value })} />
-            </Field>
-            <Field label="Feature" w="code">
-              <Select value={feature} onChange={(e) => go({ feature: e.target.value })}>
-                <option value="">All features</option>
-                {features.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <ToggleGroup<AiView>
-              label="View"
-              value={view}
-              onChange={(v) => go({ view: v })}
-              options={[
-                { value: "feature", label: "By Feature" },
-                { value: "date", label: "By Date" },
-              ]}
-            />
-          </FieldRow>
-        </div>
+                </Select>
+              </Field>
+              <Field label="From" w="code">
+                <Input type="date" value={from} max={to} onChange={(e) => e.target.value && go({ from: e.target.value })} />
+              </Field>
+              <Field label="To" w="code">
+                <Input type="date" value={to} min={from} onChange={(e) => e.target.value && go({ to: e.target.value })} />
+              </Field>
+              <Field label="Feature" w="term">
+                <Select value={feature} onChange={(e) => go({ feature: e.target.value })}>
+                  <option value="">All features</option>
+                  {features.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </FieldRow>
+          </div>
 
-        <div className="w-[19rem] max-w-full border-l pl-6 max-md:border-l-0 max-md:pl-0">
-          <FieldRow nowrap>
-            <Field label="Multiplier" required w="num">
-              <Input type="number" min="1" max="100" step="any" value={mult} required onChange={(e) => setMult(e.target.value)} />
-            </Field>
-            <Field label="Rate per 1K (₹)" required w="range">
-              <Input type="number" min="0" step="any" value={price} required onChange={(e) => setPrice(e.target.value)} />
-            </Field>
-            <Button type="submit" disabled={!dirty || !valid || isPending}>
-              Save
-            </Button>
-          </FieldRow>
+          <div className="w-[18rem] max-w-full @min-[59.5rem]/bar:border-l @min-[59.5rem]/bar:pl-4">
+            <FieldRow gap="tight">
+              <Field label="Multiplier" required w="num">
+                <Input type="number" min="1" max="100" step="any" value={mult} required onChange={(e) => setMult(e.target.value)} />
+              </Field>
+              <Field label="Rate per 1K (₹)" required w="range">
+                <Input type="number" min="0" step="any" value={price} required onChange={(e) => setPrice(e.target.value)} />
+              </Field>
+              <Button type="submit" disabled={!dirty || !valid || isPending}>
+                Save
+              </Button>
+            </FieldRow>
+          </div>
         </div>
       </div>
     </form>

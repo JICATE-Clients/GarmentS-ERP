@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps } from "react";
 import { Mic, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup } from "@/components/ui/segmented";
+import { useTamilTyping } from "@/components/ui/use-tamil-typing";
+import { useVoiceTyping, type VoiceLang as Lang } from "@/components/ui/use-voice-typing";
 import { cn } from "@/lib/utils";
-import { tamilWord, toTamil } from "@/lib/tamil-translit";
+import { toTamil } from "@/lib/tamil-translit";
 
 /**
  * A REASON BOX YOU CAN SPEAK INTO, IN TAMIL OR ENGLISH (user 2026-11-05: "in
@@ -40,50 +42,14 @@ import { tamilWord, toTamil } from "@/lib/tamil-translit";
  * keeps the CAPITALS rule; Tamil mode turns it off for this box, because case
  * picks the letter there (n ந/ன, N ண; l ல, L ள).
  *
+ * The listening is `use-voice-typing.ts` and the Tamil letters are
+ * `use-tamil-typing.ts`, both shared with Ask GarmentS.
+ *
  * The mic and the switch are buttons, so Tab still lands only on fields
  * (AGENTS.md "Tab lands on fields"); they are mouse / touch controls.
  */
 
-type Lang = "ta-IN" | "en-IN";
 const LANG_KEY = "raagam.voice-lang";
-
-// The Web Speech API is not in TypeScript's DOM library yet — the slice we use.
-type Recognition = {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
-type RecognitionCtor = new () => Recognition;
-function recognitionCtor(): RecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-const noSubscribe = () => () => {};
-function savedLang(): Lang {
-  try {
-    const saved = localStorage.getItem(LANG_KEY);
-    if (saved === "ta-IN" || saved === "en-IN") return saved;
-  } catch {
-    // private window / blocked storage — Tamil stays the default
-  }
-  return "ta-IN";
-}
-
-const MIC_ERRORS: Record<string, string> = {
-  "not-allowed": "Microphone is blocked — allow it from the lock icon in the address bar.",
-  "service-not-allowed": "Microphone is blocked — allow it from the lock icon in the address bar.",
-  "no-speech": "Didn't hear anything — tap the mic and speak again.",
-  "audio-capture": "No microphone found on this device.",
-  network: "Voice typing needs internet.",
-};
 
 export function VoiceTextarea({
   value,
@@ -94,37 +60,11 @@ export function VoiceTextarea({
   value: string;
   onValueChange: (next: string) => void;
 }) {
-  // Known only in the browser: the server (and hydration) say no mic, then the
-  // browser's answer takes over — so the two renders never disagree.
-  const supported = useSyncExternalStore(noSubscribe, () => !!recognitionCtor(), () => false);
-  // Read lazily; the switch is not drawn until `supported`, so it never hydrates.
-  const [lang, setLang] = useState<Lang>(() => (typeof window === "undefined" ? "ta-IN" : savedLang()));
-  const [listening, setListening] = useState(false);
-  const [heard, setHeard] = useState("");
-  const [problem, setProblem] = useState("");
-  const rec = useRef<Recognition | null>(null);
   // The latest box value, for a phrase that finishes after more was typed.
   const latest = useRef(value);
   useEffect(() => {
     latest.current = value;
   }, [value]);
-
-  // Leaving the screen mid-sentence turns the microphone off.
-  useEffect(() => () => rec.current?.abort(), []);
-
-  function pickLang(next: Lang) {
-    setLang(next);
-    try {
-      localStorage.setItem(LANG_KEY, next);
-    } catch {
-      // per-viewer convenience only
-    }
-    // Switching mid-sentence restarts the mic in the new language.
-    if (listening) {
-      rec.current?.abort();
-      start(next);
-    }
-  }
 
   function add(text: string, l: Lang) {
     const said = text.trim();
@@ -137,98 +77,13 @@ export function VoiceTextarea({
     onValueChange(next);
   }
 
-  function start(l: Lang = lang) {
-    const Ctor = recognitionCtor();
-    if (!Ctor) return;
-    const r = new Ctor();
-    r.lang = l;
-    r.continuous = true;
-    r.interimResults = true;
-    r.onresult = (e) => {
-      let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const res = e.results[i];
-        if (res.isFinal) add(res[0].transcript, l);
-        else interim += res[0].transcript;
-      }
-      setHeard(interim);
-    };
-    r.onerror = (e) => {
-      if (e.error !== "aborted") setProblem(MIC_ERRORS[e.error] ?? "Voice typing stopped — tap the mic to try again.");
-    };
-    r.onend = () => {
-      if (rec.current === r) {
-        rec.current = null;
-        setListening(false);
-        setHeard("");
-      }
-    };
-    rec.current = r;
-    setProblem("");
-    setHeard("");
-    setListening(true);
-    try {
-      r.start();
-    } catch {
-      setListening(false);
-      setProblem("Voice typing could not start — tap the mic again.");
-    }
-  }
-
-  function stop() {
-    rec.current?.stop();
-  }
-
+  const { supported, lang, pickLang, listening, heard, problem, start, stop } = useVoiceTyping({
+    onPhrase: add,
+    langKey: LANG_KEY,
+    defaultLang: "ta-IN",
+  });
   const tamil = lang === "ta-IN";
-  // The English-letter word just before the caret, still being typed.
-  const [typing, setTyping] = useState("");
-
-  /** Convert the Latin word that ends at `end` in `text`, if there is one. */
-  function convertBefore(text: string, end: number): { text: string; caret: number } | null {
-    const m = /[A-Za-z]+$/.exec(text.slice(0, end));
-    if (!m) return null;
-    const ta = tamilWord(m[0]);
-    return { text: text.slice(0, m.index) + ta + text.slice(end), caret: m.index + ta.length };
-  }
-
-  function onType(e: React.ChangeEvent<HTMLTextAreaElement>) {
-    const el = e.target;
-    const text = el.value;
-    if (!tamil) {
-      setTyping("");
-      onValueChange(text);
-      return;
-    }
-    const caret = el.selectionStart ?? text.length;
-    const last = text[caret - 1] ?? "";
-    // A word just ended — turn the English letters before it into Tamil.
-    if (/[\s.,!?;:)\]-]/.test(last)) {
-      const done = convertBefore(text, caret - 1);
-      if (done) {
-        setTyping("");
-        onValueChange(done.text);
-        // Put the caret back after the space / mark the operator just typed.
-        requestAnimationFrame(() => {
-          try {
-            el.setSelectionRange(done.caret + 1, done.caret + 1);
-          } catch {
-            // the box was closed in between
-          }
-        });
-        return;
-      }
-    }
-    setTyping(/[A-Za-z]+$/.exec(text.slice(0, caret))?.[0] ?? "");
-    onValueChange(text);
-  }
-
-  function onLeave(e: React.FocusEvent<HTMLTextAreaElement>) {
-    if (!tamil || !typing) return;
-    const el = e.target;
-    const done = convertBefore(el.value, el.selectionStart ?? el.value.length);
-    setTyping("");
-    if (done) onValueChange(done.text);
-  }
+  const { typing, preview, onChange, onBlur } = useTamilTyping({ on: tamil, onValueChange });
 
   return (
     <div className="space-y-1.5">
@@ -239,15 +94,15 @@ export function VoiceTextarea({
         uppercase={tamil ? false : props.uppercase}
         lang={tamil ? "ta" : undefined}
         value={value}
-        onChange={onType}
+        onChange={onChange}
         onBlur={(e) => {
-          onLeave(e);
+          onBlur(e);
           props.onBlur?.(e);
         }}
       />
-      {tamil && typing && (
+      {typing && (
         <p className="text-sm text-muted-foreground">
-          <span className="font-mono text-xs">{typing}</span> → <span className="font-medium text-foreground">{tamilWord(typing)}</span>
+          <span className="font-mono text-xs">{typing}</span> → <span className="font-medium text-foreground">{preview}</span>
           <span className="ml-2 text-xs">space to place it</span>
         </p>
       )}

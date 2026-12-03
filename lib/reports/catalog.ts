@@ -138,7 +138,7 @@ export const REPORTS: ReportDefinition[] = [
   {
     slug: "in-transit",
     label: "Material In Transit",
-    description: "Sent between Raagam HO, Unit 2 and Unit 3 and not yet received",
+    description: "Sent between Head Office, Unit 2 and Unit 3 and not yet received",
     icon: Truck,
     module: "stores",
   },

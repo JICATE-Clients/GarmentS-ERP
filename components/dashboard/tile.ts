@@ -7,11 +7,9 @@ import type { DashboardTone } from "@/lib/dashboard/types";
  *
  * It replaced the frosted glass (2026-10-28 → 11-03): nine cards each with an edge, a blue
  * shadow and a blur, over three coloured blooms, read as boxes inside boxes. A tile now
- * has NO border and NO shadow — the soft ground behind it (`--dash-canvas`, set on the
- * page's `data-dash="bento"` wrapper) and the gap between tiles separate them, and the big
- * corner says "one object". Lines inside a card (header rule, footer rule) are switched off
- * by that same wrapper, which points `--glass-edge` at transparent — scoped, because the
- * budget ring, BvA and the cost sheet still read the glass tokens.
+ * has NO border and NO shadow — the ground behind it
+ * and the gap between tiles separate them, and the big corner says "one object". Home's desktop
+ * cards left it on 2026-12-03 for their own edged card (`home/board-ui.tsx`).
  *
  * `bg-none` drops the `Card` primitive's `--smoke` image layer, as the glass did.
  */

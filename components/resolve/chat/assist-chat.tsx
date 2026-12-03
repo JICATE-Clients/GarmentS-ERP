@@ -1288,7 +1288,7 @@ function Frame({
     // constant missed the Help & Repairs Back bar (2026-11-04) and the page
     // grew a scrollbar (user 2026-11-26).
     <section
-      aria-label="Raagam Assist"
+      aria-label="Garment Assist"
       data-assist-frame
       className="flex w-full flex-col overflow-hidden bg-background md:min-h-[26rem] md:flex-1"
     >

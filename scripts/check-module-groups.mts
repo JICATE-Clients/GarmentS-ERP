@@ -526,6 +526,8 @@ const REDIRECTED: Record<string, string> = {
   "/resolve/desk/log": "/resolve/report?for=call",
   "/resolve/workload": "/resolve/analytics?view=people",
   "/resolve/work": "/resolve/inbox",
+  // HR ▸ Pay ▸ Allowances & Deductions taken off the menu (user 2026-12-02); allowances live in Amendments.
+  "/hr/adjustments": "/hr/amendments",
   // Approval Flows MOVED to Administration ▸ System ▸ Approval Settings (2026-11-24).
   "/approvals/flows": "/admin/approval-settings",
   // Stores ▸ Processing MOVED to Process ▸ Processing (user 2026-11-17, decision S2): a dyeing / finishing

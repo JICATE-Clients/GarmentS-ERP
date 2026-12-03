@@ -46,7 +46,7 @@ export default async function StockTransferPrintPage({ params }: { params: Promi
   const from = storeOf(doc.from_store_id);
   const byId = new Map(orders.map((o) => [o.id, o]));
   const reqByKey = new Map((reqLines.ok ? reqLines.lines : []).map((r) => [r.req_key, r.label]));
-  const companyName = cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS";
+  const companyName = cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP";
   const total = lines.reduce((a, l) => a + l.quantity, 0);
   const totalValue = lines.reduce((a, l) => a + (l.rate == null ? 0 : l.quantity * l.rate), 0);
   const showMoney = money && lines.some((l) => l.rate != null);

@@ -1,4 +1,5 @@
 import "server-only";
+import { DEFAULT_SITE_URL } from "@/lib/site-url";
 
 /**
  * THE BUYER APPROVAL EMAIL (0668, doc/order/digitalisation-plan.md §4): one
@@ -12,7 +13,7 @@ import "server-only";
 export const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
   process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-  "https://raagam-exports.vercel.app"
+  DEFAULT_SITE_URL
 ).replace(/\/+$/, "");
 
 function esc(s: string): string {
@@ -34,7 +35,7 @@ function shell(title: string, body: string): string {
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #d9dee4;border-radius:8px">
 <tr><td style="padding:20px 24px;border-bottom:3px solid #1f7a3a;font-size:18px;font-weight:700;color:#1f4e8c">${esc(title)}</td></tr>
 <tr><td style="padding:24px">${body}</td></tr>
-<tr><td style="padding:14px 24px;border-top:1px solid #e4e7eb;font-size:12px;color:#7b8794">Raagam Exports</td></tr>
+<tr><td style="padding:14px 24px;border-top:1px solid #e4e7eb;font-size:12px;color:#7b8794">Garment ERP</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -63,7 +64,7 @@ export function approvalLinkEmail(f: Facts & { url: string }) {
     "",
     `This link works until ${f.expiresOn} and only for this item. No login is needed.`,
     "",
-    "— Raagam Exports",
+    "— Garment ERP",
   ].join("\n");
   const html = shell(
     "Approval needed",
@@ -95,7 +96,7 @@ export function approvalReminderEmail(f: Facts & { sentOn: string; url: string }
     "",
     `This link replaces the one in our earlier email and works until ${f.expiresOn}. No login is needed.`,
     "",
-    "— Raagam Exports",
+    "— Garment ERP",
   ].join("\n");
   const html = shell(
     "Reminder: approval needed",

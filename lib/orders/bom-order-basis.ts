@@ -63,7 +63,8 @@ export const ORDER_SELECT =
      second answer to "what styles does this order have", free to drift from
      this one. The Material BOM ignores the three — it maps `styles` to a count
      and a ref list — so the widening costs it nothing but the bytes. */
-  "styles:garment_order_amendment_styles(style_ref_no, article_no, unit_kind, " +
+  // `po_qty` (2026-12-02): the queue's "Order Qty" is the buyer's pieces, summed off the lines.
+  "styles:garment_order_amendment_styles(style_ref_no, article_no, unit_kind, po_qty, " +
   "style:garment_styles(id, code)), " +
   "approval_qtys:garment_order_amendment_approval_qtys(style_ref_no,combo,qty,approval_qty), " +
   "combos:garment_order_amendment_combos(style_ref_no,combo), " +
@@ -90,6 +91,8 @@ export type OrderRow = {
         article_no: string | null;
         /** 'pcs' | 'sets' (0471). */
         unit_kind: string | null;
+        /** The line's PO Qty in pieces — read for the queue's Order Qty (2026-12-02). */
+        po_qty?: number | string | null;
         /** The Style master row, for its code. NULL where the order names a
          *  style by ref only, which 0457 made an ordinary state. */
         style: { id: string; code: string | null } | null;
@@ -264,6 +267,11 @@ export type BomTaskRow = {
   amend_date: string;
   delivery_date: string | null;
   style_count: number;
+  /** The order's style numbers, in line order — the queue's "Style No" (client 2026-12-02). */
+  style_nos: string[];
+  /** The buyer's ordered pieces — the style lines' PO Qty summed. Null when no line
+   *  states one. NOT `production_qty`, which adds excess and rejection on top. */
+  order_qty: number | null;
   /** Total production the order currently implies. Null when unanswerable. */
   production_qty: number | null;
   /** Why it is unanswerable, when it is — printed rather than left as a dash. */
@@ -341,6 +349,11 @@ export function bomTaskRows(
       amend_date: o.amend_date,
       delivery_date: o.delivery_date,
       style_count: (o.styles ?? []).length,
+      style_nos: (o.styles ?? []).map((st) => (st.style_ref_no ?? "").trim()).filter(Boolean),
+      order_qty: (() => {
+        const qs = (o.styles ?? []).map((st) => Number(st.po_qty)).filter((n) => Number.isFinite(n) && n > 0);
+        return qs.length ? qs.reduce((a, b) => a + b, 0) : null;
+      })(),
       production_qty: now.qty,
       production_refusal: isRefusal(total) ? total.refused : null,
       status: bomStatusOf(

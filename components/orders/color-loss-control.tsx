@@ -41,7 +41,7 @@ import { Sheet, type SheetOrigin } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
+import { ChildGrid, gridKeyNav, type ChildGridColumn } from "@/components/masters/child-grid";
 import { FIELD_WIDTH_CSS } from "@/components/ui/field";
 import { Truncated } from "@/components/ui/truncated";
 import { cn } from "@/lib/utils";
@@ -291,8 +291,11 @@ export function ColorLossControl({
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
+            {/* "NEXT" (client 2026-12-02: rename "Save Color" to Next). It never wrote
+                to the database — it hands the losses back to the step and the plan's
+                own Save stores them — so "Save" promised something it did not do. */}
             <Button type="button" onClick={pickRows ? saveRows : save}>
-              Save Color Loss
+              Next
             </Button>
           </div>
         }
@@ -317,7 +320,11 @@ export function ColorLossControl({
             {tried && rowsProblem() && <p className="mt-2 text-xs text-danger">{rowsProblem()}</p>}
           </div>
         ) : (
-        <div data-focus-scope="">
+        <div data-focus-scope="" data-grid-style="sheet" data-grid-cells="flat">
+          {/* AN EXCEL SHEET, LIKE EVERY OTHER GRID (client 2026-12-02: "compact inline
+              input cells" for the loss %): a hand-rolled table takes the two markers on
+              its wrapper (AGENTS.md "Editable grids are Excel sheets"), so the Loss % box
+              is a ruled cell rather than a boxed field. */}
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-muted-foreground">
@@ -329,16 +336,20 @@ export function ColorLossControl({
                 <th className="py-1.5 text-right font-medium">Loss %</th>
               </tr>
             </thead>
-            <tbody>
+            {/* A GRID FOR THE KEYBOARD (client 2026-12-02: "Enter / Tab fails to advance to the
+                next box" in the Color-Wise dialog). The body and rows carry the markers the
+                shared grid handler reads, so Enter, Tab and the arrows walk down the Loss %
+                column like every other grid, instead of a hand-rolled table's native order. */}
+            <tbody data-grid-body onKeyDown={gridKeyNav}>
               {colours.map((c) => {
                 const k = colourKey(c);
                 const v = draft[k] ?? "";
                 const bad = tried && colorLossProblem([c], draft) !== null;
                 return (
-                  <tr key={k} className="border-b last:border-b-0">
+                  <tr key={k} data-grid-row className="border-b last:border-b-0">
                     <td className="py-1.5 pr-2 font-medium">{c}</td>
                     <td className="py-1.5">
-                      <div className="ml-auto flex w-28 items-center gap-1">
+                      <div className="ml-auto flex w-20 items-center gap-1">
                         <Input
                           type="number"
                           inputMode="decimal"

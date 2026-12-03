@@ -198,8 +198,9 @@ import { useEditorPresence } from "@/lib/editor-presence";
 import { useEmbeddedEditor, type EmbedTarget } from "@/lib/use-embedded-editor";
 import { EmbeddedEditorWait } from "@/components/orders/embedded-editor-wait";
 import { useCreateIntent } from "@/lib/use-create-intent";
-import { useDraftIntent } from "@/lib/orders/po-import/use-draft-intent";
+import { RunOnce, useDraftIntent } from "@/lib/orders/po-import/use-draft-intent";
 import { loadPoDraftForOrder } from "@/lib/orders/po-import/actions";
+import { poPictures } from "@/lib/orders/po-import/pictures";
 import { autoMatch, buildPoSeed, type PoMasters } from "@/lib/orders/po-import/seed";
 import { isInactive } from "@/lib/masters/inactive";
 // The Style master's own rules, imported rather than re-derived: Order Info now
@@ -377,15 +378,6 @@ import {
   PAY_MODES,
   collapseCaseDuplicates,
   merchandiserOptions,
-  /* "EVERY STYLE CARRIES A DOCUMENT", AND THE SERVER READS THE SAME TWO
-     FUNCTIONS (0479). `styleFileProblem` in actions.ts calls these on the
-     NORMALIZED rows; the screen calls them on state. One predicate and one
-     sentence, so a live Save button and the action behind it cannot disagree —
-     which is the failure the shape exists to prevent, and it is nasty in both
-     directions: a server stricter than the screen is a Save that looks enabled
-     and fails, a server looser is no rule at all. */
-  stylesMissingFiles,
-  styleFileMessage,
   orderUnitLabel,
   type GarmentOrderAmendment,
   type AmendmentTaActivity,
@@ -2244,6 +2236,10 @@ export function GarmentOrderScreen({
   const [sampleCostOptions, setSampleCostOptions] = useState<ApprovedSampleOption[]>([]);
   const [sampleCostError, setSampleCostError] = useState<string | null>(null);
   const sampleCostLoaded = useRef(false);
+  /** A buyer PO just opened with samples picked on it; `RunOnce` in the editor fills from them. */
+  const [poSampleFill, setPoSampleFill] = useState(false);
+  /** The Ex-Rate this screen filled in itself — replaced when the currency changes; a typed rate never is. */
+  const autoExRate = useRef("");
   useEffect(() => {
     if (mode === "list" || sampleCostLoaded.current) return;
     sampleCostLoaded.current = true;
@@ -2523,89 +2519,6 @@ export function GarmentOrderScreen({
     const k = styleKey(r.style_ref_no);
     return k ? attachments.filter((f) => styleKey(f.style_ref_no) === k) : [];
   };
-
-  /**
-   * IS THIS STYLE ROW IN BREACH OF "every style carries a document"? — ONE
-   * definition, and the three readers below all ask it rather than restate it.
-   *
-   * It began as two copies. `styleFileProblems` (the blocked Save, the rail badge
-   * and the toast) declared the guard, and the Style(s) grid's inline red line
-   * copied it verbatim with a comment saying the two must be kept in step. That
-   * comment was right about the danger and wrong about the remedy: a row
-   * reporting a problem Save does not have — or worse, Save dying while naming a
-   * row that looks clean — is exactly what two copies drift into, and a warning
-   * beside a copy has never yet stopped one drifting. The remedy is to remove the
-   * second copy, which is the same call made an hour earlier against
-   * `merchandiserOptions` and against this screen's own re-derivation of the
-   * merchandiser narrowing.
-   *
-   * BOTH HALVES OF THE GUARD ARE LOAD-BEARING and neither is defensive:
-   *
-   *  - `styleLineStarted` — `addStyle` leaves a blank line for the operator to
-   *    type into, so flagging every empty row would deaden Save the instant a
-   *    style was added and before anything could be attached to it. That is the
-   *    guard the quantity rules spell out at length and it applies identically.
-   *  - a non-blank ref — `filesForStyle` refuses to key on `""` (every unnamed
-   *    row shares that key, so matching on it would show one blank line's files
-   *    on all of them). A started-but-unnamed row therefore cannot own a file and
-   *    can never be made to, so demanding one is a rule that cannot be satisfied
-   *    until a DIFFERENT field is filled. The row's own "Style is required"
-   *    stands in front of it, which is the right order to meet them in.
-   *
-   * `filesForStyle` and not an `=== ref` test, for the reason that function
-   * documents: `styleKey` normalises case and whitespace, so a pre-CAPITALS
-   * `"tsh-001 "` and a new `"TSH-001"` are one style — and 0479's unique index
-   * compares `upper(coalesce(style_ref_no,''))`, so the screen and the constraint
-   * agree about what one style is.
-   *
-   * ## AND IT IS NOW THE SERVER'S PREDICATE, NOT A THIRD COPY OF ONE
-   *
-   * The note above removed the second copy on this SCREEN. `stylesMissingFiles`
-   * (types.ts, client-safe) removes the copy across the WIRE: `styleFileProblem`
-   * in actions.ts calls the same function on the normalized rows, so the live
-   * Save button and the action behind it read one rule. The screen half was
-   * hand-written to agree, and a hand-maintained agreement between a screen rule
-   * and a server rule is the drift AGENTS.md's `missingRequiredMaterialFields`
-   * note exists to name.
-   *
-   * IT WAS NOT MERELY A DUPLICATE — THE SHARED ONE IS STRICTER, IN ONE WAY THAT
-   * MATTERS. It ignores a file row whose `storage_path` is blank, which is a
-   * FAILED UPLOAD and not a document (the same test `normalizeFileRows` keys the
-   * whole table on). `filesForStyle` counts one. Nothing this screen uploads can
-   * produce that — `FileAttachments` appends a row only after the upload returns
-   * a path — but the SEED can: it maps `storage_path: f.storage_path ?? ""`, so a
-   * legacy row with a null path arrives as one. Under the old test such a style
-   * satisfied the screen and failed the server: Save enabled, save refused, and
-   * the operator with no way to see why. That is exactly the "server stricter
-   * than the screen" half.
-   *
-   * `styleLineStarted` IS NOT LOST BY DROPPING IT. It is subsumed: its first
-   * clause is `filled(r.style_ref_no)`, so every row with a ref is started, and
-   * every row without one is skipped by both tests.
-   *
-   * MEASURED, NOT REASONED. The two predicates were run against each other over
-   * every combination of {blank ref, whitespace ref, matching ref, differently
-   * cased ref, other ref} x {no file, matching file, differently cased file,
-   * order-level file, blank path, whitespace path, other style's file} x {row
-   * started by its ref alone, by a PO Qty, by a Description}: **105 cases, 12
-   * divergences, and all 12 are the blank/whitespace `storage_path` case above.**
-   * Not one divergence involved `styleLineStarted`, which is what makes the
-   * subsumption a result rather than an argument. The 13th difference is outside
-   * that matrix and is the de-duplication: two style rows sharing one ref were
-   * reported twice by the old per-row test and are named once by the shared one,
-   * so the rail badge stops counting one missing document as two.
-   *
-   * A SET, COMPUTED ONCE PER RENDER, because the shared function answers for the
-   * WHOLE list at once — asking it per row would be quadratic on a screen that
-   * re-renders on every keystroke. `styleKey("")` is `""` and the function never
-   * emits a blank ref, so an unnamed row is absent from the set and therefore not
-   * in breach, exactly as before.
-   */
-  const stylesMissingTheirFiles = new Set(
-    stylesMissingFiles(styles, attachments).map((ref) => styleKey(ref)),
-  );
-  const styleFileMissing = (r: StyleRow) =>
-    stylesMissingTheirFiles.has(styleKey(r.style_ref_no));
 
   /**
    * Write back ONE style's file list without disturbing anything else's.
@@ -4426,6 +4339,22 @@ export function GarmentOrderScreen({
 
   const set = (patch: Partial<HeaderForm>) => setForm((f) => ({ ...f, ...patch }));
 
+  /** Fills a BLANK Ex-Rate for the order's currency: the company's own rate, else today's live one. */
+  async function fillExRate() {
+    const currency = form.currency_code;
+    if (!currency || !exRateMissing(form.ex_rate)) return;
+    const rate =
+      currency.trim().toUpperCase() === HOME_CURRENCY
+        ? 1
+        : await fetch(`/api/orders/ex-rate?currency=${encodeURIComponent(currency)}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((j: { rate?: number } | null) => j?.rate ?? null)
+            .catch(() => null);
+    if (!rate) return; // the box stays blank to be typed
+    autoExRate.current = String(rate);
+    setForm((f) => (f.currency_code === currency && exRateMissing(f.ex_rate) ? { ...f, ex_rate: String(rate) } : f));
+  }
+
   /**
    * ORDER INFO ▸ DELI.DT, AND EVERY QUANTITY ROW STILL FOLLOWING IT
    * (client 2026-08-31: "Create a reactive state binder between the Order Info
@@ -4678,7 +4607,7 @@ export function GarmentOrderScreen({
   useDraftIntent((draftId) => {
     if (!perms.canCreate) return;
     openAdd();
-    void loadPoDraftForOrder(draftId).then((r) => {
+    void loadPoDraftForOrder(draftId).then(async (r) => {
       if (!r.ok) {
         toastError(r.error);
         return;
@@ -4689,7 +4618,12 @@ export function GarmentOrderScreen({
         currencies: data.currencies,
         countries: data.countries,
         styles: data.styles,
+        styleCategories: styleCategoriesFor(null),
+        assortmentTypes: data.lookups.filter((l) => l.kind === "assortment_type"),
+        coordinates: data.coordinates,
       };
+      // Cut first, so the order opens once with everything on it.
+      const pictures = await poPictures(draftId, r.data.file, r.data.stored.draft.pictures);
       const { header, seed } = buildPoSeed(autoMatch(r.data.stored, masters), masters);
       set({
         customer_id: header.customer_id,
@@ -4699,8 +4633,13 @@ export function GarmentOrderScreen({
         currency_code: header.currency_code || null,
         season: header.season,
         country_id: header.country_id,
+        mult_ord: seed.styles.length > 1,
       });
       applyRows(seed);
+      setPoSampleFill(seed.styles.some((x) => x.sample_cost_sheet_id));
+      // The customer's usual consignee, as picking the Customer by hand fills it.
+      const consignee = consigneeDefaultFor(header.customer_id, null);
+      if (consignee) setQuantities((xs) => xs.map((q) => (q.consignee_id ? q : { ...q, consignee_id: consignee })));
       const customerId = header.customer_id;
       if (customerId) {
         setTaApprovalRows((xs) =>
@@ -4724,6 +4663,7 @@ export function GarmentOrderScreen({
           size_bytes: r.data.file.size_bytes,
           style_ref_no: null,
         },
+        ...pictures.map((p) => ({ ...p, key: newKey(), doc_kind: "sketch" as const, mime_type: "image/jpeg" })),
       ]);
       success("Filled from the buyer PO. Check every tab, then Save.");
     });
@@ -7925,7 +7865,8 @@ export function GarmentOrderScreen({
     }
   };
 
-  const fetchFromSample = (rowKey: string, costSheetId: string | null) => {
+  /** `quiet`: filled along with a buyer PO, which says so itself; only a failure speaks. */
+  const fetchFromSample = (rowKey: string, costSheetId: string | null, quiet = false) => {
     updateStyle(rowKey, { sample_cost_sheet_id: costSheetId });
     if (!costSheetId) return;
     const hadFiles = (() => {
@@ -7981,6 +7922,7 @@ export function GarmentOrderScreen({
         }
       }
 
+      if (quiet) return;
       const from = seed.smp_no ?? "the sample";
       const tail = notes.length ? ` Not filled: ${notes.join("; ")}.` : "";
       success(
@@ -13925,52 +13867,6 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
     : [];
 
   /**
-   * EVERY STYLE CARRIES AT LEAST ONE DOCUMENT (client 2026-08-31, ask 5: the Add
-   * File control moves onto each Style row and is mandatory before the style can
-   * be saved).
-   *
-   * `packProblems`'s shape exactly, and that is not laziness — it is the same
-   * kind of claim (a per-style completeness rule the `fields` list cannot state,
-   * because `FieldCheck.empty` reads `form` and a style row is not on `form`),
-   * so it gets the same section, the same `kind` and the same "name the style,
-   * do not count it" wording.
-   *
-   * ## WHICH ROWS ARE IN BREACH IS `styleFileMissing`, NOT A TEST WRITTEN HERE
-   *
-   * The Style(s) grid draws an inline red line from the same predicate, and the
-   * two must agree: a row reporting a problem Save does not have — or Save dying
-   * while naming a row that looks clean — is what disagreement looks like from
-   * the operator's side. Both halves of the guard, and why neither is defensive,
-   * are documented on the predicate beside `filesForStyle`.
-   *
-   * ## AND IT IS A `custom`, SO IT BLOCKS
-   *
-   * `isBlocking` treats everything but `format` as blocking, and this is a
-   * completeness claim about the record rather than a half-typed value: the
-   * client's word is "mandatory". `section: "styles"` so `revealFirstProblem`
-   * lands the operator on the Style(s) tab where the cell is — sent to
-   * "orderinfo" it would drop them on a header that no longer holds the control.
-   */
-  const styleFileProblems: Problem[] = styles.flatMap((r) => {
-    if (!styleFileMissing(r)) return [];
-    return [
-      {
-        section: "styles",
-        label: "Files",
-        /* T3's wording, not mine: it names WHAT to attach. A blocked Save reads
-           this out loud, and "attach the style's document" leaves the operator
-           guessing which document.
-           THROUGH `styleFileMessage` SINCE THE SERVER GUARD LANDED — the sentence
-           is a function in types.ts precisely so this toast and `styleFileProblem`
-           in actions.ts cannot word one rule two ways. Typed out here it agreed
-           by hand, which is the state that drifts. */
-        message: styleFileMessage(r.style_ref_no.trim()),
-        kind: "custom" as const,
-      },
-    ];
-  });
-
-  /**
    * HAS THIS DESTINATION SAID ANYTHING AT ALL — apart from its country?
    *
    * The "started" test the Country rule below needs, and it is deliberately NOT
@@ -14682,12 +14578,6 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
         required: true,
         empty: (f) => !f.season,
       },
-      {
-        section: "orderinfo",
-        label: "Rejection Rule",
-        required: true,
-        empty: (f) => !f.rejection_rule_id,
-      },
       /* PO NO LEFT THE HEADER (client 2026-11-25): every Quantities line names
          its own buyer PO, held as a required cell there (`quantityProblems`),
          and the header's `po_no` column is written from the lines on save. */
@@ -14745,12 +14635,6 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
       ...deliveryDateProblems,
       ...styleLineProblemList,
       ...duplicateStyleRefProblems,
-      /* After `styleLineProblemList`, deliberately: an unnamed style row reports
-         its missing Style Ref No first, and only a NAMED row can be told to
-         attach a file (`filesForStyle` cannot key on a blank ref). Reversed, the
-         first thing Save would say about a fresh row is "attach a document",
-         pointing at a cell whose control the row cannot own yet. */
-      ...styleFileProblems,
       ...quantityProblems,
       ...crossTabProblems,
       ...comboProblems,
@@ -20207,23 +20091,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
         * say how the garment is BUILT, and a tech pack is the document that says
         * exactly that.
         *
-        * ## THE MANDATORY HALF IS DECLARED IN TWO PLACES, ON PURPOSE
-        *
-        * `<Field required>` draws the star and puts requiredness in context;
-        * `required` on the control is what `useRequiredHold` ORs with it to emit
-        * `data-required-empty`. Both, or the screen ships a star with nothing
-        * behind it — the star/hold divergence AGENTS.md's "one declaration, four
-        * enforcers" exists to make impossible, and the trap this whole grid is
-        * already subject to because `renderMobileRow` skips ChildGrid's own
-        * `RequiredScope`.
-        *
-        * THE HOLD IS NOT THE WHOLE RULE, and cannot be. A folded style row
-        * UNMOUNTS this cell, so there is no `data-required-empty` node to hold
-        * anything — and Save has to refuse a folded row just as firmly as an open
-        * one. That is `styleFileProblems` in the `validity` block, which is what
-        * deadens Save, counts on the rail badge and gives a blocked Save
-        * somewhere to jump to. The hold is the courtesy; the validity entry is
-        * the guard, exactly as `useDuplicateName` is to `checkDuplicateName`.
+        * OPTIONAL IN GARMENTS (user 2026-12-03); Raagam holds Save on it.
         *
         * ## GATED ON THE STYLE HAVING A NAME
         *
@@ -20248,13 +20116,6 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
         * `data-field-empty` — the guard that stops Enter spawning a run of blank
         * child rows off an unanswered picker.
         *
-        * The two answers AGREE, and it is worth saying so because they were
-        * written years apart for different reasons: while no file is attached the
-        * cell is holding the cursor anyway (`data-required-empty`), so Enter never
-        * gets as far as the guard; once one is, `data-field-empty` reads "false"
-        * and Enter reaches "+ Add style" exactly as it did before. Neither rule
-        * has to know about the other, and there is no state where one refuses
-        * while the other allows.
         */}
       <div className="min-w-0 w-32 flex-none">
         {/* OPEN DURING ANY AMENDMENT (user, 2026-09-23, screenshot 3026: "only
@@ -20264,7 +20125,6 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
         <UnlockScope area="files">
         <Field
           label="Files"
-          required
           size="full"
         >
           <FileAttachments
@@ -20273,7 +20133,6 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                `<Field>` label is a plain string now, but the control still
                states its own so the hold never depends on the wrapper's. */
             label="Files"
-            required
             rows={filesForStyle(r)}
             onChange={(next) => setStyleFiles(r, next)}
             styleRefNo={r.style_ref_no.trim() || null}
@@ -20469,17 +20328,7 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
              row can be put away with its PO Qty still blank, and the summary
              would simply not mention it — an absence the operator cannot see.
              So the row says so instead: the fold stays out of the way without
-             quietly swallowing the fields it is still missing.
-
-             FILES JOINED IT ON 2026-08-31, and for a sharper reason than PO Qty
-             has. A folded row UNMOUNTS the Files cell, so the required hold has
-             nothing to stand on — this line is the only thing on screen saying
-             the row is unsaveable until the operator opens it again. PO Qty does
-             not block Save at all; this does.
-
-             BOTH, JOINED, never the first of the two: a row missing each would
-             otherwise report one, get it fixed, and only then admit to the
-             other. */
+             quietly swallowing the fields it is still missing. */
           /* WHAT THIS LINE STILL OWES, WORD FOR WORD (client 2026-08-31: "the UI
              must highlight the invalid fields and block progress").
 
@@ -20492,42 +20341,9 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
              RENDERED WHETHER THE ROW IS OPEN OR FOLDED, and the folded case is
              the one that needs it: folding UNMOUNTS the cells, so every
              `data-required-empty` marker goes with them and the cursor hold has
-             nothing to stand on — exactly the argument the "No file attached"
-             note below makes for itself. */
-          /**
-           * THE MISSING FILE IS A *BLOCKING* PROBLEM, SO IT IS RED AND NOT AMBER.
-           *
-           * It rode in the amber `missing` string beside "PO Qty missing" for one
-           * edit, and that was wrong for the reason the note on the red line
-           * below states in its own words: PO Qty does NOT block Save and a
-           * missing file DOES (`styleFileProblems`, in `validity`). Putting the
-           * two in one amber string is "two blocking states in two colours", one
-           * string along — the operator learns the amber line is advisory from
-           * the half that is, and reads past the half that stops the save.
-           *
-           * SO IT JOINS `lineProblems`, which is the row's blocking list, rather
-           * than getting a third line of its own. It cannot come from
-           * `styleLineProblems` itself: that is a pure function over one style
-           * row, and a file lives in `attachments` beside the styles, not on the
-           * row. Appended here is the nearest thing to one list.
-           *
-           * THE GUARD IS `styleFileMissing`, NOT A COPY OF ONE. This line and the
-           * blocked Save must agree about which rows are in breach — a row
-           * reporting a problem Save does not have, or Save dying while naming a
-           * row that looks clean, is what disagreement looks like. It was briefly
-           * a deliberate verbatim copy with a comment saying to keep the two in
-           * step; the comment was right about the danger and wrong about the
-           * remedy, since a warning beside a copy has never yet stopped one
-           * drifting. Both halves of the guard, and why neither is defensive, are
-           * documented on the predicate.
-           *
-           * Short, like its siblings ("Style is required.", "Tick at least one
-           * size."). The LONG sentence naming what to attach is the toast a
-           * blocked Save reads out; this is the label beside the row.
-           */
+             nothing to stand on. */
           const lineProblems = [
             ...styleLineProblems(r).map((x) => x.message),
-            ...(styleFileMissing(r) ? ["Attach at least one file."] : []),
             /* THE ONE SET-LEVEL RULE, joined here because a duplicate ref is
                only meaningful ON the rows that share it. The rail badge and the
                blocked Save name the REF and the count; this names the lines.
@@ -22223,18 +22039,8 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                       onChange={(code) =>
                         set({
                           currency_code: code,
-                          /* A RUPEE ORDER CONVERTS AT 1, so Ex-Rate fills itself
-                             rather than holding the cursor on a question with
-                             one answer. Only into a BLANK box — a rate the
-                             operator typed is never overwritten — and it stays
-                             editable. Switching back to a foreign currency
-                             leaves the 1 in place on purpose: clearing a value
-                             the operator can see is worse than a figure they
-                             will visibly correct. */
-                          ...(code.trim().toUpperCase() === HOME_CURRENCY &&
-                          exRateMissing(form.ex_rate)
-                            ? { ex_rate: "1" }
-                            : {}),
+                          /* The rate we filled belongs to the old currency; `fillExRate` fills the new one. */
+                          ...(code !== form.currency_code && form.ex_rate === autoExRate.current ? { ex_rate: "" } : {}),
                         })
                       }
                       canCreate={masterPerms.canCreate}
@@ -24235,21 +24041,8 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
               * list while an order that already names it still resolves and still
               * computes the same Projection.
               */}
-            {/* REQUIRED SINCE 2026-08-31 (client) — AND IT REVERSES WHAT BLANK
-                MEANT HERE. The `placeholder-blank` exemption below still reads
-                "blank here is a STATE OF THE ORDER (no rejection projection),
-                not an unanswered field", and the placeholder says "No
-                rejection". That was the whole justification for the exemption,
-                and requiring the field retires it: there is now no way to
-                express "this order has no rejection allowance", because the
-                cursor holds until a rule is picked.
-                FLAGGED TO THE CLIENT rather than resolved here — if "no
-                rejection" is a real state some orders need, this needs a
-                NO-REJECTION rule row in the master to select, not a blank. The
-                placeholder is left as-is deliberately: changing it to something
-                like "Select a rule" would quietly erase the evidence that blank
-                used to mean something. */}
-            <Field label="Rejection Rule" w="term" required>
+            {/* OPTIONAL IN GARMENTS (user 2026-12-03): blank = no rejection allowance. Raagam requires it. */}
+            <Field label="Rejection Rule" w="term">
               <RecordPicker
                 label="Rejection Rule"
                 /* `compact` — WITHOUT IT THE LABEL RENDERS TWICE (client 2026-08-12,
@@ -24261,9 +24054,6 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
                    The prop is still needed on `label` itself: it names the panel
                    and the toasts even when it draws nothing. */
                 compact
-                /* The picker's OWN `required` — the hold is driven by the
-                   control, not by the `<Field>` label, so both carry it. */
-                required
                 items={data.rejectionRules}
                 value={form.rejection_rule_id}
                 onChange={(id) => set({ rejection_rule_id: id })}
@@ -24581,6 +24371,18 @@ const COLOR_PRINT_BOX = "h-9 @2xl/editor:h-[30px]";
       onInputCapture={() => setTouched(true)}
       onClickCapture={() => setTouched(true)}
     >
+      {/* EX-RATE FILLS ITSELF (user 2026-12-03), once per currency, on an order that can be edited. */}
+      {form.currency_code && !viewOnly && !taOnly && !(editId && (orderLocks[editId] || orderAmendments[editId])) && (
+        <RunOnce key={form.currency_code} run={fillExRate} />
+      )}
+      {poSampleFill && (
+        <RunOnce
+          run={() => {
+            setPoSampleFill(false);
+            for (const r of styles) if (r.sample_cost_sheet_id) fetchFromSample(r.key, r.sample_cost_sheet_id, true);
+          }}
+        />
+      )}
       {/**
         * A DIVIDER, NOT A PAGE HEADER (client 2026-09-05, reference: the
         * label/hairline band Fabric BOM's Components tab uses for its own

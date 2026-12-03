@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 
-export const metadata: Metadata = { title: "Page not found — Raagam ERP" };
+export const metadata: Metadata = { title: "Page not found — Garment ERP" };
 
 /**
  * The catch-all for URLs that match no route in the app.
@@ -16,14 +16,14 @@ export default function NotFound() {
   return (
     <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-5 bg-background px-6 text-center">
       <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary text-2xl font-bold text-primary-foreground shadow-lg">
-        R
+        G
       </div>
       <div className="space-y-1.5">
         <h1 className="text-lg font-semibold text-foreground">
           Page not found
         </h1>
         <p className="max-w-xs text-sm text-muted-foreground">
-          The address you opened doesn&apos;t match anything in Raagam ERP.
+          The address you opened doesn&apos;t match anything in Garment ERP.
           Check the link, or start again from the dashboard.
         </p>
       </div>

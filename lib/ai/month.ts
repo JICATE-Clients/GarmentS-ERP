@@ -36,6 +36,11 @@ export function monthEnd(month: string): string {
   return `${month}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
+/** A stored timestamp as IST wall-clock time with no offset, so `fmtDateTime` prints IST even on a UTC server. */
+export function istClock(iso: string): string {
+  return new Date(Date.parse(iso) + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 19);
+}
+
 /** "YYYY-MM-DD" ± days. */
 export function shiftDay(day: string, by: number): string {
   const [y, m, d] = day.split("-").map(Number);

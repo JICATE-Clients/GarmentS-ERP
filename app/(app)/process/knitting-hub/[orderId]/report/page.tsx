@@ -41,7 +41,7 @@ export default async function KnittingAnalysisPage({ params }: { params: Promise
   const c = (co ?? null) as Record<string, unknown> | null;
   const cs = (k: string) => (typeof c?.[k] === "string" && (c[k] as string).trim() ? (c[k] as string) : null);
   const unit = ((po as { location?: { name: string | null } | null } | null)?.location?.name ?? null) as string | null;
-  const companyName = cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS";
+  const companyName = cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP";
 
   const over =
     sheet.to_return_pct != null &&

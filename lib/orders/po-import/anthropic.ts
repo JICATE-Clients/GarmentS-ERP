@@ -2,6 +2,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { getAppUser } from "@/lib/auth/server";
 import { recordAiUsage } from "@/lib/ai/usage";
+import { aiDeadline, describeAiError, type AiFailure } from "@/lib/ai/errors";
 import { poReadRequest, type PoReadInput } from "./request";
 import { poDraftSchema, type PoDraft } from "./types";
 
@@ -24,7 +25,7 @@ export function anthropicConfigured(): boolean {
 
 export type PoReadResult =
   | { ok: true; draft: PoDraft; model: string }
-  | { ok: false; reason: "not_configured" | "refused" | "unreadable" | "failed"; detail: string };
+  | { ok: false; reason: "not_configured" | "refused" | AiFailure["reason"]; detail: string };
 
 export async function readBuyerPo(input: PoReadInput): Promise<PoReadResult> {
   if (!anthropicConfigured()) {
@@ -37,7 +38,8 @@ export async function readBuyerPo(input: PoReadInput): Promise<PoReadResult> {
     maxRetries: 1,
   });
   try {
-    const res = await client.beta.messages.parse(poReadRequest(input));
+    // One deadline for the whole call, retries included (lib/ai/errors.ts).
+    const res = await client.beta.messages.parse(poReadRequest(input), { signal: aiDeadline() });
     // 0942 — every answered call is paid for, refused or too long included, so it is logged
     // before any of the outcomes below.
     await recordAiUsage("po_import", res.model, res.usage, (await getAppUser())?.id ?? null);
@@ -54,18 +56,7 @@ export async function readBuyerPo(input: PoReadInput): Promise<PoReadResult> {
     }
     return { ok: true, draft: checked.data, model: res.model };
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError) {
-      return { ok: false, reason: "failed", detail: "The ANTHROPIC_API_KEY on this deployment was refused." };
-    }
-    if (error instanceof Anthropic.RateLimitError) {
-      return { ok: false, reason: "failed", detail: "The PO reader is busy. Try again in a minute." };
-    }
-    if (error instanceof Anthropic.BadRequestError) {
-      return { ok: false, reason: "unreadable", detail: `The file could not be read: ${error.message}` };
-    }
-    if (error instanceof Anthropic.APIError) {
-      return { ok: false, reason: "failed", detail: `The PO reader answered ${error.status ?? "an error"}: ${error.message}` };
-    }
-    return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+    // GarmentS 2026-12-03: an empty account is not an unreadable file (lib/ai/errors.ts).
+    return { ok: false, ...describeAiError(error, "The PO reader") };
   }
 }

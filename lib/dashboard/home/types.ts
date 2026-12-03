@@ -1,58 +1,39 @@
-/**
- * The shapes the Home cards render. Client-safe: the preview panel is a client island
- * and receives `PreviewRow[]` straight from the server.
- */
+import type { DashboardTone } from "../types";
 
-/** A card's data, or why it has none. "access" hides nothing silently: the card says so. */
+/** The shapes the Home dashboard draws. Client-safe. */
+
+/** A card's data, or why it has none. A card the person has no access to is not drawn. */
 export type Got<T> = { ok: true; data: T } | { ok: false; reason: "access" | "error"; message?: string };
 
-/** One row of the side panel a tile or a Needs-you item opens. */
-export type PreviewRow = { key: string; label: string; sub?: string; aside?: string; href?: string };
+export type Mood = "bad" | "good" | "plain";
 
-export type Mood = "bad" | "warn" | "good" | "plain";
+export type ActivityRow = { key: string; title: string; at: string; href: string | null };
 
-/** One "Needs you" item: something waiting on the person looking. */
-export type NeedItem = {
+/** The periods the date-range picker offers, in days ending today. */
+export const PERIODS = [7, 30, 90] as const;
+export type PeriodDays = (typeof PERIODS)[number];
+
+/** One coloured tile. The tone is the tile's identity; `mood` colours its one line of news. */
+export type BoardTile = {
   key: string;
-  count: number;
-  label: string;
-  mood: Mood;
-  href: string;
-  preview: PreviewRow[];
-};
-
-/** One KPI tile. `delta` is shown only where an earlier figure really exists. */
-export type KpiTile = {
-  key: string;
+  tone: DashboardTone;
+  icon: string;
   label: string;
   value: string;
-  /** e.g. "▲ 8.4% vs last month"; `good` colours it. */
-  delta?: { text: string; good: boolean };
-  /** A line under the figure when there is no delta. */
-  note?: string;
-  /** Weekly points, oldest first — only for a figure with dated history. */
-  spark?: number[];
+  line?: string;
   mood?: Mood;
+  note?: string;
   href: string;
-  preview: PreviewRow[];
 };
 
-export type BarRow = { key: string; label: string; value: number; display: string; mood: Mood; href?: string; marker?: number };
+export type RingSlice = { label: string; count: number; tone: DashboardTone };
 
-export type TrendData = { labels: string[]; orders: number[]; po: number[]; grn: number[]; finding: string };
+export type NoPoRow = { key: string; reNo: string; buyer: string; pcs: string; ships: string; late: boolean; href: string };
 
-export type DonutSlice = { label: string; count: number; mood: Mood };
+export type StoreRow = { name: string; items: number; share: number };
 
-export type RiskRow = { key: string; reNo: string; buyer: string; cause: string; days: string; mood: Mood; href: string };
+export type WeekBar = { label: string; placed: number; received: number };
 
-export type ShipDay = { date: string; label: string; orders: number; unpacked: number };
+export type TopSupplier = { vendor: string; value: string; share: number };
 
-export type TaskRow = { key: string; title: string; module: string; due: string; group: "Overdue" | "Today" | "This week" | "Later"; mood: Mood; href: string };
-
-export type SupplierRow = { key: string; vendor: string; value: number; open: number; onTime: number | null; graded: number };
-
-export type CashWeek = { label: string; inflow: number; outflow: number };
-
-export type InboundRow = { key: string; when: string; vendor: string; po: string; value: number; mood: Mood; href: string };
-
-export type ActivityRow = { key: string; title: string; detail: string; at: string; href: string | null; badge: string };
+export type FlowStep = { icon: string; label: string; value: string; note: string; href: string };

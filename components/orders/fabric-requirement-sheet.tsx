@@ -313,7 +313,7 @@ export function FabricRequirementSheetDocument({
           <span>
             Requirement stored {data.bom.computedAt ? fmtDateTime(data.bom.computedAt) : "—"}
           </span>
-          <span>Raagam Exports · Fabric Requirement</span>
+          <span>Garment ERP · Fabric Requirement</span>
         </div>
       </article>
     </>

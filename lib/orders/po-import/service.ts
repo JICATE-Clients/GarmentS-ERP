@@ -1,7 +1,9 @@
 import "server-only";
+import { aiFailureStatus } from "@/lib/ai/errors";
 import ExcelJS from "exceljs";
 import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
+import { listApprovedSampleCostings } from "@/lib/orders/sample-link/service";
 import { readBuyerPo, type PoReadInput } from "./anthropic";
 import { autoMatch, storedFromDraft, type PoMasters } from "./seed";
 import {
@@ -26,7 +28,7 @@ type SB = Awaited<ReturnType<typeof createClient>>;
  */
 export async function loadPoMasters(sb?: SB): Promise<PoMasters> {
   const db = sb ?? (await createClient());
-  const [cust, sizes, cur, ctry, styles] = await Promise.all([
+  const [cust, sizes, cur, ctry, styles, samples] = await Promise.all([
     db.from("customers").select("id, code, name, inactive").order("name"),
     db.from("config_lookups").select("id, code, name").eq("kind", "size").order("name"),
     db.from("currencies").select("code, name, symbol").order("code"),
@@ -39,6 +41,7 @@ export async function loadPoMasters(sb?: SB): Promise<PoMasters> {
           "category:categories!garment_styles_style_category_id_fkey(name)",
       )
       .order("created_at"),
+    listApprovedSampleCostings(),
   ]);
   for (const [what, r] of [
     ["Customers", cust],
@@ -52,6 +55,8 @@ export async function loadPoMasters(sb?: SB): Promise<PoMasters> {
     if (r.error) throw new Error(`${what} could not be read: ${r.error.message}`);
   }
   return {
+    // Not worth refusing a PO over: the screen says they could not be read.
+    samples: samples.ok ? samples.rows : undefined,
     customers: (cust.data ?? []) as PoMasters["customers"],
     sizes: (sizes.data ?? []) as PoMasters["sizes"],
     currencies: (cur.data ?? []) as PoMasters["currencies"],
@@ -183,9 +188,12 @@ export async function extractPoImport(importId: string): Promise<ExtractOutcome>
 
   const read = await readBuyerPo(input);
   if (!read.ok) {
-    await sb.from("order_po_imports").update({ status: "failed", error: read.detail }).eq("id", importId);
-    const status = read.reason === "not_configured" ? 503 : read.reason === "failed" ? 502 : 422;
-    return { ok: false, status, error: read.detail };
+    // Only a problem WITH THE FILE fails the upload; an account, busy or timeout problem
+    // leaves it as uploaded so the same file can simply be read again (GarmentS 2026-12-03).
+    if (read.reason === "unreadable" || read.reason === "refused") {
+      await sb.from("order_po_imports").update({ status: "failed", error: read.detail }).eq("id", importId);
+    }
+    return { ok: false, status: aiFailureStatus(read.reason), error: read.detail };
   }
 
   const stored = autoMatch(storedFromDraft(read.draft), await loadPoMasters(sb));

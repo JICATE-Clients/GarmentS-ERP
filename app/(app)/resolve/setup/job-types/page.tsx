@@ -42,7 +42,7 @@ const DESCRIPTION: Record<Side, string> = {
   repair: "The kinds of repair, the team for each, and special rules that send a job to one person",
   it: "Kinds of IT request with their team and starting priority, and how soon IT must reply and fix",
   complaint: "What a concern can be about, who looks into it, and who may see the confidential ones",
-  rules: "What Raagam Assist offers a reporter, who hears about late jobs, how long each job has, and how new jobs are sorted",
+  rules: "What Garment Assist offers a reporter, who hears about late jobs, how long each job has, and how new jobs are sorted",
 };
 
 const pickType = (raw: string | undefined): Side =>

@@ -68,7 +68,6 @@ import {
   Hourglass,
   ImageIcon,
   Sparkles,
-  Loader2,
   Pencil,
   PenLine,
   RotateCcw,
@@ -90,7 +89,7 @@ import {
 } from "@/components/masters/master-full-screen";
 import { RecordPicker } from "@/components/masters/record-picker";
 import { SubDetailSheet} from "@/components/orders/sub-detail-sheet";
-import { CopySourceChooser } from "@/components/orders/copy-source-chooser";
+import { CopySourceCard, CopySourceChooser } from "@/components/orders/copy-source-chooser";
 import { CustomerDecisionSheet, type CustomerDecision } from "@/components/sales/customer-decision-sheet";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -165,10 +164,12 @@ import { FileAttachments, type AttachmentRow } from "@/components/ui/file-attach
 import { SAMPLE_FILE_KINDS } from "@/lib/sales/sample-entry/types";
 import { applyTechPack } from "@/lib/sales/costing-read/apply";
 import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
-import { cn } from "@/lib/utils";
 import { useSignedUrl } from "@/components/ui/sketch-thumbnail";
 import { SampleThumb } from "@/components/sales/sample-thumb";
-import { isReadable, type TechPack, type TechPackReport } from "@/lib/sales/costing-read/types";
+import { isReadable, type AskAnswer, type TechPack, type TechPackReport } from "@/lib/sales/costing-read/types";
+import { fillAnswers } from "@/lib/sales/costing-read/answers";
+import { cutGarment } from "@/lib/sales/costing-read/picture";
+import { TechPackPanel } from "@/components/sales/tech-pack-panel";
 import { offeredSizes } from "@/lib/sales/sample-costing/style-sizes";
 import { newWeightRows, releaseCalculatedQuotes, weightsForFabrics } from "@/lib/sales/sample-costing/revision-draft";
 import { buildCostSheetModel } from "@/lib/sales/sample-costing/cost-sheet";
@@ -420,10 +421,9 @@ export function SampleCostingScreen({
   const [filesEdit, setFilesEdit] = useState<{ styleId: string; rows: AttachmentRow[] } | null>(null);
   /** The Files panel — opened from the row's Files button (see the Files field). */
   const [filesOpen, setFilesOpen] = useState(false);
-  /** Read tech pack (plan Part A): the file picked to read, and the last read's outcome. */
-  /** The Read tech pack panel — its own upload, apart from Files (2026-11-28). */
+  /** The Tech pack panel, and the last read's outcome (plan Part A). */
   const [readOpen, setReadOpen] = useState(false);
-  const [readState, setReadState] = useState<{ busy: boolean; error?: string; report?: TechPackReport; file?: string }>({ busy: false });
+  const [readState, setReadState] = useState<{ busy: boolean; error?: string; report?: TechPackReport; file?: { name: string; path: string; pdf: boolean } }>({ busy: false });
   const [pieces, setPieces] = useState<PieceDraft[]>([]);
   const [fabrics, setFabrics] = useState<FabricDraft[]>([]);
   /** Garment weight — the stored rows themselves, one per line × size, edited in
@@ -503,6 +503,8 @@ export function SampleCostingScreen({
 
   // ---- derived state (cheap passes over the sheet's own rows) ---------------
   const draft: CostingDraft = { header, pieces, fabrics, weights, trims, quotes, extras };
+  /** The draft as it stands when a tech pack read LANDS, half a minute after it was asked. */
+  const draftNow = useRef(draft);
 
   /* THE SHEET AS IT STANDS NOW, for work that lands after a fetch (`prefillFromBuyer`): a
      closure made when the sheet opened still holds the rows from before it opened. */
@@ -518,6 +520,7 @@ export function SampleCostingScreen({
   const [breakup, setBreakup] = useState<{ open: boolean; asking: boolean }>({ open: false, asking: false });
   const breakupDone = useRef(false);
   useEffect(() => {
+    draftNow.current = draft;
     piecesNow.current = pieces;
     trimsNow.current = trims;
     modeNow.current = header.costing_mode;
@@ -820,19 +823,25 @@ export function SampleCostingScreen({
   function fillFromCustomer(oppId: string | null) {
     const custId = data.enquiries.find((e) => e.id === oppId)?.customer_id ?? null;
     const memo = data.customerTerms.find((m) => m.customer_id === custId) ?? null;
-    const patch: Partial<CostingHeaderDraft> = {};
-    if (memo) {
-      for (const field of ["margin_pct", "overhead_pct", "garment_waste_pct", "discount_pct"] as const) {
-        if (!header[field].trim() && memo[field]) patch[field] = memo[field];
+    /* READ THE HEADER AS IT IS WHEN THIS LANDS, never the render's copy (2026-12-03): opening
+       a second costing, that copy still held the FIRST one's margin, so the new sheet's blank
+       margin looked typed and stayed empty, and Save refused it. */
+    setHeader((h) => {
+      const next = { ...h };
+      if (memo) {
+        for (const field of ["margin_pct", "overhead_pct", "garment_waste_pct", "discount_pct"] as const) {
+          if (!h[field].trim() && memo[field]) next[field] = memo[field];
+        }
+        if (!h.currency_code && memo.currency_code) next.currency_code = memo.currency_code;
       }
-      if (!header.currency_code && memo.currency_code) patch.currency_code = memo.currency_code;
-    }
-    const cur = patch.currency_code ?? header.currency_code;
-    if (cur && !header.exchange_rate.trim()) {
-      const r = cur === "INR" ? 1 : data.quoteRates[cur];
-      if (r) patch.exchange_rate = String(r);
-    }
-    if (Object.keys(patch).length) setH(patch);
+      const cur = next.currency_code;
+      if (cur && !h.exchange_rate.trim()) {
+        const r = cur === "INR" ? 1 : data.quoteRates[cur];
+        if (r) next.exchange_rate = String(r);
+      }
+      return next;
+    });
+    setDirty(true);
   }
   /** What picking fabric `v` on line `f` writes: the remembered rates when none are typed, else the structure's usual loss. */
   function pickedFabric(f: FabricDraft, v: { id: string | null; name: string }): Partial<FabricDraft> {
@@ -1292,10 +1301,14 @@ export function SampleCostingScreen({
   const coverFile = styleFiles.find((r) => r.is_primary && isPicture(r)) ?? styleFiles.find(isPicture) ?? null;
   const coverSigned = useSignedUrl("sample-docs", style?.report_image_url ? null : (coverFile?.storage_path ?? null));
   const coverUrl = style?.report_image_url ?? (coverSigned.broken ? null : coverSigned.url);
+  const filesNow = useRef(styleFiles);
+  useEffect(() => {
+    filesNow.current = styleFiles;
+  });
   const changeFiles = (next: AttachmentRow[]) => {
     const styleId = header.style_id;
     if (!styleId) return;
-    const before = styleFiles;
+    const before = filesNow.current;
     setFilesEdit({ styleId, rows: next });
     // Sample Entry offers only Garment Image / Tech Pack; any other kind is stored blank.
     const send = next.map((r) => ({ ...r, doc_kind: r.doc_kind === "sketch" || r.doc_kind === "order_sheet" ? r.doc_kind : ("" as const) }));
@@ -1312,14 +1325,40 @@ export function SampleCostingScreen({
   /* READ TECH PACK (doc/sample/ai-costing-implementation-plan.md, Part A). The style's
      file goes to Claude through `/api/sales/costing-read`; the answer is written into
      THIS UNSAVED DRAFT by `applyTechPack` — blanks only, masters matched by name — and
-     the panel lists what it filled, what it kept and what it could not match. Save is
-     the merchandiser's, as ever. */
+     the panel asks for what is missing. Save is the merchandiser's, as ever. */
   /* ITS OWN UPLOAD (user 2026-11-28: "Files is for the thumbnail / report print
      reference, and Read AI will upload the tech pack — two different things, so a
      separate upload for AI"). The chosen file goes straight from the browser to
      `sample-docs/techpack/<style>/` — a request body stops near 4.5 MB on Vercel and a
      buyer's PDF often does not — and the route reads it from there. It never becomes a
      style file, so it shows in neither Files nor a report. */
+  /** A picture cut from the tech pack becomes the style's ★ cover, saved with its Files. */
+  const addPicture = async (picture: Blob) => {
+    const path = `sample/${header.opportunity_id ?? "costing"}/${crypto.randomUUID()}.jpg`;
+    const { error } = await createBrowserSupabase().storage.from("sample-docs").upload(path, picture, { contentType: "image/jpeg" });
+    if (error) {
+      toastError(`The picture could not be saved: ${error.message}`);
+      return;
+    }
+    // The "Print on reports" tick moves with the picture it replaces; it is never newly set.
+    const printed = filesNow.current.some((r) => r.print_on_report);
+    changeFiles([
+      ...filesNow.current.map((r) => ({ ...r, is_primary: false, print_on_report: false })),
+      { key: crypto.randomUUID(), doc_kind: "sketch", file_name: "Garment from tech pack.jpg", storage_path: path, mime_type: "image/jpeg", size_bytes: picture.size, style_ref_no: null, is_primary: true, print_on_report: printed },
+    ]);
+  };
+  const fillFromPanel = (answers: Record<string, AskAnswer>) => {
+    const report = readState.report;
+    if (!report) return;
+    const res = fillAnswers(draft, report.asks, answers, { ...editOptions, pickFabric: pickedFabric });
+    applyDraft(res.draft);
+    setReadState((r) => ({ ...r, report: { ...report, asks: res.asks, filled: [...report.filled, ...res.filled] } }));
+    if (!res.asks.length) {
+      setReadOpen(false);
+      success("Tech pack filled. Check the sheet, then save.");
+    }
+  };
+
   const readTechPack = async (file: File) => {
     if (!header.style_id) return;
     if (!isReadable(file.type)) {
@@ -1330,7 +1369,8 @@ export function SampleCostingScreen({
       setReadState({ busy: false, error: `${file.name}: larger than 20 MB.` });
       return;
     }
-    setReadState({ busy: true, file: file.name });
+    setReadState({ busy: true });
+    const seq = sheetSeq.current;
     try {
       const path = `techpack/${header.style_id}/${crypto.randomUUID()}-${file.name.replace(/[^A-Za-z0-9._-]+/g, "_")}`;
       const { error: upErr } = await createBrowserSupabase()
@@ -1350,19 +1390,35 @@ export function SampleCostingScreen({
         setReadState({ busy: false, error: body.refused ?? `The reader answered ${res.status}.` });
         return;
       }
-      const { draft: next, report } = applyTechPack(draft, body.pack, {
+      // Another costing was opened meanwhile: the answer belongs to the one left.
+      if (sheetSeq.current !== seq) return;
+      /* ONTO THE SHEET AS IT IS NOW: what was typed during the read is kept (2026-12-03). */
+      const { draft: next, report } = applyTechPack(draftNow.current, body.pack, {
         /* By the name the factory sees: most component masters keep it in
            `short_name` (here `code`) with a blank description — matching on the
            description alone matched nothing on a real tech pack (2026-11-27). */
         components: data.components.filter((c) => !isInactive(c)).map((c) => ({ id: c.id, name: c.name?.trim() || c.code?.trim() || "" })),
         trims: data.trims.filter((t) => !isInactive(t)).map((t) => ({ id: t.id, name: t.name?.trim() || t.code?.trim() || "" })),
+        fabrics: editOptions.fabrics,
         garmentProcesses: editOptions.garmentProcesses,
+        fabricPrices: data.rateMemory.flatMap((m) => {
+          const perKg = fabricPricePerKg({ key: m.key, ...m.fabric });
+          return perKg == null ? [] : [{ name: m.fabric.quality, perKg: Math.round(perKg * 100) / 100 }];
+        }),
         styleSizes: style?.sizes ?? [],
         style: style ? { name: style.name, description: style.description } : null,
       });
       applyDraft(next);
-      setReadState({ busy: false, report, file: body.fileName ?? file.name });
-      success(report.filled.length ? `Filled ${report.filled.length} from the tech pack — check, then save` : "Nothing new to fill from the tech pack");
+      setReadState({ busy: false, report, file: { name: body.fileName ?? file.name, path, pdf: file.type === "application/pdf" } });
+      /* ONLY WHAT SAVE NEEDS INTERRUPTS (user 2026-12-03: "just upload the tech pack and
+         save"): a fabric or its price. A label's price can wait behind the "missing" chip. */
+      if (report.asks.some((q) => q.kind === "fabric")) setReadOpen(true);
+      else success(`Tech pack read. ${report.warnings[0] ?? "Check the sheet, then save."}`);
+      // The garment's picture, when the style has none: never in place of one somebody chose.
+      if (!style?.report_image_url && !filesNow.current.some(isPicture)) {
+        const picture = await cutGarment(file, body.pack.picture).catch(() => null);
+        if (picture && sheetSeq.current === seq) await addPicture(picture);
+      }
     } catch (e) {
       setReadState({ busy: false, error: e instanceof Error ? e.message : "The tech pack could not be read." });
     }
@@ -1513,13 +1569,13 @@ export function SampleCostingScreen({
      option D). A rounded pill with a blue → violet edge at the end of the fact line.
      ONE CLICK TO THE FILE: the pill opens the file chooser itself, and the read starts
      as soon as a file is picked; the edge turns while the AI reads. When it is done the
-     pill becomes "Read again" and two chips hold the result — "12 filled", "2 to check"
+     pill becomes "Read again" and two chips hold the result — "12 filled", "2 missing"
      — each opening the panel that lists them line by line. (The mock-up lit the filled
      cells; the read reports lines, not cells, so the chips open the list instead.)
      Outline, never filled: Save stays the one filled button. */
   const readInputRef = useRef<HTMLInputElement>(null);
   const readReport = readState.report;
-  const toCheck = readReport ? readReport.warnings.length + readReport.unmatched.length : 0;
+  const missing = readReport?.asks.length ?? 0;
   const sheetAiAction =
     header.style_id && editable && perms.canEdit ? (
       <span className="flex items-center gap-1.5">
@@ -1529,9 +1585,9 @@ export function SampleCostingScreen({
               <Check aria-hidden />
               {readReport.filled.length} filled
             </button>
-            {toCheck ? (
-              <button type="button" className="ai-chip ai-chip-warn" onClick={() => setReadOpen(true)} title="See what to check">
-                {toCheck} to check
+            {missing ? (
+              <button type="button" className="ai-chip ai-chip-warn" onClick={() => setReadOpen(true)} title="Fill what the tech pack left out">
+                {missing} missing
               </button>
             ) : null}
           </>
@@ -2156,20 +2212,14 @@ export function SampleCostingScreen({
             { key: "approved", label: "Approved", test: (r: CostingListRow) => r.status === "approved" },
           ]}
           renderRow={(r) => (
-            <span className="flex min-w-0 items-center gap-3">
-              <SampleThumb path={r.cover_path} label={r.style_name} />
-              {/* THE ROW SELECTS ON CLICK, so `touch={false}`: a press-and-hold
-                  meant to read a long style would reveal it and pick the row. */}
-              <span className="min-w-0 flex-1">
-                <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="shrink-0 font-mono text-xs font-semibold text-primary">{r.enquiry_no ?? "—"}</span>
-                  <Truncated touch={false} text={r.style_name || "—"} className="block text-sm font-semibold text-foreground" />
-                </span>
-                <Truncated touch={false} text={r.customer_name || "—"} className="mt-0.5 block text-xs text-muted-foreground" />
-              </span>
-              {/* PROGRESS STATUS (client 2026-11-30): the word the costing list files it under. */}
-              <SampleQueuePill state={COPY_STATE[costingTabOf(r)]}>{TAB_LABEL[costingTabOf(r)]}</SampleQueuePill>
-            </span>
+            /* THE SHARED CARD (2026-12-02) — this screen's own design, now every Copy from's. */
+            <CopySourceCard
+              picture={r.cover_path}
+              lead={r.enquiry_no}
+              title={r.style_name}
+              meta={r.customer_name ?? ""}
+              status={{ state: COPY_STATE[costingTabOf(r)], label: TAB_LABEL[costingTabOf(r)] }}
+            />
           )}
           loadPreview={async (id) => {
             const res = await loadSampleCosting(id);
@@ -2181,73 +2231,20 @@ export function SampleCostingScreen({
           emptyHint="No other costing to copy from yet."
         />
 
-        {/* READ TECH PACK — ITS OWN PANEL AND UPLOAD (2026-11-28), apart from Files. */}
-        <SubDetailSheet open={readOpen} onClose={() => setReadOpen(false)} parent="costing" title={`Read tech pack · ${style?.name ?? "style"}`}>
-            {editable && perms.canEdit ? (
-              <section className="space-y-3" aria-label="Read tech pack">
-                <p className="text-sm text-muted-foreground">
-                  Upload the buyer&apos;s tech pack — a PDF, or a picture of its spec sheet. The AI fills blank grams, trims and
-                  processes only; anything already typed stays, and nothing is saved until you press Save. This file is kept
-                  apart from the style&apos;s Files.
-                </p>
-                <label
-                  htmlFor="sc-read-upload"
-                  className={cn(
-                    "flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-primary/40 bg-surface px-4 py-6 text-center text-sm hover:border-primary",
-                    readState.busy && "pointer-events-none opacity-60",
-                  )}
-                >
-                  {readState.busy ? <Loader2 className="h-5 w-5 animate-spin text-primary" aria-hidden /> : <Sparkles className="h-5 w-5 text-primary" aria-hidden />}
-                  <span className="font-semibold text-foreground">
-                    {readState.busy ? `Reading ${readState.file ?? "the tech pack"}… (up to a minute)` : "Choose tech pack to read"}
-                  </span>
-                  <span className="text-xs text-muted-foreground">PDF, JPG, PNG or WEBP · up to 20 MB</span>
-                </label>
-                <input
-                  id="sc-read-upload"
-                  type="file"
-                  accept="application/pdf,image/jpeg,image/png,image/webp"
-                  className="sr-only"
-                  disabled={readState.busy}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (file) void readTechPack(file);
-                  }}
-                />
-                {readState.error ? <p className="text-sm text-danger">{readState.error}</p> : null}
-                {readState.report ? (
-                  <div className="space-y-2 text-sm">
-                    {readState.file ? <p className="text-xs text-muted-foreground">From {readState.file}</p> : null}
-                    {(
-                      [
-                        ["Check", readState.report.warnings, "text-danger"],
-                        ["Filled", readState.report.filled, "text-success"],
-                        ["Kept yours", readState.report.kept, "text-muted-foreground"],
-                        ["Not matched", readState.report.unmatched, "text-warning"],
-                        ["For reference", readState.report.info, "text-muted-foreground"],
-                      ] as const
-                    ).map(([title, lines, tone]) =>
-                      lines.length ? (
-                        <div key={title}>
-                          <div className={`text-xs font-semibold uppercase tracking-wide ${tone}`}>
-                            {title} · {lines.length}
-                          </div>
-                          <ul className="mt-1 space-y-0.5">
-                            {lines.map((l) => (
-                              <li key={l} className="text-foreground">
-                                {l}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null,
-                    )}
-                  </div>
-                ) : null}
-              </section>
-            ) : null}
-        </SubDetailSheet>
+        {editable && perms.canEdit ? (
+          <TechPackPanel
+            open={readOpen}
+            onClose={() => setReadOpen(false)}
+            report={readState.report}
+            error={readState.error}
+            file={readState.file}
+            pictureUrl={coverUrl}
+            options={editOptions}
+            onReadAnother={() => readInputRef.current?.click()}
+            onFill={fillFromPanel}
+            onPicture={addPicture}
+          />
+        ) : null}
 
         <SubDetailSheet open={filesOpen} onClose={() => setFilesOpen(false)} parent="costing" title={`Files · ${style?.name ?? "style"}`}>
           {/* Sample Entry's style files, edited here and saved as each change is made

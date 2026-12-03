@@ -4,6 +4,7 @@ import { PickOnceScope } from "@/components/ui/pick-once";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup } from "@/components/ui/segmented";
 import { ROW_HOVER_REVEAL, RowHoverRemove } from "@/components/ui/row-hover-remove";
 import { FIELD_SPAN, FIELD_TRACK, RequiredScope, useLocked } from "@/components/ui/field";
 import { LABEL_METRICS } from "@/components/ui/label";
@@ -1583,6 +1584,9 @@ export function ChildGrid<T extends { key: string }>({
   railBorder = false,
   renderListItem,
   railGroup,
+  railFilters,
+  railThin = false,
+  fitHeight,
   onOpenRow,
   canFold,
   renderFoldedRow,
@@ -2572,6 +2576,35 @@ export function ChildGrid<T extends { key: string }>({
    */
   railGroup?: (row: T) => { key: string; label: ReactNode; meta?: ReactNode } | null;
   /**
+   * WORDS ABOVE THE MASTER-DETAIL RAIL THAT NARROW IT — "To fill", "Done"
+   * (Accessories Plan, user 2026-12-02, mock-up "plans v2"). "All" is added
+   * in front and is the default, so a rail opens showing every line exactly
+   * as before. Each word carries its own count.
+   *
+   * THE OPEN LINE IS NEVER FILTERED OUT. The pane beside the rail is that
+   * line; hiding its entry would leave fields on screen with nothing in the
+   * list saying whose they are. It stays, even when it no longer matches.
+   *
+   * A VIEW, NEVER DATA: nothing is removed from `rows`, Save sees them all.
+   */
+  railFilters?: { key: string; label: string; match: (row: T) => boolean }[];
+  /**
+   * THE RAIL AS A THIN LIST, NOT A STACK OF BOXES (user 2026-12-02, plans v2
+   * mock-up https://claude.ai/artifact/PcMB74PKTzfb4v8apxk2vC: "why that
+   * accessories plan screen still looks same"). Each entry is a row on a
+   * hairline — no ring, no 6px gap — the open one tinted with the 3px blue
+   * edge, and a group heading is a sticky blue band instead of a tree line.
+   * About twice as many lines fit. Opt-in; the boxed rail stays the default.
+   */
+  railThin?: boolean;
+  /**
+   * BOTH PANES FIT THE SCREEN AND SCROLL INSIDE THEMSELVES — a CSS length,
+   * e.g. `"calc(100dvh - 15rem)"`. The rail and the open line are each capped
+   * to it, so the page itself stays still and the footer's Save stays in view.
+   * Passed as a CSS variable (`--md-h`) for the same reason as `railWidthPx`.
+   */
+  fitHeight?: string;
+  /**
    * Fires when the operator PICKS a line out of the master-detail list.
    *
    * Deliberately not "the open row changed": `openRowKey` also moves when a row
@@ -2679,6 +2712,24 @@ export function ChildGrid<T extends { key: string }>({
    * opening on add are two different questions and need two different values.
    */
   const [openRowKey, setOpenRowKey] = useState<string | null>(defaultOpenKey ?? ALL_FOLDED);
+  /* A STALE OPEN KEY FALLS BACK (2026-12-02). When the caller replaces its rows
+     (Accessories Plan's Copy from swaps the seeded blank line for the copied
+     ones) the open key can name a row that no longer exists — and then nothing
+     is open: the rail lights no entry and the pane is blank. Fall back to the
+     caller's `defaultOpenKey` if it is live, else to null ("the last row").
+     Set DURING RENDER, React's documented way to adjust state from props —
+     no effect, so there is no blank frame. `ALL_FOLDED` is a deliberate
+     "nothing open" and is left alone. */
+  if (
+    openRowKey !== null &&
+    openRowKey !== ALL_FOLDED &&
+    rows.length > 0 &&
+    !rows.some((r) => r.key === openRowKey)
+  ) {
+    setOpenRowKey(defaultOpenKey && rows.some((r) => r.key === defaultOpenKey) ? defaultOpenKey : null);
+  }
+  /** The rail word lit — see `railFilters`. Null is "All". */
+  const [railFilterKey, setRailFilterKey] = useState<string | null>(null);
   const seeded = useRef(false);
   /* ENTER-ONLY ENTRY — see `tailRow`. Declared here so the seed effect below can
      stand down for it: the tail effect already fills an empty grid, and both
@@ -2845,9 +2896,13 @@ export function ChildGrid<T extends { key: string }>({
      function, not a hook. Without `railGroup` it is one ungrouped run, so every
      other rail renders exactly as before. Consecutive runs only: rows arrive
      already ordered, and this never sorts. */
-  const railSegments = (list: T[]) => {
+  const railFilter = railFilters?.find((f) => f.key === railFilterKey) ?? null;
+  const railOpenKey = openRowKey ?? rows[rows.length - 1]?.key ?? null;
+  const railSegments = (all: T[]) => {
+    const list = railFilter ? all.filter((r) => r.key === railOpenKey || railFilter.match(r)) : all;
     const segs: { group: { key: string; label: ReactNode; meta?: ReactNode } | null; items: { row: T; localI: number }[] }[] = [];
-    list.forEach((row, localI) => {
+    list.forEach((row) => {
+      const localI = all.indexOf(row);
       const g = railGroup?.(row) ?? null;
       const last = segs[segs.length - 1];
       if (last && (last.group?.key ?? null) === (g?.key ?? null)) last.items.push({ row, localI });
@@ -3837,7 +3892,11 @@ export function ChildGrid<T extends { key: string }>({
                step to defeat. */
             mdActive && "md:grid-cols-[var(--rail-w)_minmax(0,1fr)]",
           )}
-          style={mdActive ? ({ "--rail-w": `${railWidthPx ?? 268}px` } as CSSProperties) : undefined}
+          style={
+            mdActive
+              ? ({ "--rail-w": `${railWidthPx ?? 268}px`, ...(fitHeight ? { "--md-h": fitHeight } : {}) } as CSSProperties)
+              : undefined
+          }
           onKeyDown={keyboardNav ? (e) => gridKeyNav(e) : undefined}
         >
           {mdActive && renderListItem && (
@@ -3881,11 +3940,33 @@ export function ChildGrid<T extends { key: string }>({
                naturally taller than its pane (Components' multi-part list)
                is unaffected either way. */
             <div
+              data-rail-thin={railThin ? "" : undefined}
               className={cn(
-                "flex flex-col border-border md:self-start md:max-h-[560px] md:overflow-hidden",
+                "flex flex-col border-border md:self-start md:overflow-hidden",
+                fitHeight ? "md:max-h-[var(--md-h)]" : "md:max-h-[560px]",
                 railBorder && "md:border-r",
                 railBg && "bg-surface-muted/60",
+                railThin && "rounded-lg border border-border",
               )}>
+            {railFilters && railFilters.length > 0 && (
+              /* ABOVE THE LIST, NOT INSIDE IT: inside `data-md-list` the words
+                 would join the ↑↓ walk. Buttons, so never a Tab stop (Tab lands
+                 on fields). */
+              <ToggleGroup<string>
+                quiet
+                label="Show lines"
+                className={cn("mb-1.5 shrink-0 [&>button]:px-2", railThin && "mx-1.5 mt-1.5 mb-1")}
+                value={railFilterKey ?? "__all"}
+                onChange={(k) => setRailFilterKey(k === "__all" ? null : k)}
+                options={[
+                  { value: "__all", label: <>All <span className="tabular-nums text-muted-foreground">{rows.length}</span></> },
+                  ...railFilters.map((f) => ({
+                    value: f.key,
+                    label: <>{f.label} <span className="tabular-nums text-muted-foreground">{rows.filter(f.match).length}</span></>,
+                  })),
+                ]}
+              />
+            )}
             <div
               /* THE SCOPE `mdListKeyNav` WALKS. Its entries are found within this
                  element rather than off `el.parentElement`, so wrapping the pane
@@ -3964,7 +4045,7 @@ export function ChildGrid<T extends { key: string }>({
                       /* The rail's own density — see `railCompact`. The 3px left
                          border and the bottom rule are the SELECTION and the
                          separator, so neither varies with it. */
-                      railCompact ? "px-2.5 py-1" : "px-3 py-2",
+                      railThin ? "px-2.5 py-1.5" : railCompact ? "px-2.5 py-1" : "px-3 py-2",
                       /**
                        * ONE MARK, ON THE ENTRY THE ARROWS ARE STANDING ON
                        * (client 2026-09-02, in three steps — and the middle one
@@ -4012,7 +4093,13 @@ export function ChildGrid<T extends { key: string }>({
                        */
                       "focus-visible:outline-none",
                       isOpen
-                        ? "border-l-primary bg-surface"
+                        ? cn(
+                            "border-l-primary",
+                            /* NOT `bg-primary-soft`: globals.css paints any
+                               `button[class*="bg-primary"]` as the main button
+                               (the theme gradient) — the open row turned into one. */
+                            railThin ? "bg-[var(--primary-soft)]" : "bg-surface",
+                          )
                         : "border-l-transparent hover:bg-surface-muted",
                     )}
                   >
@@ -4033,6 +4120,19 @@ export function ChildGrid<T extends { key: string }>({
                    tabindex, no `data-md-list-item` — so ↑↓ step over it and it
                    costs no Tab stop. `mt-4` between groups against the skin's
                    6px between entries is what makes two groups read as two. */
+                /* THIN: the heading is a sticky blue band (the table-head tokens), the
+                   entries flush under it — `railThin`. */
+                if (railThin) {
+                  return (
+                    <div key={`g:${seg.group.key}:${seg.items[0].row.key}`}>
+                      <div className="sticky top-0 z-[1] flex items-center justify-between gap-2 border-y border-[var(--table-head-border,var(--border))] bg-[var(--table-head-bg)] px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--table-head-fg)]">
+                        <span className="min-w-0">{seg.group.label}</span>
+                        {seg.group.meta != null && <span className="shrink-0 tabular-nums">{seg.group.meta}</span>}
+                      </div>
+                      {entries}
+                    </div>
+                  );
+                }
                 return (
                   <div key={`g:${seg.group.key}:${seg.items[0].row.key}`} className="mt-4 first:mt-0">
                     <div className="flex items-center gap-2 px-1 pb-1.5">
@@ -4197,6 +4297,9 @@ export function ChildGrid<T extends { key: string }>({
                 // the gap keeps the two panes apart, this keeps the pane's content
                 // off ITS OWN edge. One rule for all four master-detail rails.
                 mdActive && "pl-2",
+                /* `fitHeight`: the open line scrolls inside its own pane. `pr-1` keeps
+                   the scrollbar off the last column; `pb-2` off the last field. */
+                mdActive && fitHeight && "md:max-h-[var(--md-h)] md:overflow-y-auto md:pr-1 md:pb-2!",
                 /**
                  * `py-3`, NOT `py-2` (client 2026-08-19, screenshot 2379).
                  *

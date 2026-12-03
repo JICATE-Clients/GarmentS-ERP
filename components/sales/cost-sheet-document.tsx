@@ -3655,7 +3655,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                 </div>
               )}
               <div className="min0">
-                <b>{model.company.name ?? "Raagam Exports"}</b>
+                <b>{model.company.name ?? "Garment ERP"}</b>
                 {model.company.unit ? <span>{model.company.unit}</span> : null}
               </div>
             </div>
@@ -3844,7 +3844,7 @@ function Sheet({ model, s, edit: editIn, view, cur, show, onSize, letterhead = t
                       </span>
                     )}
                     <div className="min0">
-                      <b>{model.company.name ?? "Raagam Exports"}</b>
+                      <b>{model.company.name ?? "Garment ERP"}</b>
                       <span className="op-no">
                         {model.costingNo ?? "—"} · {model.revision}
                       </span>

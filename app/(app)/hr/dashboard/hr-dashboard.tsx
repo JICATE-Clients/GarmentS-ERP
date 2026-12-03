@@ -939,13 +939,14 @@ export function HrDashboardView({
     .filter((p) => p.joined && p.joined <= today && isoMs(today) - isoMs(p.joined) <= 30 * DAY_MS)
     .sort((a, b) => b.joined!.localeCompare(a.joined!));
   const celebrations = [
-    ...birthdays.map((x) => ({ key: `b-${x.p.key}`, p: x.p, days: x.days, what: "Birthday", icon: Cake })),
+    ...birthdays.map((x) => ({ key: `b-${x.p.key}`, p: x.p, days: x.days, what: "Birthday", icon: Cake, kind: "birthday" as const })),
     ...anniversaries.map((x) => ({
       key: `a-${x.p.key}`,
       p: x.p,
       days: x.days,
       what: `${x.years} ${x.years === 1 ? "year" : "years"} with us`,
       icon: PartyPopper,
+      kind: "anniversary" as const,
     })),
   ].sort((a, b) => a.days - b.days || a.p.name.localeCompare(b.p.name));
 
@@ -1525,7 +1526,10 @@ export function HrDashboardView({
                       "flex items-center gap-3 rounded-xl px-2.5 py-2 backdrop-blur-[2px]",
                       c.days === 0
                         ? "bg-gradient-to-r from-pink-100/90 via-amber-50/90 to-violet-100/90 shadow-sm ring-1 ring-pink-200 dark:from-pink-500/20 dark:via-amber-500/10 dark:to-violet-500/20 dark:ring-pink-500/30"
-                        : "bg-white/70 ring-1 ring-slate-100 dark:bg-slate-900/60 dark:ring-slate-800",
+                        : // Not today: still in colour, one per kind (user 2026-12-02: "why this is in black and white").
+                          c.kind === "birthday"
+                          ? "bg-pink-50/80 ring-1 ring-pink-100 dark:bg-pink-500/10 dark:ring-pink-500/20"
+                          : "bg-violet-50/80 ring-1 ring-violet-100 dark:bg-violet-500/10 dark:ring-violet-500/20",
                     )}
                   >
                     <span
@@ -1533,7 +1537,9 @@ export function HrDashboardView({
                         "grid h-8 w-8 shrink-0 place-items-center rounded-full",
                         c.days === 0
                           ? "bg-gradient-to-br from-pink-500 to-orange-400 text-white shadow-md shadow-pink-500/30"
-                          : "bg-slate-100 text-slate-500 dark:bg-slate-800",
+                          : c.kind === "birthday"
+                            ? "bg-gradient-to-br from-pink-400 to-rose-400 text-white shadow-sm shadow-pink-500/20"
+                            : "bg-gradient-to-br from-violet-500 to-indigo-400 text-white shadow-sm shadow-violet-500/20",
                       )}
                     >
                       <c.icon className="h-4 w-4" aria-hidden />
@@ -1545,7 +1551,11 @@ export function HrDashboardView({
                     <span
                       className={cn(
                         "shrink-0 text-xs font-semibold",
-                        c.days === 0 ? "rounded-full bg-pink-500 px-2 py-0.5 text-white shadow-sm shadow-pink-500/40" : "text-slate-500",
+                        c.days === 0
+                          ? "rounded-full bg-pink-500 px-2 py-0.5 text-white shadow-sm shadow-pink-500/40"
+                          : c.kind === "birthday"
+                            ? "text-pink-600 dark:text-pink-300"
+                            : "text-violet-600 dark:text-violet-300",
                       )}
                     >
                       {c.days === 0 ? `🎉 ${whenLabel(c.days)}` : whenLabel(c.days)}
