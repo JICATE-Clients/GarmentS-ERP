@@ -23,10 +23,16 @@ export function ProfilePhoto({ userId, name }: { userId: string | null; name: st
           type="button"
           onClick={() => setOpen(true)}
           aria-label={`View photo of ${name}`}
-          className="relative h-44 w-44 overflow-hidden rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          className="group relative h-44 w-44 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
-          <PhotoImg src={src} />
-          <span className="absolute inset-x-0 bottom-0 h-12 bg-black/70 pt-2.5 text-sm font-semibold text-white">View photo</span>
+          <span className="block h-full w-full overflow-hidden rounded-full">
+            <PhotoImg src={src} />
+          </span>
+          {/* Under the photo, and only while the mouse is on it (user 2026-12-03). */}
+          {/* responsive: exempt -- a hint; on a phone a tap on the photo opens it */}
+          <span className="pointer-events-none absolute left-1/2 top-full z-10 mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#14213a] px-3 py-1.5 text-[13px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+            View photo
+          </span>
         </button>
       ) : (
         <span aria-hidden className="flex h-44 w-44 items-center justify-center rounded-full bg-primary-soft text-5xl font-semibold text-primary">
