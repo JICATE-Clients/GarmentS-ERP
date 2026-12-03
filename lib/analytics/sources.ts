@@ -209,6 +209,8 @@ export type PoFact = {
   rejectedQty: number;
   /** Who raised it — what a module overview's "Mine" matches on. */
   createdBy: string | null;
+  /** The Order Entry documents its lines are for — what Home's "No PO placed" matches on. */
+  orderIds: string[];
 };
 
 /** A PO that went to the vendor. Draft, waiting and cancelled are not spend. */
@@ -223,7 +225,7 @@ export const loadPurchase = cache(async (): Promise<Access<PoFact[]>> => {
       .select(
         "id, code, status, order_date, expected_date, total_amount, budget_reason, created_by, " +
           "mv:master_vendors!master_vendor_id(name), v:vendors!vendor_id(name), " +
-          "lines:po_line_items(quantity, unit_price, received_qty, cancelled_qty, balance_closed_qty, item_class)",
+          "lines:po_line_items(quantity, unit_price, received_qty, cancelled_qty, balance_closed_qty, item_class, garment_order_id)",
       )
       .in("status", [...PLACED, "pending_approval"]),
     sb.from("grn_line_items").select("purchase_order_id, received_qty, rejected_qty, grn:grns!grn_id(grn_date)").not("purchase_order_id", "is", null),
@@ -242,7 +244,7 @@ export const loadPurchase = cache(async (): Promise<Access<PoFact[]>> => {
     byPo.set(g.purchase_order_id, cur);
   }
 
-  type Line = { quantity: unknown; unit_price: unknown; received_qty: unknown; cancelled_qty: unknown; balance_closed_qty: unknown; item_class: string | null };
+  type Line = { quantity: unknown; unit_price: unknown; received_qty: unknown; cancelled_qty: unknown; balance_closed_qty: unknown; item_class: string | null; garment_order_id: string | null };
   type Row = {
     id: string;
     code: string | null;
@@ -287,6 +289,7 @@ export const loadPurchase = cache(async (): Promise<Access<PoFact[]>> => {
       receivedQty: g?.rec ?? 0,
       rejectedQty: g?.rej ?? 0,
       createdBy: r.created_by,
+      orderIds: [...new Set((r.lines ?? []).map((l) => l.garment_order_id).filter((x): x is string => !!x))],
     });
   }
   return { ok: true, data: out };

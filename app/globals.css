@@ -3869,16 +3869,28 @@ table td.text-muted-foreground {
   outline: none !important;
 }
 
-/* HOME BENTO, SCOPED (user 2026-11-18, screenshot 4250: "much boxed boxed"). Inside the
-   dashboard only: every card edge and every rule inside a card (header / footer lines, all
-   drawn in --glass-edge) goes transparent, so the tile's ground and the gap separate things
-   instead of lines. Scoped because the budget ring, BvA and the cost sheet keep their glass.
-   A tile's tint carries its pills' contrast: a chip on a tinted tile sits on white. */
-[data-dash="bento"] {
-  --glass: var(--surface);
-  --glass-row: var(--surface-muted);
-  --glass-edge: transparent;
-  --glass-shadow: none;
+/* HOME'S SECTIONS (user 2026-12-03: the HR dashboard's shape, in glass). Each box carries its own
+   colour in `--c`: a pale wash, a glow in the corner and a tinted edge. The edge is an inset ring
+   because `--border` also draws the lines inside the box. No `backdrop-filter`, so slow PCs stay quick. */
+[data-dash="home"] {
+  --border: color-mix(in srgb, var(--heading) 10%, transparent);
+  --sheen: rgb(255 255 255 / 0.9);
+}
+.dark [data-dash="home"] {
+  --sheen: rgb(255 255 255 / 0.07);
+}
+[data-dash="home"] [data-panel] {
+  --c: var(--primary);
+  background:
+    radial-gradient(15rem 10rem at 100% 0, color-mix(in srgb, var(--c) 17%, transparent), transparent),
+    linear-gradient(160deg, color-mix(in srgb, var(--c) 8%, var(--surface)), var(--surface) 60%);
+  box-shadow:
+    inset 0 1px 0 1px var(--sheen),
+    0 0 0 1px color-mix(in srgb, var(--c) 24%, transparent),
+    0 12px 24px -18px var(--c);
+}
+[data-dash="home"] [data-panel="figure"] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--c) 20%, var(--surface)), color-mix(in srgb, var(--c) 4%, var(--surface)) 75%);
 }
 
 /* PLAIN PERSON EDITOR (user 2026-11-24, New Staff: "left side I cannot see the box things,
