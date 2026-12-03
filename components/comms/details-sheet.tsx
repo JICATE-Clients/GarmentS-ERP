@@ -24,6 +24,7 @@ import type { ConversationDetail, DirectoryPerson, MemberRole } from "@/lib/comm
 import { Face } from "./person-photo";
 import { PeoplePicker } from "./people-picker";
 import { WithPresence } from "./presence";
+import { ProfilePhoto } from "./profile-photo";
 
 const ROLE_LABEL: Record<MemberRole, string> = { owner: "Owner", admin: "Admin", member: "Member" };
 
@@ -87,8 +88,9 @@ export function DetailsSheet({
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="Details" size="sm" alignToPane>
+    <Sheet open={open} onClose={onClose} title={c.kind === "direct" ? "Contact info" : c.kind === "group" ? "Group info" : "Details"} size="sm" alignToPane>
       <div className="space-y-5">
+        {c.kind === "direct" && <ProfilePhoto userId={active.find((m) => m.user_id !== meId)?.user_id ?? null} name={c.title} />}
         {/* WHATSAPP'S HEADER TILES (0856): Add · Search · Mute · Exit. Add
             stays for everyone, greyed when you cannot add. */}
         {c.me?.active && (

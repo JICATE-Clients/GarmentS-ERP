@@ -17,7 +17,7 @@ const LOOK = {
   sending: { word: "Sending…", icon: Clock, ink: "text-warning" },
   sent: { word: "Sent", icon: Check, ink: "text-muted-foreground" },
   seen: { word: "Seen", icon: CheckCheck, ink: "text-primary" },
-  failed: { word: "Not sent", icon: CircleAlert, ink: "text-danger" },
+  failed: { word: "Failed", icon: CircleAlert, ink: "text-danger" },
 } as const;
 
 export function MessageStatus({ status, className }: { status: OutboxStatus | "seen"; className?: string }) {

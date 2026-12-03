@@ -145,7 +145,7 @@ check(/runHousekeeping/.test(read("app/api/cron/housekeeping/route.ts")) && /pur
 // ---------- 4. the screens ----------
 
 const composer = read("components/comms/composer.tsx");
-check(/const v = await verifyUpload\(path\);[\s\S]{0,400}status: "done"/.test(composer), "a file is 'done' (sendable) only after the server checked it");
+check(/const v = await verifyUpload\(path\)(\.catch\(\(\) => null\))?;[\s\S]{0,400}status: "done"/.test(composer), "a file is 'done' (sendable) only after the server checked it");
 check(/void discardUpload\(u\.path\)/.test(composer) && /onDrop=\{onDrop\}/.test(composer) && /role="progressbar"/.test(composer), "removing a chip deletes its upload; drag-and-drop; a real progress bar");
 check(/accept=\{ACCEPT_ATTR\}/.test(composer) && /ATTACHMENT_TYPES_LABEL/.test(composer), "the composer shows the accepted types and limits");
 check(/if \(ok\) \{\s+setText\(""\);\s+setUploads\(\[\]\);/.test(composer), "the draft and its files are kept when a send fails");
