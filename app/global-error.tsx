@@ -32,7 +32,7 @@ export default function GlobalError({
   return (
     <html lang="en" translate="no" className="h-full antialiased" suppressHydrationWarning>
       <head>
-        <title>Something went wrong — Raagam ERP</title>
+        <title>Something went wrong — Garment ERP</title>
         {/* Through `InlineScript`, as `app/layout.tsx` does: this boundary
             usually renders on the CLIENT, where a raw `<script>` never runs and
             React logs "Encountered a script tag while rendering". */}
@@ -45,7 +45,7 @@ export default function GlobalError({
           </div>
           <div className="space-y-1.5">
             <h1 className="text-lg font-semibold text-foreground">
-              Raagam ERP couldn&apos;t start
+              Garment ERP couldn&apos;t start
             </h1>
             <p className="max-w-sm text-sm text-muted-foreground">
               This is usually temporary. Reload to try again — if it keeps

@@ -167,7 +167,7 @@ self.addEventListener("push", (event) => {
       // the same alert twice with two sounds. Same exemption, same browsers.
       const looking = isAppleWebKit() ? false : await appInFront();
       await Promise.all([
-        looking ? Promise.resolve() : self.registration.showNotification(payload.title ?? "Raagam ERP", options),
+        looking ? Promise.resolve() : self.registration.showNotification(payload.title ?? "Garment ERP", options),
         payload.module === "Pulse" ? refreshAppBadge() : Promise.resolve(),
       ]);
     })(),

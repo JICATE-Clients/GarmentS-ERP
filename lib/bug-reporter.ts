@@ -47,7 +47,7 @@ export const bugReporterConfigured =
 const PORTAL_BASE =
   process.env.NEXT_PUBLIC_BUG_REPORTER_PORTAL_URL ??
   "https://jkkn-centralized-bug-reporter.vercel.app";
-const PORTAL_APP = "raagam-export";
+const PORTAL_APP = "garments-erp";
 
 /**
  * The portal link for one reporter. `email` is the same value the SDK receives

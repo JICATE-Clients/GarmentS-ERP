@@ -1,4 +1,4 @@
-// The ONE thing the Raagam web app may ask of the desktop shell: put a count
+// The ONE thing the Garment ERP web app may ask of the desktop shell: put a count
 // on the taskbar icon. Nothing else crosses — no Node, no file system.
 const { contextBridge, ipcRenderer } = require("electron");
 

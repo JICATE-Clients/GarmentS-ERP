@@ -22,7 +22,7 @@
  */
 
 /** The placeholder — the client's own wordmark, already in the app. */
-export const DEFAULT_LETTERHEAD_LOGO = "/brand/raagam-wordmark.png";
+export const DEFAULT_LETTERHEAD_LOGO = "/brand/garment-wordmark.png";
 
 /** A stored value the page can actually load: a URL, a site path or a data
  *  URL. Anything else (a bare filename, an id) is not an image we can draw. */

@@ -51,10 +51,10 @@ export function InstallPrompt() {
     <div className="fixed inset-x-3 bottom-24 z-30 mx-auto max-w-sm rounded-2xl border-[1.5px] border-[#cfe3b4] bg-white p-3.5 shadow-[0_14px_30px_rgba(20,30,10,0.22)] md:bottom-4 md:left-4 md:right-auto md:mx-0">
       <div className="flex items-start gap-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#4a7a14] text-sm font-bold text-white">
-          R
+          G
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-semibold text-[#1b2a12]">Install Raagam ERP</p>
+          <p className="text-[13px] font-semibold text-[#1b2a12]">Install Garment ERP</p>
           {ios && !canPrompt ? (
             <p className="mt-0.5 text-[12px] leading-snug text-[#556b40]">
               Tap the <span className="font-medium">Share</span> button, then

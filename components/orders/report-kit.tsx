@@ -319,7 +319,7 @@ export function SheetMasthead({
           )}
           <div className="min-w-0">
             <div className={`${dense ? "text-[16px]" : "text-[19px]"} font-extrabold uppercase leading-tight tracking-[.01em] text-[#17202b]`}>
-              {company.name ?? "RAAGAM EXPORTS"}
+              {company.name ?? "GARMENT ERP"}
             </div>
             {company.unit && (
               <div className="text-[11.5px] font-semibold uppercase tracking-[.06em] text-[#7b8594]">{company.unit}</div>

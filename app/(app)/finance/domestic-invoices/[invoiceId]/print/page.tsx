@@ -30,7 +30,7 @@ export default async function DomesticInvoicePrintPage({ params }: { params: Pro
   const { data: co } = await s.from("company_profile").select("*").limit(1).maybeSingle();
   const c = (co ?? null) as Record<string, unknown> | null;
   const cs = (k: string) => (typeof c?.[k] === "string" && (c[k] as string).trim() ? (c[k] as string) : null);
-  const companyName = cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS";
+  const companyName = cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP";
 
   const total = invoiceTotal(inv);
   const live = inv.status === "issued" || inv.status === "paid";

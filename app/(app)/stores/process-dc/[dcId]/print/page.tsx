@@ -251,7 +251,7 @@ export default async function ProcessDcPrintPage({
       .join(" · ");
   };
   const uoms = [...new Set(dc.lines.map((l) => l.uom).filter(Boolean))];
-  const companyName = cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS";
+  const companyName = cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP";
 
   /* A KNITTER'S DC prints the spec §5 job-work challan (doc/process/knitting update.md); every
      other process DC keeps the sheet below, unchanged. */

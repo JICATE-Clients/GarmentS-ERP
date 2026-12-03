@@ -20,8 +20,8 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
               contentful paint. */}
           <h1 className="mb-2">
             <Image
-              src="/brand/raagam-wordmark.png"
-              alt="Raagam Exports"
+              src="/brand/garment-wordmark.png"
+              alt="Garment ERP"
               width={431}
               height={184}
               priority

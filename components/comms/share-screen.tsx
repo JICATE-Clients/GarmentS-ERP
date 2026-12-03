@@ -297,11 +297,11 @@ export function ShareScreen() {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-16 text-center">
         <FileText className="h-10 w-10 text-muted-foreground" aria-hidden />
-        <h1 className="text-lg font-semibold text-heading">{failed ? "The shared files did not reach Raagam" : "Nothing to send"}</h1>
+        <h1 className="text-lg font-semibold text-heading">{failed ? "The shared files did not reach Garment ERP" : "Nothing to send"}</h1>
         <p className="text-sm text-muted-foreground">
           {failed
-            ? "Open Raagam once, then share the files again from WhatsApp or your file manager."
-            : "Share a file to Raagam from WhatsApp, Gallery or your file manager, and pick the chat here. Shared files are kept on this phone for one day."}
+            ? "Open Garment ERP once, then share the files again from WhatsApp or your file manager."
+            : "Share a file to Garment ERP from WhatsApp, Gallery or your file manager, and pick the chat here. Shared files are kept on this phone for one day."}
         </p>
         <Button variant="outline" onClick={() => router.replace("/comms")}>
           Go to Pulse

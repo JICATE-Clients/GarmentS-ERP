@@ -26,7 +26,7 @@ export default async function ConfirmResetPage({
     <div className="flex flex-1 items-center justify-center bg-background px-4 py-10">
       <div className="w-full max-w-sm">
         <h1 className="mb-6">
-          <Image src="/brand/raagam-wordmark.png" alt="Raagam Exports" width={431} height={184} priority className="mx-auto h-14 w-auto" />
+          <Image src="/brand/garment-wordmark.png" alt="Garment ERP" width={431} height={184} priority className="mx-auto h-14 w-auto" />
         </h1>
         <Card>
           <CardBody className="space-y-4">
@@ -46,7 +46,7 @@ export default async function ConfirmResetPage({
               <form action={confirmPasswordReset} className="space-y-4">
                 <div>
                   <h2 className="text-base font-semibold text-foreground">Reset your password</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">Continue to choose a new password for your Raagam ERP login.</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Continue to choose a new password for your Garment ERP login.</p>
                 </div>
                 <input type="hidden" name="token_hash" value={sp.token_hash} />
                 <input type="hidden" name="next" value={sp.next ?? ""} />

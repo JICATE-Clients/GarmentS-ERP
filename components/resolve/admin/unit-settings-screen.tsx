@@ -380,7 +380,7 @@ export function UnitSettingsScreen({
 
       {section(
         "assist",
-        "Raagam Assist",
+        "Garment Assist",
         Sparkles,
         // 200 owner + 200 contact + 12px gap = 412px → 26rem.
         <FieldRow className="max-w-[26rem]">

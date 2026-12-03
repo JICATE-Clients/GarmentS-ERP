@@ -16,7 +16,7 @@ import { DecisionForm } from "./decision-form";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Approval — Raagam Exports",
+  title: "Approval — Garment ERP",
   robots: { index: false, follow: false },
 };
 
@@ -33,8 +33,8 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
       <div className="mx-auto w-full max-w-lg space-y-5">
         <header className="text-center">
           <Image
-            src="/brand/raagam-wordmark.png"
-            alt="Raagam Exports"
+            src="/brand/garment-wordmark.png"
+            alt="Garment ERP"
             width={431}
             height={184}
             priority
@@ -51,7 +51,7 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
           <section className="rounded-lg border border-border bg-surface p-5 text-center">
             <h1 className="text-base font-semibold">This link is not valid</h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Please check the link in your email, or ask Raagam Exports for a new one.
+              Please check the link in your email, or ask Garment ERP for a new one.
             </p>
           </section>
         ) : (
@@ -156,7 +156,7 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
                   </span>
                 )}
                 {view.status === "expired" && (
-                  <span className="block text-muted-foreground">Please ask Raagam Exports for a new link.</span>
+                  <span className="block text-muted-foreground">Please ask Garment ERP for a new link.</span>
                 )}
               </p>
             )}

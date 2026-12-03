@@ -11,7 +11,7 @@ import { TrackBack } from "./track-back";
  */
 
 export const metadata: Metadata = {
-  title: "Track a concern — Raagam Exports",
+  title: "Track a concern — Garment ERP",
   robots: { index: false, follow: false },
 };
 
@@ -22,8 +22,8 @@ export default function TrackPage() {
       <div className="mx-auto w-full max-w-lg space-y-5">
         <header className="text-center">
           <Image
-            src="/brand/raagam-wordmark.png"
-            alt="Raagam Exports"
+            src="/brand/garment-wordmark.png"
+            alt="Garment ERP"
             width={431}
             height={184}
             priority

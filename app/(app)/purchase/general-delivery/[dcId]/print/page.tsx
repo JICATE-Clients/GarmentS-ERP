@@ -29,7 +29,7 @@ export default async function GeneralDcPrintPage({ params }: { params: Promise<{
   ]);
   const c = (co ?? null) as Record<string, unknown> | null;
   const cs = (k: string) => (typeof c?.[k] === "string" && (c[k] as string).trim() ? (c[k] as string) : null);
-  const companyName = cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS";
+  const companyName = cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP";
   const total = dc.lines.reduce((a, l) => a + l.sent_qty, 0);
   const totalValue = dc.lines.reduce((a, l) => a + (l.approx_value ?? 0), 0);
   const uoms = [...new Set(dc.lines.map((l) => l.uom).filter(Boolean))];

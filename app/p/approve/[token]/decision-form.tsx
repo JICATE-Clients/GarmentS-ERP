@@ -92,7 +92,7 @@ export function DecisionForm({ token, defaultName }: { token: string; defaultNam
   if (done) {
     return (
       <p className="rounded-md border border-success/30 bg-success-soft/60 p-3 text-sm">
-        <span className="font-medium">{done === "approved" ? "Approved." : "Rework requested."}</span> Thank you — Raagam
+        <span className="font-medium">{done === "approved" ? "Approved." : "Rework requested."}</span> Thank you — Garment ERP
         Exports has been told.
       </p>
     );

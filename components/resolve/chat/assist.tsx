@@ -25,7 +25,7 @@ import { MeChange } from "./assist-back";
  * The four route colours are IDENTITY, not status — amber is "a broken thing",
  * not "warning" — so they live here rather than in `statusTone`.
  */
-export const AGENT_NAME = "Raagam Assist";
+export const AGENT_NAME = "Garment Assist";
 
 export type AssistRoute = AssistLane;
 

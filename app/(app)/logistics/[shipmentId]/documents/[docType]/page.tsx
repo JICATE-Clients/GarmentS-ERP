@@ -370,7 +370,7 @@ export default async function DocumentPage({
   const cs = (k: string) => (typeof c?.[k] === "string" && (c[k] as string).trim() ? (c[k] as string) : null);
   const company: Company = {
     // The exporter was hand-typed "Raagam Exports" before; the company profile names it now.
-    name: cs("company_name") ?? cs("company_short_name") ?? "RAAGAM EXPORTS",
+    name: cs("company_name") ?? cs("company_short_name") ?? "GARMENT ERP",
     logo: letterheadLogoOf(c),
     address: registeredAddressOf(c),
     phone: cs("phone") ?? cs("mobile"),

@@ -24,12 +24,12 @@ export default function LoginLayout({ children }: { children: ReactNode }) {
       className={`font-urbanist grid flex-1 grid-rows-[auto_1fr] bg-[#f1f8e6] text-[#1b2a12] antialiased [color-scheme:light] md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:grid-rows-1`}
     >
       <section
-        aria-label="Raagam Exports factory"
+        aria-label="Garment ERP"
         className="relative aspect-[16/10] max-h-[300px] overflow-hidden bg-[#22322a] [clip-path:ellipse(140%_100%_at_50%_0%)] md:aspect-auto md:max-h-none md:min-h-dvh md:[clip-path:ellipse(100%_120%_at_0%_50%)]"
       >
         <Image
           src="/brand/login-hero.jpg"
-          alt="Aerial view of the Raagam Exports factory building and its front gate"
+          alt="T-shirts hanging on three clothing rails"
           fill
           priority
           sizes="(min-width: 768px) 55vw, 100vw"

@@ -243,7 +243,7 @@ export function GlobalSidebar({
       {/* The brand: the round mark at the rail's head (the wordmark row that
           spanned rail + menu went with the hover panel). */}
       <div className="flex h-14 shrink-0 items-center justify-center">
-        <Image src="/brand/raagam-mark.png" alt="Raagam Exports" width={1024} height={1024} priority className="h-[34px] w-[34px]" />
+        <Image src="/brand/garment-mark.png" alt="Garment ERP" width={1024} height={1024} priority className="h-[34px] w-[34px]" />
       </div>
 
       {/* THE WORK ZONE scrolls; a fade at its foot says "more below". */}
