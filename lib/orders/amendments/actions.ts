@@ -16,8 +16,6 @@ import {
   amendmentInput,
   mergeTaCompletions,
   mergeTaApprovalCompletions,
-  styleFileMessage,
-  stylesMissingFiles,
   taRowsToWrite,
   taApprovalRowsToWrite,
   type AmendmentInput,
@@ -675,86 +673,6 @@ function comboTreeProblem(data: AmendmentInput): string | null {
 }
 
 /**
- * EVERY STYLE MUST CARRY A DOCUMENT — the fourth enforcer (client 2026-08-31:
- * Add File is "mandatory before the style profile can be saved or progressed").
- *
- * ## WHY THE SCREEN'S TWO HALVES WERE NOT ENOUGH
- *
- * The rule already existed twice — the `<Field required>` and `styleFileProblems`
- * in `validity` — and BOTH of those only decide whether the Save button is
- * enabled. `submit` is reachable without it. AGENTS.md's wording for the
- * duplicate guard is exact here: *"The screen check is a courtesy; this one is
- * the guard."* A disabled button is a suggestion; a refused save is a rule.
- *
- * ## IT SHARES THE SCREEN'S PREDICATE RATHER THAN RESTATING IT
- *
- * `stylesMissingFiles` and `styleFileMessage` are in `./types`, called by this
- * action and by the screen. Two implementations of one rule is exactly how the
- * star/hold divergence AGENTS.md describes comes about — and here it would be
- * worse than cosmetic: a server stricter than the screen means a live Save
- * button that fails, and a server looser than the screen means the rule is not
- * enforced at all.
- *
- * ## IT IS UNCONDITIONAL, AND THAT IS A MEASURED CHOICE
- *
- * Grandfathering was the obvious alternative — apply it only to styles added in
- * this save — because an unconditional rule makes every order that predates it
- * unsaveable until somebody uploads a document for each of its styles. That is a
- * data-quality rule turning into a work stoppage, and it would be the right
- * worry on a populated system.
- *
- * It is not one here, and this is MEASURED against the live database rather than
- * estimated (2026-08-31):
- *
- *     style lines (total)                     6
- *     distinct orders with style lines        6
- *     garment order amendments (total)        6
- *     amendment files (total)                 0
- *     style lines that ALREADY have a file    0
- *
- * The second figure is the one that settles it, and neither this comment's first
- * draft nor the person who asked for the count thought to ask for it:
- * `garment_order_amendment_files` is **empty**. So the blast radius is not "up
- * to six" — it is exactly six, all of them, with certainty. Not one existing
- * style line can satisfy this rule today.
- *
- * The honest phrasing is therefore "**all existing orders**", not "six orders".
- * They are the same set and the first sentence is the true one: six uploads,
- * one per order, and the affected set is fully enumerable because it is every
- * order there is.
- *
- * **THE NUMBER IS SIX *TODAY*.** If this ships weeks from now against a live
- * order book, re-run the query rather than trusting the figure above — the same
- * caveat that was correctly attached to the earlier estimate (drawn from 0471's
- * header and the 08-29 `normalizeStyles` correction, which said 4 and 6) applies
- * to this measurement too, one source later. A count is evidence with a date on
- * it, not a constant.
- *
- * Grandfathering also costs something structural: "which styles are new?" is not
- * in the payload, so the action would need to read the stored styles first — and
- * the SCREEN would need the same rule, from the same cut-off, or the two halves
- * disagree about which lines are exempt. One rule with no exemption cannot drift.
- *
- * ## IT REFUSES WITH A SENTENCE
- *
- * Same reasoning as declining `not null` on `merchandiser_id` in 0478: an order
- * that predates the rule should fail with something the operator can read and
- * act on, not a constraint violation naming a table.
- */
-function styleFileProblem(data: AmendmentInput): string | null {
-  /* THE NORMALIZED ROWS, NOT THE RAW PAYLOAD. `normalizeStyles` drops a line
-     that answers nothing and `normalizeFileRows` drops a row whose upload
-     failed, so testing the raw arrays would refuse a save over a blank line the
-     operator opened and abandoned — the abstention `comboTreeProblem` makes for
-     the same reason one screen along. */
-  const missing = stylesMissingFiles(
-    normalizeStyles(data),
-    normalizeFileRows(data.files),
-  );
-  return missing.length ? styleFileMessage(missing[0]) : null;
-}
-
-/**
  * THE DOUBLE LOCK ON QUANTITIES, SERVER SIDE (client 2026-08-31).
  *
  * Two rules the browser has enforced since 08-18 and 08-30 and the server has
@@ -803,7 +721,7 @@ function styleFileProblem(data: AmendmentInput): string | null {
  * both matter here more than on the screen, because this path also carries the
  * draft an operator saves halfway through entry.
  *
- * THE NORMALIZED ROWS, for the reason `styleFileProblem` gives one function up:
+ * THE NORMALIZED ROWS, because:
  * a blank destination the operator opened and abandoned is dropped on save, so
  * testing the raw array would refuse a save over a row that never reaches the
  * database.
@@ -2148,10 +2066,6 @@ export async function createAmendment(data: AmendmentInput): Promise<Result> {
      all, and so does recording the draft. */
   const comboProblem = p.data.is_draft ? null : comboTreeProblem(p.data);
   if (comboProblem) return fail(comboProblem);
-  /* Every style carries a document (0479 · client 2026-08-31). The screen
-     deadens Save on the same predicate; this is the half `submit` cannot skip. */
-  const fileProblem = p.data.is_draft ? null : styleFileProblem(p.data);
-  if (fileProblem) return fail(fileProblem);
   /* The quantity double lock (client 2026-08-31). Same predicate the Details
      overlay's Done button and the dead Save read; this is the half a stale
      client or a direct post cannot skip. */
@@ -2469,10 +2383,6 @@ async function saveAmendment(
      all, and so does recording the draft. */
   const comboProblem = p.data.is_draft ? null : comboTreeProblem(p.data);
   if (comboProblem) return fail(comboProblem);
-  /* Every style carries a document (0479 · client 2026-08-31). The screen
-     deadens Save on the same predicate; this is the half `submit` cannot skip. */
-  const fileProblem = p.data.is_draft ? null : styleFileProblem(p.data);
-  if (fileProblem) return fail(fileProblem);
   /* The quantity double lock (client 2026-08-31). Same predicate the Details
      overlay's Done button and the dead Save read; this is the half a stale
      client or a direct post cannot skip. */

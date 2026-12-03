@@ -232,118 +232,6 @@ export function merchandiserOptions<T extends MerchandiserLike>(
     : { items, hint, shortHint };
 }
 
-// ============================================================================
-// EVERY STYLE CARRIES AT LEAST ONE FILE
-// ============================================================================
-/**
- * The style keys that have no document attached (client 2026-08-31: Add File is
- * "mandatory before the style profile can be saved or progressed").
- *
- * ## ONE FUNCTION, THREE CALLERS — THE `missingRequiredMaterialFields` SHAPE
- *
- * AGENTS.md names that function as the pattern for a requirement the Zod field
- * types cannot express: *"one exported function the screen, the Save button and
- * both actions call"*. This is the same situation — "has a file" is a fact about
- * a style's relationship to a SIBLING array, which no field-level `required` can
- * state — and so it takes the same shape rather than being written twice.
- *
- * It lives here, not in `actions.ts`, for the reason `file-rows.ts` records:
- * that module is `"use server"`, so nothing in it can be imported by the screen
- * or by a vector.
- *
- * ## KEYED THROUGH `styleKey`'s RULE, TRIM + UPPER
- *
- * Deliberately the same fold `normalizeStyleSizes` and the four other per-style
- * children compare by. A file attached under "st-1" belongs to the style "ST-1";
- * anything stricter would report a style as missing its document while the
- * document sits on it, which is the worst possible failure for a rule that
- * blocks Save.
- *
- * **It re-states the fold rather than calling `styleKey`, and that equivalence
- * is CHECKED rather than assumed.** T3-styles ran the two over 24 inputs —
- * empty, single and multiple spaces, tab, newline, null, undefined, mixed case,
- * leading and trailing whitespace, the slashed codes 0402 introduced
- * (`STL/2627/0001`), `"0"` and `" 0 "`, and five Unicode case-folding edge cases
- * (`ß`, `İ`, `ı`, `ﬁ`, fullwidth `ＳＴ－１`) — with **zero divergences**.
- *
- * `"0"` is the one that could have bitten and is the reason to keep the finding
- * rather than the verdict. `styleKey` is
- * `(refNo?.trim() || styleNo?.trim() || "").toUpperCase()`, so a FALSY trimmed
- * value falls through to the next branch — but `"0"` is a non-empty string and
- * therefore truthy, and the only falsy trimmed result is `""`, which the
- * fallback produces anyway. **If that helper ever gains a branch where a
- * legitimate trimmed value can be falsy, these two part company silently** and
- * this function must switch to calling it. Until then the restatement is safe
- * and keeps `types.ts` free of an import the screen does not need.
- *
- * ## A STYLE WITH NO REFERENCE IS NOT REPORTED
- *
- * A line the operator has opened and not yet named has nothing to attach a file
- * TO, and `normalizeStyles` may drop it entirely. Refusing the save over it
- * would make a blank row somebody tabbed into an unsaveable order — the same
- * abstention `comboTreeProblem` makes for a part that says nothing at all.
- */
-export function stylesMissingFiles(
-  styles: readonly { style_ref_no?: string | null }[],
-  files: readonly { style_ref_no?: string | null; storage_path?: string | null }[],
-): string[] {
-  const withFiles = new Set(
-    files
-      /**
-       * A ROW WITH NO PATH IS A FAILED UPLOAD, NOT A DOCUMENT — the same test
-       * `normalizeFileRows` keys the whole table on. Counting it would let a
-       * style pass this guard on an attachment that resolves to nothing when
-       * production clicks it months later.
-       *
-       * IT IS NOT DEFENSIVE. It is the one thing this predicate does that the
-       * screen's own guard did not, and T3-styles measured the gap rather than
-       * arguing it: 105 cases compared across {blank / whitespace / matching /
-       * differently-cased / other ref} × {no file / matching / differently-cased
-       * / order-level / blank path / whitespace path / other style's} × {row
-       * started by its ref, by a PO Qty, by a Description} — **12 divergences,
-       * and all 12 were this filter.**
-       *
-       * The case is REACHABLE, which is why it earns a comment this long.
-       * Nothing the screen uploads can produce it (`FileAttachments` appends a
-       * row only once the upload returns a path) but the SEED can:
-       * `openEdit` maps `storage_path: f.storage_path ?? ""`, so a legacy row
-       * with a null path arrives as one. Under the screen's old per-row test
-       * that style satisfied the button and failed the server — **Save enabled,
-       * save refused, and nothing on screen saying why**. That is the "server
-       * stricter than the screen" half of the drift this shared predicate
-       * exists to prevent, and it was already live before the predicate landed.
-       *
-       * The 13th difference was outside that matrix: two style rows sharing one
-       * reference are reported ONCE here and were reported twice by the per-row
-       * test, so the rail badge no longer counts one missing document as two.
-       */
-      .filter((f) => !!(f.storage_path && f.storage_path.trim()))
-      .map((f) => (f.style_ref_no ?? "").trim().toUpperCase())
-      .filter(Boolean),
-  );
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const s of styles) {
-    const ref = (s.style_ref_no ?? "").trim();
-    if (!ref) continue;
-    const key = ref.toUpperCase();
-    if (withFiles.has(key) || seen.has(key)) continue;
-    seen.add(key);
-    out.push(ref);
-  }
-  return out;
-}
-
-/**
- * The sentence shown when a style has no document — T3-styles' wording, and the
- * reason it is a function is that the SCREEN and the SERVER must say it
- * identically. A blocked Save reads it out loud, and "attach the style's
- * document" would leave the operator guessing which document.
- */
-export function styleFileMessage(styleRef: string): string {
-  return `${styleRef}: attach the tech pack, sketch or spec image for this style before saving.`;
-}
-
 // Fixed dropdowns — legacy option lists (confirm exact values via screenshots).
 // WITHDRAWN FROM THE FORM 2026-08-11 (client) and kept for the same reason
 // RECEIPT_MODES is: `orders_amendments.initiated` and its stored rows are
@@ -2711,7 +2599,6 @@ export const amendmentInput = z.object({
     const missing: [keyof typeof v, string][] = [
       ["delivery_date", "Deli.Dt is required"],
       ["season", "Season is required"],
-      ["rejection_rule_id", "Rejection Rule is required"],
       ["currency_code", "Currency is required"],
       ["pay_mode", "Pay Mode is required"],
     ];

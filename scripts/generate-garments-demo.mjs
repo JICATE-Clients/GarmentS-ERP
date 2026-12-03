@@ -314,6 +314,8 @@ delete from public.components       where id::text like 'decade00-%';
 delete from public.commodities      where id::text like 'decade00-%';
 delete from public.config_lookups   where id::text like 'decade00-%';
 delete from public.master_vendors   where id::text like 'decade00-%';
+delete from public.consignees       where id::text like 'decade00-%';  -- garments-demo-po.sql
+delete from public.garment_rejection_rules where id::text like 'decade00-%';  -- its lines cascade
 delete from public.customers        where id::text like 'decade00-%';
 delete from public.countries        where id::text like 'decade00-%';
 `);

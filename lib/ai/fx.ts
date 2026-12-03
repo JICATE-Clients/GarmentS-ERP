@@ -14,8 +14,8 @@ import "server-only";
 
 export type UsdInr = { rate: number; asOf: string; source: string };
 
-async function frankfurter(): Promise<UsdInr | null> {
-  const res = await fetch("https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR", {
+async function frankfurter(from: string): Promise<UsdInr | null> {
+  const res = await fetch(`https://api.frankfurter.dev/v1/latest?base=${from}&symbols=INR`, {
     next: { revalidate: 3600 },
     signal: AbortSignal.timeout(5000),
   });
@@ -25,8 +25,8 @@ async function frankfurter(): Promise<UsdInr | null> {
   return Number.isFinite(rate) && rate > 0 && j.date ? { rate, asOf: j.date, source: "ECB" } : null;
 }
 
-async function erApi(): Promise<UsdInr | null> {
-  const res = await fetch("https://open.er-api.com/v6/latest/USD", {
+async function erApi(from: string): Promise<UsdInr | null> {
+  const res = await fetch(`https://open.er-api.com/v6/latest/${from}`, {
     next: { revalidate: 3600 },
     signal: AbortSignal.timeout(5000),
   });
@@ -37,10 +37,14 @@ async function erApi(): Promise<UsdInr | null> {
   return { rate, asOf: new Date(j.time_last_update_unix * 1000).toISOString().slice(0, 10), source: "ExchangeRate-API" };
 }
 
-export async function getUsdInr(): Promise<UsdInr | null> {
+export const getUsdInr = () => getInrRate("USD");
+
+/** One unit of `currency` in rupees — Order Entry's Ex-Rate reads it too (2026-12-03). */
+export async function getInrRate(currency: string): Promise<UsdInr | null> {
+  if (!/^[A-Z]{3}$/.test(currency)) return null;
   for (const src of [frankfurter, erApi]) {
     try {
-      const r = await src();
+      const r = await src(currency);
       if (r) return r;
     } catch {
       // try the next source

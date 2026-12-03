@@ -3,6 +3,7 @@ import { aiFailureStatus } from "@/lib/ai/errors";
 import ExcelJS from "exceljs";
 import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
+import { listApprovedSampleCostings } from "@/lib/orders/sample-link/service";
 import { readBuyerPo, type PoReadInput } from "./anthropic";
 import { autoMatch, storedFromDraft, type PoMasters } from "./seed";
 import {
@@ -27,7 +28,7 @@ type SB = Awaited<ReturnType<typeof createClient>>;
  */
 export async function loadPoMasters(sb?: SB): Promise<PoMasters> {
   const db = sb ?? (await createClient());
-  const [cust, sizes, cur, ctry, styles] = await Promise.all([
+  const [cust, sizes, cur, ctry, styles, samples] = await Promise.all([
     db.from("customers").select("id, code, name, inactive").order("name"),
     db.from("config_lookups").select("id, code, name").eq("kind", "size").order("name"),
     db.from("currencies").select("code, name, symbol").order("code"),
@@ -40,6 +41,7 @@ export async function loadPoMasters(sb?: SB): Promise<PoMasters> {
           "category:categories!garment_styles_style_category_id_fkey(name)",
       )
       .order("created_at"),
+    listApprovedSampleCostings(),
   ]);
   for (const [what, r] of [
     ["Customers", cust],
@@ -53,6 +55,8 @@ export async function loadPoMasters(sb?: SB): Promise<PoMasters> {
     if (r.error) throw new Error(`${what} could not be read: ${r.error.message}`);
   }
   return {
+    // Not worth refusing a PO over: the screen says they could not be read.
+    samples: samples.ok ? samples.rows : undefined,
     customers: (cust.data ?? []) as PoMasters["customers"],
     sizes: (sizes.data ?? []) as PoMasters["sizes"],
     currencies: (cur.data ?? []) as PoMasters["currencies"],

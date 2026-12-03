@@ -8,20 +8,10 @@
  *
  * **THE NAME IS NARROWER THAN THE CONTENTS, DELIBERATELY UNRENAMED.** It began
  * as the case-duplicate fold and grew two more rules that share the same home
- * and the same reason for having one. Three subjects, in order:
+ * and the same reason for having one. Two subjects, in order:
  *
  *   1. `caseFoldKey` / `collapseCaseDuplicates`  the Customer fold
  *   2. `merchandiserOptions`                     empty-and-explain
- *   3. `stylesMissingFiles` / `styleFileMessage` every style carries a document
- *
- * (3) is the one people look for elsewhere: it is a rule about FILES, so the
- * natural place to look is `check-amendment-files.mts`, which covers
- * `normalizeFileRows` instead — which rows get WRITTEN, as against which styles
- * are IN BREACH. That suite now carries a pointer here. Renaming this one was
- * considered and declined: the script name is referenced by `package.json`,
- * `tsconfig`'s exclude list and three lanes' notes, and a misnamed suite costs a
- * reader one redirect, where a misnamed *rule* would cost them a bug. Those are
- * not the same trade.
  *
  * ## WHY THE FOLD GETS A SUITE
  *
@@ -46,8 +36,6 @@ import {
   caseFoldKey,
   collapseCaseDuplicates,
   merchandiserOptions,
-  styleFileMessage,
-  stylesMissingFiles,
   type CaseFoldable,
   type MerchandiserLike,
 } from "../lib/orders/amendments/types.ts";
@@ -293,99 +281,6 @@ check(
   "a held id that matches no employee cannot conjure a row",
   merchandiserOptions([emp("e1", false)], "gone").items,
   [],
-);
-
-// ---------------------------------------------------------------------------
-// 6. `stylesMissingFiles` — the fourth enforcer
-//
-// The rule ("every style carries a document") lived only on the screen, where
-// both halves decide a BUTTON STATE. `submit` is reachable without it, so the
-// server action now calls this same predicate. AGENTS.md on the duplicate
-// guard: "The screen check is a courtesy; this one is the guard."
-//
-// One predicate, three callers, for the reason the star/hold rule exists: a
-// server stricter than the screen is a live Save button that fails, and a
-// server looser than the screen is no rule at all.
-// ---------------------------------------------------------------------------
-
-const st = (style_ref_no: string | null) => ({ style_ref_no });
-const doc = (style_ref_no: string | null, storage_path = "buck/et/a.pdf") => ({
-  style_ref_no,
-  storage_path,
-});
-
-check(
-  "a style with a document is not reported",
-  stylesMissingFiles([st("ST-1")], [doc("ST-1")]),
-  [],
-);
-check(
-  "a style with no document is reported, by its reference as typed",
-  stylesMissingFiles([st("ST-1")], []),
-  ["ST-1"],
-);
-check(
-  "each missing style is named once, in order",
-  stylesMissingFiles([st("ST-1"), st("ST-2"), st("ST-3")], [doc("ST-2")]),
-  ["ST-1", "ST-3"],
-);
-
-// KEYED THROUGH styleKey's FOLD. Reporting a style as missing its document
-// while the document sits on it is the worst failure available to a rule that
-// blocks Save.
-check(
-  "a document attached under a differently-cased ref still counts",
-  stylesMissingFiles([st("ST-1")], [doc("st-1")]),
-  [],
-);
-check(
-  "…and one with stray whitespace",
-  stylesMissingFiles([st("ST-1")], [doc("  ST-1 ")]),
-  [],
-);
-
-// AN ORDER-LEVEL DOCUMENT SATISFIES NOTHING. It belongs to the order, so
-// counting it would let one upload clear the rule for every style at once.
-check(
-  "an order-level document does not satisfy a style",
-  stylesMissingFiles([st("ST-1")], [doc(null)]),
-  ["ST-1"],
-);
-
-// A FAILED UPLOAD IS NOT A DOCUMENT — the same test normalizeFileRows keys the
-// whole table on. Counting it lets a style pass on an attachment that resolves
-// to nothing when production clicks it.
-check(
-  "a row with no storage_path does not satisfy the rule",
-  stylesMissingFiles([st("ST-1")], [doc("ST-1", "")]),
-  ["ST-1"],
-);
-check(
-  "…nor one whose path is only whitespace",
-  stylesMissingFiles([st("ST-1")], [doc("ST-1", "   ")]),
-  ["ST-1"],
-);
-
-// A LINE WITH NO REFERENCE HAS NOTHING TO ATTACH A FILE TO. Refusing the save
-// over it would make a blank row somebody tabbed into an unsaveable order —
-// the same abstention comboTreeProblem makes for a part that says nothing.
-check(
-  "a style with no reference is not reported",
-  stylesMissingFiles([st(null), st("")], []),
-  [],
-);
-check(
-  "…and does not mask a real one beside it",
-  stylesMissingFiles([st(null), st("ST-1")], []),
-  ["ST-1"],
-);
-
-check("no styles, no problems", stylesMissingFiles([], []), []);
-
-check(
-  "the message names WHAT to attach, so a blocked Save is actionable",
-  styleFileMessage("ST-1"),
-  "ST-1: attach the tech pack, sketch or spec image for this style before saving.",
 );
 
 console.log(

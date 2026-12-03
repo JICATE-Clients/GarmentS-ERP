@@ -34,7 +34,6 @@ export const poDraftHeaderSchema = z.object({
   /** ISO 4217 code when the PO makes it clear (USD, EUR, GBP, INR …). */
   currency: z.string().nullable(),
   season: z.string().nullable(),
-  ship_mode: z.string().nullable(),
   /** Destination country as named on the PO. */
   country: z.string().nullable(),
 });
@@ -59,6 +58,8 @@ export const poDraftLineSchema = z.object({
   unit_price: z.number().nullable(),
   /** A line-level delivery date when the PO gives one, YYYY-MM-DD. */
   delivery_date: z.string().nullable(),
+  /** Where THIS line ships, when the PO splits destinations. */
+  country: z.string().nullable(),
 });
 export type PoDraftLine = z.infer<typeof poDraftLineSchema>;
 
@@ -76,12 +77,18 @@ export const poDraftSchema = z.object({
   uncertain: z.array(z.string()),
   /** Anything the reader should know (a page it could not read, a table it skipped). */
   notes: z.string().nullable(),
+  /** Where each style is pictured: [page, left, top, right, bottom], the box in % of the page. */
+  pictures: z.array(z.object({ style_ref_no: z.string(), box: z.array(z.number()) })),
 });
 export type PoDraft = z.infer<typeof poDraftSchema>;
 
 /** `order_po_imports.extracted`. */
 export const poImportStoredSchema = z.object({
-  draft: poDraftSchema,
+  // The defaults keep a PO read before 2026-12-03 opening; the model's own schema stays strict.
+  draft: poDraftSchema.extend({
+    lines: z.array(poDraftLineSchema.extend({ country: z.string().nullable().default(null) })),
+    pictures: poDraftSchema.shape.pictures.default([]),
+  }),
   /** Reviewer's (or the matcher's accepted) choice; null = not decided. */
   customer_id: z.string().nullable(),
   currency_code: z.string().nullable(),
@@ -90,6 +97,8 @@ export const poImportStoredSchema = z.object({
   size_map: z.record(z.string(), z.string().nullable()),
   /** Style ref (styleKey) → garment_styles id, or null. */
   style_map: z.record(z.string(), z.string().nullable()),
+  /** Style ref (styleKey) → the approved sample costing it is ordered from (`cost_sheets.id`), or null. */
+  sample_map: z.record(z.string(), z.string().nullable()).default({}),
 });
 export type PoImportStored = z.infer<typeof poImportStoredSchema>;
 

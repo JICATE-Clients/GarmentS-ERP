@@ -36,8 +36,11 @@ import {
   matchSize,
   matchStyle,
   normDate,
+  normName,
   sizeKey,
 } from "./match";
+import { pieceCoordinateId } from "@/lib/orders/styles/rules";
+import type { ApprovedSampleOption } from "@/lib/orders/sample-link/types";
 import type { PoDraft, PoImportStored } from "./types";
 
 export type PoMasters = {
@@ -56,12 +59,49 @@ export type PoMasters = {
     unit_kind?: string | null;
     blocked?: boolean | null;
   }[];
+  /** Approved sample costings — the review screen's question. Absent = they could not be read. */
+  samples?: readonly ApprovedSampleOption[];
+  /* What only Order Entry holds; the review screen needs none of them. */
+  /** Garment categories (never fabric ones). */
+  styleCategories?: readonly { id: string; name: string | null }[];
+  assortmentTypes?: readonly { id: string; code?: string | null }[];
+  coordinates?: readonly { id: string; code?: string | null; name: string | null }[];
 };
+
+/** The one garment category a description names ("MENS CREW NECK T-SHIRT" → T-SHIRT), else null. */
+export function categoryFor<T extends { id: string; name: string | null }>(text: string | null | undefined, rows: readonly T[]): T | null {
+  const t = ` ${normName(text)} `;
+  const hits = rows.filter((r) => normName(r.name) && t.includes(` ${normName(r.name)} `));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+const weekBefore = (iso: string) =>
+  iso ? new Date(Date.parse(`${iso}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : null;
+
+/** Sizes the PO prints that the size master lacks, as printed, keyed as `size_map` is. */
+export function missingSizes(stored: PoImportStored): { key: string; label: string }[] {
+  const printed = stored.draft.lines.flatMap((l) => l.sizes.map((s) => s.size));
+  return Object.entries(stored.size_map)
+    .filter(([, id]) => !id)
+    .map(([key]) => ({ key, label: (printed.find((p) => sizeKey(p) === key) ?? key).trim().toUpperCase() }));
+}
+
+/** This buyer's samples whose style name IS the PO's style ref or description; one answer only. */
+function matchSample(key: string, draft: PoDraft, customerId: string | null, samples: PoMasters["samples"], taken: readonly (string | null)[]) {
+  const words = draft.lines
+    .filter((l) => styleKey(l.style_ref_no) === key)
+    .flatMap((l) => [normName(l.style_ref_no), normName(l.description)])
+    .filter(Boolean);
+  const hits = (samples ?? []).filter(
+    (s) => customerId && s.buyer_id === customerId && !taken.includes(s.id) && words.includes(normName(s.style_name)),
+  );
+  return hits.length === 1 ? hits[0].id : null;
+}
 
 /** A fresh stored record for a draft the model just returned. */
 export function storedFromDraft(draft: PoDraft): PoImportStored {
   return autoMatch(
-    { draft, customer_id: null, currency_code: null, country_id: null, size_map: {}, style_map: {} },
+    { draft, customer_id: null, currency_code: null, country_id: null, size_map: {}, style_map: {}, sample_map: {} },
     null,
   );
 }
@@ -102,16 +142,26 @@ export function autoMatch(stored: PoImportStored, masters: PoMasters | null): Po
   for (const k of draftStyleKeys(d)) {
     style_map[k] = stored.style_map[k] ?? (masters ? matchStyle(k, masters.styles)?.id ?? null : null);
   }
+  const customer_id =
+    stored.customer_id ?? (masters ? matchCustomer(d.header.customer_name, masters.customers)?.id ?? null : null);
+  const sample_map: Record<string, string | null> = {};
+  for (const k of draftStyleKeys(d)) {
+    const taken = [...Object.values(stored.sample_map), ...Object.values(sample_map)];
+    sample_map[k] = stored.sample_map[k] ?? matchSample(k, d, customer_id, masters?.samples, taken);
+  }
+  // Lines that all ship to one country answer for a header that names none.
+  const shipTo = [...new Set(d.lines.map((l) => l.country))];
+  const country = d.header.country ?? (shipTo.length === 1 ? shipTo[0] : null);
   return {
     draft: d,
-    customer_id:
-      stored.customer_id ?? (masters ? matchCustomer(d.header.customer_name, masters.customers)?.id ?? null : null),
+    customer_id,
     currency_code:
       stored.currency_code ?? (masters ? matchCurrency(d.header.currency, masters.currencies) : null),
     country_id:
-      stored.country_id ?? (masters ? matchCountry(d.header.country, masters.countries)?.id ?? null : null),
+      stored.country_id ?? (masters ? matchCountry(country, masters.countries)?.id ?? null : null),
     size_map,
     style_map,
+    sample_map,
   };
 }
 
@@ -122,7 +172,8 @@ export function unresolved(stored: PoImportStored): string[] {
   if (!stored.customer_id) out.push(h.customer_name ? `Customer "${h.customer_name}" matches no single customer` : "No customer on the PO");
   if (!h.po_no?.trim()) out.push("No PO number on the PO");
   if (h.currency && !stored.currency_code) out.push(`Currency "${h.currency}" matches no currency`);
-  for (const [label, id] of Object.entries(stored.size_map)) if (!id) out.push(`Size "${label}" matches no size`);
+  const sizes = missingSizes(stored);
+  if (sizes.length) out.push(`Not in your size list: ${sizes.map((s) => s.label).join(", ")}`);
   if (!stored.draft.lines.length) out.push("No order lines were read");
   return out;
 }
@@ -176,6 +227,9 @@ export function buildPoSeed(stored: PoImportStored, masters: PoMasters): PoSeed 
   }
 
   const sizeIdOf = (label: string) => stored.size_map[sizeKey(label)] ?? null;
+  const countryIdOf = (l: PoDraft["lines"][number]) => matchCountry(l.country, masters.countries)?.id ?? stored.country_id;
+  // A PO states pieces per colour per size, which is this assortment and no other.
+  const solid = masters.assortmentTypes?.find((t) => t.code === "solid_solid")?.id ?? null;
   const lineQty = (l: PoDraft["lines"][number]) => l.sizes.reduce((a, s) => a + (Number.isFinite(s.qty) ? s.qty : 0), 0);
 
   const seed: SeededAmendmentChildren = {
@@ -204,23 +258,31 @@ export function buildPoSeed(stored: PoImportStored, masters: PoMasters): PoSeed 
     const master = styleId ? masters.styles.find((s) => s.id === styleId) ?? null : null;
     const firstDesc = g.lines.find((l) => l.description?.trim())?.description ?? null;
     const poQty = g.lines.reduce((a, l) => a + lineQty(l), 0);
+    // A linked sample answers these itself (Order Entry fills blanks only), so nothing is guessed.
+    const sampleId = stored.sample_map[g.key] ?? null;
+    const category = master || sampleId ? null : categoryFor(firstDesc, masters.styleCategories ?? []);
+    // Pieces, unless the PO calls it a set or a pack: that answer is the merchandiser's.
+    const unitKind = master?.unit_kind ?? (!sampleId && firstDesc && !/\b(SETS?|PACKS?|\d+ ?PK)\b/i.test(firstDesc) ? "piece" : null);
+    const coordinate = unitKind === "piece" && !sampleId ? pieceCoordinateId(masters.coordinates ?? []) ?? categoryFor(firstDesc, masters.coordinates ?? [])?.id : null;
+    if (coordinate) seed.styleCoordinates!.push({ style_ref_no: g.ref, sno: 1, coordinate_id: coordinate });
 
     seed.styles.push({
       sno: gi + 1,
       style_ref_no: g.ref,
       style_id: styleId,
       approved_sample_id: null,
+      sample_cost_sheet_id: sampleId,
       article_no: master?.article_no ?? null,
-      style_category: master?.style_category ?? null,
-      style_category_id: null,
+      style_category: master?.style_category ?? category?.name ?? null,
+      style_category_id: category?.id ?? null,
       style_description: caps(firstDesc) || master?.style_description || null,
       order_unit_id: null,
       plan_unit_id: null,
-      unit_kind: master?.unit_kind ?? null,
+      unit_kind: unitKind,
       layout_type: null,
       po_qty: poQty,
       packs_ordered: null,
-      description: null,
+      description: caps(firstDesc) || null,
     });
 
     /* Sizes: every MATCHED size the style prints, in first-seen order, once. */
@@ -284,27 +346,28 @@ export function buildPoSeed(stored: PoImportStored, masters: PoMasters): PoSeed 
       }
     }
 
-    /* Quantities: one row per delivery date of this style. */
-    const byDate = new Map<string, PoDraft["lines"]>();
+    /* Quantities: one row per delivery date and destination of this style. */
+    const drops = new Map<string, PoDraft["lines"]>();
     for (const l of g.lines) {
-      const k = normDate(l.delivery_date) ?? headerDelivery ?? "";
-      byDate.set(k, [...(byDate.get(k) ?? []), l]);
+      const k = `${normDate(l.delivery_date) ?? headerDelivery ?? ""}|${countryIdOf(l) ?? ""}`;
+      drops.set(k, [...(drops.get(k) ?? []), l]);
     }
-    for (const [date, lines] of byDate) {
+    for (const [drop, lines] of drops) {
+      const [date, country] = drop.split("|");
       seed.quantities.push({
         sno: seed.quantities.length + 1,
-        country_id: stored.country_id,
+        country_id: country || null,
         style_ref_no: g.ref,
         style_no: null,
         consignee_id: null,
-        assortment_type_id: null,
+        assortment_type_id: solid,
         pack_type: null,
         // The PO the buyer's document was issued under. Every line carries its
         // own since the header field went (client 2026-11-25, lib/orders/po-no.ts).
         po_no: (d.header.po_no ?? "").trim() || null,
         po_qty: lines.reduce((a, l) => a + lineQty(l), 0),
         delivery_date: date || null,
-        earlier_shipment_date: null,
+        earlier_shipment_date: weekBefore(date),
         warehouse_id: null,
         discharge_port_id: null,
         pack: null,
