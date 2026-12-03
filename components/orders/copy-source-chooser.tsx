@@ -7,6 +7,9 @@ import type { SheetOrigin } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup } from "@/components/ui/segmented";
+import { Truncated } from "@/components/ui/truncated";
+import { SampleThumb } from "@/components/sales/sample-thumb";
+import { SampleQueuePill, type SampleCardState } from "@/components/sales/sample-queue";
 import { cn } from "@/lib/utils";
 
 /**
@@ -366,6 +369,52 @@ export function PreviewChip({ children }: { children: ReactNode }) {
   return (
     <span className="inline-flex items-center rounded-md border border-border bg-surface px-1.5 py-0.5 text-[11px] tabular-nums text-foreground">
       {children}
+    </span>
+  );
+}
+
+/**
+ * ONE CARD FOR EVERY "COPY FROM" (user 2026-12-02: "everywhere implement that finalized
+ * costing copy from UI globally"). Sample Costing's card, settled 2026-11-30, as a
+ * component: the sample's picture, the SMP No in mono, the Style in bold, one muted line
+ * under it, and the record's progress pill on the right. Accessories Plan, Fabric Plan
+ * and Budget each drew their own copy of it, or something else entirely — a card per
+ * screen is how they drifted, so a chooser row is THIS and nothing hand-rolled.
+ *
+ * The row selects on click, so every `Truncated` is `touch={false}`: a press-and-hold
+ * meant to READ a long style or customer would reveal it and pick the row together.
+ */
+export function CopySourceCard({
+  picture,
+  pictureBucket,
+  lead,
+  title,
+  meta,
+  status,
+}: {
+  /** Storage path of the cover picture; null draws the shirt placeholder. */
+  picture: string | null | undefined;
+  pictureBucket?: "sample-docs" | "garment-order-docs";
+  /** The SMP No — the sample this record traces to. */
+  lead: string | null | undefined;
+  /** The Style, bold. */
+  title: string | null | undefined;
+  /** The one muted line: customer, and whatever identifies this record. */
+  meta: string;
+  /** The progress word the record's own list files it under. */
+  status?: { state: SampleCardState; label: string } | null;
+}) {
+  return (
+    <span className="flex min-w-0 items-center gap-3">
+      <SampleThumb path={picture} bucket={pictureBucket} label={title} />
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="shrink-0 font-mono text-xs font-semibold text-primary">{lead || "—"}</span>
+          <Truncated touch={false} text={title || "—"} className="block text-sm font-semibold text-foreground" />
+        </span>
+        <Truncated touch={false} text={meta || "—"} className="mt-0.5 block text-xs text-muted-foreground" />
+      </span>
+      {status ? <SampleQueuePill state={status.state}>{status.label}</SampleQueuePill> : null}
     </span>
   );
 }

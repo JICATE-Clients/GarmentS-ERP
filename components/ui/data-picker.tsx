@@ -1503,7 +1503,9 @@ export function DataPicker({
         {asText ? null : (
         <FieldAffordance
           compact={compact}
-          onClear={clearable && selected && !open ? () => onChange(null) : undefined}
+          /* `!disabled`: a locked field offers no ✕ (2026-12-02, Accessories Plan's locked
+             Garment Order still drew one) — it cannot be cleared, so it shows the ▼ slot. */
+          onClear={clearable && selected && !open && !disabled ? () => onChange(null) : undefined}
           clearLabel={`Clear ${noun}`}
           disabled={disabled}
         />

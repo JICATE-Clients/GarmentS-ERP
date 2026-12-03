@@ -35,22 +35,10 @@ import { RaiseRevisionLink } from "@/components/orders/raise-revision-link";
 import { OverrideBanner, useOverrideCommit, type OverrideSaveRequest } from "@/components/orders/override-commit";
 import { areaOverride } from "@/lib/orders/overrides/override-modules";
 import type { OverrideEditState } from "@/lib/orders/overrides/types";
-import { useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTabResume } from "@/lib/workspace-tabs";
-import {
-  Coins,
-  Copy,
-  Factory,
-  PieChart,
-  HandCoins,
-  Receipt,
-  RotateCcw,
-  Scissors,
-  Send,
-  ShoppingCart,
-  type LucideIcon,
-} from "lucide-react";
+import { Coins, Copy, RotateCcw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Toggle } from "@/components/ui/toggle";
@@ -66,7 +54,6 @@ import {
 import { ChildGrid, type ChildGridColumn } from "@/components/masters/child-grid";
 import {
   MasterFullScreen,
-  SectionBody,
   type FullScreenSection,
   type MasterFullScreenHandle,
 } from "@/components/masters/master-full-screen";
@@ -110,13 +97,11 @@ import {
   salesBaseOf,
   splitFabricProcess,
   type BudgetLineInput,
-  type BudgetSectionKey,
   type BudgetSource,
   type CmtOp,
   type FabricProcessRow,
   type LineField,
   type ProcessBasis,
-  unratedSummaryOf,
 } from "@/lib/orders/budget/totals";
 import {
   copyRatesFrom,
@@ -174,8 +159,22 @@ import {
   type BudgetBaseline,
 } from "@/lib/orders/budget/amendment";
 import { ReopenBudgetSheet, type ReopenAnswers } from "./reopen-budget-sheet";
-import { BudgetSummaryBar } from "./budget-summary-bar";
 import { BudgetGeneral } from "./budget-general";
+import {
+  BudgetLayoutSwitch,
+  BudgetOneSheetView,
+  BudgetSheetView,
+  useBudgetLayout,
+  type OneSheetFilter,
+  type SheetKind,
+  type SheetTabId,
+} from "./budget-sheet-view";
+import { loadBudgetSampleQuote } from "@/lib/orders/budget/actions";
+import type { SampleComparison } from "@/lib/orders/sample-link/baseline-calc";
+import { sampleCausesOf } from "@/lib/approvals/sample-causes";
+import { quoteViewOf } from "@/lib/approvals/quote-view";
+import { breakdownOfTotals, MARGIN_TARGET_PCT } from "@/lib/orders/budget/breakdown";
+import { PerPieceSummaryCard, QuoteVerdict, sampleQuoteFact } from "@/components/approvals/budget-approval-parts";
 import {
   budgetFigures,
   groupCutQtyOf,
@@ -475,21 +474,11 @@ const fabricGroupKey = (l: { garment_order_id: string | null; process_id?: strin
 const lineInput = (c: CostRow): BudgetLineInput => lineInputOf(c);
 
 /**
- * Which rail row shows a line of this source.
- *
- * A PURCHASE OR PROCESS KIND IS A CARD INSIDE ITS SECTION, beside the grid —
- * the shape of Fabric BOM ▸ Manual's fabric list (client 2026-10-14: "ulla
- * table pakkatha la varanum"). On 2026-10-05 the kinds were `sub` rows on the
- * SECTIONS rail (screenshot 3260), because the `Tabs side` strip before that
- * fell back to a strip across the top on a narrow pane; this card list is
- * plain flex and never folds, so the rail now carries only Purchase Rates /
- * Process Rates, and `openKind` says which card is open. A jump to a line
- * opens its kind first (`openKindOf`), then lands in its section.
+ * Which section a line of this source belongs to — "purchase", "process", or the
+ * source itself (cmt, expense). Read by the save check (`validity`), which names the
+ * section of the first problem; the screen maps it to its Tabs-layout tab
+ * (`revealFirstProblem`). The rail it once also chose has been gone since 2026-12-02.
  */
-const KIND_GROUP_OF: Record<string, "purchase" | "process"> = Object.fromEntries([
-  ...PURCHASE_TABS.map((t) => [t.source, "purchase"] as const),
-  ...PROCESS_TABS.map((t) => [t.source, "process"] as const),
-]);
 const sectionOfSource = (source: string): string =>
   PURCHASE_TABS.some((t) => t.source === source)
     ? "purchase"
@@ -545,14 +534,6 @@ type FabricGroup = {
   /** 0915 — DYEING and DYEING [WITH BIOWASH] are two groups. */
   sub_category_id: string | null;
   lines: CostRow[];
-};
-
-const SECTION_ICONS: Record<BudgetSectionKey, LucideIcon> = {
-  purchase: ShoppingCart,
-  process: Factory,
-  cmt: Scissors,
-  expense: Receipt,
-  income: HandCoins,
 };
 
 /**
@@ -734,21 +715,10 @@ export function BudgetScreen({
    *  owned here. `null` on every open: sections start closed (client
    *  2026-08-19). */
   const [fabricOpenKey, setFabricOpenKey] = useState<string | null>(null);
-  /** The kind open inside Purchase Rates / Process Rates — the card list beside
-   *  the grid (client 2026-10-14, "like Fabric BOM ▸ Manual"). */
-  const [openKind, setOpenKind] = useState<Record<string, string>>(() => ({
-    purchase: PURCHASE_TABS[0].source,
-    process: PROCESS_TABS[0].source,
-  }));
   /* EMPTY KINDS ARE HIDDEN (client 2026-11-25): a Yarn / Fabric / Accessories /
      process kind with no line on this budget draws no card. This is the
      operator asking to see them again, per section, to add a line by hand. */
   const [showEmptyKinds, setShowEmptyKinds] = useState<Record<string, boolean>>({});
-  /** Open the card a line of this source lives on, before jumping to it. */
-  const openKindOf = (source: string) => {
-    const g = KIND_GROUP_OF[source];
-    if (g) setOpenKind((m) => (m[g] === source ? m : { ...m, [g]: source }));
-  };
   /**
    * The fabric-process breakdown, fetched the first time a group's For is
    * changed and kept for the rest of the session on THESE orders. Keyed by the
@@ -848,6 +818,33 @@ export function BudgetScreen({
   const [openingBudget, setOpeningBudget] = useState(false);
   useRecordLanding(openingBudget);
   const openSeq = useRef(0);
+  /* THE TABS LAYOUT (2026-12-02, artifact "Budget Screen Plan"): Sample Costing's approved
+     parts, around the job — check the approved quote, fix the exceptions. `layout` is per
+     browser ("Classic" keeps the rail one click away); the rest is this editor's view
+     state. All above every early return. */
+  const [layout, setLayout] = useBudgetLayout();
+  const [sheetTab, setSheetTab] = useState<SheetTabId>("purchase");
+  const [attention, setAttention] = useState(true);
+  /** The one sheet's filter (the "Sheet" layout, artifact v1): All lines · To rate · Rated. */
+  const [oneFilter, setOneFilter] = useState<OneSheetFilter>("all");
+  /** Lines kept on screen under Needs attention after the operator worked on them. */
+  const [pinnedRows, setPinnedRows] = useState<ReadonlySet<string>>(() => new Set());
+  /** The approved sample quote for the budget's order — the MD's own comparison. */
+  const [sampleQuote, setSampleQuote] = useState<{ orderId: string; sample: SampleComparison | null; error?: string } | null>(
+    null,
+  );
+  const quoteOrderId = mode === "edit" ? (orders[0]?.garment_order_id ?? null) : null;
+  useEffect(() => {
+    if (!quoteOrderId) return;
+    let live = true;
+    void loadBudgetSampleQuote(quoteOrderId).then((r) => {
+      if (!live) return;
+      setSampleQuote(r.ok ? { orderId: quoteOrderId, sample: r.sample } : { orderId: quoteOrderId, sample: null, error: r.error });
+    });
+    return () => {
+      live = false;
+    };
+  }, [quoteOrderId]);
   /** The OPEN budget's revision history, from its whole read — the header list carries
    *  only revision ids and numbers. Keyed to the budget it belongs to, so another
    *  budget's history can never show under this one. */
@@ -1036,6 +1033,13 @@ export function BudgetScreen({
   const pickedFacts = pickedOrders
     .map((o) => orderById.get(o.garment_order_id as string))
     .filter(Boolean) as BudgetableOrder[];
+  /** THE ORDER QUANTITY THE MD DIVIDES BY — `sales.qty`, Σ the orders' `qty` (pieces
+   *  sold), null while any order lacks one. Derived here, above the grids, because a
+   *  line's "vs quote" effect is read inside them (2026-12-02). */
+  const quoteQty: number | null =
+    pickedFacts.length > 0 && pickedFacts.every((o) => typeof o.qty === "number" && o.qty > 0)
+      ? pickedFacts.reduce((a, o) => a + (o.qty as number), 0)
+      : null;
 
   /**
    * THE ENGINE'S INPUTS, ASSEMBLED BY `figures.ts` — the one place they are
@@ -1620,6 +1624,67 @@ export function BudgetScreen({
     !(!!scopeIx && rateLockedByAmendment(scopeIx, r as unknown as BudgetScopeLine)) &&
     !(r.source === "cmt" && r.cmt_ops.some((o) => !!o.cmt_process_id || o.rate.trim() !== ""));
   const sampleDefaultFor = (r: CostRow, ix: SampleRateIndex) => (sampleOpen(r) ? sampleRateFor(sampleLineOf(r), ix) : null);
+
+  /* ---- THE TABS LAYOUT'S LINE FACTS (2026-12-02) ------------------------------------ */
+  /** The stored lines a drawn row stands for — itself, or a size fold's members. */
+  const membersOf = (r: CostRow) => (r.group ? costs.filter((c) => r.group!.members.includes(c.key)) : [r]);
+  /**
+   * WHAT A LINE DOES TO THE PROFIT AGAINST THE APPROVED SAMPLE — ₹ per piece sold, the
+   * MD's own figure: `sampleCausesOf` is the function behind the approval's "priced above
+   * the sample" list, run here over one line. null: the sample does not price the line,
+   * its rate is still blank, or the order has no quantity yet; 0: the sample's rate.
+   */
+  const quoteEffectOf = (r: CostRow): number | null => {
+    if (quoteQty == null) return null;
+    let compared = false;
+    let total = 0;
+    for (const x of membersOf(r)) {
+      if (x.is_foc || x.rate.trim() === "") continue;
+      const c = sampleCausesOf([x], sampleRates, quoteQty);
+      if (c.compared === 0) continue;
+      compared = true;
+      total += c.lines[0]?.effectPc ?? 0;
+    }
+    return compared ? Math.round(total * 100) / 100 : null;
+  };
+  /** No rate yet: a blank box on a line that is paid (FOC is not), and not a CMT line
+   *  priced by its breakup (its rate is the operations'). */
+  const rateMissing = (r: CostRow) =>
+    membersOf(r).some(
+      (x) =>
+        !x.is_foc &&
+        x.rate.trim() === "" &&
+        !(x.source === "cmt" && x.cmt_ops.some((o) => o.rate.trim() !== "")),
+    );
+  const aboveQuote = (r: CostRow) => (quoteEffectOf(r) ?? 0) > 0.005;
+  /** NEEDS ATTENTION: no rate, costing more per piece than the quote, or no longer on the BOM. */
+  const needsLook = (r: CostRow) => !isBlankLine(r) && (staleKeys.has(r.key) || rateMissing(r) || aboveQuote(r));
+  /**
+   * The filter is on only in the Tabs layout, and only while something needs a look —
+   * with nothing left it shows every line rather than an empty screen. A line the
+   * operator has put the cursor in stays (`pinned`), so it does not vanish mid-typing
+   * the moment its rate stops being blank.
+   */
+  /** The one sheet's "To rate" and "Rated" (2026-12-02, the "Sheet" layout). */
+  const rowToRate = (r: CostRow) => !isBlankLine(r) && rateMissing(r);
+  const rowRated = (r: CostRow) => !isBlankLine(r) && !rateMissing(r);
+  /** Which rows the grids show — null shows every row. Tabs: Needs attention; Sheet: its filter. */
+  const rowFilter: ((r: CostRow) => boolean) | null =
+    layout === "sheet"
+      ? attention && editable && costs.some(needsLook)
+        ? needsLook
+        : null
+      : oneFilter === "todo"
+        ? rowToRate
+        : oneFilter === "done"
+          ? rowRated
+          : null;
+  const sheetFiltering = rowFilter != null;
+  const shownRows = (rows: CostRow[]) =>
+    rowFilter ? rows.filter((r) => rowFilter(r) || pinnedRows.has(r.key)) : rows;
+  const pinRow = (key: string) => {
+    if (sheetFiltering && !pinnedRows.has(key)) setPinnedRows((s) => new Set(s).add(key));
+  };
   /**
    * WHAT THE SAMPLE WRITES INTO A BLANK LINE. A CMT line whose sample piece is
    * priced by CMT operations takes them as its breakup (operation + rate, the
@@ -2278,6 +2343,8 @@ export function BudgetScreen({
               applyLastRate(r);
             }
           }}
+          /* Keeps the line on screen under Needs attention once the operator is in it. */
+          onFocus={() => pinRow(r.key)}
         />
         {errNode(r, "rate")}
         {(() => {
@@ -2289,11 +2356,13 @@ export function BudgetScreen({
           if (isSampleRate(r.rate, smp)) {
             return (
               // truncate-reveal: exempt -- the sample's name is in the span's own title
+              /* THE SOURCE, AS A CHIP (2026-12-02, Budget Screen Plan): where this rate came
+                 from, said plainly — green for the approved sample. */
               <span
-                className="mt-0.5 block truncate text-right text-[10.5px] leading-tight text-muted-foreground"
+                className="mt-0.5 block truncate text-right text-[10.5px] leading-tight"
                 title={`Rate from the approved sample ${smp.label}`}
               >
-                from sample · {smp.label}
+                <span className="rounded-full bg-success-soft px-1.5 py-px font-semibold text-success">Sample</span>
               </span>
             );
           }
@@ -2304,14 +2373,16 @@ export function BudgetScreen({
               type="button"
               tabIndex={-1}
               // truncate-reveal: exempt -- the whole value is in the button's own title and in the rate box once applied
-              className="mt-0.5 block w-full truncate text-right text-[10.5px] leading-tight text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary"
+              className="mt-0.5 block w-full truncate text-right text-[10.5px] leading-tight"
               title={`Use ₹ ${fmtNumber(offer.rate)} from the approved sample ${offer.label}`}
               onClick={() => {
                 const patch = samplePatchFor(r, sampleRates);
                 if (patch) setCost(r.key, patch);
               }}
             >
-              sample ₹ {fmtNumber(offer.rate)}
+              <span className="rounded-full border border-success px-1.5 font-semibold text-success hover:bg-success-soft">
+                Sample ₹{fmtNumber(offer.rate)}
+              </span>
             </button>
           );
         })()}
@@ -2328,12 +2399,13 @@ export function BudgetScreen({
               type="button"
               tabIndex={-1}
               // truncate-reveal: exempt -- the whole value is in the button's own title and in the rate box once applied
-              className="mt-0.5 block w-full truncate text-right text-[10.5px] leading-tight text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary"
+              className="mt-0.5 block w-full truncate text-right text-[10.5px] leading-tight"
               title={`Use ${money} from budget ${l.budget} (Alt+L)`}
               onClick={() => applyLastRate(r)}
             >
-              last {money}
-              {l.budget ? ` · ${l.budget}` : ""}
+              <span className="rounded-full border border-primary px-1.5 font-semibold text-primary hover:bg-primary-soft">
+                Last {money}
+              </span>
             </button>
           );
         })()}
@@ -2371,7 +2443,30 @@ export function BudgetScreen({
     },
     cell: (r) => {
       const a = rowAmount(r);
-      if (!isRefusal(a)) return figure(a);
+      if (!isRefusal(a)) {
+        /* VS QUOTE (2026-12-02, Tabs layout): what this line does to the profit against the
+           approved sample, ₹ per piece sold — the MD's own figure (`quoteEffectOf`). Red when
+           it costs more than quoted. Nothing when the sample does not price the line. */
+        const fx = layout === "sheet" ? quoteEffectOf(r) : null;
+        if (fx == null) return figure(a);
+        return (
+          <span className="block text-right">
+            {figure(a)}
+            {Math.abs(fx) < 0.005 ? (
+              <span className="block text-[10.5px] leading-tight text-muted-foreground" title="Same as the sample quote">
+                =
+              </span>
+            ) : (
+              <span
+                className={cn("block text-[10.5px] font-semibold leading-tight tabular-nums", fx > 0 ? "text-danger" : "text-success")}
+                title={`${fx > 0 ? "Over" : "Under"} the sample quote, per piece`}
+              >
+                {fx > 0 ? "+" : "−"}₹{fmtNumber(Math.abs(fx))}/pc
+              </span>
+            )}
+          </span>
+        );
+      }
       // THE ONE REFUSAL THAT BELONGS HERE: `base` — a percentage of a sales
       // value the order does not have yet. No field on the line can fix it,
       // so it sits on the amount it is keeping blank. Every other refusal is
@@ -3371,8 +3466,6 @@ export function BudgetScreen({
   });
   const otherValueCol: CostCol = flatValueCol("Value (INR)");
 
-  const valueCol: CostCol = flatValueCol("Value (INR)");
-
   /* Other Expenses — 144 + 112 + 112 + 112 + 112 + 112 + 72 + 72 + 72 + 112
      = 1032, + 72 = 1104 <= 1155 -> 5xl. Re-cut from 1,312: Order and Style are
      COLUMNS in the table even on an SQ Wise row (their cells stay empty —
@@ -3401,15 +3494,10 @@ export function BudgetScreen({
     { ...otherValueCol, width: FIELD_WIDTH_CSS.range },
   ]);
 
-  /* Other Incomes — whole-budget scope, so no Type. 200 + 176 + 144 + 88 +
-     112 = 720, + 72 = 792 <= 1155 -> 5xl. */
-  const incomeColumns: CostCol[] = withRowRules([
-    { ...headCol("income_head", "Income Head"), width: FIELD_WIDTH_CSS.party },
-    { ...descCol("Description"), width: FIELD_WIDTH_CSS.term },
-    { ...otherRateTypeCol("Basis", ["percent", "flat"]), width: FIELD_WIDTH_CSS.code },
-    { ...{ ...otherRateCol, header: "Rate / %" }, width: FIELD_WIDTH_CSS.hug },
-    { ...valueCol, width: FIELD_WIDTH_CSS.range },
-  ]);
+  /* NO OTHER INCOMES GRID (2026-12-02, with the rail). The client hid the section on
+     2026-09-19 ("duty drawback and export incentives are not added by the merchandiser"),
+     so its grid was never drawn; it went with the rail. `income` stays a source in the
+     engine, and any line an older budget holds still counts in its totals. */
 
   /**
    * THE COST GRIDS — one literal `<ChildGrid>` each, its `tableFrom` and its
@@ -3529,7 +3617,8 @@ export function BudgetScreen({
   /**
    * ENTER-ONLY ENTRY, THE COSTING SCREEN'S WAY (user 2026-10-24: "budgeting screen
    * also this add button remove and take reference to costing screen"). Every cost
-   * grid passes `tailRow={isBlankLine}`: no "+ Add line", one blank row always
+   * grid passes `tailRow={isBlankLine}` (none while the Tabs layout's Needs attention filter is
+   * on — a filtered grid must not keep growing blanks it hides): no "+ Add line", one blank row always
    * stands at the end, typing into it makes it a line and a fresh blank appears
    * under it, and Enter on it untouched leaves the table. `isBlankLine` is already
    * the save-side filter, so the blank is never saved, priced or counted.
@@ -3564,17 +3653,17 @@ export function BudgetScreen({
   const yarnPurchaseGrid = (
       <ChildGrid<CostRow>
         columns={yarnPurchaseColumns}
-        rows={rowsOf("yarn")}
+        rows={shownRows(rowsOf("yarn"))}
         tableFrom="5xl"
         flatRows
         renderMobileRow={(row, i) => costCard(yarnPurchaseColumns, row, i)}
-        hideAdd={!editable}
+        hideAdd={!editable || sheetFiltering}
         lockExisting={!editable}
         keepOne={false}
         lockRow={pulledRowLocked}
         onAdd={() => addCost("yarn")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("yarn")}
+        tailRow={sheetFiltering ? undefined : isBlankLine}
+        onTail={sheetFiltering ? undefined : () => tailCost("yarn")}
         onRemove={removeCost}
         addLabel="+ Add line"
       />
@@ -3583,17 +3672,17 @@ export function BudgetScreen({
   const fabricPurchaseGrid = (
       <ChildGrid<CostRow>
         columns={fabricPurchaseColumns}
-        rows={rowsOf("fabric")}
+        rows={shownRows(rowsOf("fabric"))}
         tableFrom="5xl"
         flatRows
         renderMobileRow={(row, i) => costCard(fabricPurchaseColumns, row, i)}
-        hideAdd={!editable}
+        hideAdd={!editable || sheetFiltering}
         lockExisting={!editable}
         keepOne={false}
         lockRow={pulledRowLocked}
         onAdd={() => addCost("fabric")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("fabric")}
+        tailRow={sheetFiltering ? undefined : isBlankLine}
+        onTail={sheetFiltering ? undefined : () => tailCost("fabric")}
         onRemove={removeCost}
         addLabel="+ Add line"
       />
@@ -3602,17 +3691,17 @@ export function BudgetScreen({
   const accessoryPurchaseGrid = (
       <ChildGrid<CostRow>
         columns={accessoryPurchaseColumns}
-        rows={sizeFoldRows()}
+        rows={shownRows(sizeFoldRows())}
         tableFrom="5xl"
         flatRows
         renderMobileRow={(row, i) => costCard(accessoryPurchaseColumns, row, i)}
-        hideAdd={!editable}
+        hideAdd={!editable || sheetFiltering}
         lockExisting={!editable}
         keepOne={false}
         lockRow={pulledRowLocked}
         onAdd={() => addCost("material")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("material")}
+        tailRow={sheetFiltering ? undefined : isBlankLine}
+        onTail={sheetFiltering ? undefined : () => tailCost("material")}
         onRemove={removeCost}
         addLabel="+ Add line"
       />
@@ -3621,17 +3710,17 @@ export function BudgetScreen({
   const yarnProcessGrid = (
       <ChildGrid<CostRow>
         columns={yarnProcessColumns}
-        rows={rowsOf("yarn_process")}
+        rows={shownRows(rowsOf("yarn_process"))}
         tableFrom="5xl"
         flatRows
         renderMobileRow={(row, i) => costCard(yarnProcessColumns, row, i)}
-        hideAdd={!editable}
+        hideAdd={!editable || sheetFiltering}
         lockExisting={!editable}
         keepOne={false}
         lockRow={pulledRowLocked}
         onAdd={() => addCost("yarn_process")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("yarn_process")}
+        tailRow={sheetFiltering ? undefined : isBlankLine}
+        onTail={sheetFiltering ? undefined : () => tailCost("yarn_process")}
         onRemove={removeCost}
         addLabel="+ Add line"
       />
@@ -3640,17 +3729,17 @@ export function BudgetScreen({
   const accessoryProcessGrid = (
       <ChildGrid<CostRow>
         columns={accessoryProcessColumns}
-        rows={rowsOf("material_process")}
+        rows={shownRows(rowsOf("material_process"))}
         tableFrom="5xl"
         flatRows
         renderMobileRow={(row, i) => costCard(accessoryProcessColumns, row, i)}
-        hideAdd={!editable}
+        hideAdd={!editable || sheetFiltering}
         lockExisting={!editable}
         keepOne={false}
         lockRow={pulledRowLocked}
         onAdd={() => addCost("material_process")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("material_process")}
+        tailRow={sheetFiltering ? undefined : isBlankLine}
+        onTail={sheetFiltering ? undefined : () => tailCost("material_process")}
         onRemove={removeCost}
         addLabel="+ Add line"
       />
@@ -3661,17 +3750,17 @@ export function BudgetScreen({
   const garmentProcessGrid = (
       <ChildGrid<CostRow>
         columns={garmentProcessColumns}
-        rows={rowsOf("garment_process")}
+        rows={shownRows(rowsOf("garment_process"))}
         tableFrom="5xl"
         flatRows
         renderMobileRow={(row, i) => costCard(garmentProcessColumns, row, i)}
-        hideAdd={!editable}
+        hideAdd={!editable || sheetFiltering}
         lockExisting={!editable}
         keepOne={false}
         lockRow={pulledRowLocked}
         onAdd={() => addCost("garment_process")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("garment_process")}
+        tailRow={sheetFiltering ? undefined : isBlankLine}
+        onTail={sheetFiltering ? undefined : () => tailCost("garment_process")}
         onRemove={removeCost}
         addLabel="+ Add line"
       />
@@ -3680,17 +3769,17 @@ export function BudgetScreen({
   const cmtGrid = (
       <ChildGrid<CostRow>
         columns={cmtColumns}
-        rows={rowsOf("cmt")}
+        rows={shownRows(rowsOf("cmt"))}
         tableFrom="5xl"
         flatRows
         renderMobileRow={(row, i) => costCard(cmtColumns, row, i)}
-        hideAdd={!editable}
+        hideAdd={!editable || sheetFiltering}
         lockExisting={!editable}
         keepOne={false}
         lockRow={pulledRowLocked}
         onAdd={() => addCost("cmt")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("cmt")}
+        tailRow={sheetFiltering ? undefined : isBlankLine}
+        onTail={sheetFiltering ? undefined : () => tailCost("cmt")}
         onRemove={removeCost}
         addLabel="+ Add line"
       />
@@ -3699,34 +3788,16 @@ export function BudgetScreen({
   const expenseGrid = (
       <ChildGrid<CostRow>
         columns={expenseColumns}
-        rows={rowsOf("expense")}
+        rows={shownRows(rowsOf("expense"))}
         tableFrom="5xl"
         flatRows
         renderMobileRow={(row, i) => costCard(expenseColumns, row, i)}
-        hideAdd={!editable}
+        hideAdd={!editable || sheetFiltering}
         lockExisting={!editable}
         keepOne={true}
         onAdd={() => addCost("expense")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("expense")}
-        onRemove={removeCost}
-        addLabel="+ Add line"
-      />
-  );
-
-  const incomeGrid = (
-      <ChildGrid<CostRow>
-        columns={incomeColumns}
-        rows={rowsOf("income")}
-        tableFrom="5xl"
-        flatRows
-        renderMobileRow={(row, i) => costCard(incomeColumns, row, i)}
-        hideAdd={!editable}
-        lockExisting={!editable}
-        keepOne={true}
-        onAdd={() => addCost("income")}
-        tailRow={isBlankLine}
-        onTail={() => tailCost("income")}
+        tailRow={sheetFiltering ? undefined : isBlankLine}
+        onTail={sheetFiltering ? undefined : () => tailCost("expense")}
         onRemove={removeCost}
         addLabel="+ Add line"
       />
@@ -4174,14 +4245,23 @@ export function BudgetScreen({
     setSaveAttempted(true);
     const p = validity.first;
     if (!p) return;
-    // `p.section` is the line's section (`sectionOfSource`); its kind card is
-    // opened first. A Fabric Processes line also lives inside a group's FOLD, which is not in
-    // the DOM while it is shut.
-    if (firstUnpriced && p.section === sectionOfSource(firstUnpriced.source)) {
-      openKindOf(firstUnpriced.source);
+    /* ONE PANE (2026-12-02): both layouts draw the budget in one pane keyed "sheet", so the
+       jump is there — after the Tabs layout's tab is switched to the line's (the Sheet
+       layout has no tabs), the line kept on screen under any filter, and the pane drawn.
+       A header field (Date, RE No) is in that pane either way. A Fabric Processes line also
+       lives inside a group's FOLD, which is not in the DOM while it is shut. */
+    const t =
+      p.section === "purchase" || p.section === "process"
+        ? p.section
+        : p.section === "cmt" || p.section === "expense"
+          ? "cmt"
+          : null;
+    if (t) setSheetTab(t);
+    if (firstUnpriced) {
+      setPinnedRows((s) => new Set(s).add(firstUnpriced.key));
       if (firstUnpriced.source === "fabric_process") setFabricOpenKey(fabricGroupKey(firstUnpriced));
     }
-    shellRef.current?.goToSection(p.section, p.fieldId ? { fieldId: p.fieldId } : "problem");
+    window.setTimeout(() => shellRef.current?.goToSection("sheet", p.fieldId ? { fieldId: p.fieldId } : "problem"), 60);
   };
 
   /**
@@ -4197,6 +4277,27 @@ export function BudgetScreen({
    * operator on line 7 goes to the first unpriced line AFTER 7, wrapping to
    * the top — never back to line 1 each press.
    */
+  /** Which Tabs-layout tab a source lives on (2026-12-02). */
+  const sheetTabOf = (source: string): Exclude<SheetTabId, "summary"> =>
+    PURCHASE_TABS.some((t) => t.source === source)
+      ? "purchase"
+      : PROCESS_TABS.some((t) => t.source === source)
+        ? "process"
+        : "cmt";
+  /**
+   * "GO TO THIS LINE", in either layout (2026-12-02): the Tabs layout's tab, the line kept
+   * on screen under any filter, and the cursor in the cell once the pane has drawn.
+   */
+  const jumpInSheet = (row: CostRow, field: LineField) => {
+    setSheetTab(sheetTabOf(row.source));
+    setPinnedRows((s) => new Set(s).add(row.key));
+    if (row.source === "fabric_process") setFabricOpenKey(fabricGroupKey(row));
+    window.setTimeout(() => {
+      const el = document.getElementById(cellId(row, field));
+      el?.scrollIntoView({ block: "nearest" });
+      el?.focus();
+    }, 60);
+  };
   const unratedLines = totals.unpriced.flatMap((u) => {
     const row = enteredCosts[u.index];
     if (!row) return [];
@@ -4217,12 +4318,7 @@ export function BudgetScreen({
         /* THE SPEC'S SENTENCE (0619) — the same words the Amendment Entry page
            prints for this line (`lib/orders/amendments/manual-entry.ts`). */
         message: manualEntryMessage({ source: row.source, name, field }),
-        go: () => {
-          const section = sectionOfSource(row.source);
-          openKindOf(row.source);
-          if (row.source === "fabric_process") setFabricOpenKey(fabricGroupKey(row));
-          shellRef.current?.goToSection(section, { fieldId: cellId(row, field) });
-        },
+        go: () => jumpInSheet(row, field),
       },
     ];
   });
@@ -4242,10 +4338,7 @@ export function BudgetScreen({
       toastError("That line is no longer on this budget — refresh it from the BOMs");
       return;
     }
-    const section = sectionOfSource(row.source);
-    openKindOf(row.source);
-    if (row.source === "fabric_process") setFabricOpenKey(fabricGroupKey(row));
-    shellRef.current?.goToSection(section, { fieldId: cellId(row, (j.field as LineField) || "rate") });
+    jumpInSheet(row, (j.field as LineField) || "rate");
   };
   const nextUnrated = () => {
     if (unratedLines.length === 0) return;
@@ -4253,465 +4346,368 @@ export function BudgetScreen({
     const at = held ? unratedLines.findIndex((l) => l.key === held) : -1;
     unratedLines[(at + 1) % unratedLines.length].go();
   };
-  const unratedStatus = totals.unratedNotice
-    ? { ...unratedSummaryOf(enteredCosts.map(lineInput), totals.unpriced), lines: unratedLines, onNext: nextUnrated }
-    : undefined;
 
   // ---- sections ------------------------------------------------------------
 
-  const sections: FullScreenSection[] = [
-    {
-      key: "budget",
-      label: "Budget",
-      icon: Coins,
-      // The orders live in this section now, so it is done once it has both.
-      done: !!form.budget_date && pickedOrders.length > 0,
-      content: (
-        <SectionBody title="Budget">
-          {/* WIDTHS, NOT TWELFTHS (Phase 6, the house convention — commits
-              794b29e / 77fb979 / 8f37c22). Each field takes one of the seven
-              `FIELD_WIDTH` steps by the KIND of value it holds, so a
-              three-letter currency no longer spans a sixth of the pane.
-
-              COMPACT BOXES, MORE OF THEM PER ROW (2026-09-19, four rounds in
-              one day — keep all three in mind before changing this):
-                1. each row cut to its own widths ended at 712 / 900 / 272 /
-                   912px — a ragged edge, no column under another (shot 2946);
-                2. stretching the fields to the pane filled it but blew a
-                   3-letter Currency up to ~190px (shot 2947);
-                3. the user: "compact the field size using the skill". So the
-                   boxes keep their width STEP (raagam-screen-layout) and the
-                   pane is used by putting the order facts on ONE row instead
-                   of stretching any box.
-
-                track     A term 176   B term 176   C party 200   D hug 88    E hug 88   then
-                budget    Entry No     Date         Group         Currency    Exch. rate SQ Description (name 288)
-                orders    SQ No        RE No        Customer      Order Qty   Cut Qty    Unit (hug 88)
-
-                budget  176 + 176 + 200 + 88 + 88 + 288 = 1016 + 5 x 12 = 1076
-                orders  176 + 176 + 200 + 88 + 88 + 88  =  816 + 5 x 12 =  876
-
-              4. SQ DESCRIPTION MOVED UP beside the exchange rate (user, shot
-                 2948): with it on the orders row the two rows ended 400px
-                 apart (776 / 1176) and the gap sat right after Exchange rate.
-                 Up here they end 200px apart and the widest row is 100px
-                 narrower. It is an order fact on the budget's row — accepted
-                 for the balance; every other order fact stays below.
-              5. NO REMARK BOX (user, shot 2951: "no need remarks in new
-                 budget"). It came with the first build (70c25a8, 2026-08-17),
-                 was never in the client's budget blueprint, and no budget had
-                 one. Only the editor dropped it: `order_budgets.remark` and the
-                 optional schema field stay, so no migration was needed. The
-                 approver's remark (`decision_remark`, mandatory on a reject)
-                 and the Reopen remark are different fields and are untouched.
-
-              The first five columns are shared, so Currency sits over Order
-              Qty and Exchange rate over Cut Qty. The two rows split by WHO owns
-              the value: the budget's own fields above, facts read off the
-              picked orders below.
-
-              A and B are `term`, not `code`: a document number in this house
-              is "HO/RE/26-27/0001", 16 characters, ~150px — `code` (144)
-              clipped the RE No, and Entry No followed the same series.
-
-              6. CURRENCY, EXCHANGE RATE AND SQ DESCRIPTION REMOVED (client,
-                 2026-09-19, shot 2957), then Group (same day).
-              7. ONE LINE (user, shot 2959: "align it in single line using the
-                 required skill"). With four boxes gone, the two rows were two
-                 short lines — Entry No · Date alone above the order facts. They
-                 are one FieldRow now, and the two boxes whose values are short
-                 took the step that fits the VALUE (raagam-screen-layout: width
-                 by the kind of value), which is what makes the line fit:
-
-              8. SQ NO REMOVED, SQ QTY RENAMED CUT QTY (client, 2026-09-23): the
-                 legacy "SQ" wording is gone from the budget. The line is now
-
-                   Entry No  hug   88   a plain serial (0593), "1" … "9999"
-                   Date      code 144   the house step for a date box
-                   RE No     term 176   "HO/RE/26-27/0001"; the picker
-                   Customer  party 200
-                   Order Qty hug   88
-                   Cut Qty   hug   88
-                   Unit      num   72   "PCS" / "SETS"; a one-word label
-
-                   88 + 144 + 176 + 200 + 88 + 88 + 72 = 856,
-                   + 6 x 12 gaps = 928.
-
-              THE CAP IS DEFINITE — 60rem, 960px: the 928 line plus 32px of
-              slack so a sub-pixel font metric cannot wrap it. On any pane
-              wider than 928 it is one line; narrower, the LAST box, Unit,
-              folds onto a second line like any `FieldRow` — never a sideways
-              scroll. Never
-              `max-w-fit`: inside a container-query ancestor a content-sized cap
-              resolves to zero (the Vendor bug, 8f37c22). */}
-          <div className="max-w-[60rem]">
-            <FieldRow>
-              {/* THE BUDGET'S OWN NUMBER — a plain serial, 1, 2, 3 … (client,
-                  2026-09-19), given by the database on first save (0593's
-                  `trg_ob_assign_code`). A new budget shows the number it will
-                  most likely get: one past the highest on the list. That is a
-                  prediction, not a reservation — two people saving at once, or
-                  a unit's budgets this user cannot see, can move it, and the
-                  saved number is the database's. */}
-              <Field label="Entry No" w="hug" htmlFor="bg-code">
-                <Input id="bg-code" readOnly value={editCode ?? (editId ? "" : nextEntryNo)} />
-              </Field>
-              <Field
-                label="Date"
-                required
-                w="code"
-                htmlFor="bg-date"
-                error={saveAttempted && !form.budget_date ? "Enter the budget date" : null}
-              >
-                <Input
-                  id="bg-date"
-                  type="date"
-                  readOnly={!editable}
-                  value={form.budget_date}
-                  onChange={(e) => set({ budget_date: e.target.value })}
-                />
-              </Field>
-              {/* NO GROUP BOX (client, 2026-09-19): a budget is one order's and
-                  is known by its Entry No and RE No. `order_budgets.description`
-                  stays in the schema and in what an older budget saved; the
-                  editor just no longer asks for it. */}
-              {/* NO CURRENCY, EXCHANGE RATE OR SQ DESCRIPTION (client, 2026-09-19,
-                  screenshot 2957). Currency and rate are the ORDER's, fetched
-                  from Order Entry and shown in the Sales bar below, which is
-                  where they are used; a second, read-only copy up here was one
-                  more box to read. SQ Description went because an order is
-                  known by its RE No, never by its description text. */}
-              {/* THE ORDER FACTS — read off the picked order, read-only, and so
-                  off the Tab path by `readOnly` alone. The RE No is the one
-                  picker. No SQ No (client, 2026-09-23). */}
-              <Field label="RE No" required w="term" htmlFor="bg-re" error={reMessage}>
-                {/* A budget saved over SEVERAL orders (the old grid allowed it)
-                    shows them as text rather than a picker that could only
-                    hold one of them. */}
-                {editable && pickedFacts.length <= 1 ? (
-                  <RecordPicker
-                    id="bg-re"
-                    label="RE No"
-                    /* `compact` — the Field above already prints "RE No *";
-                       without it the picker drew its own caption as well and
-                       the label showed twice (screenshot 2958). */
-                    compact
-                    required
-                    items={reOptions}
-                    value={heldOrder?.garment_order_id ?? null}
-                    onChange={(id) => pickReNo(id || null)}
-                  />
-                ) : (
-                  <Input id="bg-re" readOnly value={groupFact((o) => o.re_no, nOrders)} />
-                )}
-              </Field>
-              <Field label="Customer" w="party" htmlFor="bg-cust">
-                <Input id="bg-cust" readOnly value={groupFact((o) => o.customer_name, "Mixed")} />
-              </Field>
-              {/* TWO QUANTITIES, AND PHASE 1 SHOWED THE WRONG ONE UNDER THIS NAME.
-                  Order Qty is what was ORDERED (Σ po_qty — Avg Price divides by
-                  it); Cut Qty is what will be MADE (order + excess + rejection +
-                  approval — CMT and garment processes are priced on it). The
-                  blueprint's own figures need both: 5028 sold, 5321 made.
-
-                  A REFUSAL IS THE FIELD'S `error`, under the box, and the box
-                  stays blank (Phase 7) — it used to be the box's VALUE, clipped
-                  to 88px, with the whole sentence hidden in a hover `title`. */}
-              <Field label="Order Qty" w="hug" htmlFor="bg-qty" error={refusalOf(sales.qty)}>
-                <Input id="bg-qty" readOnly className="text-right" value={figureText(sales.qty)} />
-              </Field>
-              <Field label="Cut Qty" w="hug" htmlFor="bg-cutqty" error={refusalOf(groupCutQty)}>
-                <Input id="bg-cutqty" readOnly className="text-right" value={figureText(groupCutQty)} />
-              </Field>
-              <Field label="Unit" w="num" htmlFor="bg-unit">
-                <Input id="bg-unit" readOnly value={asText(sales.unit)} />
-              </Field>
-            </FieldRow>
-          </div>
-
-          {/* An APPROVED budget says so in the lock banner above every section
-              (`locked`, below); this note is left to the other read-only states. */}
-          {!editable && status !== "approved" && (
-            <p className="mt-3 rounded-md border border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground">
-              {status === "submitted"
-                ? "This budget is with the approver. It cannot be changed until it comes back."
-                : "This budget cannot be changed."}
-            </p>
+  /* THE HEADER ROW AND THE BUDGET'S NOTES, NAMED (2026-12-02) so the classic Budget section
+     and the new Tabs layout (`BudgetSheetView`) draw the SAME elements — one source each. */
+  const budgetHeaderRow = (
+    <div className="max-w-[60rem]">
+      <FieldRow>
+        {/* THE BUDGET'S OWN NUMBER — a plain serial, 1, 2, 3 … (client,
+            2026-09-19), given by the database on first save (0593's
+            `trg_ob_assign_code`). A new budget shows the number it will
+            most likely get: one past the highest on the list. That is a
+            prediction, not a reservation — two people saving at once, or
+            a unit's budgets this user cannot see, can move it, and the
+            saved number is the database's. */}
+        <Field label="Entry No" w="hug" htmlFor="bg-code">
+          <Input id="bg-code" readOnly value={editCode ?? (editId ? "" : nextEntryNo)} />
+        </Field>
+        <Field
+          label="Date"
+          required
+          w="code"
+          htmlFor="bg-date"
+          error={saveAttempted && !form.budget_date ? "Enter the budget date" : null}
+        >
+          <Input
+            id="bg-date"
+            type="date"
+            readOnly={!editable}
+            value={form.budget_date}
+            onChange={(e) => set({ budget_date: e.target.value })}
+          />
+        </Field>
+        {/* NO GROUP BOX (client, 2026-09-19): a budget is one order's and
+            is known by its Entry No and RE No. `order_budgets.description`
+            stays in the schema and in what an older budget saved; the
+            editor just no longer asks for it. */}
+        {/* NO CURRENCY, EXCHANGE RATE OR SQ DESCRIPTION (client, 2026-09-19,
+            screenshot 2957). Currency and rate are the ORDER's, fetched
+            from Order Entry and shown in the Sales bar below, which is
+            where they are used; a second, read-only copy up here was one
+            more box to read. SQ Description went because an order is
+            known by its RE No, never by its description text. */}
+        {/* THE ORDER FACTS — read off the picked order, read-only, and so
+            off the Tab path by `readOnly` alone. The RE No is the one
+            picker. No SQ No (client, 2026-09-23). */}
+        <Field label="RE No" required w="term" htmlFor="bg-re" error={reMessage}>
+          {/* A budget saved over SEVERAL orders (the old grid allowed it)
+              shows them as text rather than a picker that could only
+              hold one of them. */}
+          {editable && pickedFacts.length <= 1 ? (
+            <RecordPicker
+              id="bg-re"
+              label="RE No"
+              /* `compact` — the Field above already prints "RE No *";
+                 without it the picker drew its own caption as well and
+                 the label showed twice (screenshot 2958). */
+              compact
+              required
+              items={reOptions}
+              value={heldOrder?.garment_order_id ?? null}
+              onChange={(id) => pickReNo(id || null)}
+            />
+          ) : (
+            <Input id="bg-re" readOnly value={groupFact((o) => o.re_no, nOrders)} />
           )}
+        </Field>
+        <Field label="Customer" w="party" htmlFor="bg-cust">
+          <Input id="bg-cust" readOnly value={groupFact((o) => o.customer_name, "Mixed")} />
+        </Field>
+        {/* TWO QUANTITIES, AND PHASE 1 SHOWED THE WRONG ONE UNDER THIS NAME.
+            Order Qty is what was ORDERED (Σ po_qty — Avg Price divides by
+            it); Cut Qty is what will be MADE (order + excess + rejection +
+            approval — CMT and garment processes are priced on it). The
+            blueprint's own figures need both: 5028 sold, 5321 made.
+    
+            A REFUSAL IS THE FIELD'S `error`, under the box, and the box
+            stays blank (Phase 7) — it used to be the box's VALUE, clipped
+            to 88px, with the whole sentence hidden in a hover `title`. */}
+        <Field label="Order Qty" w="hug" htmlFor="bg-qty" error={refusalOf(sales.qty)}>
+          <Input id="bg-qty" readOnly className="text-right" value={figureText(sales.qty)} />
+        </Field>
+        <Field label="Cut Qty" w="hug" htmlFor="bg-cutqty" error={refusalOf(groupCutQty)}>
+          <Input id="bg-cutqty" readOnly className="text-right" value={figureText(groupCutQty)} />
+        </Field>
+        <Field label="Unit" w="num" htmlFor="bg-unit">
+          <Input id="bg-unit" readOnly value={asText(sales.unit)} />
+        </Field>
+      </FieldRow>
+    </div>
+  );
+  const budgetNotices = (
+    <>
+      {/* An APPROVED budget says so in the lock banner above every section
+          (`locked`, below); this note is left to the other read-only states. */}
+      {!editable && status !== "approved" && (
+        <p className="mt-3 rounded-md border border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground">
+          {status === "submitted"
+            ? "This budget is with the approver. It cannot be changed until it comes back."
+            : "This budget cannot be changed."}
+        </p>
+      )}
+      
+      {editable && status === "draft" && reviseNote && (
+        <p className="mt-3 rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-foreground" role="status">
+          <b>Sent back to revise:</b> {reviseNote} — change the budget and send it for approval again. The revision
+          stays open; nothing was reverted.
+        </p>
+      )}
+      {editable && amendScope && (
+        <p className="mt-3 rounded-md border border-info bg-info-soft px-3 py-2 text-xs text-info" role="status">
+          Revision {amendScope.entryNo ?? ""} did not pick Order Budget — Expenses (overheads, freight), CMT and
+          every rate the approved version priced stay as approved. Lines it did not price are open for their rate.
+        </p>
+      )}
+      {/* UNASSIGNED STOCK (client 2026-11-20, No. 28): informational, never a hold. */}
+      {editable && freeCover.size > 0 && (
+        <p className="mt-3 rounded-md border border-info bg-info-soft px-3 py-2 text-xs text-foreground" role="status">
+          {(() => {
+            const s = freeStockSummary(freeCover);
+            return (
+              <>
+                <b>Unassigned stock in store:</b> {s.lines} purchase line{s.lines === 1 ? "" : "s"} can be covered from
+                General stock{s.fully ? ` (${s.fully} in full)` : ""} — each shows Stock · Net under its Reqd. Budget only
+                the net deficit; move the stock to this order with Stock Transfer before it is used elsewhere. The Reqd
+                stays the BOM&apos;s and the stock is not reserved by this budget.
+              </>
+            );
+          })()}
+        </p>
+      )}
+      {editable && freeStockError && (
+        <p className="mt-3 text-xs text-muted-foreground" role="status">
+          {freeStockError}
+        </p>
+      )}
+      {/* NO "⚠️ Manual Entry Needed" LIST HERE ANY MORE (user 2026-10-22:
+          "intha error a remove pannidu"). It printed the same missing rates
+          the summary bar already counts — "55 rates missing … Which lines?"
+          — eight at a time with a "Go to field" each; the bar's list and its
+          Next missing are the one way to them now. */}
+      
+    </>
+  );
 
-          {editable && status === "draft" && reviseNote && (
-            <p className="mt-3 rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-foreground" role="status">
-              <b>Sent back to revise:</b> {reviseNote} — change the budget and send it for approval again. The revision
-              stays open; nothing was reverted.
-            </p>
-          )}
-          {editable && amendScope && (
-            <p className="mt-3 rounded-md border border-info bg-info-soft px-3 py-2 text-xs text-info" role="status">
-              Revision {amendScope.entryNo ?? ""} did not pick Order Budget — Expenses (overheads, freight), CMT and
-              every rate the approved version priced stay as approved. Lines it did not price are open for their rate.
-            </p>
-          )}
-          {/* UNASSIGNED STOCK (client 2026-11-20, No. 28): informational, never a hold. */}
-          {editable && freeCover.size > 0 && (
-            <p className="mt-3 rounded-md border border-info bg-info-soft px-3 py-2 text-xs text-foreground" role="status">
-              {(() => {
-                const s = freeStockSummary(freeCover);
-                return (
-                  <>
-                    <b>Unassigned stock in store:</b> {s.lines} purchase line{s.lines === 1 ? "" : "s"} can be covered from
-                    General stock{s.fully ? ` (${s.fully} in full)` : ""} — each shows Stock · Net under its Reqd. Budget only
-                    the net deficit; move the stock to this order with Stock Transfer before it is used elsewhere. The Reqd
-                    stays the BOM&apos;s and the stock is not reserved by this budget.
-                  </>
-                );
-              })()}
-            </p>
-          )}
-          {editable && freeStockError && (
-            <p className="mt-3 text-xs text-muted-foreground" role="status">
-              {freeStockError}
-            </p>
-          )}
-          {/* NO "⚠️ Manual Entry Needed" LIST HERE ANY MORE (user 2026-10-22:
-              "intha error a remove pannidu"). It printed the same missing rates
-              the summary bar already counts — "55 rates missing … Which lines?"
-              — eight at a time with a "Go to field" each; the bar's list and its
-              Next missing are the one way to them now. */}
+  /* THE OLD RAIL IS GONE (2026-12-02). The budget used to be six rail sections (Budget,
+     Purchase Rates, Process Rates, CMTs, Other Expenses, General) with kind cards inside
+     two of them. It is now ONE pane in one of two layouts — Tabs (`BudgetSheetView`) or
+     the one Sheet (`BudgetOneSheetView`) — built below from the same grids. */
 
-          {revisions.length > 0 && <RevisionHistory revisions={revisions} />}
-        </SectionBody>
+  // ---- the Tabs layout (2026-12-02, artifact "Budget Screen Plan") ------------
+  //
+  // The SAME grids, notes and header row as the classic sections above, laid out the way
+  // the client approved on Sample Costing (`BudgetSheetView`) and around the job: check the
+  // approved quote, fix the exceptions. Nothing here edits anything the classic layout
+  // does not; it only decides what is shown together.
+
+  const lockWrap = (grid: ReactNode) => (
+    <>
+      {editable && ownLocked && <OwnSectionLockedNote entryNo={amendScope?.entryNo ?? null} />}
+      <LockScope locked={ownLocked}>{grid}</LockScope>
+    </>
+  );
+  const SHEET_KINDS: { source: BudgetSource; label: string; tone: SheetKind["tone"]; grid: ReactNode }[] = [
+    { source: "yarn", label: "Yarn Purchases", tone: "fabric", grid: yarnPurchaseGrid },
+    { source: "fabric", label: "Fabric Purchases", tone: "fabric", grid: fabricPurchaseGrid },
+    { source: "material", label: "Accessories Purchases", tone: "trims", grid: accessoryPurchaseGrid },
+    { source: "yarn_process", label: "Yarn Processes", tone: "cmt", grid: yarnProcessGrid },
+    { source: "fabric_process", label: "Fabric Processes", tone: "cmt", grid: fabricProcessList },
+    { source: "material_process", label: "Accessories Processes", tone: "cmt", grid: accessoryProcessGrid },
+    { source: "garment_process", label: "Garment Processes", tone: "cmt", grid: garmentProcessGrid },
+    { source: "cmt", label: "CMTs", tone: "trims", grid: lockWrap(cmtGrid) },
+    { source: "expense", label: "Other Expenses", tone: "over", grid: lockWrap(expenseGrid) },
+  ];
+  const sheetKinds: SheetKind[] = SHEET_KINDS.map((k) => {
+    const own = enteredCosts.filter((c) => c.source === k.source);
+    const amount = own.reduce((acc, c) => {
+      const a = amountOf(c);
+      return acc + (isRefusal(a) ? 0 : a);
+    }, 0);
+    const suggestible = costs.filter((c) => c.source === k.source && !isBlankLine(c) && lastRateOf(c) != null);
+    // Under Needs attention a kind with nothing to look at is not drawn (its tab still counts it).
+    // Fabric Processes is a grouped fold, not a filtered grid: it is always drawn whole.
+    const hidden =
+      rowFilter != null &&
+      k.source !== "fabric_process" &&
+      !costs.some((c) => c.source === k.source && (rowFilter(c) || pinnedRows.has(c.key)));
+    return {
+      source: k.source,
+      label: k.label,
+      tab: sheetTabOf(k.source),
+      tone: k.tone,
+      grid: (
+        <div data-grid-style="sheet" data-grid-cells="flat">
+          {k.grid}
+        </div>
       ),
-    },
-    /* OTHER INCOMES IS GONE FROM THE RAIL (client, 2026-09-19, shot 2957):
-       duty drawback and export incentives are not added to an order budget by
-       the merchandiser. Hidden here, not deleted from the engine: `income`
-       stays a source (the partition check, and any line an older budget
-       holds), it just has no table to type one into. */
-    ...BUDGET_SECTIONS.filter((s) => s.key !== "income").flatMap((s): FullScreenSection[] => {
-      const lines = enteredCosts.filter((c) => (s.sources as readonly string[]).includes(c.source));
-      /** THE STRIP CARRIES A COUNT even though the rail does not (operator
-       *  rule 2): one tab is mounted at a time, and a line refusing on a closed
-       *  tab is otherwise invisible from here. */
-      const tabProblems = (source: string) =>
-        totals.unpriced.filter((u) => enteredCosts[u.index]?.source === source).length;
-      /** The rail row's second line: how many lines the tab holds, or that it
-       *  holds none — so an empty tab and a fully-rated one no longer look
-       *  alike (both draw no badge). AND THE RUPEES SO FAR (2026-09-22): the
-       *  sum of the tab's priced lines, the same "refused counts 0" the
-       *  Amount column's totals band uses, so progress reads as money as
-       *  well as a count — "17 lines · ₹ 2,14,300".
-       *  THE OPEN RATES WIN THE LINE WHILE THERE ARE ANY (user 2026-09-24,
-       *  the Components-style rail): the rail no longer draws a red badge —
-       *  its dot turns amber instead — so the count moves here, "17 lines · 3
-       *  to rate", and the rupees come back once every line is priced. */
-      const tabMeta = (source: string) => {
-        const own = lines.filter((c) => c.source === source);
-        const n = own.length;
-        if (n === 0) return "no lines";
-        const open = tabProblems(source);
-        if (open > 0) return `${n} ${n === 1 ? "line" : "lines"} · ${open} to rate`;
-        const sum = own.reduce((acc, r) => {
-          const a = amountOf(r);
-          return acc + (isRefusal(a) ? 0 : a);
-        }, 0);
-        return `${n} ${n === 1 ? "line" : "lines"} · ₹ ${fmtNumber(sum)}`;
-      };
-      /*
-       * PURCHASE RATES AND PROCESS RATES ARE ONE RAIL ROW EACH, and their kinds
-       * are a card list INSIDE the section, beside the grid — Fabric BOM ▸
-       * Manual's shape (client 2026-10-14). See `KIND_GROUP_OF`.
-       *
-       * A KIND CARD CARRIES ITS OWN PROBLEM COUNT — the lines still to rate on
-       * that grid — so a refusal on a kind the operator is not standing on is
-       * visible beside the grid; the rail row carries the section's total.
-       */
-      if (s.key === "purchase" || s.key === "process") {
-        const allKinds = s.key === "purchase" ? PURCHASE_TABS : PROCESS_TABS;
-        /* ONLY WHAT THE ORDER PLANNED (client 2026-11-25: "no plan, hide it").
-           A kind with no line on this budget is not drawn. A line comes from
-           the order's plans (Fabric Plan, Accessories Plan, the process
-           routes) or is typed here, so a hidden kind is one with nothing to
-           rate. On an editable budget the operator can bring the empty ones
-           back (`showEmptyKinds`) to add a line the plan does not carry; on a
-           submitted or approved one, nothing comes back, and a section with
-           nothing planned at all leaves the rail. */
-        const hasLines = (source: string) => lines.some((c) => c.source === source);
-        const emptyKinds = allKinds.filter((t) => !hasLines(t.source));
-        const kinds =
-          editable && showEmptyKinds[s.key] ? allKinds : allKinds.filter((t) => hasLines(t.source));
-        if (kinds.length === 0 && !editable) return [];
-        const gridOf = (source: string) =>
-          source === "yarn"
-            ? yarnPurchaseGrid
-            : source === "fabric"
-              ? fabricPurchaseGrid
-              : source === "material"
-                ? accessoryPurchaseGrid
-                : source === "yarn_process"
-                  ? yarnProcessGrid
-                  : source === "fabric_process"
-                    ? fabricProcessList
-                    : source === "material_process"
-                      ? accessoryProcessGrid
-                      : garmentProcessGrid;
-        const current: (typeof allKinds)[number] | undefined =
-          kinds.find((t) => t.source === openKind[s.key]) ?? kinds[0];
-        /* ↑/↓ walk the cards, as on ChildGrid's rail. Tab stays on fields. */
-        const onCardKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
-          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-          e.preventDefault();
-          e.stopPropagation();
-          const next = kinds[(i + (e.key === "ArrowDown" ? 1 : kinds.length - 1)) % kinds.length];
-          setOpenKind((m) => ({ ...m, [s.key]: next.source }));
-          const list = e.currentTarget.parentElement;
-          window.setTimeout(() => list?.querySelector<HTMLElement>(`[data-kind="${next.source}"]`)?.focus(), 0);
-        };
-        return [
-          {
-            key: s.key,
-            label: s.label,
-            icon: SECTION_ICONS[s.key],
-            done: lines.length > 0,
-            problems: kinds.reduce((n, t) => n + tabProblems(t.source), 0),
-            content: (
-              <SectionBody title={s.label}>
-                <div className="flex gap-4 max-md:flex-col">
-                  {/* THE KIND CARDS — the same box, edge, dot and blue open
-                      ring as Fabric BOM ▸ Manual's fabric list (the skin's
-                      `[data-md-list-item]` / `[aria-current]` rules draw it). */}
-                  {/* `data-md-list` — the list marker `listHop` (lib/focus.ts)
-                      reads: ← from a rate field's left edge lands on the open
-                      card, ← again on the section rail, → back into the grid
-                      (user 2026-10-22). */}
-                  <div data-md-list data-focus-optional className="flex w-[180px] shrink-0 flex-col self-start max-md:w-full">
-                    {kinds.map((t, i) => {
-                      const isOpen = t.source === current?.source;
-                      const problems = tabProblems(t.source);
-                      const has = lines.some((c) => c.source === t.source);
-                      return (
-                        <button
-                          key={t.source}
-                          type="button"
-                          data-kind={t.source}
-                          data-md-list-item=""
-                          aria-current={isOpen ? "true" : undefined}
-                          tabIndex={isOpen ? 0 : -1}
-                          onClick={() => setOpenKind((m) => ({ ...m, [s.key]: t.source }))}
-                          onKeyDown={(e) => onCardKey(e, i)}
-                          className={cn(
-                            "w-full border-b border-l-[3px] border-b-border px-3 py-2 text-left transition-colors last:border-b-0 focus-visible:outline-none",
-                            isOpen ? "border-l-primary bg-surface" : "border-l-transparent hover:bg-surface-muted",
-                          )}
-                        >
-                          <div className="flex min-h-7 items-center gap-2">
-                            <span
-                              aria-hidden
-                              className={cn("h-1.5 w-1.5 shrink-0 rounded-full", has ? "bg-accent" : "bg-border-strong")}
-                            />
-                            <span className="min-w-0 flex-1">
-                              <Truncated className="block text-[12.5px] font-medium leading-tight text-foreground">
-                                {t.label}
-                              </Truncated>
-                              <Truncated className="block text-[10px] leading-tight text-muted-foreground">
-                                {tabMeta(t.source)}
-                              </Truncated>
-                            </span>
-                            {problems > 0 && (
-                              <span
-                                className="grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-danger-soft px-1 text-[10px] font-bold leading-none text-danger"
-                                aria-label={`${problems} to rate`}
-                              >
-                                {problems}
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                    {/* OUTSIDE the cards' `data-md-list-item`s, so ↑↓ never land
-                        on it. A text link, not a button: it changes what is
-                        shown, not what is stored. */}
-                    {editable && emptyKinds.length > 0 && (
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        className="mt-1 px-3 py-1.5 text-left text-xs text-muted-foreground hover:text-foreground hover:underline"
-                        onClick={() => setShowEmptyKinds((m) => ({ ...m, [s.key]: !m[s.key] }))}
-                      >
-                        {showEmptyKinds[s.key]
-                          ? "Hide empty"
-                          : `Show ${emptyKinds.length} empty (${emptyKinds.map((t) => t.label.replace(/ (Purchases|Processes)$/, "")).join(", ")})`}
-                      </button>
-                    )}
-                  </div>
-                  {/* THE SPREADSHEET LOOK (client 2026-10-05, the
-                      `erp-sheet-grid` skill on every Budgeting table): ruled
-                      cells, grey sentence-case header, borderless in-cell
-                      controls, "Actions" over the ✕, and the four rounded
-                      outer corners. Covers the Fabric Processes fold's
-                      per-group grid too. Below `5xl` the grids are cards,
-                      which the sheet rules do not touch. Yarn / Fabric Purchases and every Process grid
-                      take the flat, borderless cell (user 2026-10-08, erp-sheet-grid). */}
-                  <div
-                    className="min-w-0 flex-1"
-                    data-grid-style="sheet"
-                    data-grid-cells={s.key === "process" || current?.source === "yarn" || current?.source === "fabric" ? "flat" : undefined}
-                  >
-                    {current ? (
-                      gridOf(current.source)
-                    ) : (
-                      <p className="py-2 text-sm text-muted-foreground">Nothing planned here for this order.</p>
-                    )}
-                  </div>
-                </div>
-              </SectionBody>
-            ),
-          },
-        ];
-      }
+      lines: own.length,
+      toRate: own.filter(rateMissing).length,
+      above: own.filter(aboveQuote).length,
+      amount: Math.round(amount),
+      suggested: suggestible.length,
+      onUseSuggested: () => suggestible.forEach(applyLastRate),
+      empty: own.length === 0,
+      hidden,
+    };
+  });
+  const sheetAttentionCount = enteredCosts.filter(needsLook).length;
 
-      if (s.key === "cmt") {
-        return [{
-          key: s.key,
-          label: s.label,
-          icon: SECTION_ICONS[s.key],
-          done: lines.length > 0,
-          content: (
-            <SectionBody title={s.label}>
-              {editable && ownLocked && <OwnSectionLockedNote entryNo={amendScope?.entryNo ?? null} />}
-              <LockScope locked={ownLocked}><div data-grid-style="sheet" data-grid-cells="flat">{cmtGrid}</div></LockScope>
-            </SectionBody>
-          ),
-        }];
-      }
+  /** The approved sample quote, read for THIS budget's order — the MD's comparison. */
+  const quoteNow = sampleQuote && sampleQuote.orderId === quoteOrderId ? sampleQuote : null;
+  const currentBreakdown = breakdownOfTotals(totals);
+  const quoteView = quoteViewOf(quoteNow?.sample, currentBreakdown, sales.qty);
+  const quotedMargin = quoteView?.row("margin")?.v0;
+  /** Margin on what is priced so far — the engine's own figure once every line is in. */
+  const sheetMarginPct = (() => {
+    if (!isRefusal(totals.profitPct)) return totals.profitPct;
+    if (isRefusal(totals.sales) || totals.sales <= 0) return null;
+    const priced = enteredCosts.reduce((acc, c) => {
+      if (c.source === "income") return acc;
+      const a = amountOf(c);
+      return acc + (isRefusal(a) ? 0 : a);
+    }, 0);
+    return ((totals.sales - priced) / totals.sales) * 100;
+  })();
+  const causesAbove = quoteQty != null ? sampleCausesOf(enteredCosts, sampleRates, quoteQty).lines.filter((l) => l.effectPc > 0) : [];
 
-      return [{
-        key: s.key,
-        label: s.label,
-        icon: SECTION_ICONS[s.key],
-        done: lines.length > 0,
-        content: (
-          <SectionBody title={s.label}>
-            {editable && ownLocked && <OwnSectionLockedNote entryNo={amendScope?.entryNo ?? null} />}
-            <LockScope locked={ownLocked}><div data-grid-style="sheet" data-grid-cells={s.key === "income" ? undefined : "flat"}>{s.key === "income" ? incomeGrid : expenseGrid}</div></LockScope>
-          </SectionBody>
-        ),
-      }];
-    }),
-    {
-      // THE LAST ROW, READ-ONLY — the category matrix and the bottom line.
-      // `done` when the profit resolves: that is the one question this page
-      // exists to answer, and a refused profit is a budget still missing a fact.
-      key: "general",
-      label: "General",
-      icon: PieChart,
-      done: !isRefusal(totals.profit),
-      content: (
-        <SectionBody title="General">
+  const sheetSide = (
+    <>
+      {quoteNow?.error ? (
+        <p className="rounded-lg border bg-surface px-3 py-2 text-xs text-muted-foreground">{quoteNow.error}</p>
+      ) : quoteNow && !quoteNow.sample ? (
+        <p className="rounded-lg border bg-surface px-3 py-2 text-xs text-muted-foreground">
+          No sample quote linked.
+        </p>
+      ) : quoteNow?.sample && !quoteNow.sample.ok ? (
+        <p className="rounded-lg border border-warning bg-warning-soft px-3 py-2 text-xs text-foreground">{sampleQuoteFact(quoteNow.sample)}</p>
+      ) : null}
+      <QuoteVerdict view={quoteView} />
+      <PerPieceSummaryCard totals={totals} current={currentBreakdown} qty={sales.qty} view={quoteView} />
+    </>
+  );
+  const sheetSummary = (
+    <>
+      <BudgetGeneral summary={general} baseline={baselineRows} />
+      {causesAbove.length > 0 && (
+        <section className="overflow-hidden rounded-lg border bg-surface" aria-label="Priced above the sample">
+          <h3 className="border-b bg-danger-soft px-3 py-1.5 text-[11.5px] font-bold uppercase tracking-[.06em] text-danger">
+            Priced above the sample · {causesAbove.length}
+          </h3>
+          <ul className="divide-y text-sm">
+            {causesAbove.map((l, i) => (
+              <li key={i} className="flex items-center gap-3 px-3 py-1.5">
+                <span className="min-w-0 flex-1 truncate" title={l.label}>
+                  {l.label}
+                </span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  ₹{fmtNumber(l.sample)} → ₹{fmtNumber(l.budget)}
+                </span>
+                <span className="w-24 text-right text-xs font-semibold text-danger tabular-nums">+₹{fmtNumber(l.effectPc)}/pc</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {revisions.length > 0 && <RevisionHistory revisions={revisions} />}
+    </>
+  );
+  const layoutSwitch = <BudgetLayoutSwitch value={layout} onChange={setLayout} />;
+  const sheetBody = (
+    <BudgetSheetView
+      header={budgetHeaderRow}
+      notices={budgetNotices}
+      kinds={sheetKinds}
+      tab={sheetTab}
+      onTab={(t) => {
+        setSheetTab(t);
+        setPinnedRows(new Set());
+      }}
+      attention={attention}
+      onAttention={(on) => {
+        setAttention(on);
+        setPinnedRows(new Set());
+      }}
+      attentionCount={sheetAttentionCount}
+      margin={{
+        pct: sheetMarginPct,
+        approx: isRefusal(totals.profitPct),
+        quoted: typeof quotedMargin === "number" ? quotedMargin : null,
+        target: MARGIN_TARGET_PCT,
+        toRate: unratedLines.length,
+        above: enteredCosts.filter(aboveQuote).length,
+        onNext: unratedLines.length > 0 ? nextUnrated : undefined,
+      }}
+      side={sheetSide}
+      summary={sheetSummary}
+      showEmpty={!!showEmptyKinds.sheet}
+      onShowEmpty={(on) => setShowEmptyKinds((m) => ({ ...m, sheet: on }))}
+      editable={editable}
+      layoutSwitch={layoutSwitch}
+    />
+  );
+  /* ---- the Sheet layout (2026-12-02, artifact v1: "the first planned idea") ---- */
+  /** Expenses on what is priced so far — the engine's own total once every line is in. */
+  const pricedCost = enteredCosts.reduce((acc, c) => {
+    if (c.source === "income") return acc;
+    const a = amountOf(c);
+    return acc + (isRefusal(a) ? 0 : a);
+  }, 0);
+  const salesValue = isRefusal(totals.sales) ? null : totals.sales;
+  const bandCost = isRefusal(totals.cost) ? pricedCost : totals.cost;
+  const bandProfit = !isRefusal(totals.profit) ? totals.profit : salesValue != null ? salesValue - pricedCost : null;
+  /** Per piece on Cut Qty — General's own "Cost per piece (on Cut Qty)". */
+  const cutQty =
+    pickedFacts.length > 0 && pickedFacts.every((o) => typeof o.cut_qty === "number" && o.cut_qty > 0)
+      ? pickedFacts.reduce((a, o) => a + (o.cut_qty as number), 0)
+      : null;
+  const oneSheetBody = (
+    <BudgetOneSheetView
+      header={budgetHeaderRow}
+      notices={budgetNotices}
+      kinds={sheetKinds}
+      filter={oneFilter}
+      onFilter={(f) => {
+        setOneFilter(f);
+        setPinnedRows(new Set());
+      }}
+      counts={{
+        all: enteredCosts.length,
+        todo: enteredCosts.filter(rateMissing).length,
+        done: enteredCosts.filter((c) => !rateMissing(c)).length,
+      }}
+      band={{
+        sales: salesValue,
+        cost: enteredCosts.length > 0 ? bandCost : null,
+        profit: enteredCosts.length > 0 ? bandProfit : null,
+        pct: sheetMarginPct,
+        approx: isRefusal(totals.profitPct),
+        toRate: unratedLines.length,
+        onNext: unratedLines.length > 0 ? nextUnrated : undefined,
+      }}
+      steps={{
+        order: pickedFacts.length > 0,
+        rates: enteredCosts.length > 0 && unratedLines.length === 0,
+        sent: status === "submitted" || status === "approved",
+      }}
+      perPieceQty={cutQty}
+      editable={editable}
+      showEmpty={!!showEmptyKinds.sheet}
+      onShowEmpty={(on) => setShowEmptyKinds((m) => ({ ...m, sheet: on }))}
+      after={
+        <>
           <BudgetGeneral summary={general} baseline={baselineRows} />
-        </SectionBody>
-      ),
-    },
+          {revisions.length > 0 && <RevisionHistory revisions={revisions} />}
+        </>
+      }
+      layoutSwitch={layoutSwitch}
+    />
+  );
+  /** What the shell draws: ONE pane either way — the Tabs layout, or the one Sheet. */
+  const shellSections: FullScreenSection[] = [
+    { key: "sheet", label: "Budget", icon: Coins, content: layout === "sheet" ? sheetBody : oneSheetBody },
   ];
 
   // ---- the Amendment Protocol ----------------------------------------------
@@ -4920,6 +4916,8 @@ export function BudgetScreen({
             ? (validity.first?.message ?? "Fill in every rate before sending")
             : null;
   const canSubmit = showSubmit && submitBlocker == null;
+  /** Send is drawn only on a SAVED, untouched budget — until then the next step is Save. */
+  const sendShown = showSubmit && !!editId && !dirty;
 
   return (
     <>
@@ -5010,7 +5008,9 @@ export function BudgetScreen({
           // SUBMIT LIVES HERE, NOT IN THE FOOTER. See the file header:
           // `submitTargetOf` reads the footer's last enabled button, so Enter off
           // the last field would otherwise send the document for approval.
-          right: editable ? (
+          right: (
+            <span className="flex items-center gap-3">
+            {editable ? (
             <span className="flex items-center gap-2">
               <Button
                 type="button"
@@ -5027,20 +5027,27 @@ export function BudgetScreen({
                 <Copy className="h-4 w-4" aria-hidden />
                 Copy From
               </Button>
-              {showSubmit && (
-                /* The reason sits on a WRAPPER: a disabled <button> receives no
-                   mouse events in Chrome, so its own `title` never shows. */
+              {sendShown && (
+                /* SEND — ONE BUTTON, ONE JOB, THE NEXT STEP (user 2026-12-02: "just Send … better
+                   clean button"; the app's button rule): shown once the budget is SAVED and
+                   untouched, FILLED when it can go, greyed with its reason when it cannot. While
+                   there are unsaved changes the next step is Save, so Send is not drawn at all.
+                   It stays in the HEADER for the reason noted above: Enter off the last field
+                   reaches the footer's last button. `saveAndSubmit` still saves first, so
+                   nothing unsaved can ever be sent.
+                   The reason sits on a WRAPPER: a disabled <button> receives no mouse events in
+                   Chrome, so its own `title` never shows. */
                 <span title={submitBlocker ?? undefined} className="inline-flex">
                   <Button
                     type="button"
-                    variant="outline"
+                    variant={canSubmit ? "primary" : "outline"}
                     size="sm"
                     onClick={saveAndSubmit}
                     disabled={!canSubmit || isPending}
                     aria-description={submitBlocker ?? undefined}
                   >
                     <Send className="h-4 w-4" aria-hidden />
-                    Save &amp; Send
+                    Send
                   </Button>
                 </span>
               )}
@@ -5062,7 +5069,9 @@ export function BudgetScreen({
               <RotateCcw className="h-4 w-4" aria-hidden />
               Reopen (Amendment)
             </Button>
-          ) : undefined,
+          ) : null}
+            </span>
+          ),
         }}
         /* NO SAVE THAT CANNOT SAVE (user 2026-09-24). A budget that is not
            draft / rejected used to keep a dimmed "Save budget" whose click ran
@@ -5080,7 +5089,7 @@ export function BudgetScreen({
                  stays approved and the save is audited. */
               {
                 message: <OverrideBanner override={budgetOverride} />,
-                open: sections.map((sec) => sec.key),
+                open: shellSections.map((sec) => sec.key),
               }
             : editId && status === "approved"
             ? {
@@ -5093,13 +5102,18 @@ export function BudgetScreen({
             : false
         }
         viewOnly={!editable && status !== "approved"}
-        sections={sections}
-        summary={<BudgetSummaryBar totals={totals} sales={sales} unrated={unratedStatus} />}
+        /* THE TABS LAYOUT (2026-12-02): one pane, no rail and no bottom bar — the tab strip
+           carries the sections and the margin card carries the bottom line. Classic is the
+           rail and the bar exactly as before. */
+        sections={shellSections}
+        railCollapsed
         footer={{
           status: dirty ? "Unsaved changes" : editId ? "All changes saved" : "New budget",
           onCancel: () => setMode("list"),
           onSave: submit,
           saveLabel: budgetOverride ? "Commit Changes (Override)" : "Save budget",
+          // ONE FILLED BUTTON: once Send is the next step, Save steps back to outline.
+          saveQuiet: sendShown && canSubmit,
           canSave: validity.canSave && editable,
           onBlockedSave: revealFirstProblem,
           isPending,
@@ -5116,6 +5130,7 @@ export function BudgetScreen({
         origin={copyOrigin}
         isPending={isPending}
         onCopy={copyFrom}
+        customerName={pickedFacts[0]?.customer_name ?? null}
       />
 
       {reopenOpen && (

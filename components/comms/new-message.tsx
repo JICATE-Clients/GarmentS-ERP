@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, useTransition, type KeyboardEvent } from "
 import { Hash, Lightbulb, Loader2, Lock, Send, X } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Truncated } from "@/components/ui/truncated";
-import { createGroup, findPeople, openDirect, sendMessage } from "@/lib/comms/actions";
+import { createGroup, findPeople, openDirect } from "@/lib/comms/actions";
+import { queueMessage } from "@/lib/comms/outbox";
 import { MESSAGE_MAX, type DirectoryPerson } from "@/lib/comms/types";
 import { useUnsavedGuard } from "@/lib/reload-guard";
 import { cn } from "@/lib/utils";
@@ -20,6 +21,8 @@ export type QuickPick = Target;
 type Target =
   | { kind: "person"; id: string; label: string; sub: string | null }
   | { kind: "channel"; id: string; label: string; sub: string | null; visibility: "public" | "private" };
+
+const NO_INTERNET = "No internet. Your message is still here; send it when you are back online.";
 
 export type ChannelOption = { id: string; name: string; visibility: "public" | "private"; topic: string | null };
 
@@ -41,7 +44,7 @@ export type ChannelOption = { id: string; name: string; visibility: "public" | "
  * - a channel AND people together is refused with a sentence — a message goes
  *   to one place.
  *
- * Every send goes through `sendMessage`, the same action the chat box uses,
+ * Every send goes through the outbox (`queueMessage`), as the chat box's does,
  * with a client id minted once per message, and then opens the conversation.
  */
 export function NewMessage({
@@ -155,12 +158,20 @@ export function NewMessage({
   function send() {
     if (!canSend) return;
     const text = body.trim();
+    // Opening the chat itself needs the server, so with no internet the text stays here.
+    if (!navigator.onLine) {
+      setError(NO_INTERNET);
+      return;
+    }
     start(async () => {
       setError(null);
       let id: string | undefined;
       if (chans.length === 1) id = chans[0].id;
       else {
-        const r = persons.length === 1 ? await openDirect(persons[0].id) : await createGroup({ name: null, member_ids: persons.map((p) => p.id) });
+        const r = await (persons.length === 1 ? openDirect(persons[0].id) : createGroup({ name: null, member_ids: persons.map((p) => p.id) })).catch(() => ({
+          ok: false as const,
+          error: NO_INTERNET,
+        }));
         if (!r.ok) {
           setError(r.error);
           return;
@@ -171,11 +182,8 @@ export function NewMessage({
         setError("That conversation could not be opened.");
         return;
       }
-      const s = await sendMessage({ conversation_id: id, client_id: crypto.randomUUID(), body: text });
-      if (!s.ok) {
-        setError(s.error);
-        return;
-      }
+      // The chat that opens shows it as Pending, Sent or Not sent.
+      queueMessage(meId, { conversation_id: id, body: text, attachments: [], quote: null });
       setTo([]);
       setBody("");
       router.push(`/comms/c/${id}`);

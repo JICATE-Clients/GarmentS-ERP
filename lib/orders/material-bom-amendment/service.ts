@@ -28,7 +28,7 @@ import {
   type BomTaskRow,
 } from "@/lib/orders/bom-order-basis";
 import { fetchAll } from "@/lib/supabase/fetch-all";
-import { coverOf } from "@/lib/orders/amendments/style-gallery";
+import { coverOf, orderCover } from "@/lib/orders/amendments/style-gallery";
 
 // `getOrderProduction` is re-exported because `./actions.ts` and this file are
 // one module in every practical sense — moving the reader out should not make
@@ -132,11 +132,16 @@ export async function listMaterialBomStatus(): Promise<
  */
 export async function listMaterialBomAmendments(): Promise<MaterialBomAmendment[]> {
   const s = await createClient();
-  const { data } = await s
-    .from("material_bom_amendments")
-    .select(MBA_DOC_SELECT)
-    // LISTED IN ENTRY ORDER — 1, 2, 3 (user 2026-09-22: "in every module the listing … I need like 1,2,3 order wise"). Newest-first was the default before; queues, pickers, logs and "latest" lookups keep their own order.
-    .order("created_at", { ascending: true });
+  /* PAGED (`fetchAll`): plans grow with every order, and a whole-table read stops at 1,000
+     rows silently (AGENTS.md). Entry order, 1, 2, 3 (user 2026-09-22), `id` the tie-break. */
+  const { data } = await fetchAll((a, b) =>
+    s
+      .from("material_bom_amendments")
+      .select(MBA_DOC_SELECT)
+      .order("created_at", { ascending: true })
+      .order("id")
+      .range(a, b),
+  );
   return withCreators(((data ?? []) as unknown as MaterialBomAmendment[]).map(shapeMba));
 }
 
@@ -177,6 +182,7 @@ export async function listBomCopySources(): Promise<BomCopySource[]> {
   const RICH =
     "id, code, amend_date, customer_id, garment_order_id, " +
     "garment_order:garment_order_amendments(customer:customers(id,name), sales_order:sales_orders(order_number), " +
+    "files:garment_order_amendment_files(storage_path, mime_type, doc_kind, is_primary, file_name, style_ref_no), " +
     "styles:garment_order_amendment_styles(sno, style_ref_no, " +
     "sheet:cost_sheets!sample_cost_sheet_id(opp:opportunities!opportunity_id(code), " +
     "style:styles!style_id(files:sample_style_files(storage_path, mime_type, doc_kind, is_primary, file_name))))), " +
@@ -209,6 +215,7 @@ export async function listBomCopySources(): Promise<BomCopySource[]> {
     garment_order: {
       customer: { id: string; name: string } | null;
       sales_order: { order_number: string | null } | null;
+      files?: (FileRow & { style_ref_no: string | null })[] | null;
       styles?: {
         sno: number;
         style_ref_no: string | null;
@@ -220,9 +227,20 @@ export async function listBomCopySources(): Promise<BomCopySource[]> {
     .filter((r) => (r.items ?? []).length > 0)
     .map((r) => {
       const styles = [...(r.garment_order?.styles ?? [])].sort((a, b) => a.sno - b.sno);
-      const first = styles[0];
-      const sheet = one(first?.sheet);
-      const files = one(sheet?.style)?.files ?? [];
+      /* THE FIRST LINE WITH A PICTURE, not merely the first line (2026-12-02, "restore
+         photo in Copy from"): an order whose first style was booked without a sample
+         showed a blank card even when its second style had one. */
+      const withCover = styles
+        .map((st) => {
+          const sh = one(st.sheet);
+          const fs = one(sh?.style)?.files ?? [];
+          return { st, sh, fs, cover: coverOf(fs.map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null };
+        })
+        .find((x) => x.cover);
+      const first = withCover?.st ?? styles[0];
+      const sheet = withCover?.sh ?? one(first?.sheet);
+      const files = withCover?.fs ?? one(sheet?.style)?.files ?? [];
+      const own = orderCover(r.garment_order?.files ?? [], first?.style_ref_no ?? null);
       return {
         bom_id: r.id,
         code: r.code,
@@ -235,7 +253,8 @@ export async function listBomCopySources(): Promise<BomCopySource[]> {
         style_ref_no: first?.style_ref_no?.trim() || null,
         style_count: styles.length,
         smp_no: one(sheet?.opp)?.code ?? null,
-        cover_path: coverOf(files.map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null,
+        cover_path: own ?? coverOf(files.map((f) => ({ ...f, is_primary: !!f.is_primary })))?.storage_path ?? null,
+        cover_bucket: own ? ("garment-order-docs" as const) : ("sample-docs" as const),
       };
     });
 }

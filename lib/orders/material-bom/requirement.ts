@@ -217,6 +217,10 @@ export type ProductionSlice = {
    * not a missing lookup.
    */
   country_id?: string | null;
+  /** The Pack Type this slice is packed under, on a Pack Ref No line and nowhere
+   *  else (2026-12-02). Upper-cased and trimmed; null = no pack type typed. Named as
+   *  the stored column (0956), so `sliceKey` reads it straight off the slice. */
+  pack_type?: string | null;
 };
 
 /**
@@ -263,6 +267,8 @@ export type AssortSizeRow = {
   qty: number;
   /** The destination row these pieces belong to (0398). Null on a pre-0398 row. */
   country_id?: string | null;
+  /** That destination row's Pack Type — what the Pack Ref No grains split by. */
+  pack_type?: string | null;
 };
 
 /** Everything about the ORDER the requirement depends on. */

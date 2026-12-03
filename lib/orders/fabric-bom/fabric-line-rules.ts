@@ -34,6 +34,15 @@
  * one. Nothing is lost: a mixing ratio typed against a Solid cloth is unused by
  * the requirement engine either way, and it is visible, so it can be corrected.
  *
+ * ## ONE NARROW PART CAME BACK (client 2026-12-02)
+ *
+ * "Solid hides Mixing Details; Yarn Dyed and Melange show it." The Fabric
+ * Allocation [Detail] cell of a row whose fabric type is exactly Solid now reads
+ * "Solid" (with the reason in its tooltip) instead of a button — but ONLY when
+ * that row holds no mixing yet, so nothing typed is stranded, and never on a
+ * blank row. Mixing Uom and No Of Colors are untouched. See the Detail cell in
+ * fabric-bom-screen.tsx; it is the only place the type hides anything.
+ *
  * DO NOT RE-DERIVE THE GATE FROM THE TABLE ABOVE. The table is kept because the
  * mandatory column is still live and because the next reader will otherwise
  * find the spec quoted somewhere else and implement all of it; this paragraph

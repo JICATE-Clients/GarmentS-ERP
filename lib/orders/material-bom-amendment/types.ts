@@ -463,6 +463,8 @@ export interface MbaItem {
    * about. See 0474 for the argument in full.
    */
   is_foc: boolean;
+  /** 0955 — the approved-sample fill wrote this line (SAMPLE tag on the rail). */
+  from_sample?: boolean;
   /** The budget's rate for this material before it is confirmed (0588). The
    *  Budget pull pre-fills the material line's rate from it. Any line. */
   estimated_rate: number | null;
@@ -563,6 +565,9 @@ export interface MbaItemSlice {
   /** Which style this override is for (0464). Part of the key: without it every
    *  style on a style-basis line shared one typed figure. */
   style_ref_no: string | null;
+  /** Which Pack Type (0956) — part of the key; NULL off a Pack Ref No line. Optional
+   *  so a row read before 0956 is applied still type-checks. */
+  pack_type?: string | null;
   chosen: boolean;
   size_wise: boolean;
   item_color_id: string | null;
@@ -754,6 +759,10 @@ export const mbaItemSliceInput = z.object({
    *  re-cased, so upper-casing it here would be this module inventing a spelling
    *  the rest of Orders does not use. */
   style_ref_no: nullableText,
+  /** Which Pack Type (0956) — PART OF THE KEY, or a Pack Ref No line's SOLID and
+   *  5PCS PACK rows resolve to each other's figure. Written upper-cased by the
+   *  engine (`refineByPack`), so plain text here. */
+  pack_type: nullableText,
   /** Legacy's "Choose" tick. FALSE means this row buys none of the material. */
   chosen: z.coerce.boolean().default(true),
   /** Legacy's "Size wise" tick — splits THIS row into its sizes. */
@@ -961,6 +970,8 @@ export const mbaItemInput = z
        ordinary answer, and marking it required would hold the keyboard cursor on
        a tick box that can never be blank. */
     is_foc: z.coerce.boolean().default(false),
+    // 0955 — the SAMPLE tag. A fact the fill records, never typed.
+    from_sample: z.coerce.boolean().default(false),
     /* 0588 — the Advised Items facts. `estimated_rate` is non-negative, as its
        column is; the text is capitalised in the schema (AGENTS.md "CAPITALS").
        The two stamps pass THROUGH unchanged: the database writes them
@@ -1045,6 +1056,7 @@ export const mbaItemInput = z
         sl.country_id ?? "",
         sl.combination ?? "",
         sl.style_ref_no ?? "",
+        sl.pack_type ?? "",
       ].join(":");
       if (seenSlice.has(key)) {
         ctx.addIssue({
@@ -1151,8 +1163,10 @@ export type BomCopySource = {
   style_count: number;
   /** SMP/26-27/… — the linked sample costing's enquiry. */
   smp_no: string | null;
-  /** The sample style's cover in `sample-docs`, for `SampleThumb`. */
+  /** The card's picture, for `SampleThumb` — the ORDER's own style file
+   *  (`garment-order-docs`) first, else the linked sample's (`sample-docs`). */
   cover_path: string | null;
+  cover_bucket: "sample-docs" | "garment-order-docs";
 };
 
 /** The rows `copyMaterialBomFrom` hands back, shaped for the form. Quantities

@@ -2,10 +2,7 @@
 
 import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CopySourceChooser } from "@/components/orders/copy-source-chooser";
-import { SampleThumb } from "@/components/sales/sample-thumb";
-import { SampleQueuePill } from "@/components/sales/sample-queue";
-import { Truncated } from "@/components/ui/truncated";
+import { CopySourceCard, CopySourceChooser } from "@/components/orders/copy-source-chooser";
 import type { BomCopySource } from "@/lib/orders/material-bom-amendment/types";
 
 /**
@@ -72,31 +69,16 @@ export function BomCopySheet({
       renderRow={(s) => {
         const approved = !!isApproved?.(s);
         return (
-          <span className="flex min-w-0 items-center gap-3">
-            <SampleThumb path={s.cover_path} label={s.style_ref_no} />
-            {/* THE ROW SELECTS ON CLICK, so `touch={false}`: a press-and-hold
-                meant to READ a long style or customer would reveal it and pick
-                the source in the same gesture. */}
-            <span className="min-w-0 flex-1">
-              <span className="flex min-w-0 items-baseline gap-2">
-                <span className="shrink-0 font-mono text-xs font-semibold text-primary">{s.smp_no ?? "—"}</span>
-                <Truncated touch={false} text={styleOf(s)} className="block text-sm font-semibold text-foreground" />
-              </span>
-              <Truncated
-                touch={false}
-                /* THE RE NO LEADS — it is the plan's own identity and short, so the
-                   long customer name is what truncates (revealed on hover). */
-                text={`${s.sc_no ?? s.code ?? "—"} · ${s.customer_name ?? "—"} · ${s.line_count} ${s.line_count === 1 ? "trim" : "trims"}`}
-                className="mt-0.5 block text-xs text-muted-foreground"
-              />
-            </span>
-            {/* PROGRESS STATUS — the word the Accessories Plan list files it
-                under (a recorded plan is Under Progress until its order is
-                approved), drawn with the costing chooser's pill. */}
-            <SampleQueuePill state={approved ? "updated" : "pending"}>
-              {approved ? "Approved" : "Under Progress"}
-            </SampleQueuePill>
-          </span>
+          /* THE SHARED CARD (2026-12-02). The RE No leads the muted line — it is the
+             plan's own identity and short, so the long customer name is what truncates. */
+          <CopySourceCard
+            picture={s.cover_path}
+            pictureBucket={s.cover_bucket}
+            lead={s.smp_no}
+            title={styleOf(s)}
+            meta={`${s.sc_no ?? s.code ?? "—"} · ${s.customer_name ?? "—"} · ${s.line_count} ${s.line_count === 1 ? "trim" : "trims"}`}
+            status={approved ? { state: "updated", label: "Approved" } : { state: "pending", label: "Under Progress" }}
+          />
         );
       }}
       onCopy={(id) => onPick(id)}
