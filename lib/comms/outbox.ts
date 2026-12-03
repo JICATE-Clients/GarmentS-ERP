@@ -230,6 +230,11 @@ export function queueMessage(me: string, m: Pick<OutboxMessage, "conversation_id
   void (behind ? flush() : deliver(next.client_id));
 }
 
+/** A message not confirmed yet carries a file stored under this key start. */
+export function outboxHasFile(keyStart: string): boolean {
+  return items.some((m) => m.attachments.some((a) => a.storage_path.startsWith(keyStart)));
+}
+
 export function retryMessage(clientId: string) {
   patch(clientId, { tries: 0 });
   void deliver(clientId);

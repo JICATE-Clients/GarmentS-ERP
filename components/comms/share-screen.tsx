@@ -13,7 +13,8 @@ import { createClient } from "@/lib/supabase/client";
 import { forwardTargets, type ForwardTarget } from "@/lib/comms/forward-actions";
 import { loadMentionMembers, sendMessage } from "@/lib/comms/actions";
 import { verifyUpload, discardUpload } from "@/lib/comms/attachment-actions";
-import { uploadWithProgress } from "@/lib/comms/upload";
+import { fileId, fileKey } from "@/lib/comms/file-id";
+import { fileInChat, uploadWithProgress, type UploadSession } from "@/lib/comms/upload";
 import { shrinkImage } from "@/lib/files/shrink-image";
 import { nameCase } from "@/lib/comms/name-case";
 import {
@@ -27,6 +28,7 @@ import {
 import { SHARE_CACHE, shareFileKey, shareMetaKey, shareFileType, type ShareMeta } from "@/lib/comms/share-inbox";
 import { cn } from "@/lib/utils";
 import { avatarStyle } from "./conversation-list";
+import { sendConfirmed, sendKey } from "@/lib/comms/send-key";
 import { fileSize } from "./message-body";
 import { MentionList, mentionBest, mentionCandidates } from "./mention-list";
 import { Face } from "./person-photo";
@@ -36,6 +38,7 @@ import { Face } from "./person-photo";
 const MAX_PICK = 5;
 
 type Shared = { file: File; problem: string | null };
+type Ready = { id: string | null; file: File };
 
 /**
  * SEND TO… — files shared into Raagam from another app (user 2026-11-19,
@@ -63,6 +66,11 @@ export function ShareScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  // Kept between presses of Send (file-id.ts, upload.ts): the files as they go, how
+  // far each got in each chat, and the chats already told they have one.
+  const readyRef = useRef<Ready[] | null>(null);
+  const jobs = useRef(new Map<string, { path: string; session: UploadSession; uploaded: boolean; checked: boolean }>());
+  const told = useRef(new Set<string>());
 
   // The parked files.
   useEffect(() => {
@@ -233,29 +241,53 @@ export function ShareScreen() {
   }
 
   /** One chat: its own copy of each file, then the message. */
-  async function sendTo(convId: string, ready: File[]): Promise<string | null> {
+  async function sendTo(convId: string, ready: Ready[]): Promise<string | null> {
+    // A file the chat already has is sent only when Send is pressed a second time.
+    if (!told.current.has(convId)) {
+      const there: string[] = [];
+      for (const { id: fid, file } of ready) if (fid && (await fileInChat(supabase, convId, fid))) there.push(file.name);
+      // Asked once, before the first try: after it, the file found may be this very send.
+      told.current.add(convId);
+      if (there.length) {
+        return `already has ${there.join(", ")}. Press Send again to send anyway.`;
+      }
+    }
     const uploaded: AttachmentInput[] = [];
-    for (const file of ready) {
-      const path = attachmentPath(convId, file.name, crypto.randomUUID());
-      const up = await uploadWithProgress(supabase, path, file, () => {});
-      if (!up.ok) return `${file.name}: ${up.error}`;
-      const v = await verifyUpload(path);
-      if (!v.ok) return `${file.name}: ${v.error}`;
+    for (const [i, { id: fid, file }] of ready.entries()) {
+      // Kept between tries: what is uploaded is not uploaded again.
+      const slot = `${convId}:${i}`;
+      const job = jobs.current.get(slot) ?? { path: attachmentPath(convId, file.name, fileKey(fid)), session: {}, uploaded: false, checked: false };
+      jobs.current.set(slot, job);
+      const { path } = job;
+      if (!job.uploaded) {
+        const up = await uploadWithProgress(supabase, path, file, () => {}, undefined, job.session);
+        if (!up.ok) return `${file.name}: ${up.error}`;
+        job.uploaded = true;
+      }
+      if (!job.checked) {
+        const v = await verifyUpload(path);
+        if (!v.ok) {
+          jobs.current.delete(slot);
+          return `${file.name}: ${v.error}`;
+        }
+        job.checked = true;
+      }
       uploaded.push({ storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size });
     }
+    // The same share to the same chat keeps its id until it is confirmed (send-key.ts).
+    const key = JSON.stringify(["share", id, convId, caption.trim()]);
     const r = await sendMessage({
       conversation_id: convId,
-      client_id: crypto.randomUUID(),
+      client_id: sendKey(key),
       body: withMemberMentions(caption.trim(), membersOf.get(convId) ?? [], meId) || null,
       parent_id: null,
       thread_reply_id: null,
       attachments: uploaded,
     });
-    if (!r.ok) {
-      // Uploaded but not sent: delete them now rather than leave them for the sweep.
-      for (const a of uploaded) void discardUpload(a.storage_path);
-      return r.error;
-    }
+    if (!r.ok) return r.error;
+    sendConfirmed(key);
+    // An earlier try had already landed: these files are a second copy.
+    if (!r.created) for (const a of uploaded) void discardUpload(a.storage_path);
     return null;
   }
 
@@ -267,11 +299,13 @@ export function ShareScreen() {
     // Photos shared from the phone's gallery are shrunk ONCE, before the first
     // chat, and the same copies go to every chat picked (lib/files/shrink-image.ts).
     setBusy("…");
-    const ready = await Promise.all(good.map(({ file }) => shrinkImage(file)));
+    const ready = (readyRef.current ??= await Promise.all(
+      good.map(async ({ file }) => ({ id: await fileId(file), file: await shrinkImage(file) })),
+    ));
     for (const tid of picked) {
       const t = byId.get(tid);
       setBusy(t ? labelOf(t) : "…");
-      const why = await sendTo(tid, ready);
+      const why = await sendTo(tid, ready).catch(() => "No answer from the server. Check your internet and press Send again; it will not be sent twice.");
       if (why) failures.push(`${t ? labelOf(t) : "A chat"}: ${why}`);
       else done.push(tid);
     }
@@ -281,14 +315,21 @@ export function ShareScreen() {
       setError(failures[0] ?? "Nothing was sent. Try again.");
       return;
     }
+    toast.success(ok === 1 ? "Sent." : `Sent to ${ok} chats.`);
+    if (failures.length) {
+      // Only the chats that missed it stay ticked, so Send again reaches those alone.
+      setPicked((prev) => prev.filter((x) => !done.includes(x)));
+      setError(failures.join(" · "));
+      return;
+    }
     setSent(true);
     await clearInbox();
-    toast.success(ok === 1 ? "Sent." : `Sent to ${ok} chats.`);
-    if (failures.length) toast.error(failures.join(" · "));
     router.replace(done.length === 1 ? `/comms/c/${done[0]}` : "/comms");
   }
 
   async function cancel() {
+    // Uploaded but not sent: deleted now rather than left for the sweep.
+    for (const j of jobs.current.values()) if (j.uploaded) void discardUpload(j.path);
     await clearInbox();
     router.replace("/comms");
   }

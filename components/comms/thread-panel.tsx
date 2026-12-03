@@ -75,7 +75,7 @@ export function ThreadPanel({
   const [thread, setThread] = useState<{ parent: CommMessage; replies: CommMessage[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
-  const lastTry = useRef<{ sig: string; id: string } | null>(null);
+  const lastTry = useRef<{ sig: string; id: string; copyId: string } | null>(null);
   const [retry, setRetry] = useState(0);
   // ALSO SEND TO THE CHAT (user 2026-11-14, screenshot 111619: "Also send to
   // # general" under the Reply box, "apply in pulse module"). Off by default
@@ -109,10 +109,11 @@ export function ThreadPanel({
     // With no internet the call throws: say so and keep the text in the box. The
     // same reply sent again carries the same id, so it can never post twice.
     const sig = JSON.stringify([parentId, body, attachments]);
-    if (lastTry.current?.sig !== sig) lastTry.current = { sig, id: crypto.randomUUID() };
+    if (lastTry.current?.sig !== sig) lastTry.current = { sig, id: crypto.randomUUID(), copyId: crypto.randomUUID() };
+    const { id, copyId } = lastTry.current;
     const r = await sendMessage({
       conversation_id: conversation.id,
-      client_id: lastTry.current.id,
+      client_id: id,
       body,
       parent_id: parentId,
       attachments,
@@ -121,7 +122,6 @@ export function ThreadPanel({
       setSendError(r.error);
       return false;
     }
-    lastTry.current = null;
     // The copy in the chat is a second, ordinary message with the same text
     // AND the reply's files, copied to keys of its own (sendThreadCopy, user
     // 2026-11-20) — so a photo or a file reaches the chat too, a photo-only
@@ -130,10 +130,16 @@ export function ThreadPanel({
       const copy = await sendThreadCopy({
         reply_id: r.id,
         conversation_id: conversation.id,
-        client_id: crypto.randomUUID(),
+        client_id: copyId,
         body,
-      });
+      }).catch(() => null);
+      if (!copy) {
+        // No answer: the text stays, and Send again repeats both with the same ids.
+        setSendError(`Replied in the thread. ${alsoLabel} did not answer; press Send again, it will not be sent twice.`);
+        return false;
+      }
       if (!copy.ok) {
+        lastTry.current = null;
         // The reply itself is in; say only that the copy is missing.
         setSendError(`Replied in the thread, but not sent to ${alsoLabel}: ${copy.error}`);
         setRetry((n) => n + 1);
@@ -141,6 +147,7 @@ export function ThreadPanel({
         return true;
       }
     }
+    lastTry.current = null;
     setAlsoSend(false);
     setSendError(null);
     setRetry((n) => n + 1);

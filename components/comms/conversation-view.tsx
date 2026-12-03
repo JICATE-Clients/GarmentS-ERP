@@ -1073,7 +1073,7 @@ export function ConversationView({
   // Not the ones merely sending: that is over in a moment, and the box would jump.
   const waitingCount = pending.filter((p) => p.status === "waiting").length;
   const failedCount = pending.filter((p) => p.status === "failed").length;
-  const unsentNote = [waitingCount && `${waitingCount} pending`, failedCount && `${failedCount} not sent`].filter(Boolean).join(", ");
+  const unsentNote = [waitingCount && `${waitingCount} pending`, failedCount && `${failedCount} failed`].filter(Boolean).join(", ");
   const bubble = null;
 
   // ONLY "WHO ADDED WHOM" IN A CHANNEL (same day, "remove the channel only

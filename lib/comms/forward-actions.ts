@@ -1,5 +1,6 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getAppUser } from "@/lib/auth/server";
@@ -89,9 +90,15 @@ export async function forwardTargets(): Promise<{ ok: true; targets: ForwardTarg
   }
 }
 
+/** The same forward of the same message gives the same id, so a retry never posts it twice. */
+function stepId(clientId: string, sourceId: string): string {
+  const h = createHash("sha256").update(`${clientId}:${sourceId}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 export async function forwardMessage(
   input: ForwardInput,
-): Promise<{ ok: true; sent: number; failed: number; error: string | null } | Fail> {
+): Promise<{ ok: true; sent: number; failed: string[]; error: string | null } | Fail> {
   const parsed = forwardInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "That forward could not be read." };
   const d = parsed.data;
@@ -121,6 +128,7 @@ export async function forwardMessage(
   if (sources.some((m) => m.deleted_at)) return { ok: false, error: ids.length === 1 ? "That message was deleted." : "One of those messages was deleted." };
   if (sources.some((m) => cardKind(m.body))) return { ok: false, error: "A poll or an event cannot be forwarded." };
   const items = sources.map((m) => ({
+    id: m.id,
     text: m.body && m.body.trim() ? m.body : null,
     files: m.comm_attachments ?? [],
   }));
@@ -139,7 +147,7 @@ export async function forwardMessage(
   const caption = d.caption && d.caption.trim() ? d.caption.trim() : null;
   const bodies = items.map((it, i) => [i === 0 ? caption : null, it.text].filter(Boolean).join("\n\n") || null);
   if ((bodies[0]?.length ?? 0) > MESSAGE_MAX) return { ok: false, error: "The note and the message together are too long. Shorten the note." };
-  let sent = 0;
+  const failed: string[] = [];
   let lastError: string | null = null;
 
   for (const t of targets) {
@@ -152,8 +160,7 @@ export async function forwardMessage(
         whole = false;
         break;
       }
-      // The browser's id keeps the first send idempotent; the rest are new.
-      const clientId = i === 0 ? t.client_id : crypto.randomUUID();
+      const clientId = stepId(t.client_id, items[i].id);
       const r = await sendMessage({ conversation_id: t.conversation_id, client_id: clientId, body: bodies[i], attachments: copies, forwarded: true });
       if (!r.ok) {
         await drop();
@@ -167,8 +174,8 @@ export async function forwardMessage(
       // message has still been forwarded, it simply is not labelled.
       else await s.rpc("comm_mark_forwarded", { p_message: r.id });
     }
-    if (whole) sent += 1;
+    if (!whole) failed.push(t.conversation_id);
   }
 
-  return { ok: true, sent, failed: targets.length - sent, error: lastError };
+  return { ok: true, sent: targets.length - failed.length, failed, error: lastError };
 }
