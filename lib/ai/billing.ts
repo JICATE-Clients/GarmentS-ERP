@@ -1,7 +1,8 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
 import { AI_FEATURE_LABEL, type AiFeature } from "./usage";
-import { istBounds, monthEnd } from "./month";
+import { fetchAll } from "@/lib/supabase/fetch-all";
+import { istBounds, istClock, monthEnd } from "./month";
 import { getUsdInr, type UsdInr } from "./fx";
 
 /**
@@ -42,6 +43,8 @@ export async function getAiBillingSettings(): Promise<AiBillingSettings> {
 const USD_PER_MTOK: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  // Read 2026-12-03 — offered as AI_READER_MODEL / ASK_MODEL (lib/ai/models.ts).
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 };
 
 function priceFor(model: string) {
@@ -81,21 +84,32 @@ export type UsageReport = {
   unpricedModels: string[];
 };
 
-type DailyRow = {
-  day: string;
-  feature: AiFeature;
+type TokenRow = {
   model: string;
-  calls: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
 };
+type DailyRow = TokenRow & { day: string; feature: AiFeature; calls: number };
 
 type Acc = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number };
 const empty = (): Acc => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 });
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function toAcc(r: TokenRow, calls: number): Acc {
+  const p = priceFor(r.model);
+  const a = {
+    calls,
+    input: Number(r.input_tokens),
+    output: Number(r.output_tokens),
+    cacheRead: Number(r.cache_read_tokens),
+    cacheWrite: Number(r.cache_write_tokens),
+  };
+  const micro = p ? a.input * p.input + a.output * p.output + a.cacheRead * p.cacheRead + a.cacheWrite * p.cacheWrite : 0;
+  return { ...a, costUsd: micro / 1_000_000 };
+}
 
 function bucket<K>(map: Map<K, Acc>, key: K): Acc {
   let acc = map.get(key);
@@ -144,22 +158,8 @@ export async function getAiUsageReport(from: string, to: string, feature: AiFeat
 
   for (const r of (data ?? []) as DailyRow[]) {
     if (feature && r.feature !== feature) continue;
-    const p = priceFor(r.model);
-    if (!p) unpriced.add(r.model);
-    const add: Acc = {
-      calls: Number(r.calls),
-      input: Number(r.input_tokens),
-      output: Number(r.output_tokens),
-      cacheRead: Number(r.cache_read_tokens),
-      cacheWrite: Number(r.cache_write_tokens),
-      costUsd: p
-        ? (Number(r.input_tokens) * p.input +
-            Number(r.output_tokens) * p.output +
-            Number(r.cache_read_tokens) * p.cacheRead +
-            Number(r.cache_write_tokens) * p.cacheWrite) /
-          1_000_000
-        : 0,
-    };
+    if (!priceFor(r.model)) unpriced.add(r.model);
+    const add = toAcc(r, Number(r.calls));
     for (const acc of [bucket(byFeature, r.feature), bucket(byDay, r.day), all]) {
       acc.calls += add.calls;
       acc.input += add.input;
@@ -183,11 +183,42 @@ export async function getAiUsageReport(from: string, to: string, feature: AiFeat
   };
 }
 
-/** The client's bill for one "YYYY-MM": billable tokens and the amount only. */
-export type ClientUsageLine = Pick<UsageLine, "key" | "label" | "calls" | "billableTokens" | "clientInr">;
+/** Every single read of one feature, newest first. `label` is its IST date and time. */
+export async function getAiReads(report: UsageReport, feature: AiFeature): Promise<UsageLine[]> {
+  const b = istBounds(report.from, report.to);
+  const { data, error } = await fetchAll<TokenRow & { id: string; created_at: string }>((from, to) =>
+    createAdminClient()
+      .from("ai_usage")
+      .select("id, created_at, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens")
+      .eq("feature", feature)
+      .gte("created_at", b.from)
+      .lt("created_at", b.to)
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(from, to),
+  );
+  if (error) throw new Error(`Could not read AI usage: ${error.message}`);
+  return data.map((r) => finish(String(r.id), istClock(r.created_at), toAcc(r, 1), report.settings, report.fx?.rate ?? null));
+}
 
-export async function getClientMonth(month: string): Promise<{ lines: ClientUsageLine[]; total: ClientUsageLine }> {
+/** The client's bill for one "YYYY-MM": billable tokens and the amount only. */
+export type ClientUsageLine = Pick<UsageLine, "key" | "label" | "calls" | "billableTokens" | "clientInr"> & {
+  /** OUR cost. Present only when asked for by the provider — it must never reach the client. */
+  costInr?: number | null;
+};
+
+export async function getClientMonth(
+  month: string,
+  withCost = false,
+): Promise<{ lines: ClientUsageLine[]; total: ClientUsageLine; priceSet: boolean }> {
   const r = await getAiUsageReport(`${month}-01`, monthEnd(month));
-  const pick = ({ key, label, calls, billableTokens, clientInr }: UsageLine): ClientUsageLine => ({ key, label, calls, billableTokens, clientInr });
-  return { lines: r.byFeature.map(pick), total: pick(r.total) };
+  const pick = ({ key, label, calls, billableTokens, clientInr, costInr }: UsageLine): ClientUsageLine => ({
+    key,
+    label,
+    calls,
+    billableTokens,
+    clientInr,
+    ...(withCost ? { costInr } : {}),
+  });
+  return { lines: r.byFeature.map(pick), total: pick(r.total), priceSet: r.settings.price_per_1k > 0 };
 }
