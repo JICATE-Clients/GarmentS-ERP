@@ -1,7 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import Link from "next/link";
-import { BarChartMini, ChartEmpty, ChartLegend } from "@/components/dashboard/charts";
-import { toneBg, toneText, toneVar } from "@/components/dashboard/tone";
+import { ChartColumn, CircleCheck, Clock, Inbox, Repeat, Send, Users, Wrench } from "lucide-react";
+import { ChartLegend } from "@/components/dashboard/charts";
+import { toneBg, toneText } from "@/components/dashboard/tone";
+import { ColourBar, ColourCard, ColourEmpty, ColourTile } from "@/components/resolve/analytics/colour-cards";
+import { WeeklyChart } from "@/components/resolve/analytics/weekly-chart";
 import { Card } from "@/components/ui/card";
 import { SEG_IDLE, SEG_ITEM, SEG_LIT, SEG_TRACK } from "@/components/ui/segmented";
 import { Truncated } from "@/components/ui/truncated";
@@ -34,7 +37,6 @@ export function KpiTile({
   note,
   tone,
   noteTone,
-  solid,
 }: {
   label: string;
   value: ReactNode;
@@ -42,33 +44,7 @@ export function KpiTile({
   note?: ReactNode;
   tone?: DashboardTone;
   noteTone?: DashboardTone;
-  /**
-   * A FILLED tile in its tone (user 2026-11-30, artifact "Repair Report
-   * Colour", option A: "compacted and colourful"). The fill is the tone pulled
-   * toward black so white text reads on it in BOTH themes — the dark theme's
-   * tones are light (danger #f87171), and white on those raw would not.
-   */
-  solid?: boolean;
 }) {
-  if (solid) {
-    const fill = toneVar(tone ?? "primary");
-    return (
-      <div
-        className="relative flex min-w-0 flex-col gap-0.5 overflow-hidden rounded-xl px-3 py-2.5 text-white shadow-sm"
-        style={{
-          background: `linear-gradient(135deg, color-mix(in oklab, ${fill} 80%, #000), color-mix(in oklab, ${fill} 62%, #000))`,
-        }}
-      >
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -right-5 -top-5 size-16 rounded-full bg-white/15"
-        />
-        <span className="text-xs font-medium text-white/90">{label}</span>
-        <span className="text-2xl font-bold leading-tight tracking-tight tabular-nums">{value}</span>
-        {note != null && <span className="text-[11px] leading-snug text-white/85 tabular-nums">{note}</span>}
-      </div>
-    );
-  }
   return (
     <Card className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
       <span className="text-xs text-muted-foreground">{label}</span>
@@ -228,7 +204,6 @@ const days = (v: number | null) => (v == null ? "—" : `${Math.round(v * 10) / 
 const weekLabel = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
 const SOURCE_LABEL: Record<TicketSource, string> = { form: "Form", qr: "QR sticker", ai: "AI-assisted" };
-const SOURCE_TONE: Record<TicketSource, DashboardTone> = { form: "primary", qr: "info", ai: "accent" };
 
 export function AnalyticsView({
   data,
@@ -259,115 +234,84 @@ export function AnalyticsView({
         <span className="text-xs text-muted-foreground tabular-nums">Reported since {since}</span>
       </div>
 
-      {/* Option A, "Solid tiles" (user 2026-11-30): each figure owns a colour —
-          Reported blue, Open indigo, Late red (green once nothing is late, so a
-          red tile always means a problem), Median days to fix teal. */}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        <KpiTile
-          solid
-          tone="primary"
+      {/* Each figure owns a colour (user 2026-12-03). Late is red only while
+          something IS late, green otherwise. */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <ColourTile
+          hue="blue"
+          icon={Inbox}
           label="Reported"
           value={t.total}
-          note={`${t.closed} closed · ${pct(data.reopen_rate)} reopened · ${t.disputed} disputed`}
+          notes={[`${t.closed} closed`, `${pct(data.reopen_rate)} reopened`, `${t.disputed} disputed`]}
         />
-        <KpiTile solid tone="info" label="Open" value={t.open} note={`${t.blocked} blocked · ${t.fixed} awaiting a check`} />
-        <KpiTile solid tone={t.late ? "danger" : "success"} label="Late" value={t.late} note={latePct} />
-        <KpiTile
-          solid
-          tone="accent"
+        <ColourTile
+          hue="violet"
+          icon={Wrench}
+          label="Open"
+          value={t.open}
+          notes={[`${t.blocked} blocked`, `${t.fixed} awaiting a check`]}
+        />
+        <ColourTile hue={t.late ? "red" : "green"} icon={Clock} label="Late" value={t.late} notes={[latePct]} />
+        <ColourTile
+          hue="teal"
+          icon={CircleCheck}
           label="Median days to fix"
           value={days(data.median_days_to_fix)}
-          note={`${pct(data.verified_fix_rate)} verified fix · avg close ${days(data.avg_resolution_days)}`}
+          notes={[`${pct(data.verified_fix_rate)} verified fix`, `avg close ${days(data.avg_resolution_days)}`]}
         />
       </div>
-      <p className="text-[11px] text-muted-foreground">
+
+      <div className="grid gap-3 lg:grid-cols-3">
+        <ColourCard className="lg:col-span-2" hue="blue" icon={ChartColumn} title="New vs fixed">
+          <WeeklyChart
+            key={period}
+            weeks={data.weekly.map((w) => ({ label: weekLabel(w.week_start), created: w.created, fixed: w.fixed }))}
+          />
+        </ColourCard>
+
+        <ColourCard hue="violet" icon={Send} title="How it was reported">
+          {sources.map((s) => (
+            <ColourBar key={s.source} label={SOURCE_LABEL[s.source] ?? s.source} value={s.count} max={t.total || 1} hue="violet" />
+          ))}
+          {!sources.length && <ColourEmpty>No reports yet.</ColourEmpty>}
+        </ColourCard>
+
+        <ColourCard hue="amber" icon={Repeat} title="Top problems" aside="same place, same trade">
+          {problems.map((r, i) => (
+            <ColourBar
+              key={`${r.place_name}|${r.trade_name}|${i}`}
+              label={`${r.trade_name} · ${r.place_name}`}
+              value={r.count}
+              max={problemMax}
+              hue="amber"
+            />
+          ))}
+          {!problems.length && <ColourEmpty>No place has the same problem twice.</ColourEmpty>}
+        </ColourCard>
+
+        <ColourCard hue={late.length ? "red" : "green"} icon={Clock} title="Most late" aside="by place, right now">
+          {late.map((r) => (
+            <ColourBar key={r.place_id} label={r.place_name} value={r.late} max={lateMax} hue="red" />
+          ))}
+          {!late.length && <ColourEmpty>Nothing is late.</ColourEmpty>}
+        </ColourCard>
+
+        <ColourCard hue="teal" icon={Users} title="People">
+          <h4 className="text-[13px] font-semibold text-muted-foreground">Most closed</h4>
+          {closers.map((r) => (
+            <ColourBar key={r.profile_id} label={r.name} value={r.closed} max={closerMax} hue="teal" />
+          ))}
+          {!closers.length && <ColourEmpty>Nobody has closed a job yet.</ColourEmpty>}
+          <h4 className="text-[13px] font-semibold text-muted-foreground">Most overdue now</h4>
+          {overdue.map((r) => (
+            <ColourBar key={r.profile_id} label={r.name} value={r.overdue} max={overdueMax} hue="red" />
+          ))}
+          {!overdue.length && <ColourEmpty>Nobody has an overdue job.</ColourEmpty>}
+        </ColourCard>
+      </div>
+      <p className="text-xs text-muted-foreground">
         Verified fix = closed by fix photo or spot check and never reopened ÷ those closures. Days leave paused time out.
       </p>
-
-      <div className="grid gap-2 lg:grid-cols-3">
-        <InsightCard
-          className="lg:col-span-2"
-          title="New vs fixed"
-          aside={
-            <BarLegend
-              items={[
-                { label: "New", tone: "primary" },
-                { label: "Fixed", tone: "success" },
-              ]}
-            />
-          }
-        >
-          <BarChartMini
-            height="sm"
-            bars={data.weekly.map((w) => ({ label: weekLabel(w.week_start), a: w.created, b: w.fixed }))}
-            tones={["primary", "success"]}
-            format={(b) => `Week of ${b.label}: ${b.a} new · ${b.b} fixed`}
-          />
-        </InsightCard>
-
-        <InsightCard title="How it was reported">
-          {sources.length ? (
-            <div className="flex flex-col gap-2">
-              {sources.map((s) => (
-                <HBar
-                  key={s.source}
-                  label={SOURCE_LABEL[s.source] ?? s.source}
-                  value={s.count}
-                  max={t.total || 1}
-                  tone={SOURCE_TONE[s.source] ?? "info"}
-                />
-              ))}
-            </div>
-          ) : (
-            <ChartEmpty>No reports yet.</ChartEmpty>
-          )}
-        </InsightCard>
-
-        <InsightCard title="Top problems" aside={<span className="text-xs text-muted-foreground">same place, same trade</span>}>
-          {problems.length ? (
-            <div className="flex flex-col gap-2">
-              {problems.map((r, i) => (
-                <HBar
-                  key={`${r.place_name}|${r.trade_name}|${i}`}
-                  label={`${r.trade_name} · ${r.place_name}`}
-                  value={r.count}
-                  max={problemMax}
-                  tone="warning"
-                />
-              ))}
-            </div>
-          ) : (
-            <p className="py-4 text-center text-xs text-muted-foreground">No place has the same problem twice.</p>
-          )}
-        </InsightCard>
-
-        <InsightCard title="Most late" aside={<span className="text-xs text-muted-foreground">by place, right now</span>}>
-          {late.length ? (
-            <div className="flex flex-col gap-2">
-              {late.map((r) => (
-                <HBar key={r.place_id} label={r.place_name} value={r.late} max={lateMax} tone="danger" />
-              ))}
-            </div>
-          ) : (
-            <p className="py-4 text-center text-xs text-muted-foreground">Nothing is late.</p>
-          )}
-        </InsightCard>
-
-        <InsightCard title="People">
-          <div className="flex flex-col gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Most closed</p>
-            {closers.map((r) => (
-              <HBar key={`c-${r.profile_id}`} label={r.name} value={r.closed} max={closerMax} tone="success" title={`${r.closed} closed`} />
-            ))}
-            {!closers.length && <p className="text-xs text-muted-foreground">Nobody has closed a job yet.</p>}
-            <p className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Most overdue now</p>
-            {overdue.map((r) => (
-              <HBar key={`o-${r.profile_id}`} label={r.name} value={r.overdue} max={overdueMax} tone="danger" title={`${r.overdue} overdue`} />
-            ))}
-            {!overdue.length && <p className="text-xs text-muted-foreground">Nobody has an overdue job.</p>}
-          </div>
-        </InsightCard>
-      </div>
     </div>
   );
 }
