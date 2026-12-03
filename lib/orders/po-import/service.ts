@@ -1,4 +1,5 @@
 import "server-only";
+import { aiFailureStatus } from "@/lib/ai/errors";
 import ExcelJS from "exceljs";
 import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
@@ -183,9 +184,12 @@ export async function extractPoImport(importId: string): Promise<ExtractOutcome>
 
   const read = await readBuyerPo(input);
   if (!read.ok) {
-    await sb.from("order_po_imports").update({ status: "failed", error: read.detail }).eq("id", importId);
-    const status = read.reason === "not_configured" ? 503 : read.reason === "failed" ? 502 : 422;
-    return { ok: false, status, error: read.detail };
+    // Only a problem WITH THE FILE fails the upload; an account, busy or timeout problem
+    // leaves it as uploaded so the same file can simply be read again (GarmentS 2026-12-03).
+    if (read.reason === "unreadable" || read.reason === "refused") {
+      await sb.from("order_po_imports").update({ status: "failed", error: read.detail }).eq("id", importId);
+    }
+    return { ok: false, status: aiFailureStatus(read.reason), error: read.detail };
   }
 
   const stored = autoMatch(storedFromDraft(read.draft), await loadPoMasters(sb));

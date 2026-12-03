@@ -9,5 +9,6 @@
  * so the browser bundle never decides on its own.
  */
 export function aiFeaturesEnabled(): boolean {
-  return process.env.AI_FEATURES === "on";
+  // Case- and space-tolerant: "ON" in .env.local hid the ✨ Ask button on 2026-12-03.
+  return process.env.AI_FEATURES?.trim().toLowerCase() === "on";
 }

@@ -181,7 +181,7 @@ eq("nothing invented for tabs the PO cannot fill", [seed.dyeings.length, seed.pr
 // ---------------------------------------------------------------- request shape (no key, no call)
 const pdfReq = poReadRequest({ kind: "pdf", base64: "AAAA" });
 eq("model", pdfReq.model, PO_READER_MODEL);
-eq("model is the skill default", PO_READER_MODEL, "claude-opus-5-5");
+eq("model is the cost default unless AI_READER_MODEL overrides it", PO_READER_MODEL, process.env.AI_READER_MODEL?.trim() || "claude-haiku-5-5");
 eq("fallbacks default form + its header", [pdfReq.fallbacks, pdfReq.betas], ["default", ["server-side-fallback-2026-07-01"]]);
 eq("structured output format", (pdfReq.output_config.format as { type: string }).type, "json_schema");
 eq("pdf → document block first", (pdfReq.messages[0].content as { type: string }[]).map((b) => b.type), ["document", "text"]);

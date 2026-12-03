@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { poDraftSchema } from "./types";
+import { aiModelFromEnv } from "../../ai/models";
 
 /**
  * The request body for reading a buyer PO — split out of `anthropic.ts`
@@ -8,7 +9,9 @@ import { poDraftSchema } from "./types";
  * its shape without an API key or a server runtime.
  */
 
-export const PO_READER_MODEL = "claude-opus-5-5";
+// GarmentS 2026-12-03: Haiku 5.5 by default for cost; AI_READER_MODEL switches it
+// (lib/ai/models.ts). The tech-pack reader imports this same constant.
+export const PO_READER_MODEL = aiModelFromEnv("AI_READER_MODEL");
 
 export type PoReadInput =
   | { kind: "pdf"; base64: string }

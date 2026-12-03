@@ -1,4 +1,5 @@
 import "server-only";
+import { aiFailureStatus } from "@/lib/ai/errors";
 import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/auth/server";
 import { writeAudit } from "@/lib/audit";
@@ -36,7 +37,7 @@ export async function readStyleTechPack(styleId: string, storagePath: string): P
   const base64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
 
   const read = await readTechPack({ base64, mime: file.mime_type });
-  if (!read.ok) return { ok: false, status: read.reason === "not_configured" ? 503 : 422, error: read.detail };
+  if (!read.ok) return { ok: false, status: aiFailureStatus(read.reason), error: read.detail };
   await writeAudit({
     action: "sample_costing.tech_pack_read",
     entityType: "sample_style",
@@ -72,7 +73,7 @@ export async function readUploadedTechPack(styleId: string, storagePath: string)
   const base64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
 
   const read = await readTechPack({ base64, mime });
-  if (!read.ok) return { ok: false, status: read.reason === "not_configured" ? 503 : 422, error: read.detail };
+  if (!read.ok) return { ok: false, status: aiFailureStatus(read.reason), error: read.detail };
   const fileName = storagePath.slice(storagePath.lastIndexOf("/") + 1).replace(/^[0-9a-f-]{36}-/, "");
   await writeAudit({
     action: "sample_costing.tech_pack_read",

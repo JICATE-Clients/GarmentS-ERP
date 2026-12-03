@@ -52,14 +52,12 @@ export const MEASURE_KINDS = ["body_length", "chest", "sweep", "sleeve_length", 
 export type MeasureKind = (typeof MEASURE_KINDS)[number];
 
 export const techPackSchema = z.object({
-  /** Who and what the document is for — read to check it is the costing's style. */
+  /** Who and what the document is for — read to check it is the costing's style. Season,
+   *  colours and buyer were read and used by nothing; they made room for `picture`. */
   product: z.object({
     number: z.string().nullable(),
     name: z.string().nullable(),
     description: z.string().nullable(),
-    season: z.string().nullable(),
-    colours: z.array(z.string()),
-    buyer: z.string().nullable(),
   }),
   style_name: z.string().nullable(),
   /** The size run printed, in order — "S", "M", "L", "XL". Empty when none is printed. */
@@ -107,13 +105,49 @@ export const techPackSchema = z.object({
   construction: z.array(z.string()),
   /** Only real prices the document prints — $0.00 is not a price. */
   rates: z.array(z.object({ what: z.string(), rate: z.number(), unit: z.string().nullable() })),
+  /** WHERE THE GARMENT IS DRAWN (user 2026-12-03: "tech pack should read image too"):
+   *  [page, left, top, right, bottom] — a 1-based page, then a box in % of that page from
+   *  its top-left. Empty when no whole garment is shown; `picture.ts` cuts it out.
+   *  A FLAT LIST, not an object: this schema sits at the API's grammar limit, and a
+   *  nullable object of five numbers was refused ("compiled grammar is too large"). */
+  picture: z.array(z.number()),
   /** Paths the reader is unsure of, like "components.2.gsm". */
   uncertain: z.array(z.string()),
-  /** What a costing person should know — a contradiction, an unreadable page. */
+  /** What a costing person should know — a contradiction, an unreadable page. One short line each. */
   notes: z.string().nullable(),
 });
 
 export type TechPack = z.infer<typeof techPackSchema>;
+
+/**
+ * ONE THING THE TECH PACK COULD NOT SETTLE, ASKED IN THE PANEL (user 2026-12-03: "if
+ * something is missing, ask in an open panel and fill"). Each is one row: what the tech
+ * pack calls it, which master it is, and a figure. `fixed` = the master is known and only
+ * the figure is asked. `answers.ts` writes the answer into the draft.
+ */
+export type TechPackAsk = {
+  key: string;
+  kind: "fabric" | "part" | "trim" | "process";
+  /** The tech pack's own words for it. */
+  label: string;
+  fixed: string | null;
+  /** The masters that nearly fit, offered first in the list. */
+  near: string[];
+  /** The draft row the answer belongs to, once there is one (a fabric, trim or process line). */
+  rowKey: string | null;
+  /** The fabric as printed — what ties a part, or a weight line, to its fabric question. */
+  fabric: string | null;
+  /** part: its component master, once known. fabric: every component cut from it. */
+  componentIds: string[];
+  /** part: its weight when the read has one, and its GSM. */
+  grams: WeightEntry[];
+  gsm: number | null;
+  /** process: which list to pick from. */
+  processKind: "cmt" | "embellishment" | null;
+};
+/** One weight to write: a style size (null = every size) and its grams. */
+export type WeightEntry = { size: string | null; grams: number };
+export type AskAnswer = { id: string | null; value: string };
 
 /** What one read did to the draft — shown in the panel, one line per entry. */
 export type TechPackReport = {
@@ -122,8 +156,8 @@ export type TechPackReport = {
   filled: string[];
   /** A value was already typed there, so it was left as it was. */
   kept: string[];
-  /** Named on the tech pack, matched to no master (or to several) — listed, never invented. */
-  unmatched: string[];
+  /** What is still missing — asked, never invented. */
+  asks: TechPackAsk[];
   /** For reading, not filling: the construction notes behind the CMT rate. */
   info: string[];
 };
