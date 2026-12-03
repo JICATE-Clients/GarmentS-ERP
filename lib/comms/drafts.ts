@@ -40,6 +40,8 @@ export type DraftEntry = {
 type Book = Record<string, DraftEntry>;
 
 const PREFIX = "pulse.drafts.";
+/** Raised on sign-out: the outbox (lib/comms/outbox.ts) drops what it holds in memory. */
+export const SIGNED_OUT_EVENT = "pulse-signed-out";
 const PUSH_DELAY = 1200;
 const TOMBSTONE_DAYS = 30;
 
@@ -195,16 +197,17 @@ export function startDraftSync(me: string): () => void {
   };
 }
 
-/** Sign-out: no draft of this person is left on a shared device. */
+/** Sign-out: no draft or unsent message of this person is left on a shared device. */
 export function clearDeviceDrafts() {
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
-      if (k?.startsWith(PREFIX)) localStorage.removeItem(k);
+      if (k?.startsWith(PREFIX) || k?.startsWith("pulse.outbox.")) localStorage.removeItem(k);
     }
   } catch {
     // Nothing to clear.
   }
+  window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   owner = null;
   emit();
 }

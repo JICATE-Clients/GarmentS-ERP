@@ -34,6 +34,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useModalGuard } from "@/lib/reload-guard";
+import { MessageStatus } from "./message-status";
 import { PhotoImg, useUserPhoto } from "./person-photo";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/dropdown-menu";
@@ -153,8 +154,8 @@ export function MessageItem({
   bubble?: "direct" | "group" | null;
   /** On a message the viewer sent: every other member has read it (two blue ticks). */
   seen?: boolean;
-  /** A flat row in a direct or group chat: the sent / seen ticks at the row's
-   *  end on the viewer's own messages (a bubble carries them in its time line). */
+  /** A flat row: "Sent" / "Seen" at the row's end on the viewer's own messages
+   *  (a bubble carries its ticks in its time line). */
   ticks?: boolean;
   /** THE THREAD'S EDIT (user 2026-11-05, the "Edit and Delete in a thread"
    *  artifact): a ✎ beside the time on the viewer's own message (shown on
@@ -1072,16 +1073,8 @@ export function MessageItem({
       {channelTools && !toolsInText && grouped && (
         <div className="shrink-0 self-start pt-0.5">{channelTools}</div>
       )}
-      {/* A chat keeps WhatsApp's ticks on my own lines: one grey = sent, two blue = everyone has read it. */}
-      {ticks && mine && !deleted && (
-        <div className="shrink-0 self-end pb-[3px] text-muted-foreground">
-          {seen ? (
-            <CheckCheck className="h-[14px] w-[14px] text-[#34a7e0]" aria-label="Seen" />
-          ) : (
-            <Check className="h-[14px] w-[14px]" aria-label="Sent" />
-          )}
-        </div>
-      )}
+      {/* Sent / Seen in a word on my own lines (message-status.tsx). */}
+      {ticks && mine && !deleted && <MessageStatus status={seen ? "seen" : "sent"} className="self-end pb-0.5" />}
     </div>
   );
 }

@@ -75,6 +75,7 @@ export function ThreadPanel({
   const [thread, setThread] = useState<{ parent: CommMessage; replies: CommMessage[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  const lastTry = useRef<{ sig: string; id: string } | null>(null);
   const [retry, setRetry] = useState(0);
   // ALSO SEND TO THE CHAT (user 2026-11-14, screenshot 111619: "Also send to
   // # general" under the Reply box, "apply in pulse module"). Off by default
@@ -105,17 +106,22 @@ export function ThreadPanel({
 
   async function reply(body: string | null, attachments: AttachmentInput[]): Promise<boolean> {
     if (!parentId) return false;
+    // With no internet the call throws: say so and keep the text in the box. The
+    // same reply sent again carries the same id, so it can never post twice.
+    const sig = JSON.stringify([parentId, body, attachments]);
+    if (lastTry.current?.sig !== sig) lastTry.current = { sig, id: crypto.randomUUID() };
     const r = await sendMessage({
       conversation_id: conversation.id,
-      client_id: crypto.randomUUID(),
+      client_id: lastTry.current.id,
       body,
       parent_id: parentId,
       attachments,
-    });
+    }).catch(() => ({ ok: false as const, error: "Not sent. Check your internet and try again." }));
     if (!r.ok) {
       setSendError(r.error);
       return false;
     }
+    lastTry.current = null;
     // The copy in the chat is a second, ordinary message with the same text
     // AND the reply's files, copied to keys of its own (sendThreadCopy, user
     // 2026-11-20) — so a photo or a file reaches the chat too, a photo-only
