@@ -560,6 +560,30 @@ export async function saveTeam(v: TeamInput): Promise<Result<{ id: string }>> {
   return ok({ id: teamId });
 }
 
+/**
+ * Delete a team — REALLY delete it, never switch it to Inactive (user 2026-12-03).
+ * Inactive is the switch in the editor; the bin means gone. A team that has held jobs
+ * is refused by the jobs' FK (23503), and `rh_delete_team` (0957) then unlinks them and
+ * deletes it in one transaction: the jobs stay, without a team name.
+ */
+export async function deleteTeam(id: string): Promise<Result> {
+  const gate = await adminGate();
+  if (gate) return fail(gate);
+  if (!ticketIdSchema.safeParse(id).success) return fail("That team could not be found");
+  const s = await createClient();
+  const { data, error } = await s.from("rh_teams").delete().eq("id", id).select("id");
+  if (error?.code === "23503") {
+    const res = await s.rpc("rh_delete_team", { p_team_id: id });
+    // PGRST202: the function is not in this database yet (0957 not applied).
+    if (res.error?.code === "PGRST202") return fail("This team has jobs, and deleting it needs a database update first. Nothing was changed.");
+    if (res.error) return fail(dbError(res.error));
+  } else if (error) return fail(dbError(error));
+  // RLS turns a refused delete into 0 rows, silently.
+  else if (!data?.length) return fail("That team could not be found, or you cannot delete it");
+  revalidateSetup();
+  return ok();
+}
+
 export async function saveRoutingOverride(v: RoutingOverrideInput): Promise<Result<{ id: string }>> {
   const gate = await adminGate();
   if (gate) return fail(gate);
