@@ -1239,15 +1239,18 @@ export function ConversationView({
             <Megaphone className="h-4 w-4" />
           </span>
         ) : chat ? (
+          // The photo and the name open Contact / Group info, as WhatsApp's do (user 2026-12-03).
+          // button-shape: exempt -- the chat's photo, not an action button
+          <button type="button" tabIndex={-1} aria-hidden onClick={() => setDetailsOpen(true)} className="flex shrink-0">
           <WithPresence userId={otherId} size="md">
           <span
-            aria-hidden
             style={avatarStyle(conversation.title)}
             className={cn("flex h-[30px] w-[30px] shrink-0 items-center justify-center overflow-hidden text-[11.5px] font-bold", AVATAR_TINT, chat === "group" ? "rounded-lg" : "rounded-full")}
           >
             {headerPhoto ? <PhotoImg src={headerPhoto} /> : chat === "group" && !conversation.name ? <Users className="h-4 w-4" /> : initials(conversation.title)}
           </span>
           </WithPresence>
+          </button>
         ) : conversation.kind === "channel" ? null : (
           // A channel's lock / # now sits inside its name box, below.
           <KindIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -1281,7 +1284,19 @@ export function ConversationView({
         ) : (
         <div className="min-w-0 flex-1">
           <h1 className="break-words text-[13.5px] font-semibold leading-snug text-heading">
-            {announcement ? "Announcements" : conversation.kind === "channel" ? conversation.title.replace(/^#/, "") : conversation.title}
+            {announcement ? (
+              "Announcements"
+            ) : conversation.kind === "channel" ? (
+              conversation.title.replace(/^#/, "")
+            ) : (
+              <button
+                type="button"
+                onClick={() => setDetailsOpen(true)}
+                className="max-w-full break-words rounded text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {conversation.title}
+              </button>
+            )}
           </h1>
           {otherId && (
             // Online / Away / Offline under a direct chat's name (user 2026-11-12, option C).
