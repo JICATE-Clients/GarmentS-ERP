@@ -8,6 +8,7 @@ import type { ChannelListing, CommunitySummary, ConversationSummary } from "@/li
 import { Plus } from "lucide-react";
 import { rememberPulsePlace } from "@/lib/comms/analytics-back";
 import { startDraftSync } from "@/lib/comms/drafts";
+import { startOutbox } from "@/lib/comms/outbox";
 import { cn } from "@/lib/utils";
 import { ConversationList } from "./conversation-list";
 import { NewChatPanel, type NewChatMode } from "./new-chat-panel";
@@ -161,6 +162,8 @@ export function CommsShell({
   // Drafts (lib/comms/drafts.ts, 0875): whose drafts the list marks, the
   // server's copy pulled in, and anything unsynced sent on leaving the page.
   useEffect(() => startDraftSync(user.id), [user.id]);
+  // Messages not sent yet (lib/comms/outbox.ts): load this device's and send them.
+  useEffect(() => startOutbox(user.id), [user.id]);
   // Chats' New button and the mobile ＋ (SECTION_ACTIONS "/comms") both land
   // as ?new=1, so the one sheet lives here on every hub route.
   // `a=group` (the Groups heading's ⋮ ▸ New group, user 2026-11-05) opens
